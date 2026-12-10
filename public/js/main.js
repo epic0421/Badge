@@ -37,6 +37,73 @@ const selectedClips = () => state.clips.filter((clip) => clip.selected !== false
 // this file).
 let fetchController = null;
 let profileHandle = null;
+// Whether the scrape behind `profileHandle` is this page's to stop. A scrape runs on the server's
+// clock, so several pages can watch one at a time: a second tab, or this tab after a reload. Only
+// the one that asked for it may cancel it — the others are viewers, and stopping the read would
+// take it away from whoever is actually waiting on it.
+let profileOwned = false;
+
+// The scrape this *tab* started, remembered across a reload. sessionStorage is scoped to the tab,
+// which is exactly the right reach: a reload keeps the claim, a second tab never sees it.
+const SCRAPE_CLAIM_KEY = "medal.ownedProfileJob";
+
+// Storage can throw (private mode, a full quota), and a lost claim only means the page declines to
+// cancel a scrape it isn't sure is its own — which is the safe direction to err in.
+const claimScrape = (id) => {
+  try {
+    sessionStorage.setItem(SCRAPE_CLAIM_KEY, id);
+  } catch {}
+};
+const claimedScrapeId = () => {
+  try {
+    return sessionStorage.getItem(SCRAPE_CLAIM_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+const releaseScrapeClaim = (id) => {
+  if (claimedScrapeId() !== id) return;
+  try {
+    sessionStorage.removeItem(SCRAPE_CLAIM_KEY);
+  } catch {}
+};
+
+/**
+ * Whether the scrape this page just attached to is its own to stop.
+ *
+ * A page that *asked* for the scrape is told so on the snapshot (`joined: false`), and a page that
+ * walked into one already running is told that instead (`joined: true`). A bare `GET` — a reload,
+ * or a second tab that never named a job — gets no flag at all, because the server has no way to
+ * know how the viewer arrived; for those, the only evidence is that this tab claimed the id before
+ * it reloaded.
+ */
+function ownsScrape(ready) {
+  if (ready.status !== "attached") return false;
+  if (ready.joined === true) return false;
+  if (ready.joined === false) return true;
+  return Boolean(ready.job) && claimedScrapeId() === ready.job;
+}
+
+/**
+ * Lets go of the scrape this page is watching — and stops it on the server only when this page
+ * started it. A page that merely joined another tab's read stops following it instead, because the
+ * other tab is the one waiting on the result.
+ */
+function releaseScrape() {
+  const handle = profileHandle;
+  const owned = profileOwned;
+  profileHandle = null;
+  profileOwned = false;
+  if (!handle) return;
+  // The claim is dropped here rather than in `watchScrape`'s tail, because this page stopped
+  // watching first and that tail only runs for the handle it still holds. `ready` has already
+  // settled by the time a claim can exist, so this resolves immediately.
+  Promise.resolve(handle.ready).then((ready) => {
+    if (ready.status === "attached") releaseScrapeClaim(ready.job);
+  });
+  if (owned) handle.cancel();
+  else handle.abandon();
+}
 // Size probing and link resolution both run on after a fetch finishes, so each needs its own
 // handle: clearing the list, or starting another fetch, has to stop the old one from writing
 // into clips that are no longer displayed.
@@ -142,13 +209,35 @@ async function watchScrape(makeHandle, name = "", at = 0) {
   profileHandle = scrape;
 
   const ready = await scrape.ready;
+  profileOwned = ownsScrape(ready);
   if (ready.status === "attached") {
+    // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
+    // tell a reload from a second tab — both arrive as a bare `GET` — so this is the only evidence.
+    if (profileOwned) claimScrape(ready.job);
     if (!name && ready.url) name = profileNameFrom(ready.url) || ready.url;
     setStatus(`Reading ${label()}… ${ready.count || 0} clips so far`);
+    // The page is watching a job now, and the controls have to say so. A page that came back to a
+    // read on reload set `profileHandle` but never re-synced, so the button stayed on "Fetch clips"
+    // and "Clear collection" stayed live while a scrape was quietly filling the grid.
+    syncFetchButton();
+    syncClearButton();
   }
 
   const outcome = await scrape.promise;
-  if (profileHandle === scrape) profileHandle = null;
+  if (profileHandle === scrape) {
+    profileHandle = null;
+    profileOwned = false;
+    // Back out of the claim: the scrape is over, and a stale id would only be a line of junk in
+    // storage (job ids are UUIDs, so it could never be mistaken for a later one).
+    if (ready.status === "attached") releaseScrapeClaim(ready.job);
+    syncFetchButton();
+    syncClearButton();
+  }
+  // Walking away from a read this page didn't start isn't a failure — the other page is still
+  // waiting on it. Say so rather than reporting a dropped connection.
+  if (outcome.status === "lost" && scrape.isAbandoned() && !profileOwned) {
+    return { outcome: { status: "detached" }, keys, name, ready };
+  }
   return { outcome, keys, name, ready };
 }
 
@@ -457,7 +546,7 @@ async function fetchProfiles(profiles, at = 0) {
 
   for (const url of profiles) {
     const { outcome, keys, name } = await fetchProfile(url, at);
-    if (outcome.status === "cancelled") {
+    if (outcome.status === "cancelled" || outcome.status === "detached") {
       problems.push(`Stopped reading @${name}.`);
       break;
     }
@@ -499,9 +588,20 @@ async function fetchProfiles(profiles, at = 0) {
 async function onFetchClicked() {
   // The button doubles as the cancel control while a fetch is running.
   if (profileHandle || fetchController || linkController) {
-    profileHandle?.cancel();
+    // Only a scrape this page started can actually be stopped; on one it merely joined, the button
+    // detaches and the other page keeps its read.
+    const joinedOnly = !!profileHandle && !profileOwned;
+    const hadOwnWork = !!fetchController || !!linkController;
+    releaseScrape();
     fetchController?.abort();
     if (linkController) cancelLinkPass();
+    syncFetchButton();
+    syncClearButton();
+    // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
+    // really is still going and this page was never in a position to stop it.
+    if (joinedOnly && !hadOwnWork) {
+      setStatus("Stopped following that profile read — it's still running in the tab that started it.");
+    }
     return;
   }
 
@@ -760,9 +860,9 @@ function onClearTextClicked() {
 /** Empties the collection only, leaving the links box untouched. */
 function onClearCollectionClicked() {
   // Stop anything in flight first: a running probe would otherwise keep writing sizes into
-  // clip objects that are no longer displayed.
-  profileHandle?.cancel();
-  profileHandle = null;
+  // clip objects that are no longer displayed. A scrape this page only joined is left running —
+  // it belongs to the tab that asked for it.
+  releaseScrape();
   fetchController?.abort();
   linkController?.abort();
   linkController = null;

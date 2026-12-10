@@ -67,9 +67,10 @@ curl -X DELETE "http://localhost:21475/download?job=<id>"   # stop it
 ```
 
 `GET` with no `?job=` attaches to whichever job is currently running — that's how a reloaded page
-finds its work again, since there is at most one of each kind. `DELETE` *requires* the id: falling
-back to "whichever is running" would let a stale page stop a job a different tab started a moment
-ago.
+finds its work again. A save is one at a time, so there is never any ambiguity there; up to four
+profile reads can run at once, and a bare `GET` then attaches to an arbitrary one of them.
+`DELETE` *requires* the id: falling back to "whichever is running" would let a stale page stop a
+job a different tab started a moment ago.
 
 | Reply | When |
 | --- | --- |
