@@ -18,9 +18,17 @@ services:
     # Build from the repository root, not from this folder: the Dockerfile's `COPY . .` wants the
     # app's source, and the ignore file that governs it is `docker/Dockerfile.dockerignore` relative
     # to that root.
+    #
+    # PUID/PGID come from `.env` and renumber the image's `node` user at build time, so the
+    # container runs as your own account and the bind-mounted downloads folder needs no chown.
+    # The `:-1000` fallbacks are Compose's own syntax, so leaving them out of `.env` builds the
+    # same image the published one is.
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        PUID: ${PUID:-1000}
+        PGID: ${PGID:-1000}
 
     # Tag the build locally rather than reusing the ghcr.io name, so building can neither overwrite
     # the published image's local copy nor be satisfied by pulling it.

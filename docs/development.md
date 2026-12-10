@@ -8,7 +8,7 @@ No dependencies — it uses Node's built-in test runner.
 npm test          # or: node --test test/
 ```
 
-149 tests. The suite covers the parts with real logic behind them, not the wiring:
+166 tests. The suite covers the parts with real logic behind them, not the wiring:
 
 | Area | What's checked |
 | --- | --- |

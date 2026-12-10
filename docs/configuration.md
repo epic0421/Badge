@@ -1,6 +1,6 @@
 # Configuration
 
-All ten settings are optional — the app has a default for each. But `.env` itself is **required**
+All twelve settings are optional — the app has a default for each. But `.env` itself is **required**
 for Docker: `docker/compose.yml` declares it with `required: true`, so Compose stops with
 `env file … not found` until you create it. It lives in the `docker` folder, beside the Compose files
 that read it.
@@ -11,8 +11,11 @@ cp .env.example .env
 docker compose up
 ```
 
-Leaving a value empty in `.env` is fine and is the normal case — empty means "use the app's
-default". Only `PORT` must hold a real value, because it also decides which host port is published.
+Omitting a variable is how you take a default. Leaving it *empty* is not the same thing, and for
+three of them it's a startup error: `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` abort with a message
+naming the variable. A blank there is a half-edited file, not a choice — and a container that comes
+up with a blank `PORT` or `USER_AGENT` looks healthy while refusing every request, which is far
+slower to diagnose than a process that exits and says why. Delete the line instead of emptying it.
 
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
@@ -23,7 +26,7 @@ The rest follow, grouped by what they affect.
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
 | `PORT` | `21475` | ✅ | Port to listen on. |
-| `ALLOWED_HOSTS` | *(empty)* | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
+| `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
 | `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
 | `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | ❌ | Where a page that failed to parse is written. |
@@ -32,6 +35,12 @@ The rest follow, grouped by what they affect.
 | `LOOKAHEAD` | `8` | ❌ | How many byte-range pieces of one clip are fetched ahead of the browser. |
 | `BUFFER_BYTES` | `50331648` (48 MB) | ❌ | Ceiling on pieces downloaded but not yet handed to the browser. |
 | `SAVE_CONCURRENCY` | `4` | ❌ | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
+| `TZ` | `America/Los_Angeles` | ❌ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. An unrecognised name is reported and the default used. |
+| `LOG_LEVEL` | `info` | ❌ | How much the server logs. See [Logging](#logging). |
+
+Two more values are set at *build* time rather than run time, and are not read by the app at all:
+`PUID` and `PGID`, Docker build args that renumber the image's `node` user. See
+[Deployment](deployment.md#running-as-your-own-user).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
 — and it *overrides* the image's own default. The remaining settings are measured defaults that
@@ -93,6 +102,44 @@ as it is in the [Docker setup](deployment.md).
 `.env`. If you do, keep it under `/tmp`: the container's root filesystem is read-only and only
 `/tmp` (a `tmpfs`) and the bind-mounted output folder are writable, so a path outside them fails to
 write — and fails quietly, since a dump is a debugging convenience rather than a request path.
+
+---
+
+## Logging
+
+Everything the server prints goes through one formatter, shaped so `docker logs` reads as a table
+and survives `grep`:
+
+```
+2026-12-10T07:22:01.318Z  info   badge   listening  port=21475  tz=America/Los_Angeles
+2026-12-10T07:22:04.001Z  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
+```
+
+One line per record — including stack traces, whose newlines are escaped — because a multi-line
+record breaks `docker logs | grep`. Values with spaces or `=` in them are quoted, so a line can
+still be split on spaces. Errors and warnings go to stderr; everything else to stdout.
+
+| Level | What it adds |
+| --- | --- |
+| `quiet` | Nothing. |
+| `error` | Failures that end a request or a job. |
+| `warn` | Retries, refusals, and batches that finished with failures. |
+| `info` | **Default.** Startup, the effective configuration, job progress, and every API request. |
+| `debug` | Static file serving and per-clip detail. A lot of lines for a large batch. |
+
+Startup always prints the configuration the process actually resolved — port, allowed hosts, output
+directory, user id, timezone, log level, and whether the user agent is the default or a custom one.
+That's the line to read first when a container misbehaves and you can't see its environment.
+
+The scope column names the subsystem: `badge` (lifecycle), `http` (requests), `medal` (page
+scraping), `cdn` (streaming), `proxy`, `batch`, `profile`.
+
+Medal's CDN links carry a signature in the query string that authorises the download on its own, so
+any URL reaching a log line has its query replaced with `<N params redacted>`. The path still
+identifies the clip.
+
+Under the Node test runner the default level is `quiet` instead of `info`, so expected warnings from
+deliberate error paths don't bury real test output.
 
 ---
 

@@ -12,6 +12,9 @@ import { USER_AGENT } from "../config.js";
 import { profileNameFrom } from "../../shared/medal-links.js";
 import { toClip } from "./records.js";
 import { fetchWithRetry, apiGet, createSession, releaseSession } from "./guest-session.js";
+import { createLogger } from "../log.js";
+
+const log = createLogger("medal");
 
 // The profile *page* (as opposed to the API) has no guest token to trade in when Medal rate
 // limits it, so waiting it out is the only move. Longer waits than the API's, because a page
@@ -350,7 +353,7 @@ export async function scrapeProfile(link, options = {}) {
 
     return { username: clips[0].username, clips, note: STOP_REASONS[stopReason] ?? "", error: "" };
   } catch (error) {
-    console.error("Could not read profile", link, "-", error.message);
+    log.error("could not read profile", { link, error: error.message });
     return { ...empty, username: name, error: "Couldn't reach Medal — please try again." };
   }
 }

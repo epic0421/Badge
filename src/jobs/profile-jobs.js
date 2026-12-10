@@ -25,6 +25,9 @@ import { randomUUID } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
 import { scrapeProfile } from "../medal/profile.js";
+import { createLogger } from "../log.js";
+
+const log = createLogger("profile");
 
 const MAX_ACTIVE_JOBS = 4;
 
@@ -80,6 +83,18 @@ function finish(job, result) {
   // collection is meant to read rather than the order the pages happened to arrive in.
   job.collected = Array.isArray(result.clips) ? result.clips : job.collected;
   job.finishedAt = Date.now();
+
+  // A scrape that came back with an error is a warning; one that returned an empty list is not
+  // (a profile with nothing public on it is a real answer), so it stays info with the note.
+  log.at(result.error ? "warn" : "info", "profile fetch finished", {
+    job: job.id,
+    url: job.url,
+    clips: job.collected.length,
+    note: result.note || undefined,
+    error: result.error || undefined,
+    ms: job.startedAt ? Date.now() - job.startedAt : undefined,
+  });
+
   store.broadcast(job, terminalPayload(job));
   store.endViewers(job);
 }
@@ -98,6 +113,7 @@ function cancelJob(id) {
   job.aborted = true;
   job.state = "cancelled";
   job.finishedAt = Date.now();
+  log.info("profile fetch cancelled", { job: job.id, url: job.url, clips: job.collected.length });
   store.broadcast(job, terminalPayload(job));
   store.endViewers(job);
   return job;
@@ -135,6 +151,7 @@ function createJob(url) {
   job.collected = [];
   job.result = null;
   job.aborted = false;
+  job.startedAt = Date.now();
   return store.add(job);
 }
 
@@ -142,11 +159,20 @@ function createJob(url) {
 // running for that profile. Returns { ok, job, joined }.
 export function startProfileJob(url) {
   const existing = runningJobFor(url);
-  if (existing) return { ok: true, job: existing, joined: true };
+  if (existing) {
+    // Joining is the normal path (a reload, a second tab), but it's worth one line: it's how you
+    // tell a long scrape from several short ones when reading a container's log back.
+    log.debug("profile fetch joined", { job: existing.id, url: existing.url });
+    return { ok: true, job: existing, joined: true };
+  }
 
-  if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, reason: "too-many" };
+  if (store.activeCount() >= MAX_ACTIVE_JOBS) {
+    log.warn("profile fetch refused, at capacity", { url: normalizeUrl(url), limit: MAX_ACTIVE_JOBS });
+    return { ok: false, reason: "too-many" };
+  }
 
   const job = createJob(url);
+  log.info("profile fetch started", { job: job.id, url: job.url, active: store.activeCount() });
   // Deliberately not awaited: the scrape outlives the request that started it.
   runScrape(job);
   return { ok: true, job, joined: false };

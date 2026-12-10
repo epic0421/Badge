@@ -2,6 +2,32 @@
 # docker/Dockerfile.dockerignore decides what actually gets copied in.
 FROM node:26-alpine
 
+# The uid and group id the container runs as, baked in at build time.
+#
+# The app can't renumber itself — the Compose files drop every capability, `SETUID` included — and
+# a Compose `user:` line would override the image for every run method, including a plain
+# `docker run`. Renumbering the base image's `node` user here means the image itself carries the
+# identity: `USER node` below resolves to these numbers, and the `COPY --chown=node:node` that
+# follows files owned by them, so nothing needs overriding at run time.
+#
+# Both default to 1000, which is what the base image already uses, so an ordinary build is
+# unchanged. Pass `--build-arg PUID=$(id -u) --build-arg PGID=$(id -g)` (or set them in `docker/.env`
+# and build with `compose.build.yml`, which forwards them) to match your own account.
+#
+# Alpine's busybox has no `usermod`/`groupmod`, so the two lines are rewritten in place. Only the
+# uid/gid fields change; the name, home and shell stay as the base image set them.
+ARG PUID=1000
+ARG PGID=1000
+RUN set -eux; \
+    # A non-numeric id would otherwise produce a `node` user with an empty uid field, which makes
+    # every later lookup fail in a way that looks like a broken image rather than a typo.
+    case "${PUID}:${PGID}" in *[!0-9:]*|:*|*:) echo "PUID and PGID must be plain numbers (got ${PUID}:${PGID})" >&2; exit 1 ;; esac; \
+    awk -F: -v OFS=: -v uid="$PUID" -v gid="$PGID" '$1=="node" { $3=uid; $4=gid } { print }' /etc/passwd > /tmp/passwd && mv /tmp/passwd /etc/passwd; \
+    awk -F: -v OFS=: -v gid="$PGID" '$1=="node" { $3=gid } { print }' /etc/group > /tmp/group && mv /tmp/group /etc/group; \
+    # /home/node belongs to the base image's old 1000; the app files don't exist yet, so the COPY
+    # below picks up the new ids on its own.
+    chown -R "$PUID:$PGID" /home/node
+
 WORKDIR /app
 COPY --chown=node:node . .
 

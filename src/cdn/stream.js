@@ -16,6 +16,9 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS, MAX_BUFFERED_BYTES } from "../config.js";
 import { fetchVideo, fetchRange, withCdnSlot } from "./client.js";
+import { createLogger, redactUrl } from "../log.js";
+
+const log = createLogger("cdn");
 
 /** Below this a clip isn't worth splitting; the extra requests cost more than they save. */
 export const MULTIPART_MIN_BYTES = 8 << 20;
@@ -238,12 +241,18 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
   if (total >= MULTIPART_MIN_BYTES) {
     const size = claimed ? await probeTotal(target) : total;
     if (size >= MULTIPART_MIN_BYTES) {
+      log.debug("fetch split", { url: redactUrl(target), bytes: size });
+      const started = Date.now();
       const written = await writeChunksToFile(rangeParts(target, size, signal), filePath, signal, onProgress, size);
       if (written !== size) {
         throw new Error(`CDN sent ${written} of ${size} bytes for this clip`);
       }
+      log.debug("fetch split done", { url: redactUrl(target), bytes: written, ms: Date.now() - started });
       return written;
     }
+    // The CDN's answer disagreed with the browser's claim and put the clip under the split
+    // threshold. Worth a line: it's the reason a save is slower than it looks like it should be.
+    log.debug("fetch single (CDN size under split threshold)", { url: redactUrl(target), bytes: size });
   }
 
   return withCdnSlot(async () => {
@@ -295,7 +304,7 @@ export async function pipeMultipart(target, total, response) {
     // A truncated file is worse than a failed one, so the response is destroyed rather than
     // ended: the browser reports the download as broken instead of saving half a clip.
     if (!response.destroyed && !response.writableEnded) {
-      console.error("Multipart download failed for", target, error?.message || error);
+      log.error("multipart download failed", { url: redactUrl(target), error: error?.message || error });
       response.destroy();
       return;
     }
