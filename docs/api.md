@@ -307,6 +307,15 @@ without the two ends agreeing on order. `progress` lines are throttled to at mos
 300 ms. A clip that fails is reported and skipped — the batch continues — and the stream ends when
 every clip has been attempted.
 
+If the batch can't create its dated subfolder — `OUTPUT_DIR` isn't writable, or something already
+sits where it should go — nothing is fetched. Every clip is counted as failed and the closing line
+carries an `error` naming the folder, so the caller can report the one fixable thing rather than a
+batch of clips that each apparently failed for their own reasons:
+
+```json
+{"status":"batch","job":"…","ok":0,"failed":2,"cancelled":false,"error":"Could not create the output folder: EACCES: permission denied, mkdir '/data/downloads/2026-12-07_02.55.13'"}
+```
+
 The server writes each clip to a temporary file, then renames it into place and stamps its modified
 time with the clip's `date`, so the file on disk carries the moment the clip was recorded rather
 than when it was downloaded.
