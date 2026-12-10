@@ -92,11 +92,13 @@ cp .env.example .env
 docker compose -f compose.build.yml up --build
 ```
 
-The file holds four settings — `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` — and each ships with a
-working value that must keep one: the app refuses to start on a line that's present but blank. To
-take a default instead, delete the line. Everything else, including where clips are written, already
-has a sensible default baked into the image. See [Configuration](configuration.md) for what each of
-the twelve settings does and how to change one.
+The file holds five settings — `BIND_ADDRESS`, `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` — and
+each ships with a working value. The four the app reads must keep one: it refuses to start on a line
+that's present but blank, so to take a default instead, delete the line. `BIND_ADDRESS` is read by
+Compose rather than the app, so the app's rule doesn't apply to it — see its own section below.
+Everything else, including where clips are written, already has a sensible default baked into the
+image. See [Configuration](configuration.md) for what each of the twelve settings does and how to
+change one.
 
 The `-f` is needed because Compose only auto-loads `compose.yml`, and that one pulls. Everything
 besides the `build:` block is inherited from it, so the two run the same locked-down service.
@@ -111,13 +113,20 @@ Change it in the file rather than in your shell. Compose prefers the shell when 
 An unset or empty `PORT` fails outright with `no port specified`, so the mistake surfaces as an error
 rather than as a broken mapping.
 
-By default the published port is bound to `127.0.0.1`, so only your own machine can reach Badge. It
-has no authentication, so if you want it reachable from the rest of your LAN, either set
-`BIND_ADDRESS` in `.env` and put a reverse proxy with auth in front, or publish the port yourself:
+`BIND_ADDRESS` names the host interface the port is published on, and the server has no
+authentication, so that one value decides whether only your own machine can reach Badge or the whole
+LAN can. `.env.example` ships it as `127.0.0.1`.
 
-```yaml
-ports:
-  - "${BIND_ADDRESS:-127.0.0.1}:${PORT}:${PORT}"
+Unlike `PORT`, it isn't enforced anywhere: Compose reads it only when substituting the `ports:` line,
+so deleting it leaves a blank and publishes on **every** interface, with nothing more than a warning
+in the output. Keep the line unless you mean to widen it, and check the `docker compose config` line
+if you're unsure which interface you're on.
+
+To reach Badge from the rest of your LAN, set the value in `.env` and put a reverse proxy with auth
+in front of it:
+
+```dotenv
+BIND_ADDRESS=0.0.0.0
 ```
 
 See [Security](security.md#what-this-does-not-do) for what that means in practice.
@@ -134,6 +143,7 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 | Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and a `docker/downloads` bind mount at `/data/downloads` for saved clips |
 | Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
+| Network | the published port is bound to whatever `BIND_ADDRESS` says — the template says `127.0.0.1`, and deleting the line would widen it to every interface |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
