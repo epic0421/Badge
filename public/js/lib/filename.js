@@ -12,11 +12,17 @@ const pad2 = (number) => String(number).padStart(2, "0");
 // "league of legends" -> "League Of Legends" (also used for the on-screen game chip).
 //
 // `\b\w` is the obvious pattern and it is wrong: `\w` is ASCII-only while `\b` counts every
-// non-ASCII letter as a boundary, so "pokémon" came out "PokéMon" and "joão" came out "JoãO". A
-// word is now anything made of Unicode letters or numbers, and only the letter right after a
-// break gets capitalised.
-export const titleCase = (text) =>
-  text.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (match, before, letter) => before + letter.toUpperCase());
+// non-ASCII letter as a boundary, so "pokémon" came out "PokéMon" and "joão" came out "JoãO".
+//
+// Capitalising every letter that follows a non-letter fixes that but is still wrong: an apostrophe
+// is a non-letter, so "assassin's creed" became "Assassin'S Creed" and "don't" became "Don'T".
+// The lookbehind says a letter is word-initial unless it follows a letter/number/mark, *or* unless
+// it follows a letter and an apostrophe — so a contraction keeps its lowercase tail.
+//
+// That rule reads an elision as a contraction too: "l'epic" becomes "L'epic", not "L'Epic". There's
+// no way to tell "don" + "'t" from "l" + "'epic" without a dictionary, and game names are full of
+// the first ("assassin's creed", "garry's mod", "don't starve") and nearly empty of the second.
+export const titleCase = (text) => text.replace(/(?<![\p{L}\p{N}\p{M}]|\p{L}['’])\p{L}/gu, (letter) => letter.toUpperCase());
 
 /**
  * Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.
