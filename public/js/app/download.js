@@ -48,7 +48,7 @@ export function startDownload(clips, { onEvent } = {}) {
     // are known — which is when a caller can start drawing and store the id. `running` tells a
     // caller that came back to a finished job to skip the progress UI: the stream ends a line
     // later, so drawing a bar for it would only be a flash.
-    view.attached({ total: counts.total, running: counts.running });
+    view.attached({ total: counts.total, running: counts.running, clips: counts.clips });
   };
 
   /** Folds the stream to the end and reports the batch's outcome. */
@@ -130,7 +130,7 @@ export function watchRunningDownload({ onEvent } = {}) {
 
     await view.read(response, (event) => {
       applyEvent(event, counts);
-      view.attached({ total: counts.total, running: counts.running });
+      view.attached({ total: counts.total, running: counts.running, clips: counts.clips });
     });
 
     return counts.batch ?? { status: "done", ok: counts.ok, failed: counts.failed };
@@ -168,6 +168,8 @@ export function applyEvent(event, counts) {
       // The job may already be over — a page that comes back to a finished batch must not lock
       // itself around a stream that ends one line later.
       counts.running = event.running !== false;
+      // The batch's own cards, so a viewer that joined late can draw what the bar is counting.
+      counts.clips = Array.isArray(event.clips) ? event.clips : [];
       break;
     case "done":
       counts.ok += 1;
@@ -189,7 +191,15 @@ export function applyEvent(event, counts) {
   }
 }
 
-/** Turns the selected clips into the compact per-clip records the /download route expects. */
+/**
+ * Turns the selected clips into the compact per-clip records the /download route expects.
+ *
+ * `title`, `game`, `username` and `thumbnail` are not used by the download itself — the server only
+ * needs the link and a filename. They're sent because the job echoes them back in its snapshot (see
+ * `cardFor` in src/jobs/download-jobs.js), which is what lets a tab that joined mid-batch draw the
+ * cards the progress bar is counting instead of a bar with nothing under it. Without them a
+ * mirrored grid would be a list of blank tiles.
+ */
 function buildDownloadEntries(clips) {
   return clips.map((clip) => ({
     url: clip.url || "",
@@ -198,7 +208,36 @@ function buildDownloadEntries(clips) {
     date: clip.date,
     size: clip.sizeBytes || 0,
     link: clip.link || "",
+    title: clip.title || "",
+    game: clip.game || "",
+    username: clip.username || "",
+    thumbnail: clip.thumbnail || "",
   }));
+}
+
+/**
+ * Rebuilds a clip record from one entry of a snapshot's `clips`.
+ *
+ * The card fields come straight back; the fields that describe *work this page is doing* are left
+ * out on purpose. `sizeQueued`/`sizeProbed` would claim a probe this page never started, and
+ * `linkWaiting` would claim a link pass that doesn't exist — so a card whose link is still missing
+ * says "getting link…" only once the new page has actually started one (see `restoreCollection`).
+ */
+export function clipFromCard(card) {
+  return {
+    title: card.title ?? "",
+    name: card.name ?? "",
+    game: card.game ?? "",
+    username: card.username ?? "",
+    thumbnail: card.thumbnail ?? "",
+    link: card.link ?? "",
+    url: card.url ?? "",
+    date: card.date ?? null,
+    sizeBytes: card.size ?? 0,
+    // A batch is a list of clips the user chose, so every card in it is selected. Selection is
+    // frozen while a save runs, so there's nothing here for a second tab to disagree about.
+    selected: true,
+  };
 }
 
 /**

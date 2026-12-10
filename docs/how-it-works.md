@@ -18,6 +18,7 @@ flowchart LR
 
     UI -->|"POST /metadata,<br/>/sizes, /resolve"| R
     UI -->|"POST / GET / DELETE<br/>/profile, /download"| R
+    R -.->|"GET /status — held open,<br/>pushed when a save opens or closes"| UI
     R --> J
     R --> M
     R --> C

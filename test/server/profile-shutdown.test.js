@@ -23,12 +23,12 @@ const {
   startProfileJob,
 } = await import("../../src/jobs/profile-jobs.js");
 
-const PROFILE = "https://medal.tv/u/Snufelz";
+const PROFILE = "https://medal.tv/u/example";
 const PAGE_SIZE = 60; // must match src/medal/profile.js
 
 const clipRecord = (i) => ({
   contentId: `clip-${i}`,
-  poster: { displayName: "snufelz" },
+  poster: { displayName: "testuser" },
   contentTitle: `Clip ${i}`,
   category: { categoryId: 7, categoryName: "Rocket League" },
   created: Date.UTC(2024, 4, 1) - i * 60_000,

@@ -18,6 +18,7 @@ as `{"error":"…"}`.
 | `POST` | `/download` | Selected clips → written to the output folder (job, progress streamed) |
 | `GET` | `/download` | Attach to a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
+| `GET` | `/status` | Long-lived stream announcing which save job to attach to |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
@@ -294,7 +295,7 @@ The first line is a `snapshot` of where the batch stands, then one line per clip
 closing `batch` line:
 
 ```json
-{"status":"snapshot","job":"…","total":2,"done":1,"failed":0,"cancelled":false,"running":true,"active":[…]}
+{"status":"snapshot","job":"…","total":2,"done":1,"failed":0,"cancelled":false,"running":true,"active":[…],"clips":[…]}
 {"index":0,"name":"Minecraft_title","file":"Minecraft_title.mp4","status":"start"}
 {"index":0,"file":"Minecraft_title.mp4","status":"progress","bytes":1048576,"total":43637588}
 {"index":0,"file":"Minecraft_title.mp4","status":"done","bytes":43637588}
@@ -306,6 +307,13 @@ closing `batch` line:
 without the two ends agreeing on order. `progress` lines are throttled to at most one per clip per
 300 ms. A clip that fails is reported and skipped — the batch continues — and the stream ends when
 every clip has been attempted.
+
+The snapshot's `clips` array is the batch's own work list — one entry per clip, in the order they
+were sent — so a viewer that attached halfway through can draw the cards the progress bar is
+counting instead of a bar with nothing under it. Each entry echoes back the fields the caller sent
+(`title`, `name`, `game`, `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index`
+and the `file` the clip is being saved as. It is the work list rather than a record of what
+happened, so it's fixed when the batch is created and never grows.
 
 If the batch can't create its dated subfolder — `OUTPUT_DIR` isn't writable, or something already
 sits where it should go — nothing is fetched. Every clip is counted as failed and the closing line
@@ -337,6 +345,35 @@ The body must be a raw JSON array with `content-type: application/json`. The
 `application/x-www-form-urlencoded` `data=<json>` encoding this endpoint used to accept is gone: a
 form post is the one cross-site request another website can send without a CORS preflight, and the
 content-type check (see [Cross-site requests](#cross-site-requests)) makes it unreachable.
+
+---
+
+## `GET /status`
+
+A long-lived `text/event-stream` that tells an open page when there's a save worth attaching to.
+The page holds one open for as long as it's showing; the server sends a frame when a batch opens or
+closes.
+
+```bash
+curl -N http://localhost:21475/status
+data: {"running":false}     # nothing is running — sent the moment you connect
+data: {"running":true}      # a save started; attach with GET /download
+data: {"running":false}     # and it's over
+```
+
+It's a doorbell, not a job endpoint: it never carries clip data or a job id, and a page that hears
+it goes and asks `GET /download` — a bare one, which attaches to whichever save is running — which
+is where the snapshot and the live events are defined. The id is deliberately left out: it's what
+`DELETE` requires, so publishing it would let anyone who can reach the port stop a save. Only saves
+are announced — several profile reads can run at once, and which one a page may cancel is a fact
+about that page rather than about the job.
+
+A comment line (`: keepalive`) is written every 25 s so a proxy can't decide an idle connection is
+dead. `EventSource` reconnects on its own if the connection drops.
+
+| Limit | Value |
+| --- | --- |
+| Concurrent listeners | 64 — past that, `503` (a browser holds exactly one per tab) |
 
 ---
 

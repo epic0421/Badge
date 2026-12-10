@@ -18,7 +18,7 @@ function fakeRequest(body) {
 
 test("a disguised clip is handed over without a url, marked needsUrl", () => {
   const clip = toClip({
-    poster: { displayName: "Snufelz" },
+    poster: { displayName: "TestUser" },
     contentTitle: "lag",
     category: { categoryName: "Rocket League" },
     created: "2026-12-05T03:09:22.336Z",
@@ -37,7 +37,7 @@ test("a disguised clip is handed over without a url, marked needsUrl", () => {
 
 test("an ordinary clip keeps its url and is not marked", () => {
   const clip = toClip({
-    poster: { displayName: "Snufelz" },
+    poster: { displayName: "TestUser" },
     contentUrl: REAL,
     contentShareUrl: "https://medal.tv/games/valorant/clips/abc",
   });

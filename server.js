@@ -1,7 +1,7 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
 // Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve,
-// POST /download, and GET /* for the static files.
+// POST /download, GET /status, and GET /* for the static files.
 // This file only owns the socket-level concerns — timeouts, headers, shutdown — so the routing
 // table stays readable.
 
@@ -12,6 +12,7 @@ import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/r
 import { handleSizes } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
+import { handleStatus } from "./src/routes/status.js";
 import { serveStatic } from "./src/http/static.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
@@ -135,11 +136,17 @@ const routes = createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
+  handleStatus,
   serveStatic,
 });
 
 // The API paths, so the access log can log a request at info but a page's file lookups at debug.
 const API_PATHS = routes.apiPaths();
+
+// The doorbell. It's an API path, but it's held open for as long as the tab is, so the line the
+// access log would write when it finally closes describes a connection that did nothing — and every
+// tab writes one. Only a non-2xx answer there (the listener cap) is worth a line.
+const SILENT_PATHS = new Set(["/status"]);
 
 // The two job-status endpoints. A `GET` here with no `?job=` is the page's routine "is anything
 // still running?" probe (see resumeRunningJobs in public/js/main.js), and `404` is its documented
@@ -222,7 +229,16 @@ function logAccess(request, response, url) {
 
   response.once("finish", () => {
     const status = response.statusCode;
-    const level = status >= 500 ? "error" : status >= 400 ? (idleProbe && status === 404 ? "debug" : "warn") : isStatic ? "debug" : "info";
+    const level =
+      status >= 500
+        ? "error"
+        : status >= 400
+          ? idleProbe && status === 404
+            ? "debug"
+            : "warn"
+          : isStatic || SILENT_PATHS.has(url.pathname)
+            ? "debug"
+            : "info";
     httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {
       ms: Number(process.hrtime.bigint() - started) / 1e6 | 0,
       bytes: Number(response.getHeader("content-length") ?? 0) || undefined,

@@ -10,7 +10,7 @@ import http from "node:http";
 const { handleProfile, handleProfileStatus, handleProfileCancel } = await import("../../src/routes/profile.js");
 const { activeProfileJobCount, findJob, resetProfileJobs } = await import("../../src/jobs/profile-jobs.js");
 
-const PROFILE = "https://medal.tv/u/Snufelz";
+const PROFILE = "https://medal.tv/u/example";
 const PAGE_SIZE = 60; // must match src/medal/profile.js
 const TOTAL = 180; // three full pages, then an empty one that ends the walk
 
@@ -23,7 +23,7 @@ const TOTAL = 180; // three full pages, then an empty one that ends the walk
 function clipRecord(i) {
   return {
     contentId: `clip-${i}`,
-    poster: { displayName: "snufelz" },
+    poster: { displayName: "testuser" },
     contentTitle: `Clip ${i}`,
     category: { categoryId: 7, categoryName: "Rocket League" },
     created: Date.UTC(2024, 4, 1) - ((i * 37) % TOTAL) * 60_000,
@@ -285,7 +285,7 @@ test("a scrape streams each page as it's read and closes with the whole profile"
     const closing = lines.at(-1);
     assert.equal(closing.status, "result");
     assert.equal(closing.job, jobId);
-    assert.equal(closing.username, "snufelz");
+    assert.equal(closing.username, "testuser");
     assert.equal(closing.error, "");
     assert.equal(closing.note, "", "a profile read to its end has nothing to apologise for");
     assert.equal(closing.clips.length, TOTAL, "the result carries the whole list, not just the last page");
