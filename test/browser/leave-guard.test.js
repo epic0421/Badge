@@ -28,7 +28,8 @@ test("a refresh mid-fetch is asked about", () => {
 });
 
 test("a refresh that would empty the grid is asked about", () => {
-  // The collection is never stored, so this is a real loss even with nothing running.
+  // Outside a save the collection isn't stored, so this is a real loss even with nothing running.
+  // (Mid-save it *is* stored, and the save case above already waves the prompt through.)
   assert.equal(needsLeaveWarning({ hasCollection: true }), true);
 });
 
