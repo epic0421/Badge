@@ -54,11 +54,9 @@ src/                     the server
   routes/                one file per endpoint — start here to follow a request
     clips.js             POST /metadata (many clip links -> clip records)
     profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
-    search.js            POST /search (Medal's own clip search)
     sizes.js             POST /sizes (bulk file-size probe, streamed)
     resolve.js           POST /resolve (streams clip video urls)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, streams progress)
-    proxy.js             GET /proxy (streams/splits cdn.medal.tv videos)
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry, viewer handshake and finished-job sweep both jobs share
@@ -69,14 +67,14 @@ src/                     the server
     clip.js              reads one clip's info (API first, then page fallback)
     clip-url.js          finds the real file for a clip Medal shows as login-only
     clip-html.js         pulls clip data out of a clip page (JSON-LD, then meta tags)
-    records.js           turns Medal's clip records into our clip shape (profile/search/resolve)
+    records.js           turns Medal's clip records into our clip shape (profile/resolve)
     profile.js           reads every clip on a medal.tv/u/<name> profile
     url-cache.js         remembers resolved urls until each one's own signature expires
     guest-session.js     Medal guest tokens: sign-up, pool, budget-aware rotation on 401/429
 
   cdn/                   everything that talks to cdn.medal.tv
     client.js            url allow-list, redirect policing, socket budget, byte ranges
-    stream.js            assembles one video as one continuous response (plain or split)
+    stream.js            fetches one video in byte ranges and writes it to disk
     size.js              asks the CDN how big a clip's file is
 
   http/                  the HTTP plumbing under the routes

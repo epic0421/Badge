@@ -163,7 +163,7 @@ test("a signed CDN url loses its query but keeps the part that identifies the cl
   assert.equal(redactUrl("https://medal.tv/clips/1"), "https://medal.tv/clips/1");
 });
 
-test("redactUrl tolerates the missing url /proxy is asked about", () => {
+test("redactUrl tolerates a missing url", () => {
   // `?url=` absent arrives as null, and a logging helper must not be the thing that throws.
   assert.equal(redactUrl(null), "");
   assert.equal(redactUrl(undefined), "");

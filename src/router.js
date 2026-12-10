@@ -45,13 +45,11 @@ export function createRoutes({
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
-  handleSearch,
   handleSizes,
   handleResolve,
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
-  handleProxy,
   serveStatic,
 }) {
   const routes = new Map();
@@ -70,14 +68,12 @@ export function createRoutes({
   add("POST", "/profile", { handler: handleProfile });
   add("GET", "/profile", { handler: handleProfileStatus });
   add("DELETE", "/profile", { handler: handleProfileCancel });
-  add("POST", "/search", { handler: handleSearch });
   add("POST", "/sizes", { handler: handleSizes });
   add("POST", "/resolve", { handler: handleResolve });
   // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
-  add("GET", "/proxy", { handler: handleProxy });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);

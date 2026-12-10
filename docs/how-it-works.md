@@ -16,9 +16,8 @@ flowchart LR
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
-    UI -->|"POST /metadata, /search,<br/>/sizes, /resolve"| R
+    UI -->|"POST /metadata,<br/>/sizes, /resolve"| R
     UI -->|"POST / GET / DELETE<br/>/profile, /download"| R
-    UI -->|"GET /proxy"| R
     R --> J
     R --> M
     R --> C

@@ -13,13 +13,11 @@ as `{"error":"…"}`.
 | `POST` | `/profile` | One profile link → every clip on it (job, streamed) |
 | `GET` | `/profile` | Attach to a running or finished profile job |
 | `DELETE` | `/profile` | Stop a profile job by id |
-| `POST` | `/search` | Medal's own clip search |
 | `POST` | `/sizes` | Many CDN urls → file sizes (streamed) |
 | `POST` | `/resolve` | Many clip links → video urls (streamed) |
 | `POST` | `/download` | Selected clips → written to the output folder (job, progress streamed) |
 | `GET` | `/download` | Attach to a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
-| `GET` | `/proxy` | One CDN url → the video, streamed |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
@@ -29,7 +27,7 @@ falling through to the file lookup and reporting `404`.
 
 ## The clip record
 
-`/metadata`, `/profile` and `/search` all return the same shape:
+`/metadata` and `/profile` return the same shape:
 
 ```json
 {
@@ -208,23 +206,6 @@ one, so two tabs reading the same profile cost Medal one walk.
 
 ---
 
-## `POST /search`
-
-The collection's filter box is local, but the server also exposes Medal's own clip search for
-anything you *haven't* added yet:
-
-```bash
-curl -X POST http://localhost:21475/search \
-     -H 'content-type: application/json' \
-     -d '{"query": "rocket league"}'
-```
-
-→ `{ "clips", "error" }`, in the same clip shape `/profile` returns, so the links can be pasted
-straight into the box. Medal caps a search at 50 clips and can't page past them; queries shorter
-than two characters are refused. Never throws — a failure arrives as `error`.
-
----
-
 ## `POST /sizes`
 
 ```bash
@@ -341,29 +322,6 @@ The body must be a raw JSON array with `content-type: application/json`. The
 `application/x-www-form-urlencoded` `data=<json>` encoding this endpoint used to accept is gone: a
 form post is the one cross-site request another website can send without a CORS preflight, and the
 content-type check (see [Cross-site requests](#cross-site-requests)) makes it unreachable.
-
----
-
-## `GET /proxy`
-
-```
-GET /proxy?url=https://cdn.medal.tv/…&size=43637588
-```
-
-Browsers can't fetch from Medal's CDN directly (CORS), so the server does it for them. `size` is
-optional: it's the clip's byte count from the size probe, and it lets the server skip the CDN
-round trip that confirms a clip is worth splitting.
-
-| Behaviour | |
-| --- | --- |
-| `size` ≥ 8 MB | probed, then fetched in parallel byte ranges and reassembled |
-| `size` < 8 MB, or absent | one plain passthrough |
-| `Range: bytes=…` | forwarded when well-formed, so a client can cheaply probe a total |
-
-A malformed or multi-part `Range` is ignored and the whole file served, rather than passed to
-`fetch()` unchecked. If a split download fails part way through, the response is *destroyed*
-rather than ended — a truncated file is worse than a failed one, so the browser reports the
-download as broken instead of saving half a clip.
 
 ---
 

@@ -1,7 +1,7 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
-// Routes live in src/router.js: POST /metadata, POST /profile, POST /search, POST /sizes,
-// POST /resolve, POST /download, GET /proxy, and GET /* for the static files.
+// Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve,
+// POST /download, and GET /* for the static files.
 // This file only owns the socket-level concerns — timeouts, headers, shutdown — so the routing
 // table stays readable.
 
@@ -9,17 +9,15 @@ import http from "node:http";
 import { createRoutes } from "./src/router.js";
 import { handleMetadata } from "./src/routes/clips.js";
 import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/routes/profile.js";
-import { handleSearch } from "./src/routes/search.js";
 import { handleSizes } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
-import { handleProxy } from "./src/routes/proxy.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { serveStatic } from "./src/http/static.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
 import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
 import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
-import { createLogger, invalidLogLevel, logLevel, redactUrl } from "./src/log.js";
+import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
   CDN_CONNECTIONS,
@@ -59,14 +57,18 @@ const FORCE_EXIT_MS = 12_000;
 
 /**
  * Requests must arrive with a Host we can account for. Without this, a page on any site the
- * user visits can point a `<video>` or `fetch` at `http://localhost:21475/proxy?url=…` and
- * drive the server as an open proxy — the browser sends whatever Host the attacker's DNS
- * resolves to, so the only defence is to reject hosts we didn't expect.
+ * user visits can point `fetch` at `http://localhost:21475/download` and drive the server — the
+ * browser sends whatever Host the attacker's DNS resolves to, so the only defence is to reject
+ * hosts we didn't expect.
  *
  * IP literals and "localhost" are always accepted: that's how a local server is reached, and
  * neither can be the rebinding trick. In a DNS-rebinding attack the browser is told to talk to
  * the attacker's own domain, so the Host header reads `evil.test:21475` even though the address
  * resolved to 127.0.0.1 — which is exactly what this check catches.
+ *
+ * It is not redundant with the cross-site gate below. That gate only refuses writes, so a rebound
+ * page reaching this server could still attach to a job in flight with a bare `GET /download` and
+ * watch what the user is saving. The Host check is what stops it getting that far.
  *
  * Set ALLOWED_HOSTS to add the names you actually use, once the server is reachable from
  * a network.
@@ -128,10 +130,8 @@ const routes = createRoutes({
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
-  handleSearch,
   handleSizes,
   handleResolve,
-  handleProxy,
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
@@ -200,15 +200,15 @@ const server = http.createServer(
  * Emits one line per request when it finishes.
  *
  * Static file serving is held to `debug` — a page load is a dozen requests, and at `info` the
- * interesting lines (a batch, a failure, a refused host) would drown. API calls, the proxy and
- * anything that didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a
- * save progressing.
+ * interesting lines (a batch, a failure, a refused host) would drown. API calls and anything that
+ * didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a save
+ * progressing.
  *
  * The query string never reaches the line: Medal's CDN links carry a signed `?auth=` that works
  * as a standalone download link, and logs get pasted into issues.
  */
 function logAccess(request, response, url) {
-  const isStatic = !API_PATHS.has(url.pathname) && url.pathname !== "/proxy";
+  const isStatic = !API_PATHS.has(url.pathname);
   const started = process.hrtime.bigint();
 
   response.once("finish", () => {
@@ -217,8 +217,6 @@ function logAccess(request, response, url) {
     httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {
       ms: Number(process.hrtime.bigint() - started) / 1e6 | 0,
       bytes: Number(response.getHeader("content-length") ?? 0) || undefined,
-      // Only for the proxy, where the upstream host is the useful part and the signature isn't.
-      url: url.pathname === "/proxy" ? redactUrl(url.searchParams.get("url")) : undefined,
     });
   });
 }
