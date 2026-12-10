@@ -71,19 +71,16 @@ export function isEnabled(level) {
  *
  * `toISOString()` is always UTC, so under a container whose `TZ` is set (which `config.js` does
  * from `TIMEZONE`) the app's own clock read eight hours off Docker's stamp and the operator's
- * watch. Local fields plus the real offset keep it matching both while staying unambiguous — the
- * offset is what makes `00:22:01-08:00` and `08:22:01Z` the same instant, not a coincidence.
+ * watch. Shifting the instant by the offset first lets `toISOString()` do all the formatting; the
+ * `Z` it appends is replaced by the real offset, which is what makes `00:22:01-08:00` and
+ * `08:22:01Z` the same instant rather than a coincidence.
  */
 function localTimestamp(date = new Date()) {
-  const pad = (n, width = 2) => String(n).padStart(width, "0");
   // getTimezoneOffset() is minutes *behind* UTC (Los Angeles in winter: +480), so flip the sign.
-  const offsetMinutes = -date.getTimezoneOffset();
-  const sign = offsetMinutes < 0 ? "-" : "+";
-  const abs = Math.abs(offsetMinutes);
-  const offset = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-  const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  const hms = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  return `${ymd}T${hms}.${pad(date.getMilliseconds(), 3)}${offset}`;
+  const minutes = -date.getTimezoneOffset();
+  const abs = Math.abs(minutes);
+  const offset = `${minutes < 0 ? "-" : "+"}${String(abs / 60 | 0).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  return `${new Date(date.getTime() + minutes * 60_000).toISOString().replace("Z", "")}${offset}`;
 }
 
 function oneLine(text) {
