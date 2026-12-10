@@ -188,14 +188,21 @@ async function batchOutputDir(tzOffset) {
  * `2026-12-07_02.55.13` — date and time, filename-safe, matching the default filename parts.
  *
  * `tzOffset` is the requesting browser's UTC offset in minutes (its `getTimezoneOffset()`, so
- * positive for zones behind UTC). When present, the instant is shifted into that zone before
- * reading the parts, so a server running in UTC still stamps the folder with the user's wall-clock
- * time. Without it, the server's own local time is used.
+ * positive for zones behind UTC). When present, the instant is shifted into that zone and the parts
+ * read as **UTC** — the shift has already moved the instant onto the user's wall clock, so reading
+ * local fields would apply the server's own zone a second time. That double-shift is easy to miss
+ * because it cancels out when the server runs in UTC; it surfaces the moment `process.env.TZ` is
+ * something else (config.js sets it from the `TZ` setting), which is exactly the Docker default.
+ *
+ * Without an offset there's nothing to shift, so the server's own local time is used.
  */
 function fetchStamp(date, tzOffset) {
   const p = (n) => String(n).padStart(2, "0");
-  const local = Number.isFinite(tzOffset) ? new Date(date.getTime() - tzOffset * 60_000) : date;
-  return `${local.getFullYear()}-${p(local.getMonth() + 1)}-${p(local.getDate())}_${p(local.getHours())}.${p(local.getMinutes())}.${p(local.getSeconds())}`;
+  if (Number.isFinite(tzOffset)) {
+    const shifted = new Date(date.getTime() - tzOffset * 60_000);
+    return `${shifted.getUTCFullYear()}-${p(shifted.getUTCMonth() + 1)}-${p(shifted.getUTCDate())}_${p(shifted.getUTCHours())}.${p(shifted.getUTCMinutes())}.${p(shifted.getUTCSeconds())}`;
+  }
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}.${p(date.getMinutes())}.${p(date.getSeconds())}`;
 }
 
 /** Keeps a client-supplied UTC offset sane: whole minutes within the real range of zones. */
