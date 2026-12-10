@@ -247,8 +247,8 @@ test("the folder stamp uses the client's UTC offset, not the server's zone", asy
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    // 480 == getTimezoneOffset() for UTC-8. The folder should be stamped 8h behind the server's
-    // own clock, which is what makes a UTC container name the folder with a PST user's wall time.
+    // 480 == getTimezoneOffset() for UTC-8. The folder should be stamped with that user's wall
+    // clock — 8h behind the UTC instant — regardless of the server's own zone.
     const offset = 480;
     const before = new Date();
     await callDownload([clip({ name: "a" })], offset);
@@ -257,10 +257,13 @@ test("the folder stamp uses the client's UTC offset, not the server's zone", asy
     const folder = fs.readdirSync(OUT_DIR)[0];
     assert.match(folder, /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}$/);
 
-    // Read the stamp back as a local instant and check it sits where (now - offset) should be.
+    // The stamp is read back as UTC, because fetchStamp emits UTC calendar fields once it has
+    // shifted the instant onto the user's wall clock. Parsing it as a *local* instant would make
+    // this assertion depend on the server's own TZ — which is exactly the coupling that let the
+    // double-shift slip through when the container stopped running in UTC.
     const [y, mo, d] = folder.slice(0, 10).split("-").map(Number);
     const [h, mi, s] = folder.slice(11).split(".").map(Number);
-    const stamped = new Date(y, mo - 1, d, h, mi, s).getTime();
+    const stamped = Date.UTC(y, mo - 1, d, h, mi, s);
     const lower = before.getTime() - offset * 60_000 - 1000;
     const upper = after.getTime() - offset * 60_000 + 1000;
     assert.ok(stamped >= lower && stamped <= upper, `stamp ${folder} not shifted by ${offset}m`);
