@@ -45,14 +45,24 @@ export async function handleProfile(request, response) {
     return;
   }
 
-  const { ok, job } = startProfileJob(body.url);
+  const { ok, job, reason, joined } = startProfileJob(body.url);
   if (!ok) {
+    // Two different refusals, worth telling apart: one is "wait a moment", the other is "this
+    // server is going away", and a page that shows the first when the truth is the second sends
+    // the user retrying into a container that's already stopping.
+    if (reason === "stopping") {
+      sendError(response, 503, "This server is stopping. Try again once it has restarted.");
+      return;
+    }
     sendError(response, 429, "Too many profile fetches are running. Try again shortly.");
     return;
   }
 
   openNdjsonStream(response);
-  attach(job, response);
+  // `joined` tells the page it attached to a scrape this request didn't start, which is the only
+  // thing that lets it tell "my scrape" from "someone else's" when deciding whether to cancel on
+  // the way out.
+  attach(job, response, { joined: Boolean(joined) });
 }
 
 /**

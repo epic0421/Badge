@@ -15,7 +15,10 @@ import { handleResolve } from "./src/routes/resolve.js";
 import { handleProxy } from "./src/routes/proxy.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { serveStatic } from "./src/http/static.js";
-import { isIpLiteral } from "./src/http/helpers.js";
+import { checkAccess } from "./src/http/access.js";
+import { isIpLiteral, sendError } from "./src/http/helpers.js";
+import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
+import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
 import { createLogger, invalidLogLevel, logLevel, redactUrl } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
@@ -35,6 +38,9 @@ import {
 const log = createLogger("badge");
 const httpLog = createLogger("http");
 
+/** Set by the first SIGTERM/SIGINT, so a second signal can't restart the shutdown sequence. */
+let shuttingDown = false;
+
 // A request that never finishes — a client that sends headers and then stops — would hold one
 // of the process's file descriptors open forever. These caps are generous enough that a real
 // browser on a real network never notices them; they only catch sockets that have gone dead.
@@ -46,6 +52,10 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const KEEP_ALIVE_TIMEOUT_MS = 10_000;
 // A request line plus headers. Medal links are long, but nothing legitimate needs more.
 const MAX_HEADER_BYTES = 32 * 1024;
+// How long shutdown will wait for running jobs to unwind before exiting anyway. Under Docker this
+// has to sit inside `stop_grace_period` (15s in docker/compose.yml) with room left for the close,
+// or the container gets SIGKILLed mid-cleanup and the log ends without a word.
+const FORCE_EXIT_MS = 12_000;
 
 /**
  * Requests must arrive with a Host we can account for. Without this, a page on any site the
@@ -156,6 +166,20 @@ const server = http.createServer(
       return;
     }
 
+    // The Host check above says *which server* the client thinks it reached; it says nothing about
+    // *which website* the request came from, so it can't stop a page on another site from POSTing
+    // to http://localhost:21475 with a perfectly legitimate Host. This gate does.
+    const access = checkAccess(request);
+    if (!access.ok) {
+      httpLog.warn("refused", {
+        method: request.method,
+        origin: request.headers.origin || undefined,
+        reason: access.reason,
+      });
+      sendError(response, access.status, access.message);
+      return;
+    }
+
     let url;
     try {
       // The host is only used to resolve a relative path; the request line is always absolute.
@@ -255,15 +279,33 @@ server.listen(PORT, logStartup);
  * Docker (and Ctrl-C) sends SIGTERM, then kills the process after the stop grace period.
  * Without this, a container that's asked to stop drops every in-flight download on the floor;
  * with it, the server refuses new connections and lets the current ones finish.
+ *
+ * Closing the HTTP server is only half the job. A save or a scrape runs on the server's clock, not
+ * the request's, so it keeps going after every viewer has gone — and if the process dies between a
+ * clip's last byte and its rename, the user loses that clip *and* inherits a hidden `.part` file.
+ * So the jobs are cancelled first and awaited, which is what lets `runTask`'s cleanup run.
+ *
+ * Cancelling rather than finishing is deliberate: a clip mid-write can't be completed inside the
+ * stop grace period anyway, and a half-written file renamed into place is worse than one that was
+ * never started. The clips already saved stay on disk, and the batch's own log lines say how far it
+ * got.
  */
-function shutdown(signal) {
+async function shutdown(signal) {
   log.info("shutdown", { signal });
-  // If a stuck client keeps a connection open, don't outlive the stop grace period.
-  const force = setTimeout(() => {
-    log.warn("forcing exit with connections still open");
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  // If a stuck client or a scrape that ignores the cancel keeps us waiting, don't outlive the stop
+  // grace period — report what we gave up on rather than being SIGKILLed silently mid-cleanup.
+  const deadline = setTimeout(() => {
+    log.warn("shutdown deadline reached, exiting with work still unwound");
     process.exit(0);
-  }, 10_000);
-  force.unref();
+  }, FORCE_EXIT_MS);
+  deadline.unref();
+
+  // Stop new jobs and unwind the running ones before closing the sockets, so a viewer attached to
+  // a cancelled batch sees its terminal line instead of a stream that simply stops.
+  await Promise.all([shutdownDownloadJobs(), shutdownProfileJobs()]);
 
   server.close((error) => {
     if (error) log.error("error while closing", { error });

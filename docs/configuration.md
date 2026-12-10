@@ -38,9 +38,12 @@ The rest follow, grouped by what they affect.
 | `TZ` | `America/Los_Angeles` | ❌ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. An unrecognised name is reported and the default used. |
 | `LOG_LEVEL` | `info` | ❌ | How much the server logs. See [Logging](#logging). |
 
-Two more values are set at *build* time rather than run time, and are not read by the app at all:
-`PUID` and `PGID`, Docker build args that renumber the image's `node` user. See
-[Deployment](deployment.md#running-as-your-own-user).
+Three more values appear in `.env` but are never read by the app, so they aren't in the table above:
+`PUID` and `PGID` are Docker build args that renumber the image's `node` user (see
+[Deployment](deployment.md#running-as-your-own-user)), and `BIND_ADDRESS` is interpolated into the
+Compose `ports:` line — it decides which host interface the port is published on, and defaults to
+`127.0.0.1`, which keeps Badge to your own machine. Widen it only behind a reverse proxy with auth;
+see [Security](security.md#what-this-does-not-do).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
 — and it *overrides* the image's own default. The remaining settings are measured defaults that
@@ -81,7 +84,7 @@ Not configurable, but worth knowing when debugging a hung request:
 | Keep-alive timeout | 10 s |
 | Max header size | 32 KB |
 | Node server timeout | disabled (a clip download is a long-lived response) |
-| Graceful shutdown | drains in-flight downloads, force-exits 10 s after `SIGTERM` |
+| Graceful shutdown | cancels any running save or scrape, waits up to 12 s for it to let go of its files, then exits |
 
 The request timeout is *not* the whole download: Node's `serverTimeout` resets on activity, and a
 multi-gigabyte clip is served by the streaming handlers, which keep the socket busy. So this only
@@ -120,8 +123,8 @@ record breaks `docker logs | grep`. Values with spaces or `=` in them are quoted
 still be split on spaces. Errors and warnings go to stderr; everything else to stdout.
 
 Timestamps are the machine's local wall clock with its UTC offset (so they match `docker logs`'
-own stamp and your watch), not UTC. The zone comes from `TIMEZONE`, which also sets the process's
-`TZ`.
+own stamp and your watch), not UTC. The zone comes from `TZ`, which config.js also assigns back to
+`process.env.TZ`.
 
 | Level | What it adds |
 | --- | --- |

@@ -66,10 +66,13 @@ export async function passthrough(target, response, range) {
 /**
  * Ask the CDN how big the file is and whether it will honour Range requests.
  * Returns 0 when it won't (or we can't tell), which means "just stream it".
+ *
+ * `signal` is optional: a probe that's queued behind a full socket pool is exactly as cancellable
+ * as the fetch it precedes, and a cancelled save shouldn't spend a slot on one more probe.
  */
-export async function probeTotal(target) {
+export async function probeTotal(target, signal) {
   return withCdnSlot(async () => {
-    const upstream = await fetchVideo(target, "bytes=0-0");
+    const upstream = await fetchVideo(target, "bytes=0-0", signal);
     try {
       if (upstream.status !== 206) return 0;
       // "bytes 0-0/43637588" — the part after the slash is the whole file.
@@ -236,10 +239,10 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
   // doubles as the "this file won't split" signal. (A clip too small to bother splitting skips
   // the extra round trip — there the claim only drives the progress bar, and whatever arrives is
   // the whole file.)
-  const total = claimed ?? await probeTotal(target);
+  const total = claimed ?? await probeTotal(target, signal);
 
   if (total >= MULTIPART_MIN_BYTES) {
-    const size = claimed ? await probeTotal(target) : total;
+    const size = claimed ? await probeTotal(target, signal) : total;
     if (size >= MULTIPART_MIN_BYTES) {
       log.debug("fetch split", { url: redactUrl(target), bytes: size });
       const started = Date.now();
@@ -256,7 +259,7 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
   }
 
   return withCdnSlot(async () => {
-    const upstream = await fetchVideo(target);
+    const upstream = await fetchVideo(target, undefined, signal);
     if (upstream.status >= 400) {
       await upstream.body?.cancel().catch(() => {});
       throw new Error(`CDN responded ${upstream.status}`);

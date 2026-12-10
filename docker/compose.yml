@@ -32,8 +32,12 @@ services:
     # One PORT value moves both sides. Set it in .env, not the shell: Compose prefers the shell when
     # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
     # 8080 while the container kept listening on the port in .env.
+    #
+    # The host side is bound to loopback, so only this machine can reach Badge. It has no login, and
+    # publishing on every interface would hand the downloader to the whole LAN. Set BIND_ADDRESS in
+    # .env to publish elsewhere once you've put a reverse proxy with auth in front of it.
     ports:
-      - "${PORT}:${PORT}"
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT}:${PORT}"
 
     # The one writable place besides /tmp. Compose resolves this relative to this file, so the clips
     # land in `docker/downloads`. Created if missing; it must stay owned by the same uid the image

@@ -28,6 +28,7 @@ import { isAllowedVideoUrl } from "../cdn/client.js";
 import { writeClipToDisk } from "../cdn/stream.js";
 import { runPool } from "../utils/concurrency.js";
 import { realVideoUrl } from "../medal/clip-url.js";
+import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { createJobStore } from "./job-store.js";
 import { createLogger, redactUrl } from "../log.js";
@@ -42,6 +43,12 @@ const PROGRESS_INTERVAL_MS = 300; // cap how often per-clip byte progress is str
 const MAX_ACTIVE_JOBS = 1;
 
 const store = createJobStore({ isRunning: (job) => job.status === "running" });
+
+/**
+ * Set once the process has been asked to stop. It refuses new batches (see `startJob`) and is what
+ * makes `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
+ */
+let shuttingDown = false;
 
 /**
  * A job: the clips to fetch, the counters every viewer is told about, and the responses currently
@@ -88,13 +95,18 @@ export function findJob(id) {
 export function startJob(clips, tzOffset) {
   store.sweep();
 
+  // A batch asked for during shutdown would never get to finish, so it's refused rather than
+  // started and immediately cancelled — the caller gets a refusal it can explain rather than a
+  // batch that dies mid-clip.
+  if (shuttingDown) return { ok: false, reason: "stopping" };
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
   const job = store.add(createJob(clips, tzOffset));
   log.info("batch started", { job: job.id, clips: job.total });
   // Deliberately not awaited: the batch outlives the request that started it. runBatch never
   // rejects, so there's nothing here that can become an unhandled rejection.
-  runBatch(job);
+  // Kept on the job so `shutdownJobs` can wait for the clips in flight to release their files.
+  job.settled = runBatch(job);
   return { ok: true, job };
 }
 
@@ -118,6 +130,31 @@ export function cancelJob(job) {
   log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total });
   job.controller.abort();
   return true;
+}
+
+/**
+ * Stops every batch for shutdown and resolves once they have let go of their files.
+ *
+ * A batch runs on the server's clock, not the request's, so closing the HTTP server says nothing
+ * about it: without this, `docker stop` kills a save that has no viewer attached, and — worse —
+ * kills it *between* writing a clip's last byte and renaming its temp file into place, which
+ * leaves a hidden `.badge-*.part` in the output folder and a clip nobody was told about.
+ *
+ * Cancelling is not enough on its own either. `runTask` deletes the temp file in its `catch`, so
+ * the abort has to be followed by the batch's own promise before the process may exit.
+ */
+export async function shutdownJobs() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  const running = [...store.all()].filter((job) => job.status === "running");
+  if (!running.length) return;
+
+  log.info("stopping batches for shutdown", { jobs: running.length });
+  for (const job of running) cancelJob(job);
+  // runBatch swallows everything, so this never rejects; the catch is only here so a future change
+  // that lets it throw can't strand the shutdown in an unhandled rejection.
+  await Promise.all(running.map((job) => job.settled.catch(() => {})));
 }
 
 /**
@@ -334,6 +371,12 @@ function emit(job, event) {
  * final path component of the title is used and all path separators and control characters are
  * stripped, so the result can never be a path that leaves the folder. `used` tracks names already
  * handed out in this batch so duplicates get a numeric suffix instead of overwriting each other.
+ *
+ * The base is bounded in *bytes*, not characters: a path component may be at most 255 bytes of UTF-8
+ * on Linux and macOS, and 120 CJK characters is 360 bytes. Trimming by character count let the final
+ * rename fail with ENAMETOOLONG — after the clip had already been downloaded in full. The browser
+ * trims to the same number before it asks, so this is the backstop for a scripted client that skips
+ * the page.
  */
 function uniqueFileName(name, used) {
   let base = String(name ?? "")
@@ -343,8 +386,8 @@ function uniqueFileName(name, used) {
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
     .replace(/^\.+/, "")
     .trim()
-    .replace(/\.mp4$/i, "")
-    .slice(0, 120);
+    .replace(/\.mp4$/i, "");
+  base = truncateToBytes(base, MAX_STEM_BYTES);
   if (!base) base = "clip";
 
   let candidate = `${base}.mp4`;

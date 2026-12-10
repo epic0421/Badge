@@ -70,7 +70,7 @@ export function isEnabled(level) {
  * A timestamp in the machine's local wall clock, with its UTC offset: `2026-12-10T00:22:01.318-08:00`.
  *
  * `toISOString()` is always UTC, so under a container whose `TZ` is set (which `config.js` does
- * from `TIMEZONE`) the app's own clock read eight hours off Docker's stamp and the operator's
+ * from the `TZ` setting) the app's own clock read eight hours off Docker's stamp and the operator's
  * watch. Shifting the instant by the offset first lets `toISOString()` do all the formatting; the
  * `Z` it appends is replaced by the real offset, which is what makes `00:22:01-08:00` and
  * `08:22:01Z` the same instant rather than a coincidence.

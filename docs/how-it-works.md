@@ -118,9 +118,9 @@ clips used to go missing silently. Retries now honour `retry-after` (a probe tha
 recovered 255 of 256).
 
 **Remembering them.** Resolving a clip is the expensive part of a read, and the same clip gets
-asked for more than once: the page re-resolves anything whose link is missing when you page back
-to it, and a failed download asks again. So `medal/url-cache.js` keeps the url it obtained, keyed
-by clip id, until the deadline inside that url passes — it reads `auth=exp=` rather than assuming
+asked for more than once: the page chases every clip that still has no link, and a failed download
+asks again. So `medal/url-cache.js` keeps the url it obtained, keyed by clip id, until the deadline
+inside that url passes — it reads `auth=exp=` rather than assuming
 a lifetime, and holds back a minute early so a url is never handed out on its last seconds. An
 unsigned url is not cached, because there's no way to know when it dies. The one caller that
 bypasses the cache is a download retry: the url that just failed is still inside its own window,
@@ -157,7 +157,7 @@ batch. Each file's modified date is stamped with the date the clip was recorded.
 
 The subfolder's name is the moment the batch started, but in the *browser's* timezone rather than
 the server's: the page sends its UTC offset with the request, and the server shifts the stamp by it.
-That matters because the server's own zone (`TIMEZONE`) may not be the user's — without the offset,
+That matters because the server's own zone (`TZ`) may not be the user's — without the offset,
 a batch pressed at 3 a.m. PST on a server set to UTC would be filed under `11.00.00`.
 
 **Stale links.** Every url Medal signs carries its own deadline, nested in the `auth=exp=` part of

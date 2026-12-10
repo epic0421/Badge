@@ -51,6 +51,12 @@ class TooManyRedirectsError extends Error {
  * Medal caps our aggregate speed as well as each connection, so sockets past the cap buy
  * nothing — 16 measured *slower* than a lone stream. The cap also bounds memory: it's the
  * hard ceiling on how many pieces of a clip can be in flight.
+ *
+ * `acquire` takes the caller's cancel signal. Without it, a piece that was queued behind a full
+ * pool kept waiting for a slot it no longer wanted: cancelling a save left every queued piece
+ * alive until a socket came free, and each one then paid for a request for bytes nobody would
+ * read. A queued waiter that is cancelled leaves the queue instead, and one that has already been
+ * handed a slot keeps it, so the holder can give it back normally.
  */
 class Semaphore {
   constructor(limit) {
@@ -59,19 +65,41 @@ class Semaphore {
     this.waiters = [];
   }
 
-  acquire() {
+  acquire(signal) {
+    if (signal?.aborted) return Promise.reject(new Error("aborted"));
     if (this.active < this.limit) {
-      this.active++;
+      this.active += 1;
       return Promise.resolve();
     }
-    return new Promise((resolve) => this.waiters.push(resolve));
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        handed: false,
+        resolve: () => {
+          waiter.handed = true;
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        },
+      };
+      const onAbort = () => {
+        // Once the slot has been handed over, the holder owns it and will release it; stepping in
+        // here would hand out the same socket twice.
+        if (waiter.handed) return;
+        const at = this.waiters.indexOf(waiter);
+        if (at !== -1) this.waiters.splice(at, 1);
+        reject(new Error("aborted"));
+      };
+      this.waiters.push(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   release() {
-    // Hand the slot straight to the next waiter so `active` never dips below the limit.
+    // Hand the slot straight to the next waiter so `active` never dips below the limit. A waiter
+    // that was cancelled on the way here has already removed itself from the queue, so whoever is
+    // at the front still wants the socket.
     const next = this.waiters.shift();
-    if (next) next();
-    else this.active--;
+    if (next) next.resolve();
+    else this.active -= 1;
   }
 }
 
@@ -82,9 +110,12 @@ class Semaphore {
  */
 const cdnSlots = new Semaphore(CDN_CONNECTIONS);
 
-/** Runs `fn` with one CDN socket reserved, always giving the slot back. */
-export async function withCdnSlot(fn) {
-  await cdnSlots.acquire();
+/**
+ * Runs `fn` with one CDN socket reserved, always giving the slot back. Rejects without taking a
+ * slot if `signal` is or becomes aborted while waiting for one.
+ */
+export async function withCdnSlot(fn, signal) {
+  await cdnSlots.acquire(signal);
   try {
     return await fn();
   } finally {
@@ -99,15 +130,19 @@ export async function withCdnSlot(fn) {
  * would tie up one of the browser's few connections to us); it's cleared as soon as headers
  * arrive so a slow-but-healthy video can still stream all the way down.
  *
+ * `signal` is the caller's cancel button. It's wired into every hop, so a job that is cancelled
+ * while it sits mid-redirect-chain stops there instead of paying for the remaining hops.
+ *
  * Redirects are the interesting part. `redirect: "manual"` is used so every hop is checked:
  * a CDN that bounced us to an attacker-chosen host would otherwise be followed silently, and
  * the response we then streamed back would be that host's bytes. A hop off-host is an error,
  * not a "keep going" — returning the 3xx response instead would hand the browser a redirect
  * with no Location to follow, which reads as a corrupt download.
  */
-export async function fetchVideo(url, range) {
+export async function fetchVideo(url, range, signal) {
   let current = url;
   if (!isAllowedVideoUrl(current)) throw new DisallowedRedirectError(current);
+  if (signal?.aborted) throw new Error("aborted");
 
   const headers = { "user-agent": USER_AGENT, "accept-encoding": "identity" };
   if (range) headers.range = range;
@@ -115,11 +150,14 @@ export async function fetchVideo(url, range) {
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
     let upstream;
     try {
       upstream = await fetch(current, { redirect: "manual", headers, signal: controller.signal });
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
 
     const location = upstream.headers.get("location");
@@ -154,7 +192,7 @@ export async function fetchRange(target, start, end, signal) {
     let upstream;
     let onAbort;
     try {
-      upstream = await fetchVideo(target, `bytes=${start}-${end}`);
+      upstream = await fetchVideo(target, `bytes=${start}-${end}`, signal);
       if (upstream.status !== 206) return null;
       if (!upstream.body) return new Uint8Array(0);
 
@@ -208,5 +246,5 @@ export async function fetchRange(target, start, end, signal) {
       // before getReader()); cancel() on an already-exhausted body rejects, hence the catch.
       upstream?.body?.cancel().catch(() => {});
     }
-  });
+  }, signal);
 }

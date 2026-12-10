@@ -240,6 +240,10 @@ test("a scrape streams each page as it's read and closes with the whole profile"
     const other = watch(await server.getStream());
     const joined = await other.until((line) => line.status === "snapshot", "a snapshot");
     assert.equal(joined.job, job, "the second viewer was attached to the same scrape");
+    // `joined` is only ever sent to a viewer that joined a scrape mid-flight, and only so it knows
+    // the job isn't its own to cancel. A viewer that attached by id didn't ask for the scrape at
+    // all, so it gets no flag rather than a `false` it would have to interpret.
+    assert.equal("joined" in joined, false, "a plain GET isn't told it joined anything");
     medal.release();
 
     const lines = await viewer.done;
@@ -255,6 +259,8 @@ test("a scrape streams each page as it's read and closes with the whole profile"
       state: "running",
       count: 0,
       clips: [],
+      // This request started the scrape, so the page may cancel it when it goes away.
+      joined: false,
     });
 
     const progress = lines.filter((line) => line.status === "progress");
@@ -403,7 +409,7 @@ test("a second request for the same profile joins the scrape in progress", async
     const joined = await second.until((line) => line.status === "snapshot", "a snapshot");
     assert.equal(joined.job, first.job, "it joined the scrape rather than starting a second one");
     assert.equal(activeProfileJobCount(), 1, "and still no second scrape was made");
-
+    assert.equal(joined.joined, true, "and the page was told the scrape isn't its own to cancel");
     medal.release();
     await Promise.all([first.viewer.done, second.done]);
   });

@@ -409,15 +409,16 @@ function localStamp(date) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}.${p(date.getMinutes())}.${p(date.getSeconds())}`;
 }
 
-test("the legacy data=<json> form body is accepted", async () => {
+test("the legacy data=<json> form body is refused", async () => {
+  // The encoding used to be accepted, which is exactly why it's gone: a form post is the one
+  // cross-site request another website can send without a CORS preflight.
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
     const body = `data=${encodeURIComponent(JSON.stringify([clip({ name: "form" })]))}`;
     const result = await callDownload(body);
-    assert.equal(result.statusCode, 200);
-    assert.ok(events(result.text).some((e) => e.status === "done"));
-    assert.ok(fs.existsSync(batchFile("form.mp4")));
+    assert.equal(result.statusCode, 400);
+    assert.equal(cdn.asked.length, 0, "a refused body must not reach the CDN");
   } finally {
     cdn.restore();
     cleanup();

@@ -47,8 +47,12 @@ export async function handleSizes(request, response) {
   openNdjsonStream(response);
 
   let cancelled = false;
+  // One controller for the whole request: a page that went away has no use for the rest of the
+  // answers, and a probe that hasn't started yet shouldn't pay for a clip it will never report.
+  const controller = new AbortController();
   response.on("close", () => {
     cancelled = true;
+    controller.abort();
   });
 
   let nextIndex = 0;
@@ -57,7 +61,7 @@ export async function handleSizes(request, response) {
     while (!cancelled && nextIndex < targets.length) {
       const index = nextIndex++;
       // Anything that isn't a Medal CDN link gets a free "unknown" rather than being fetched.
-      const bytes = isAllowedVideoUrl(targets[index]) ? await probeSize(targets[index]) : 0;
+      const bytes = isAllowedVideoUrl(targets[index]) ? await probeSize(targets[index], controller.signal) : 0;
       if (cancelled || response.writableEnded) return;
       response.write(`{"i":${index},"bytes":${bytes}}\n`);
     }
