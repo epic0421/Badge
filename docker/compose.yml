@@ -15,7 +15,7 @@ services:
     init: true
     restart: unless-stopped
 
-    # The app force-exits 10s after SIGTERM, so allow a little more before SIGKILL.
+    # The app force-exits 12s after SIGTERM, so allow a little more before SIGKILL.
     stop_grace_period: 15s
 
     # Required — `cp .env.example .env` first. Everything here comes from that file; there is no

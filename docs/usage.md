@@ -176,9 +176,10 @@ re-attaches to it and the progress line resumes where it left off. The same goes
 Reloading never stops either one; they run on the server's clock, and leaving the page only detaches
 it.
 
-Only one save runs at a time, because two batches writing to the same folder would collide on
-filenames. Pressing **Download** while one is running says so rather than quietly following the
-other batch — the clips you just ticked were not fetched.
+Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
+two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder
+clash: each batch gets its own dated subfolder.) Pressing **Download** while one is running says so
+rather than quietly following the other batch — the clips you just ticked were not fetched.
 
 ---
 

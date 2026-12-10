@@ -83,7 +83,7 @@ export function startDownload(clips, { onEvent } = {}) {
     }
 
     // A batch is already running — another tab's, or one this page lost by reloading. Its clips are
-    // not ours, and two batches writing to the same folder would collide on filenames, so this
+    // not ours, and only one save runs at a time (they share the one CDN socket pool), so this
     // request is refused rather than started.
     //
     // Watching the other batch from here would be a lie: the page would report "Saved N clips" from
