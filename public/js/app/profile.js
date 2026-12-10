@@ -122,7 +122,11 @@ function scrapeFold(view) {
           url: event.url,
           state: event.state,
           count,
-          joined: event.status === "snapshot" ? Boolean(event.joined) : false,
+          // Deliberately *not* `Boolean(event.joined)`. A bare `GET` carries no `joined` at all, and
+          // the page has to be able to tell "the server told me I started this" from "the server has
+          // no idea how I got here" — the second case is settled by the tab's own claim, not by a
+          // coerced `false` that reads as an answer.
+          joined: event.status === "snapshot" ? event.joined : undefined,
           running: event.status === "snapshot" ? event.state === "running" : true,
         });
         // A terminal line is also the promise's answer; snapshot and progress lines only go to the
