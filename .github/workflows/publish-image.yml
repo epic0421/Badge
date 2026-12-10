@@ -120,6 +120,9 @@ jobs:
     steps:
       - name: Delete untagged, unreferenced versions
         env:
+          # `gh` doesn't pick up the job token automatically inside a workflow; point it at the
+          # built-in token, which `packages: write` above is what authorises.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER: ${{ github.repository_owner }}
           PKG: ${{ github.event.repository.name }}
         run: |
