@@ -5,18 +5,22 @@
 // `state.clips`, so refreshing mid-save left the progress bar attached to a batch whose clips
 // nobody could see any more, and the counts on screen had nothing to point at.
 //
-// So the collection is written when a save starts and read back on the next load, and only for
-// as long as that save is in flight. Two choices worth their reasons:
+// So the collection is written once a save is running and read back by any load that finds that
+// save still running. Two choices worth their reasons:
 //
-//   sessionStorage, not localStorage — "a save is running" is a fact about the server, but the
-//   collection belongs to one tab. Shared storage would let any tab resurrect another tab's grid,
-//   and that tab's "Clear collection" would then empty the grid the first tab is watching.
-//   Session storage is also what the profile-read claim uses for the same "which tab is this?"
-//   question (see ./scrape-ownership.js).
+//   localStorage, not sessionStorage — a batch runs on the server's clock and every tab watching it
+//   sees the same progress, so the grid it's saving belongs to the batch rather than to the tab
+//   that started it. A second tab opened mid-download therefore shows the clips that are landing
+//   instead of an empty page next to a moving progress bar. (The profile-read claim next door is
+//   the opposite case: *who may cancel* is a fact about one tab, so that stays in sessionStorage.)
 //
 //   only while a save runs — outside a save there's no job to come back to, so a grid that
 //   outlived its tab would be a stale one, and the rule for restoring it ("is anything running?")
 //   has no way to tell a two-minute-old collection from a week-old one.
+//
+// Sharing cuts both ways, and one consequence is worth naming: "Clear collection" in any tab drops
+// the shared snapshot, so a later refresh of the tab still downloading comes back to progress
+// without cards. That's the user emptying the grid on purpose, which is the honest reading.
 //
 // Because of that last rule, `clear()` is only ever called where the page has been *told* the batch
 // is over: the boot probe in `resumeSave` (the server says nothing is running), `followSave` when the
