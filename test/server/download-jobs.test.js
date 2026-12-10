@@ -130,6 +130,8 @@ function watch(response) {
   const lines = [];
   const waiters = [];
   let ended = false;
+  let settleDone;
+  const done = new Promise((resolve) => (settleDone = resolve));
 
   response.setEncoding("utf8");
   let pending = "";
@@ -146,10 +148,13 @@ function watch(response) {
   response.on("end", () => {
     ended = true;
     for (const wake of waiters.splice(0)) wake();
+    settleDone(lines);
   });
 
   return {
     lines,
+    /** Every line, once the stream closes. */
+    done,
     /** Resolves with the first line matching `predicate`, or rejects if the stream ends first. */
     until(predicate, label = "matching line") {
       return new Promise((resolve, reject) => {
@@ -194,9 +199,6 @@ async function withCdn(cdn, body) {
   }
 }
 
-/** Lets a job get going: it starts with a `mkdir`, so a tick is enough to have it mid-clip. */
-const tick = () => new Promise((resolve) => setTimeout(resolve, 25));
-
 test("a stream opens with a snapshot naming the job, and closes on a batch summary", async () => {
   await withCdn(videoCdn(), async (server) => {
     const result = await server.post([clip({ name: "one" })]);
@@ -239,8 +241,10 @@ test("a second batch is refused with 409 while one is running", async () => {
 test("GET with no job attaches to the batch that's running", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const started = server.post([clip({ name: "running" })]);
-    await tick();
+    // Attached to the starting stream first: its snapshot is the proof the job is registered, so
+    // the bare `GET /download` below can't arrive before there's anything to attach to.
+    const starter = watch(await server.postStream([clip({ name: "running" })]));
+    await starter.until((line) => line.status === "snapshot", "the starting snapshot");
 
     const viewer = watch(await server.getStream());
     const snapshot = await viewer.until((line) => line.status === "snapshot", "a snapshot");
@@ -249,7 +253,6 @@ test("GET with no job attaches to the batch that's running", async () => {
 
     gate.release();
     await viewer.until((line) => line.status === "batch", "the summary line");
-    await started;
   });
 });
 
@@ -278,8 +281,8 @@ test("GET for an unknown or malformed job id is refused", async () => {
 test("DELETE stops the batch and reports the counts", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const started = server.post([clip({ name: "stopped" })]);
-    await tick();
+    const starter = watch(await server.postStream([clip({ name: "stopped" })]));
+    await starter.until((line) => line.status === "snapshot", "the starting snapshot");
 
     const viewer = watch(await server.getStream());
     const jobId = (await viewer.until((line) => line.status === "snapshot", "a snapshot")).job;
@@ -296,7 +299,6 @@ test("DELETE stops the batch and reports the counts", async () => {
     assert.equal(summary.cancelled, true);
     assert.equal(summary.failed, 0, "a clip stopped by a cancel is not a failed clip");
     assert.ok(!fs.existsSync(batchFile("stopped.mp4")), "a cancelled clip must not land on disk");
-    await started;
   });
 });
 
@@ -317,15 +319,18 @@ test("a viewer that goes away mid-batch does not stop the job", async () => {
   // This is the reload. The connection drops, the batch carries on, and the file lands anyway.
   const gate = gateCdn(new Uint8Array([7, 7, 7]));
   await withCdn(gate.handler, async (server) => {
-    const started = server.post([clip({ name: "survivor" })]);
-    await tick();
+    // The starting stream is watched rather than fired-and-forgotten so the batch is known to be
+    // registered before the second viewer attaches — and it's also the viewer that has to survive
+    // the other one's departure, which is the thing being asserted.
+    const starter = watch(await server.postStream([clip({ name: "survivor" })]));
+    await starter.until((line) => line.status === "start", "the clip to start");
 
     const viewer = await server.getStream();
     await new Promise((resolve) => viewer.once("data", resolve));
     viewer.destroy(); // the tab going away
 
     gate.release();
-    const lines = events((await started).text);
+    const lines = await starter.done;
     assert.ok(lines.some((line) => line.status === "done"), "the clip should finish with its viewer gone");
     assert.ok(fs.existsSync(batchFile("survivor.mp4")));
   });
@@ -336,11 +341,18 @@ test("a viewer attaching mid-batch is seeded with the counts so far", async () =
   // asserted exactly rather than raced.
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const started = server.post([
-      clip({ name: "first", url: clipUrl("first") }),
-      clip({ name: "second", url: clipUrl("second") }),
-    ]);
-    await tick();
+    // Watching the starting stream rather than firing a bare GET after a sleep is what makes this
+    // deterministic: the `start` line is the proof the first clip is in flight, so the second
+    // viewer is attaching at a moment that has actually been reached. A fixed pause here was a
+    // race — under load the batch hadn't got past its mkdir yet, and the snapshot came back with
+    // nothing active.
+    const starter = watch(
+      await server.postStream([
+        clip({ name: "first", url: clipUrl("first") }),
+        clip({ name: "second", url: clipUrl("second") }),
+      ]),
+    );
+    await starter.until((line) => line.status === "start", "the first clip to start");
 
     const early = watch(await server.getStream());
     const opening = await early.until((line) => line.status === "snapshot", "a snapshot");
@@ -352,7 +364,6 @@ test("a viewer attaching mid-batch is seeded with the counts so far", async () =
     gate.release();
     const summary = await early.until((line) => line.status === "batch", "the summary line");
     assert.equal(summary.ok, 2);
-    await started;
   });
 });
 
