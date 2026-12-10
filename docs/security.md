@@ -128,9 +128,10 @@ Worth stating plainly, so nobody is surprised:
 
 - **No authentication.** Anyone who can reach the port can use the server as a Medal downloader.
   The server binds all interfaces inside the container, so the published port is what decides who can
-  reach it — and the Compose file binds that to `127.0.0.1`, so out of the box only your own machine
-  can. To publish it on your LAN, set `BIND_ADDRESS=0.0.0.0` in `docker/.env` (or edit the `ports:`
-  line in `docker/compose.yml`):
+  reach it — and `BIND_ADDRESS` in `docker/.env` decides that. Nothing enforces it, so keep the line:
+  deleting it leaves the value blank, which publishes on every interface, and Compose only prints a
+  warning. The template sets it to `127.0.0.1`, so out of the box only your own machine can get in.
+  To publish it on your LAN, set `BIND_ADDRESS=0.0.0.0` in `docker/.env`:
 
   ```yaml
   ports:

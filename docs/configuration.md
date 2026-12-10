@@ -20,8 +20,8 @@ slower to diagnose than a process that exits and says why. Delete the line inste
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
 
-The first four rows are the settings `.env.example` ships with, listed in the order it lists them.
-The rest follow, grouped by what they affect.
+The first four rows are the app settings `.env.example` ships with, listed in the order it lists
+them. The rest follow, grouped by what they affect.
 
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
@@ -40,10 +40,12 @@ The rest follow, grouped by what they affect.
 
 Three more values appear in `.env` but are never read by the app, so they aren't in the table above:
 `PUID` and `PGID` are Docker build args that renumber the image's `node` user (see
-[Deployment](deployment.md#running-as-your-own-user)), and `BIND_ADDRESS` is interpolated into the
-Compose `ports:` line — it decides which host interface the port is published on, and defaults to
-`127.0.0.1`, which keeps Badge to your own machine. Widen it only behind a reverse proxy with auth;
-see [Security](security.md#what-this-does-not-do).
+[Deployment](deployment.md#running-as-your-own-user)). `BIND_ADDRESS` is the one of the three that
+`.env.example` ships as a real line, above `PORT`: it is interpolated into the Compose `ports:` line
+and decides which host interface the port is published on, which is what keeps Badge to your own
+machine when it's `127.0.0.1`. Nothing enforces it — Compose substitutes an empty value silently, and
+an empty host means every interface — so keep the line unless you mean to widen it. Widen it only
+behind a reverse proxy with auth; see [Security](security.md#what-this-does-not-do).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
 — and it *overrides* the image's own default. The remaining settings are measured defaults that

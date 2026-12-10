@@ -1,11 +1,6 @@
-# Runs Badge from the published image — no source checkout needed, and nothing is built.
-#
-# This is the default file, so `docker compose up` from this folder picks it. `compose.build.yml`
-# extends it to build the same service from source instead; the hardening below is defined once,
-# here, and shared by both.
-#
-# Pinned so the Compose project (and its network) stays `badge` rather than taking the folder's
-# name. `container_name` below already fixes the container's own name.
+# Runs Badge from the published image. `docker compose up` in this folder picks this file;
+# compose.build.yml extends it to build from source, sharing the hardening below.
+# Pinned so the project (and its network) stays `badge` rather than taking the folder's name.
 name: badge
 
 services:
@@ -18,13 +13,10 @@ services:
     # The app force-exits 12s after SIGTERM, so allow a little more before SIGKILL.
     stop_grace_period: 15s
 
-    # Required — `cp .env.example .env` first. Everything here comes from that file; there is no
-    # `environment` block to duplicate it. Note that `.env` overrides the image's defaults, so
-    # OUTPUT_DIR deliberately stays out of it: the image sets it, and a second copy could drift
-    # away from the mount below.
-    #
-    # Compose reads this file from *this* folder, not the repository root, which is why `.env` lives
-    # here alongside the Compose files rather than at the top level.
+    # `cp .env.example .env` first — everything comes from that file, so there's no `environment`
+    # block duplicating it. `.env` overrides the image's defaults, which is why OUTPUT_DIR stays out:
+    # the image sets it, and a second copy could drift from the mount below. Compose reads `.env` from
+    # this folder, not the repo root, so that's where it lives.
     env_file:
       - path: .env
         required: true
@@ -33,25 +25,22 @@ services:
     # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
     # 8080 while the container kept listening on the port in .env.
     #
-    # The host side is bound to loopback, so only this machine can reach Badge. It has no login, and
-    # publishing on every interface would hand the downloader to the whole LAN. Set BIND_ADDRESS in
-    # .env to publish elsewhere once you've put a reverse proxy with auth in front of it.
+    # BIND_ADDRESS is the host interface the port is published on, and nothing defaults it: delete
+    # the line from .env and the value is blank, which publishes on every interface (Compose only
+    # warns). The server has no login, so keep it at 127.0.0.1 unless you have an authenticating
+    # proxy in front.
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${PORT}:${PORT}"
+      - "${BIND_ADDRESS}:${PORT}:${PORT}"
 
-    # The one writable place besides /tmp. Compose resolves this relative to this file, so the clips
-    # land in `docker/downloads`. Created if missing; it must stay owned by the same uid the image
-    # was built for (1000 unless you passed PUID/PGID build args), or the writes fail under the
-    # read-only root.
+    # The only writable place besides /tmp. Relative to this file, so clips land in `docker/downloads`.
+    # Created if missing; must stay owned by the uid the image was built for (1000 unless you passed
+    # PUID/PGID), or writes fail under the read-only root.
     volumes:
       - ./downloads:/data/downloads
 
-    # No `user:` line on purpose. The identity is baked into the image instead (PUID/PGID build
-    # args in docker/Dockerfile renumber the `node` user), so `USER node` already runs as the right
-    # ids and a plain `docker run` gets them too — which a Compose-only `user:` could not do.
-    #
-    # That means PUID/PGID are *build* settings, and this file pulls a prebuilt image, so setting
-    # them here has no effect on `docker compose up`. Build with compose.build.yml to change them.
+    # No `user:` line: the identity is baked into the image (PUID/PGID build args renumber the `node`
+    # user), so a plain `docker run` gets it too. PUID/PGID are build settings, so setting them here
+    # does nothing for `docker compose up` — build with compose.build.yml to change them.
 
     read_only: true
     tmpfs:
@@ -66,10 +55,8 @@ services:
     mem_limit: 1g
     memswap_limit: 1g
 
-    # No healthcheck: the image declares one (HEALTHCHECK in the Dockerfile), so restating it here
-    # would only risk the two drifting apart.
-
-    # Bounded so a long-lived container can't fill the host disk.
+    # No healthcheck: the image declares one, so restating it here risks the two drifting apart.
+    # Logging is bounded so a long-lived container can't fill the host disk.
     logging:
       driver: json-file
       options:
