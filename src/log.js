@@ -10,8 +10,8 @@
 // person in a terminal far more often than it is parsed, and `key=value` tails and greps
 // cleanly either way:
 //
-//   2026-12-10T07:22:01.318Z  info   badge   listening  port=21475  tz=America/Los_Angeles
-//   2026-12-10T07:22:04.001Z  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
+//   2026-12-10T00:22:01.318-08:00  info   badge   listening  port=21475  tz=America/Los_Angeles
+//   2026-12-10T00:22:04.001-08:00  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
 //
 // Levels, quietest first: `quiet` < `error` < `warn` < `info` < `debug`. `info` is the default
 // and what a container should run at: startup, jobs, and every API request. `debug` adds static
@@ -64,6 +64,26 @@ export function setLevel(name) {
 
 export function isEnabled(level) {
   return (RANK.get(level) ?? 0) <= RANK.get(current);
+}
+
+/**
+ * A timestamp in the machine's local wall clock, with its UTC offset: `2026-12-10T00:22:01.318-08:00`.
+ *
+ * `toISOString()` is always UTC, so under a container whose `TZ` is set (which `config.js` does
+ * from `TIMEZONE`) the app's own clock read eight hours off Docker's stamp and the operator's
+ * watch. Local fields plus the real offset keep it matching both while staying unambiguous — the
+ * offset is what makes `00:22:01-08:00` and `08:22:01Z` the same instant, not a coincidence.
+ */
+function localTimestamp(date = new Date()) {
+  const pad = (n, width = 2) => String(n).padStart(width, "0");
+  // getTimezoneOffset() is minutes *behind* UTC (Los Angeles in winter: +480), so flip the sign.
+  const offsetMinutes = -date.getTimezoneOffset();
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const abs = Math.abs(offsetMinutes);
+  const offset = `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  const ymd = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const hms = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return `${ymd}T${hms}.${pad(date.getMilliseconds(), 3)}${offset}`;
 }
 
 function oneLine(text) {
@@ -130,7 +150,7 @@ export function createLogger(scope) {
 
   const write = (level, message, fields) => {
     if (!isEnabled(level)) return;
-    const parts = [new Date().toISOString(), level.padEnd(5), tag, message];
+    const parts = [localTimestamp(), level.padEnd(5), tag, message];
     if (fields) {
       for (const [key, value] of Object.entries(fields)) {
         if (value === undefined) continue;

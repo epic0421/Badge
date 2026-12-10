@@ -49,7 +49,7 @@ test("a record is one line with timestamp, level, scope and message in order", (
   assert.doesNotMatch(line, /\n/);
   assert.match(
     line,
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z  info   http    hello  port=21475$/,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}  info   http    hello  port=21475$/,
     `unexpected line: ${line}`,
   );
 });
