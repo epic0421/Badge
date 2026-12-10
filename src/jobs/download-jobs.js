@@ -55,7 +55,7 @@ function createJob(clips, tzOffset) {
   const job = store.createJob(crypto.randomBytes(12).toString("hex"));
   job.status = "running"; // "running" | "done" | "cancelled"
   // Minutes behind UTC the requesting browser reported, so the batch folder is stamped in the
-  // user's wall-clock time even when this server runs in another zone (e.g. UTC in a container).
+  // user's wall-clock time even when this server runs in a different zone than they do.
   job.tzOffset = Number.isFinite(tzOffset) ? clampTzOffset(tzOffset) : null;
   job.tasks = clips.map((clip, index) => ({ clip, index, fileName: uniqueFileName(clip.name, used) }));
   job.total = clips.length;
