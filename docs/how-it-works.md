@@ -157,8 +157,8 @@ batch. Each file's modified date is stamped with the date the clip was recorded.
 
 The subfolder's name is the moment the batch started, but in the *browser's* timezone rather than
 the server's: the page sends its UTC offset with the request, and the server shifts the stamp by it.
-That matters because the Docker image runs in UTC — without the offset, a batch pressed at 3 a.m.
-PST would be filed under `11.00.00`.
+That matters because the server's own zone (`TIMEZONE`) may not be the user's — without the offset,
+a batch pressed at 3 a.m. PST on a server set to UTC would be filed under `11.00.00`.
 
 **Stale links.** Every url Medal signs carries its own deadline, nested in the `auth=exp=` part of
 the query string. A content list's `contentUrl` is good for about an hour; a thumbnail, a single

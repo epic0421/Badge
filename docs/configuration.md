@@ -111,13 +111,17 @@ Everything the server prints goes through one formatter, shaped so `docker logs`
 and survives `grep`:
 
 ```
-2026-12-10T07:22:01.318Z  info   badge   listening  port=21475  tz=America/Los_Angeles
-2026-12-10T07:22:04.001Z  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
+2026-12-10T00:22:01.318-08:00  info   badge   listening  port=21475  tz=America/Los_Angeles
+2026-12-10T00:22:04.001-08:00  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
 ```
 
 One line per record — including stack traces, whose newlines are escaped — because a multi-line
 record breaks `docker logs | grep`. Values with spaces or `=` in them are quoted, so a line can
 still be split on spaces. Errors and warnings go to stderr; everything else to stdout.
+
+Timestamps are the machine's local wall clock with its UTC offset (so they match `docker logs`'
+own stamp and your watch), not UTC. The zone comes from `TIMEZONE`, which also sets the process's
+`TZ`.
 
 | Level | What it adds |
 | --- | --- |

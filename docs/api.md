@@ -267,8 +267,9 @@ curl -N -X POST http://localhost:21475/download \
 
 The optional `x-badge-tz` header is the caller's UTC offset in minutes — the value of JavaScript's
 `Date.prototype.getTimezoneOffset()`, so `480` for UTC−8. The server stamps the dated subfolder with
-the fetch time shifted into that zone, so a server running in UTC (as the Docker image does) still
-names the folder with the user's wall-clock time. Omit it and the server's own local time is used.
+the fetch time shifted into that zone, so whatever zone the server itself runs in (`TIMEZONE`,
+default `America/Los_Angeles`) the folder is still named with the user's wall-clock time. Omit the
+header and the server's own local time is used.
 
 The first line is a `snapshot` of where the batch stands, then one line per clip as it moves, then a
 closing `batch` line:
