@@ -49,8 +49,17 @@ export function createProgress(totalHint, draw, shouldPaint = () => true) {
         failed += 1;
         current.delete(event.index);
         break;
-      default:
+      // The only two lines that carry an `index` without a terminal status: a clip starting, or a
+      // clip reporting bytes. Anything else is ignored rather than filed here — the closing
+      // `batch` line has no `index`, and storing it under `undefined` puts a second entry in
+      // `current` whose `file` is missing, so the caption the next paint builds reads
+      // "Downloading 2/2 — undefined".
+      case "start":
+      case "progress":
         current.set(event.index, event);
+        break;
+      default:
+        return;
     }
     paint();
   };
