@@ -18,9 +18,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# Least privilege: the workflow-level grant is read-only, and only the two jobs that touch the
+# registry ask for more. `test` runs repository code with a token, so it shouldn't be able to
+# publish or delete packages it has no reason to touch.
 permissions:
   contents: read
-  packages: write
 
 # A newer push to the same ref supersedes an in-flight build, so cancel the old one rather than
 # racing it to the `latest` tag.
@@ -45,6 +47,11 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow's rather than adding to it, so `contents: read`
+    # is repeated here for the checkout.
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - uses: actions/checkout@v7.0.1

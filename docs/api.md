@@ -67,14 +67,16 @@ curl -X DELETE "http://localhost:21475/download?job=<id>"   # stop it
 ```
 
 `GET` with no `?job=` attaches to whichever job is currently running — that's how a reloaded page
-finds its own. `DELETE` *requires* the id: falling back to "whichever is running" would let a stale
-page stop a job a different tab started a moment ago.
+finds its work again, since there is at most one of each kind. `DELETE` *requires* the id: falling
+back to "whichever is running" would let a stale page stop a job a different tab started a moment
+ago.
 
 | Reply | When |
 | --- | --- |
 | `400` | the id isn't a valid job id, or a `DELETE` omitted `?job=` |
 | `404` | nothing is running (`GET` with no id), or the job is finished and forgotten |
 | `409` | `POST /download` while a batch is already running |
+| `503` | a `POST` while the server is shutting down — a batch started now would be cancelled before it could finish |
 
 The two endpoints differ in what a second `POST` means. Asking for a profile that's already being
 scraped **joins** that job, because a second walk of the same profile only costs Medal the work.
@@ -97,6 +99,32 @@ not be attached any more to hear it from the stream. `/download` reports the bat
 ```json
 { "job": "…", "cancelled": true, "clips": 180 }
 ```
+
+---
+
+## Cross-site requests
+
+The server runs on `localhost`, so a page on any website the user visits could otherwise point a
+`fetch` or an HTML form at `http://localhost:21475/download` and start saving clips to disk. The
+`Host` allow-list (see [Security](security.md)) does not stop that — the `Host` on such a request is
+legitimately `localhost`. A separate gate answers the different question of *which website* the
+request came from, and it runs before any handler for every `POST`, `PUT`, `PATCH` and `DELETE`:
+
+| Check | Reply when it fails |
+| --- | --- |
+| `Origin`, when present, must name the same host as `Host` | `403` |
+| Otherwise `Sec-Fetch-Site`, when present, must not be `cross-site`/`cross-origin` | `403` |
+| `POST` must carry `content-type: application/json` | `415` |
+
+Requiring JSON is the load-bearing one: a cross-origin form post can only ever be
+`x-www-form-urlencoded`, `multipart/form-data` or `text/plain`, so no cross-site `POST` can be
+crafted that passes. `GET` and `HEAD` are not gated — they only read, and a cross-origin `GET`
+cannot be turned into a write.
+
+A request that sends neither `Origin` nor `Sec-Fetch-Site` is not from a browser — `curl`, a
+monitoring probe, a script — and is allowed through. That is deliberate: this API is documented for
+`curl`, and the gate is a browser defence, not authentication. See [Security](security.md) for what
+still needs a reverse proxy if you expose the port.
 
 ---
 
@@ -151,8 +179,11 @@ re-attached to. Each line reports where the scrape has got to:
 ```
 
 The first line is always a `snapshot`: everything read so far, so a page that reloaded halfway is
-redrawn from it rather than by replaying the lines it missed. `progress` lines carry only what the
-latest page added. On a scrape that has already finished, `clips` is empty — its clips arrive on the
+redrawn from it rather than by replaying the lines it missed. `joined` appears on that line only for
+a `POST` that attached to a scrape already running rather than starting one — it's what lets a page
+tell its own scrape from another tab's. A `GET` re-attach carries no `joined` key at all.
+`progress` lines carry only what the latest page added. On a scrape that has already finished,
+`clips` is empty — its clips arrive on the
 `result` line that follows in the same tick, so there's no point serialising a thousand of them
 twice. The closing `result` line is the same shape the old blocking reply had —
 `{ username, clips, note, error }` — so nothing downstream changed.
@@ -267,7 +298,7 @@ curl -N -X POST http://localhost:21475/download \
 
 The optional `x-badge-tz` header is the caller's UTC offset in minutes — the value of JavaScript's
 `Date.prototype.getTimezoneOffset()`, so `480` for UTC−8. The server stamps the dated subfolder with
-the fetch time shifted into that zone, so whatever zone the server itself runs in (`TIMEZONE`,
+the fetch time shifted into that zone, so whatever zone the server itself runs in (`TZ`,
 default `America/Los_Angeles`) the folder is still named with the user's wall-clock time. Omit the
 header and the server's own local time is used.
 
@@ -301,8 +332,14 @@ Filenames are sanitised — only the final path component of `name` is used, pat
 control characters are stripped, and `.mp4` is appended when missing — so a hostile `name` can
 never write outside the output folder. Duplicates within a batch get `_1`, `_2`, …
 
-The legacy `application/x-www-form-urlencoded` `data=<json>` body is still accepted, but a raw JSON
-array is what the page sends now.
+The name is bounded in *bytes*, not characters: a path component may be at most 255 bytes of UTF-8
+on Linux and macOS, and the browser trims to 240 so the server's `.mp4` and dedup suffix still fit.
+A scripted client that skips the browser is trimmed to the same number server-side.
+
+The body must be a raw JSON array with `content-type: application/json`. The
+`application/x-www-form-urlencoded` `data=<json>` encoding this endpoint used to accept is gone: a
+form post is the one cross-site request another website can send without a CORS preflight, and the
+content-type check (see [Cross-site requests](#cross-site-requests)) makes it unreachable.
 
 ---
 

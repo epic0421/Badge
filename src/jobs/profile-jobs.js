@@ -33,6 +33,12 @@ const MAX_ACTIVE_JOBS = 4;
 
 const store = createJobStore({ isRunning: (job) => job.state === "running" });
 
+/**
+ * Set once the process has been asked to stop: refuses new scrapes (see `startProfileJob`) and
+ * makes `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
+ */
+let shuttingDown = false;
+
 function normalizeUrl(url) {
   return String(url || "").trim();
 }
@@ -158,6 +164,13 @@ function createJob(url) {
 // Starts scraping `url` detached from any request, or joins the scrape already
 // running for that profile. Returns { ok, job, joined }.
 export function startProfileJob(url) {
+  // Asked to stop: a scrape started now would be cancelled before it could report anything, so
+  // refuse it the same way the capacity limit does.
+  if (shuttingDown) {
+    log.warn("profile fetch refused, server is stopping", { url: normalizeUrl(url) });
+    return { ok: false, reason: "stopping" };
+  }
+
   const existing = runningJobFor(url);
   if (existing) {
     // Joining is the normal path (a reload, a second tab), but it's worth one line: it's how you
@@ -173,15 +186,27 @@ export function startProfileJob(url) {
 
   const job = createJob(url);
   log.info("profile fetch started", { job: job.id, url: job.url, active: store.activeCount() });
-  // Deliberately not awaited: the scrape outlives the request that started it.
-  runScrape(job);
+  // Deliberately not awaited: the scrape outlives the request that started it. Kept on the job so
+  // `shutdownJobs` can wait for it to notice the cancel.
+  job.settled = runScrape(job);
   return { ok: true, job, joined: false };
 }
 
-// Attaches a response to a job: writes the current snapshot, then streams every
-// later event. Detaching (reload, navigating away) only drops this viewer.
-export function attach(job, response) {
-  store.attach(job, response, VIEWERS);
+/**
+ * Attaches a response to a job: writes the current snapshot, then streams every
+ * later event. Detaching (reload, navigating away) only drops this viewer.
+ *
+ * `joined` is passed by the POST route only, and only when this very request joined a scrape that
+ * was already running. It has to be per-attach rather than a field on the job: the job doesn't know
+ * or care how each viewer arrived, but the page does — a page that joined someone else's scrape must
+ * not cancel it when it goes away.
+ */
+export function attach(job, response, { joined } = {}) {
+  const viewers =
+    joined === undefined
+      ? VIEWERS
+      : { snapshot: (job) => ({ ...snapshotPayload(job), joined }), terminal: VIEWERS.terminal };
+  store.attach(job, response, viewers);
 }
 
 export function findJob(id) {
@@ -190,6 +215,25 @@ export function findJob(id) {
 
 export function cancelProfileJob(id) {
   return cancelJob(id);
+}
+
+/**
+ * Stops every scrape for shutdown and resolves once they have stopped.
+ *
+ * Cancellation here is cooperative — `scrapeProfile` only notices between pages — so this waits on
+ * the scrape's own promise rather than just flipping the flag. A scrape that ignores the signal for
+ * one more page is still bounded by the caller's shutdown deadline.
+ */
+export async function shutdownJobs() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  const running = [...store.all()].filter((job) => job.state === "running");
+  if (!running.length) return;
+
+  log.info("stopping profile fetches for shutdown", { jobs: running.length });
+  for (const job of running) cancelJob(job.id);
+  await Promise.all(running.map((job) => job.settled.catch(() => {})));
 }
 
 // Test hook: how many scrapes are still running. A case that ends while one is in flight would

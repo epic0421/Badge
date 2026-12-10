@@ -355,3 +355,19 @@ test("a viewer attaching mid-batch is seeded with the counts so far", async () =
     await started;
   });
 });
+
+test("a title too long for the filesystem still saves", async () => {
+  // 200 Japanese characters is 600 bytes, well over the 255-byte limit on a path component. The
+  // clip is streamed to a temp file and renamed at the end, so an over-long name loses a clip that
+  // had already finished downloading.
+  const title = "あ".repeat(200);
+  await withCdn(videoCdn(), async (server) => {
+    const result = await server.post([clip({ name: title })]);
+    assert.equal(result.statusCode, 200);
+
+    const saved = fs.readdirSync(batchDir());
+    assert.equal(saved.length, 1);
+    assert.ok(Buffer.byteLength(saved[0], "utf8") <= 255, `${Buffer.byteLength(saved[0], "utf8")} bytes`);
+    assert.match(saved[0], /^あ+\.mp4$/);
+  });
+});

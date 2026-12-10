@@ -24,7 +24,7 @@
 // Each saved file's modified time is set to the clip's original date, so the file on disk reflects
 // when the clip was recorded rather than when it was downloaded.
 
-import { readRequestBody, sendError, sendJson, openNdjsonStream, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
+import { readJsonBody, sendError, sendJson, openNdjsonStream, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { attach, cancelJob, findJob, runningJob, startJob } from "../jobs/download-jobs.js";
 
@@ -36,9 +36,9 @@ const JOB_ID = /^[0-9a-f]{24}$/;
 const JOB_PARAM = { find: findJob, running: runningJob, pattern: JOB_ID, noun: "download" };
 
 /**
- * Handles `POST /download`. The body is the JSON array of clips (or the legacy
- * `data=<json>` form encoding). Each clip is written to `OUTPUT_DIR` under a unique,
- * traversal-safe filename and its modified time is set to the clip's original date.
+ * Handles `POST /download`. The body is the JSON array of clips. Each clip is written to
+ * `OUTPUT_DIR` under a unique, traversal-safe filename and its modified time is set to the clip's
+ * original date.
  *
  * The reply is the job's event stream, opening with a snapshot of anything already fetched — the
  * same reply `GET /download` gives, so a page that started the batch and a page that came back to
@@ -50,7 +50,7 @@ export async function handleDownload(request, response) {
   try {
     clips = await readClipPayload(request);
   } catch (error) {
-    sendError(response, 400, error instanceof BodyTooLargeError ? "Request body was too large." : error.message);
+    sendError(response, 400, error instanceof BodyTooLargeError ? "Request body was too large." : "Request body was not valid JSON.");
     return;
   }
 
@@ -70,8 +70,15 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  const { ok, job } = startJob(clips, readTzOffset(request));
+  const { ok, job, reason } = startJob(clips, readTzOffset(request));
   if (!ok) {
+    // A batch is already in flight, or this server is on its way out. Both are refusals, but a page
+    // that shows "a download is already running" during a shutdown sends the user waiting for a
+    // batch that was cancelled a moment ago.
+    if (reason === "stopping") {
+      sendError(response, 503, "This server is stopping. Try again once it has restarted.");
+      return;
+    }
     sendError(response, 409, "A download is already running. Ask for it with GET /download.");
     return;
   }
@@ -127,16 +134,14 @@ function readTzOffset(request) {
 }
 
 /**
- * Reads the selected-clip array from the request body, accepting either a raw JSON body or the
- * legacy `application/x-www-form-urlencoded` `data=<json>` encoding.
+ * Reads the selected-clip array from the request body.
+ *
+ * A raw JSON body only: the `application/x-www-form-urlencoded` `data=<json>` encoding this route
+ * used to accept is gone, because a form post is the one cross-site request a page on another
+ * website can send without a CORS preflight. The gate in ../http/access.js now requires
+ * `content-type: application/json`, so the fallback was unreachable from a browser anyway.
  */
 async function readClipPayload(request) {
-  const raw = await readRequestBody(request, MAX_BODY_BYTES);
-  if (!raw) return [];
-  const text = raw.startsWith("data=") ? decodeURIComponent(raw.slice("data=".length)) : raw;
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("Request body was not valid JSON.");
-  }
+  const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });
+  return body ?? [];
 }

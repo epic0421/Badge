@@ -45,6 +45,32 @@ In a rebinding attack the browser is told to talk to the attacker's own domain, 
 catches. A request that reached us by address, or by the loopback name, is one the user aimed at
 this machine deliberately, which is why those are exempt.
 
+**What the `Host` check cannot do** is stop a page at `evil.test` from fetching
+`http://localhost:21475/download` outright: there the header is legitimately `localhost`, so it
+passes. That is a different question — *which website sent this* rather than *which server is being
+addressed* — and it needs its own gate.
+
+---
+
+## Cross-site writes are refused
+
+Every `POST`, `PUT`, `PATCH` and `DELETE` passes a gate in `src/http/access.js` before any handler
+sees it. It rejects a request whose `Origin` doesn't name the host it arrived for, or whose
+`Sec-Fetch-Site` says `cross-site`/`cross-origin`, and requires `content-type: application/json` on
+every `POST`.
+
+The content-type rule is the one that can't be worked around. A cross-origin form post can only ever
+be `x-www-form-urlencoded`, `multipart/form-data` or `text/plain` — those are the only three a form
+can produce, and they are exactly the ones that trigger no CORS preflight. Requiring JSON makes a
+cross-site write *uncraftable* rather than merely unusual. The `data=<json>` body encoding
+`/download` used to accept was removed for the same reason: it was the one shape that let a form
+reach the handler.
+
+`GET` and `HEAD` are not gated: they only read, and a cross-origin `GET` cannot be turned into a
+write. A request carrying neither `Origin` nor `Sec-Fetch-Site` is allowed — that's `curl`, not a
+browser, and the API is documented for `curl`. This is a browser defence, not authentication; see
+"What this does *not*" below.
+
 ---
 
 ## Responses carry a locked-down CSP
@@ -101,13 +127,14 @@ applies either way. See [Running without Docker](deployment.md#running-without-d
 Worth stating plainly, so nobody is surprised:
 
 - **No authentication.** Anyone who can reach the port can use the server as a Medal downloader.
-  The server binds all interfaces, and the Compose file's `"21475:21475"` publishes it on all of the
-  host's — so out of the box the container is reachable from your LAN. To keep it local-only, bind
-  the published port to loopback in `docker/compose.yml`:
+  The server binds all interfaces inside the container, so the published port is what decides who can
+  reach it — and the Compose file binds that to `127.0.0.1`, so out of the box only your own machine
+  can. To publish it on your LAN, set `BIND_ADDRESS=0.0.0.0` in `docker/.env` (or edit the `ports:`
+  line in `docker/compose.yml`):
 
   ```yaml
   ports:
-    - "127.0.0.1:21475:21475"
+    - "0.0.0.0:21475:21475"
   ```
 
   If you do want it reachable from a network, put a reverse proxy with auth in front.

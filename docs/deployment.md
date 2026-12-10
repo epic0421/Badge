@@ -111,15 +111,16 @@ Change it in the file rather than in your shell. Compose prefers the shell when 
 An unset or empty `PORT` fails outright with `no port specified`, so the mistake surfaces as an error
 rather than as a broken mapping.
 
-By default the published port is reachable from your whole LAN. Badge has no authentication, so to
-keep it to your own machine, bind the host side to loopback instead:
+By default the published port is bound to `127.0.0.1`, so only your own machine can reach Badge. It
+has no authentication, so if you want it reachable from the rest of your LAN, either set
+`BIND_ADDRESS` in `.env` and put a reverse proxy with auth in front, or publish the port yourself:
 
 ```yaml
 ports:
-  - "127.0.0.1:${PORT}:${PORT}"
+  - "${BIND_ADDRESS:-127.0.0.1}:${PORT}:${PORT}"
 ```
 
-See [Security](security.md) for what that means in practice.
+See [Security](security.md#what-this-does-not-do) for what that means in practice.
 
 Compose is preferred over a bare `docker run` because all of the hardening below is already in the
 file, where the equivalent `docker run` needs a long flag list to be typed correctly.
@@ -146,10 +147,13 @@ fixes it. The memory cap bounds how big a *single* clip can be, not the size of 
 clip streams to disk in bounded pieces.
 
 Shutdown is coordinated across three places. The server installs a `SIGTERM` handler that refuses
-new connections and lets in-flight downloads finish, then force-exits 10 s later if a stuck client
-keeps one open. `STOPSIGNAL SIGTERM` in the `Dockerfile` makes `docker stop` send exactly that
-signal, and `init: true` puts a real init at PID 1 to forward it. The 15 s `stop_grace_period`
-gives Docker a little more than the app's own 10 s, so a draining download is `SIGKILL`ed only as a
+new connections, then cancels any save or profile scrape still running and waits for those to let go
+of their files, then force-exits 12 s later if anything is still unwinding. The jobs are cancelled
+rather than allowed to finish because a clip that is mid-write can't complete inside the grace
+period anyway, and a half-written file renamed into place is worse than one never started — clips
+already saved stay on disk. `STOPSIGNAL SIGTERM` in the `Dockerfile` makes `docker stop` send exactly
+that signal, and `init: true` puts a real init at PID 1 to forward it. The 15 s `stop_grace_period`
+gives Docker a little more than the app's own 12 s, so a draining download is `SIGKILL`ed only as a
 last resort — not on the same tick the app itself gives up.
 
 The healthcheck lives in the image (`HEALTHCHECK` in the `Dockerfile`) rather than in the Compose
