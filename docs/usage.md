@@ -181,7 +181,7 @@ batch up where it left off, clips and all. It does ask before a refresh that wou
 something: while a fetch is in progress (the clip-metadata and link lookups run in the page, not on
 the server, so they can't be resumed), or when the grid holds clips you'd lose. Outside a download
 the grid isn't stored, so a refresh really does empty it; while one runs, the clips are kept for as
-long as the batch does, and dropped the moment it ends.
+long as the tab is open, and go away with the next load that finds nothing downloading.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder

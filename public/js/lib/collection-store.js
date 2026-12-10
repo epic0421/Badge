@@ -18,6 +18,13 @@
 //   outlived its tab would be a stale one, and the rule for restoring it ("is anything running?")
 //   has no way to tell a two-minute-old collection from a week-old one.
 //
+// Because of that last rule, `clear()` is only ever called where the page has been *told* the batch
+// is over: the boot probe in `resumeSave` (the server says nothing is running), `followSave` when the
+// save it started never attached, and "Clear collection". It is deliberately never called while the
+// page is unloading. Unloading kills the download's stream, and a page that treats that as the batch
+// ending deletes the snapshot a few milliseconds before the incoming load reads it — which is the
+// whole feature, lost.
+//
 // The clip records themselves are the ones Medal gave us, and every field the page renders from
 // them is already treated as untrusted: titles go through `textContent`, thumbnails through
 // `thumbnailUrl`, links through `medalPageUrl`. So a hand-edited value in storage can't get
