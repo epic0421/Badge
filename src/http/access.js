@@ -33,6 +33,16 @@ const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const FORM_CONTENT_TYPES = /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
 
 /**
+ * `[::1]` -> `::1`. A URL's `hostname` keeps the brackets that wrap an IPv6 address, because they're
+ * what tell `http://[::1]:21475` where the host ends and the port begins — but a Host header's
+ * brackets are stripped below, so comparing the two raw means `::1` never equals `[::1]` and every
+ * write from an IPv6 page is refused. Both sides go through this.
+ */
+function unbracket(host) {
+  return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+}
+
+/**
  * The hostname a request arrived for, without its port — the same normalisation the Host check
  * uses, so the two agree about what "this server" is called.
  */
@@ -59,7 +69,7 @@ function originIsThisServer(origin, requestHost) {
   // iframe). Nothing legitimate here ever does, and it is exactly what a hostile embedding produces.
   if (origin === "null") return false;
   try {
-    return new URL(origin).hostname.toLowerCase() === requestHost;
+    return unbracket(new URL(origin).hostname.toLowerCase()) === requestHost;
   } catch {
     return false;
   }
