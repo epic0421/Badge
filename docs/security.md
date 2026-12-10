@@ -146,8 +146,8 @@ Worth stating plainly, so nobody is surprised:
 - **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
   addressable by id, and `GET /download` or `GET /profile` *without* an id attaches to whichever job
   is running — that's how a reloaded page finds its own work. So a client on the same network can
-  watch the progress of a job in flight. Stopping one still requires its id, which is a random
-  random and not guessable (a UUID for a profile read, 24 hex digits for a save), and the ids are
+  watch the progress of a job in flight. Stopping one still requires its id, which is random
+  and not guessable (a UUID for a profile read, 24 hex digits for a save), and the ids are
   never published anywhere. If you expose the port, the
   reverse proxy in front of it is what keeps this private.
 

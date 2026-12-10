@@ -79,8 +79,14 @@ job a different tab started a moment ago.
 
 The two endpoints differ in what a second `POST` means. Asking for a profile that's already being
 scraped **joins** that job, because a second walk of the same profile only costs Medal the work.
-A second `POST /download` is refused with `409` instead, because two batches writing to the same
-folder would collide on filenames — the reply tells the caller to `GET /download` the one running.
+A second `POST /download` is refused with `409` instead — the reply tells the caller to
+`GET /download` the one running.
+
+It isn't a folder clash: each batch gets its own dated subfolder, and a batch that starts the same
+second as one that just ended gets `_1`, `_2`, … It's the CDN socket pool. Every save shares one
+fixed set of connections to `cdn.medal.tv`, because Medal caps aggregate speed rather than
+per-connection speed, so two batches at once don't finish any sooner — they only make each other
+slower while doubling what's in flight.
 
 A finished job stays addressable for an hour, so a page that reloads late is still told how its
 work ended rather than handed a `404`; past that (or past the most recent 20) it's forgotten.

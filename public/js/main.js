@@ -952,8 +952,9 @@ function resumeRunningJobs() {
  *
  * A batch in flight is still a batch in flight: the page locks itself the same way a save always
  * locks, and the button becomes the control that stops it. That includes a batch another tab started
- * — two batches writing to the same folder would collide on filenames, so the page can't offer a
- * second save while one is running, and the button is the only way to stop the one that is.
+ * — only one save runs at a time (they share the one CDN socket pool, so a second buys nothing), so
+ * the page can't offer another save while one is running, and the button is the only way to stop the
+ * one that is.
  */
 async function resumeSave() {
   // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be

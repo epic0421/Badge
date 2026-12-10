@@ -12,7 +12,7 @@ npm-debug.log*
 .github
 
 # The whole Docker folder: the Dockerfile, this file, both Compose files, and the `.env` holding
-# local settings. Compose reads that `.env` and injects the three settings the app needs, so the
+# local settings. Compose reads that `.env` and injects the settings the app needs, so the
 # image never wants the file itself — and Compose requires it to exist, which means `COPY . .` would
 # otherwise bake it in.
 docker/

@@ -8,7 +8,8 @@ No dependencies — it uses Node's built-in test runner.
 npm test          # or: node --test test/
 ```
 
-196 tests. The suite covers the parts with real logic behind them, not the wiring:
+The suite covers the parts with real logic behind them, not the wiring (the runner prints the
+total — it's grown since this doc was written, and a number here only goes stale):
 
 | Area | What's checked |
 | --- | --- |
@@ -116,10 +117,11 @@ public/                  what the browser loads
       format.js          formatBytes, formatDate
       ndjson.js          reads a streamed ndjson response one record at a time
       job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
+      scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
 
 test/                    node --test suite, mirroring the source layout
   server/                tests for src/
-  browser/               tests for public/js/lib/
+  browser/               tests for public/js/ (lib/ and the DOM-free parts of app/)
   shared/                tests for shared/medal-links.js
 ```
 
