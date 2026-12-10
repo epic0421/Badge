@@ -114,18 +114,34 @@ test("a storage that throws is invisible", () => {
   store.clear();
 });
 
-test("only this tab's collection is remembered", () => {
-  // The point of sessionStorage over localStorage: "a save is running" is a fact about the server,
-  // but the grid belongs to one tab. Two tabs get two stores, so a second tab's "Clear collection"
-  // can't empty the grid the first tab is watching.
-  const tabA = memoryStorage();
-  const tabB = memoryStorage();
-  const storeA = createCollectionStore(tabA);
-  const storeB = createCollectionStore(tabB);
+test("a second tab watching the same batch sees the same grid", () => {
+  // The point of localStorage over sessionStorage: the batch runs on the server's clock and every
+  // tab watching it reports the same progress, so the grid it's saving has to be shared too —
+  // otherwise a second tab shows a moving progress bar next to an empty page.
+  const shared = memoryStorage();
+  const tabA = createCollectionStore(shared);
+  const tabB = createCollectionStore(shared);
 
-  storeA.save([clip()]);
-  assert.deepEqual(storeB.load(), [], "a fresh tab sees nothing");
+  tabA.save([clip()]);
+  assert.deepEqual(tabB.load(), [clip()]);
+});
 
-  storeB.clear();
-  assert.equal(storeA.load().length, 1, "and clearing another tab's changes nothing");
+test("clearing is shared too", () => {
+  // The trade-off the shared store buys: emptying the grid in one tab drops the snapshot for all of
+  // them. Documented in lib/collection-store.js — it's the user emptying the grid on purpose.
+  const shared = memoryStorage();
+  const tabA = createCollectionStore(shared);
+  const tabB = createCollectionStore(shared);
+
+  tabA.save([clip()]);
+  tabB.clear();
+  assert.deepEqual(tabA.load(), []);
+});
+
+test("a tab with no batch of its own still starts from what's stored", () => {
+  // Which storage the store is handed is main.js's choice, not this module's business — it just
+  // round-trips through whatever it's given.
+  const storage = memoryStorage();
+  createCollectionStore(storage).save([clip()]);
+  assert.equal(createCollectionStore(storage).load().length, 1);
 });

@@ -52,7 +52,9 @@ let profileOwned = false;
 const scrapeClaim = createScrapeClaim(sessionStorage);
 
 // The grid, remembered for as long as a save is in flight. See lib/collection-store.js.
-const collectionStore = createCollectionStore(sessionStorage);
+// Unlike the claim above, this one is deliberately shared: a second tab opened mid-download shows
+// the batch it is watching, not an empty page.
+const collectionStore = createCollectionStore(localStorage);
 
 /**
  * Lets go of the scrape this page is watching — and stops it on the server only when this page
@@ -685,9 +687,10 @@ function leaveSavingState() {
 async function followSave(download, progress) {
   const ready = await download.ready;
 
-  // Anything but "attached" means there's no running batch for the snapshot written before the
-  // request to describe, so it goes back out with the saving state.
-  if (ready.status !== "attached") collectionStore.clear();
+  // Only once the batch exists does this grid become the one it's saving. Written any earlier, a
+  // save that's refused (another batch holds the slot) would overwrite the grid describing *that*
+  // batch with the clips that never got fetched.
+  if (ready.status === "attached") collectionStore.save(state.clips);
 
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
@@ -768,9 +771,6 @@ async function startSave() {
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
   // can start.
   enterSavingState(download.cancel);
-  // The grid is remembered for the length of the batch, so a refresh brings the clips back with the
-  // progress bar instead of leaving the bar attached to clips nobody can see.
-  collectionStore.save(state.clips);
   setProgress(0, `Starting ${clips.length} download${clips.length === 1 ? "" : "s"}…`);
   await followSave(download, progress);
 }

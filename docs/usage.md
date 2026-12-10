@@ -180,8 +180,13 @@ So **you can refresh during a download** — the browser won't even ask, and the
 batch up where it left off, clips and all. It does ask before a refresh that would cost you
 something: while a fetch is in progress (the clip-metadata and link lookups run in the page, not on
 the server, so they can't be resumed), or when the grid holds clips you'd lose. Outside a download
-the grid isn't stored, so a refresh really does empty it; while one runs, the clips are kept for as
-long as the tab is open, and go away with the next load that finds nothing downloading.
+the grid isn't stored, so a refresh really does empty it; while one runs, the clips are kept until
+the next load that finds nothing downloading.
+
+A second tab opened mid-download shows the same thing: the batch runs on the server, so the tab
+follows it and paints the clips it's saving rather than an empty page beside a moving progress bar.
+The one thing that doesn't cross over is **Clear collection** — it empties the grid everywhere, so a
+later refresh of the tab still downloading comes back to progress without cards.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder
