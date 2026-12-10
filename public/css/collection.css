@@ -1,0 +1,190 @@
+/* The Collection panel: its head, the progress bar, the clip cards and the empty state.
+   The title filter and the pager that live in this panel have their own files. */
+
+.collection-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.summary h2 { margin: 0; font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; }
+.summary-line { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
+.head-actions { display: flex; align-items: center; gap: 0.9rem; }
+.select-all { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-dim); cursor: pointer; user-select: none; }
+.select-all input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  /* Darker than the panel it sits on, so an empty box reads as dark, not light. */
+  background: var(--bg);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.select-all input::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: no-repeat center / 11px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.select-all input:checked { background: var(--accent); border-color: var(--accent); }
+.select-all input:checked::after { opacity: 1; }
+.select-all input:hover:not(:disabled) { border-color: var(--text-faint); }
+.select-all input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.select-all input:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* Progress */
+.progress { margin-top: 1rem; }
+.progress-track { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+/* The fill is always determinate (downloading, then packing) and moves in sub-1% steps,
+   so the transition smooths the stream of chunk updates into one continuous glide. */
+.progress-fill { height: 100%; width: 0; min-width: 24px; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-strong)); transition: width 0.25s ease; }
+/* A phase with no known total (scraping a profile whose size we can't learn up front) can't fill
+   the bar by fraction, so a short pill slides across the track instead. The track clips it, so the
+   pill appears to run in from one edge and out the other. */
+.progress-fill--indeterminate { width: 35%; transition: none; animation: progress-slide 1.2s ease-in-out infinite; }
+@keyframes progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(286%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No sliding for people who've asked the OS to cut animation; a steady half-filled bar still
+     reads as "something is happening" without the movement. */
+  .progress-fill--indeterminate { width: 100%; animation: none; opacity: 0.55; }
+}
+.progress-text { display: block; margin-top: 0.45rem; font-size: 0.8rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* Clips grid */
+.clips {
+  margin-top: 1.1rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.9rem;
+}
+
+.card {
+  background: var(--surface-2);
+  /* 2px in both states so selecting a card only recolours the edge (no width change, no reflow). */
+  border: 2px solid var(--border);
+  /* A softer corner than the small controls inside it (7–9px) so the card reads as the
+     larger surface; matches the panels' radius for a consistent look. */
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.card:hover { border-color: var(--border-strong); }
+
+.thumb-wrap { position: relative; }
+.thumb { aspect-ratio: 16 / 9; width: 100%; object-fit: cover; background: #000; display: block; color: transparent; }
+/* The select checkbox and remove button share one pill style so they read as a pair. */
+.select,
+.remove {
+  position: absolute;
+  top: 6px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.65);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.select {
+  left: 6px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  z-index: 1;
+}
+.select::after {
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: no-repeat center / 13px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.select:checked { background: var(--accent); border-color: var(--accent); }
+.select:checked::after { opacity: 1; }
+.select:hover:not(:disabled) { border-color: var(--text-faint); }
+.select:checked:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.select:disabled { cursor: not-allowed; opacity: 0.5; }
+/* Selected: same 1px border thickness as an unselected card (so nothing reflows), just recoloured
+   lime, plus a faint lime wash on the body so the whole card reads as chosen. The tint lives here
+   only; unselected cards stay neutral. */
+.card.selected {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.remove {
+  right: 6px;
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0;
+}
+.card:hover .remove { opacity: 1; }
+.remove:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+.remove:disabled { opacity: 0 !important; cursor: not-allowed; }
+
+.card-body { padding: 0.7rem 0.8rem 0.85rem; display: flex; flex-direction: column; gap: 0.55rem; flex: 1; }
+.card-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  /* Multi-line clamp: standard line-clamp where supported, webkit fallback for now. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.card-meta { display: flex; flex-wrap: wrap; gap: 0.35rem; font-size: 0.74rem; color: var(--text-dim); }
+/* The title doubles as a link to the clip on Medal.tv. It stays inline so only the words
+   themselves are clickable, keeps the title's own colour until you hover it, and doesn't
+   make every card read as a wall of links. */
+.card-link { display: inline; color: inherit; text-decoration: none; cursor: pointer; }
+.card-link:hover { color: var(--accent-strong); text-decoration: underline; }
+.card-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.chip { background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.5rem; }
+.chip.game { color: var(--accent-strong); border-color: rgba(203, 246, 68, 0.35); }
+
+.card-foot { margin-top: auto; display: flex; align-items: center; gap: 0.5rem; }
+.clip-size { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+/* Upload date sits right beside the size; tabular figures keep the two columns aligned. */
+.clip-date { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.clip-sep { font-size: 0.75rem; color: var(--text-faint); }
+/* The size is probed after the card is built; hide the dot until it arrives so the date never
+   leads with a stray separator. */
+.clip-size:empty + .clip-sep { display: none; }
+/* A clip's video link arrives after the card does, so the foot says so until it lands. */
+.clip-link-state { font-size: 0.75rem; color: var(--text-faint); font-style: italic; margin-left: auto; }
+.clip-link-state.failed { color: var(--danger); font-style: normal; }
+.clip-link-state.ready { display: none; }
+
+/* Empty state: reserves the height of one card row so the panel doesn't collapse when clips are cleared. */
+.empty {
+  margin-top: 1.1rem;
+  min-height: 235px;
+  padding: 2.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--text-faint);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.empty svg { opacity: 0.55; }
+.empty-title { margin: 0.7rem 0 0.15rem; font-size: 0.95rem; font-weight: 600; color: var(--text-dim); }
+.empty-hint { margin: 0; font-size: 0.85rem; }
+.empty b { color: var(--text-dim); font-weight: 600; }

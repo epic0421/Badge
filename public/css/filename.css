@@ -1,0 +1,115 @@
+/* Advanced: filename builder panel. */
+
+.filename-panel { padding: 0; overflow: hidden; }
+.filename-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 1rem 1.25rem;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-align: left;
+}
+.filename-toggle:hover { color: var(--text); }
+.filename-toggle .chevron { transition: transform 0.18s ease; flex: none; }
+html.advanced-open .filename-panel .filename-toggle .chevron { transform: rotate(90deg); }
+.filename-toggle-label { font-weight: 600; color: var(--text); }
+.filename-toggle-hint { color: var(--text-faint); font-size: 0.82rem; margin-left: auto; }
+
+.filename-body { display: none; padding: 0 1.25rem 1.25rem; }
+html.advanced-open .filename-panel .filename-body { display: block; }
+
+/* While a bulk save runs the panel is frozen: dim the controls and drop the grab cursor. */
+.filename-panel.locked .filename-list,
+.filename-panel.locked .filename-format { opacity: 0.5; }
+.filename-panel.locked .part { cursor: default; }
+.filename-panel.locked .part:active { cursor: default; }
+/* A disabled select (date left out, or a save in progress) has to look unclickable, not just
+   reject a click: dim the text, sink the surface, weaken the border and fade the chevron. */
+.filename-select:disabled {
+  cursor: not-allowed;
+  color: var(--text-faint);
+  background-color: var(--surface);
+  border-color: var(--border);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.filename-intro { margin: 0 0 0.85rem; font-size: 0.85rem; color: var(--text-dim); }
+.filename-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.part {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: grab;
+  user-select: none;
+}
+.part:active { cursor: grabbing; }
+.part.dragging { opacity: 0.4; }
+.part.drop-before { box-shadow: -3px 0 0 var(--accent); }
+.part.drop-after { box-shadow: 3px 0 0 var(--accent); }
+.part:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.part.off {
+  background: transparent;
+  border-style: dashed;
+  color: var(--text-faint);
+}
+.part.off .part-label { text-decoration: line-through; }
+.part.nope { animation: nope 0.28s ease; }
+@keyframes nope {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+.part-grip {
+  flex: none;
+  width: 14px;
+  height: 16px;
+  background-image: radial-gradient(currentColor 1.4px, transparent 1.5px);
+  background-size: 5px 5px;
+  background-position: center;
+  color: var(--text-faint);
+}
+.part-label { font-size: 0.9rem; }
+
+.filename-format { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; font-size: 0.85rem; color: var(--text-dim); }
+.filename-select {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+  min-width: 9.5rem;
+  background-color: var(--surface-2);
+  /* Themed down-chevron replaces the native OS arrow so it matches the app's iconography. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6a6a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 15px;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 2rem 0.45rem 0.7rem;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.filename-select:hover:not(:disabled) {
+  border-color: var(--text-faint);
+  background-color: var(--surface-hover);
+}
+/* Suppress the native focus ring so the only highlight is the hover state. */
+.filename-select:focus { outline: none; }
+
+.filename-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.9rem; flex-wrap: wrap; }
+.filename-preview-label { margin: 0; font-size: 0.82rem; color: var(--text-faint); }
+.filename-preview { color: var(--text-dim); font-variant-numeric: tabular-nums; word-break: break-all; }

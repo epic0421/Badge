@@ -1,0 +1,61 @@
+/* Design tokens, the reset and the page shell. Every other file in css/ builds on these
+   custom properties, so this one has to load first. */
+
+:root {
+  /* Neutral greys — matching medal.tv's own zinc-based dark surfaces. */
+  --bg: #121212;
+  --surface: #1c1c1c;
+  --surface-2: #252525;
+  --surface-hover: #2c2c2c;
+  --border: #303030;
+  --border-strong: #454545;
+  --text: #ececec;
+  --text-dim: #a6a6a6;
+  --text-faint: #767676;
+  /* medal.tv's brand green (its --color-brand-primary-400 / --color-accent-primary). */
+  --accent: #cbf644;
+  --accent-strong: #dafd57;
+  --accent-hover: #e4ff7a;
+  --accent-ink: #161617;
+  --accent-tint: #28301a; /* faint lime wash for a selected card's body */
+  --danger: #ff6b6b;
+  --danger-strong: #ff8585;
+  --danger-ink: #2a0a0a;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+.app {
+  max-width: 56rem;
+  margin: 0 auto;
+  padding: 3.5rem 1.25rem 4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+/* Masthead */
+.hero-logo { display: block; margin: 0 auto; }
+.masthead { text-align: center; }
+.brand { display: inline-flex; align-items: center; gap: 0.6rem; }
+.masthead h1 { margin: 0; font-size: 1.55rem; font-weight: 650; letter-spacing: -0.02em; }
+.tagline { margin: 0.5rem 0 0; color: var(--text-dim); font-size: 0.92rem; }
+
+/* Footer */
+.foot { text-align: center; font-size: 0.78rem; color: var(--text-faint); }
+.disclaimer { margin: 0; line-height: 1.5; }

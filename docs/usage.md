@@ -1,0 +1,173 @@
+# Using Badge
+
+Everything the page does: adding clips, reading the collection, and saving.
+
+---
+
+## Adding clips
+
+Paste links into the box and press **Fetch clips**. One link per line; the two kinds can be
+mixed freely.
+
+| Link | Adds |
+| --- | --- |
+| `https://medal.tv/clips/<clip-id>/<clip-name>` | that one clip |
+| `https://medal.tv/u/<profile-name>` | every public clip on that profile |
+
+A few things the box forgives, because people paste in a hurry:
+
+- **Run-together links** are split apart — `…/clips/1https://medal.tv/clips/2` is two links.
+- **Missing schemes** (`medal.tv/clips/…`) and **locale prefixes** (`/en/u/name`) both work.
+- **Tracking noise** (`?utm_source=…`, `#fragments`) is stripped, and every spelling of the
+  same clip — `/clips/abc`, `/clips/abc/embed`, `/games/x/clips/abc` — counts as one clip.
+
+Re-fetching is cheap and safe. Clips already in the collection are skipped, so re-reading a
+profile only adds what's new; the links box is rewritten to drop the ones you already have.
+Profiles *are* re-read every time, since their clip lists change.
+
+New clips land on **top** of the collection, so the last thing you fetched is the first thing
+you see. Within one Fetch, profiles come first (in the order you listed them) and then pasted
+clip links, and each profile's own clips stay newest-first.
+
+Be considerate about rate limits when scripting against the server. Badge already works hard to
+respect Medal's — see [Guest sessions](how-it-works.md#guest-sessions) and
+[Disguised clips](how-it-works.md#disguised-clips) — but hammering it from a script undoes that
+work on your behalf.
+
+---
+
+## "Log in to watch" clips
+
+Clips a profile marks as login-only are downloaded too. Medal doesn't actually withhold them:
+its API swaps the video for a stand-in of Medal's own branding and flags the record
+`requireLogin`, which is why the profile grid says you need an account while opening the clip's
+link plays it fine. Badge fetches the real file the way the clip page does — see
+[Disguised clips](how-it-works.md#disguised-clips).
+
+Those clips are *not* resolved during the profile read — each one costs a whole clip page.
+Instead the read hands every clip over immediately (title, thumbnail, link) and the page fills
+the video links in behind the list as they arrive, counting up as it goes:
+
+```
+Getting clip links 412/932 · 3 unavailable
+```
+
+The collection is on screen in about two seconds either way. The page is frozen while links are
+being chased, because saving a clip before its link lands is a clip that fails — **Fetch clips**
+doubles as the cancel control, and what's listed when you stop is exactly what's ready to save.
+
+Only clips Medal won't hand over at all end up without a link, and those are reported as
+`couldn't be read`.
+
+---
+
+## File sizes
+
+The `MB / MB` total under **Collection** is *selected / whole collection*, on disk. Medal
+reports no file sizes anywhere, so each one has to be probed from the CDN — and only once its
+video link is known. Sizes therefore ride along behind the links: as links land they're queued
+and probed in batches, and each answer streams back as it arrives. The total starts climbing
+straight away and settles shortly after the last link does. A `+` next to the total means some
+sizes are still on their way.
+
+---
+
+## Filtering
+
+Once the collection holds anything, a **Filter by title** box appears above it. It's instant and
+local — no requests, and it never changes what's selected or what gets downloaded. A clip stays
+visible if its title contains *all* the words you typed, in any order, ignoring case:
+
+```
+diamond cave   →   Minecraft Cave With Diamonds
+```
+
+Clearing the box (or pressing its ×) brings everything back.
+
+Because filtering is only about what's on screen, **Select all** while filtered acts on the
+*visible* clips only — it won't quietly change clips you've filtered away from seeing. The
+`x/y clips` summary and the Save button always describe the whole collection, so a filtered view
+can't trick you into downloading less than you meant to.
+
+---
+
+## Paging
+
+Collections are split into pages of 24 clips, so a 1,000-clip profile doesn't build a thousand
+cards at once. Only the current page is in the DOM; selection is kept per clip, so paging back
+and forth keeps everything exactly where you left it. On narrow screens the numbered buttons
+collapse to a compact `Page X of Y` label with Prev/Next.
+
+---
+
+## Filenames
+
+The **Advanced** panel builds the saved file name out of five parts — Game, Uploader, Title,
+Date, Time. Drag the tiles to reorder them, click one to leave it out (at least one always
+stays on), and pick a date format. The choice is remembered in `localStorage`. The default
+produces:
+
+```
+Minecraft_username_Best-clip-title-ever_2022-01-17_14.05.33.mp4
+```
+
+---
+
+## Saving
+
+**Download all** sends the selected clips to the server, which downloads each one into its output
+folder as its own `.mp4` file. The whole batch is saved together in a subfolder named for the moment
+you fetched it, in your own timezone (like `2026-12-07_03.08.09`), so separate downloads stay
+separate on disk. The clips
+stream to disk in pieces, so neither the page nor the server ever holds a whole clip in memory — a
+batch of a thousand clips costs the same as one.
+
+The page shows live progress as the clips land: how many are done, and which one is downloading
+right now. Each file's modified date is set to the date the clip was recorded, not the moment you
+downloaded it.
+
+Where the files land depends on how you run Badge:
+
+- **Docker** — the `downloads` folder inside `docker` (bind-mounted into the container as
+  `/data/downloads`).
+- **Plain Node** — the `downloads` folder inside the project directory.
+
+Set `OUTPUT_DIR` to change it (see [Configuration](configuration.md)).
+
+A clip that fails is reported and skipped, so one dead link no longer takes the whole batch down
+with it.
+
+---
+
+## Status messages
+
+The status line next to **Fetch clips** is where everything the page wants to tell you appears.
+The phrases worth knowing:
+
+| Message | Meaning |
+| --- | --- |
+| `Reading @name… 412 clips so far` | A profile is streaming in. The count climbs as pages land. |
+| `Added 167 clips to your collection.` | The headline result of a Fetch. |
+| `Nothing new to fetch.` | Every link in the box is already in the collection. |
+| `Nothing new to add — those clips are already in your collection.` | The links were fetched, but added nothing. |
+| `Paste some Medal links first.` | The box was empty. |
+| `3 links couldn't be read` | Medal wouldn't hand those pasted links over. |
+| `Getting clip links 412/932` | Video links are still arriving in the background. |
+| `Getting clip links 412/932 · 5 unavailable` | …and 5 of them Medal won't give us at all. |
+| `5 clips couldn't be read.` | The background link pass finished with 5 dead clips. |
+| `Stopped getting links — what's listed is ready to save.` | You cancelled a link pass. |
+| `Stopped reading @name.` | You cancelled a profile read. |
+| `@name has no public clips.` | A real answer, not a failure — the profile is empty. |
+| `@name: Medal rate limited us, so some clips are missing` | The profile is bigger than what could be read. |
+| `Couldn't read @name — Couldn't reach Medal — please try again.` | Worth retrying. |
+| `Stopped — 12 saved, 1 failed before you cancelled.` | You cancelled a save; 12 files did land. |
+| `Saved 23 clips to the downloads folder.` | The save finished. |
+| `Saved 23 clips to the downloads folder — 1 failed.` | Finished, but 1 clip couldn't be fetched. |
+| `Tick at least one clip to download.` | Nothing was selected for the save. |
+
+A save that was already running when the page loaded is picked up again silently — the page
+re-attaches to it and the progress line resumes where it left off.
+
+---
+
+[← README](../README.md) · [How it works →](how-it-works.md)

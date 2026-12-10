@@ -1,0 +1,129 @@
+# Security
+
+The server is a proxy that fetches from the internet on the user's behalf, so its threat model is
+mostly about *not* becoming an open proxy. Each control below is enforced in code, not by
+convention.
+
+---
+
+## Outbound requests are confined to one host
+
+The server only ever fetches `https://cdn.medal.tv/…` on the default port, and follows redirects
+only while they stay on that host. The explicit port check matters: `https://cdn.medal.tv:4443/`
+has the right hostname but is a different service, and `http://cdn.medal.tv/` is plain-text and
+spoofable.
+
+Redirects are followed with `redirect: "manual"` so every hop is checked. A hop off-host is an
+error, not a "keep going" — returning the 3xx response instead would hand the browser a redirect
+with no Location to follow, which reads as a corrupt download. So `/proxy` can't be turned into an
+open proxy.
+
+The allow-list lives in `src/cdn/client.js`, deliberately next to the fetch that uses it, which is
+what makes it hard to bypass.
+
+---
+
+## Static files are confined to `public/` and `shared/`
+
+The path is resolved and checked for containment *before* and *after* following symlinks, so a link
+planted in `public/` can't point at `/etc/passwd`. Containment is compared with `path.relative`,
+not `startsWith` — `/app/public` is a prefix of `/app/public-secret`, but `relative()` would say
+`../public-secret/…`. Malformed escapes and NUL bytes are refused rather than crashed on.
+
+---
+
+## The `Host` header is allow-listed
+
+`localhost` and IP literals are always accepted; anything else must be in `ALLOWED_HOSTS`.
+This is a DNS-rebinding defence. Without it, a page on any site the user visits can point a
+`<video>` or `fetch` at `http://localhost:21475/proxy?url=…` and drive the server as an open proxy —
+the browser sends whatever Host the attacker's DNS resolves to, so the only defence is to reject
+hosts we didn't expect.
+
+In a rebinding attack the browser is told to talk to the attacker's own domain, so the header reads
+`evil.test:21475` even though the address resolved to `127.0.0.1` — which is exactly what this check
+catches. A request that reached us by address, or by the loopback name, is one the user aimed at
+this machine deliberately, which is why those are exempt.
+
+---
+
+## Responses carry a locked-down CSP
+
+Plus the usual `nosniff`, `X-Frame-Options`, `referrer-policy` and `permissions-policy` headers,
+applied before any handler can write — so even a 404 carries them.
+
+This is defence in depth rather than the main line: the app builds its DOM with `textContent` and
+never evals, so there's no injection point to close today. But a fixed CSP means a future mistake
+gets caught in the console instead of in production, and it costs nothing.
+
+`script-src` allows `'unsafe-inline'` only because two boot scripts in `index.html` paint the
+Advanced panel before the module loads (they exist to avoid a visible flash on reload). Everything
+else is locked to this origin; thumbnails are allowed from `https://*.medal.tv` because that's
+where they live.
+
+---
+
+## Anything pasted into an href is vetted
+
+`medalPageUrl()` in `shared/medal-links.js` returns an empty string for anything that isn't a plain
+`https://medal.tv/…` url, or that carries whitespace, control characters or quotes. An href is a
+classic injection point, and the value comes from whatever was pasted or from Medal's API.
+
+The same care applies to the filenames the `/download` route writes: only the final path component
+of a clip's `name` is used, path separators and control characters are stripped, leading dots are
+removed (a bare `.` or `..` would be a traversal), and `.mp4` is appended when missing — so a
+hostile name can never write outside the output folder.
+
+---
+
+## Request bodies are bounded
+
+Every `POST` has a byte cap, and the limit is counted in bytes rather than characters so the cap
+means what it says. Chunks are collected as Buffers and decoded once at the end — concatenating
+them into a string instead would corrupt any multi-byte character straddling two chunks, silently
+mangling non-ASCII profile names.
+
+---
+
+## The container runs unprivileged
+
+No capabilities, `no-new-privileges`, a read-only root filesystem, and the image's built-in
+`node` user. The guest-token cache is written owner-only (`0600`) because it holds live API keys.
+
+These are the container's protections, so they apply when you run Badge in Docker (the default);
+running it directly with Node skips them. Everything else on this page is enforced by the app and
+applies either way. See [Running without Docker](deployment.md#running-without-docker).
+
+---
+
+## What this does *not* do
+
+Worth stating plainly, so nobody is surprised:
+
+- **No authentication.** Anyone who can reach the port can use the server as a Medal downloader.
+  The server binds all interfaces, and the Compose file's `"21475:21475"` publishes it on all of the
+  host's — so out of the box the container is reachable from your LAN. To keep it local-only, bind
+  the published port to loopback in `docker/compose.yml`:
+
+  ```yaml
+  ports:
+    - "127.0.0.1:21475:21475"
+  ```
+
+  If you do want it reachable from a network, put a reverse proxy with auth in front.
+- **No TLS.** Terminate TLS in front of it if this is ever exposed. The
+  `cross-origin-opener-policy` header is only meaningful over `https`, and is set anyway so it's
+  correct the moment it sits behind a TLS-terminating proxy.
+- **No rate limiting of its own clients.** The server polices its own concurrency toward Medal, not
+  requests arriving at it.
+- **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
+  addressable by id, and `GET /download` or `GET /profile` *without* an id attaches to whichever job
+  is running — that's how a reloaded page finds its own work. So a client on the same network can
+  watch the progress of a job in flight. Stopping one still requires its id, which is a random
+  random and not guessable (a UUID for a profile read, 24 hex digits for a save), and the ids are
+  never published anywhere. If you expose the port, the
+  reverse proxy in front of it is what keeps this private.
+
+---
+
+[← Deployment](deployment.md) · [Development →](development.md)

@@ -1,0 +1,331 @@
+# API reference
+
+The server exposes a small HTTP API. The browser page is its only client today, but every
+endpoint is plain JSON/ndjson and easy to drive with `curl`.
+
+All endpoints are same-origin. Errors are **plain text**, not JSON — the page reads the body of
+any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
+as `{"error":"…"}`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/metadata` | Many clip links → clip records (streamed) |
+| `POST` | `/profile` | One profile link → every clip on it (job, streamed) |
+| `GET` | `/profile` | Attach to a running or finished profile job |
+| `DELETE` | `/profile` | Stop a profile job by id |
+| `POST` | `/search` | Medal's own clip search |
+| `POST` | `/sizes` | Many CDN urls → file sizes (streamed) |
+| `POST` | `/resolve` | Many clip links → video urls (streamed) |
+| `POST` | `/download` | Selected clips → written to the output folder (job, progress streamed) |
+| `GET` | `/download` | Attach to a running or finished save job |
+| `DELETE` | `/download` | Stop a save job by id |
+| `GET` | `/proxy` | One CDN url → the video, streamed |
+| `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
+
+A known API path called with the wrong method answers `405` with an `Allow` header rather than
+falling through to the file lookup and reporting `404`.
+
+---
+
+## The clip record
+
+`/metadata`, `/profile` and `/search` all return the same shape:
+
+```json
+{
+  "username": "username",
+  "title": "Best clip title ever",
+  "game": "Minecraft",
+  "date": "2022-01-17T14:05:33.000Z",
+  "url": "https://cdn.medal.tv/mediac/…",
+  "thumbnail": "https://cdn.medal.tv/…",
+  "link": "https://medal.tv/clips/abc"
+}
+```
+
+A clip Medal disguises comes back with `"url": ""` and `"needsUrl": true` — its real file costs
+a whole clip page to obtain, so it isn't paid for up front. The browser asks for those
+separately from `/resolve` and paints them in as they land. See
+[Disguised clips](how-it-works.md#disguised-clips).
+
+---
+
+## Jobs
+
+`/profile` and `/download` both run as **jobs**: the work happens on the server's clock, not on the
+connection that started it. Closing the response — a reload, a navigation, a phone locking — only
+detaches a *viewer*; the scrape or save carries on, and any viewer can come back to it. That's why
+both are `ndjson` streams with a `snapshot` first line: a page that returns halfway through is
+redrawn from the snapshot rather than by replaying the lines it missed.
+
+Each job has an id — a UUID for a profile read, 24 hex digits for a save. The two verbs that go
+with `POST` are the same on both endpoints:
+
+```bash
+curl -N "http://localhost:21475/download?job=<id>"   # attach to that job
+curl -X DELETE "http://localhost:21475/download?job=<id>"   # stop it
+```
+
+`GET` with no `?job=` attaches to whichever job is currently running — that's how a reloaded page
+finds its own. `DELETE` *requires* the id: falling back to "whichever is running" would let a stale
+page stop a job a different tab started a moment ago.
+
+| Reply | When |
+| --- | --- |
+| `400` | the id isn't a valid job id, or a `DELETE` omitted `?job=` |
+| `404` | nothing is running (`GET` with no id), or the job is finished and forgotten |
+| `409` | `POST /download` while a batch is already running |
+
+The two endpoints differ in what a second `POST` means. Asking for a profile that's already being
+scraped **joins** that job, because a second walk of the same profile only costs Medal the work.
+A second `POST /download` is refused with `409` instead, because two batches writing to the same
+folder would collide on filenames — the reply tells the caller to `GET /download` the one running.
+
+A finished job stays addressable for an hour, so a page that reloads late is still told how its
+work ended rather than handed a `404`; past that (or past the most recent 20) it's forgotten.
+
+`DELETE` replies with JSON rather than the usual plain text, because the caller needs the counts —
+a batch stopped with 12 clips saved and 1 failed has to be reported accurately, and the page may
+not be attached any more to hear it from the stream. `/download` reports the batch's counters:
+
+```json
+{ "job": "…", "cancelled": true, "total": 23, "done": 12, "failed": 1 }
+```
+
+`/profile` reports how far the scrape got instead:
+
+```json
+{ "job": "…", "cancelled": true, "clips": 180 }
+```
+
+---
+
+## `POST /metadata`
+
+```bash
+curl -N -X POST http://localhost:21475/metadata \
+     -H 'content-type: application/json' \
+     -d '{"urls": ["https://medal.tv/clips/abc", "https://medal.tv/clips/def"]}'
+```
+
+Responds `application/x-ndjson` — one record per line, flushed as soon as it's ready, so the
+page can start drawing immediately instead of waiting for the slowest link:
+
+```json
+{"i":1,"username":"…","title":"…","game":"…","date":"…","url":"…","thumbnail":"…"}
+{"i":0,"username":"…","title":"…","game":"…","date":"…","url":"…","thumbnail":"…"}
+```
+
+`i` is the index into the urls that were sent, so the caller can restore the original order
+(which decides where clips land in the collection) even though lines arrive out of order. A link
+whose line never arrived stays a hole, which the caller reports as not-found.
+
+| Limit | Value |
+| --- | --- |
+| Links per request | 500 (extras are dropped, not rejected) |
+| Parallel scrapes | 20 |
+
+Each link is looked up through Medal's API directly rather than by fetching the clip's page — a
+few times quicker and a fraction of the download. The page is only fetched as a fallback, if the
+API doesn't know the clip.
+
+---
+
+## `POST /profile`
+
+```bash
+curl -N -X POST http://localhost:21475/profile \
+     -H 'content-type: application/json' \
+     -d '{"url": "https://medal.tv/u/username"}'
+```
+
+Responds `application/x-ndjson`. The scrape runs as a **job** on the server's clock (see
+[Jobs](#jobs)), so closing the connection only detaches a viewer — the read carries on and can be
+re-attached to. Each line reports where the scrape has got to:
+
+```json
+{"status":"snapshot","job":"…","url":"…","state":"running","count":120,"clips":[…]}
+{"status":"progress","job":"…","count":180,"newClips":[…]}
+{"status":"result","job":"…","username":"…","clips":[…],"note":"","error":""}
+{"status":"cancelled","job":"…","count":180}
+```
+
+The first line is always a `snapshot`: everything read so far, so a page that reloaded halfway is
+redrawn from it rather than by replaying the lines it missed. `progress` lines carry only what the
+latest page added. On a scrape that has already finished, `clips` is empty — its clips arrive on the
+`result` line that follows in the same tick, so there's no point serialising a thousand of them
+twice. The closing `result` line is the same shape the old blocking reply had —
+`{ username, clips, note, error }` — so nothing downstream changed.
+
+`note` carries a ready-made explanation when the profile couldn't be read in full ("Medal rate
+limited us, so some clips are missing"), or when the profile is simply empty. `error` is reserved
+for what's worth retrying — without that split, a quiet profile and a broken fetch look
+identical.
+
+The clips arrive without their video urls (most of a profile's clips are disguised); the browser
+fills those in from `POST /resolve`.
+
+| Limit | Value |
+| --- | --- |
+| Clips per profile | 5,000 |
+| Page size | 60 (the largest the API accepts) |
+| Concurrent profile jobs | 4 (a fifth is refused with `429`) |
+
+Asking for a profile that's already being scraped **joins** that job rather than starting a second
+one, so two tabs reading the same profile cost Medal one walk.
+
+---
+
+## `POST /search`
+
+The collection's filter box is local, but the server also exposes Medal's own clip search for
+anything you *haven't* added yet:
+
+```bash
+curl -X POST http://localhost:21475/search \
+     -H 'content-type: application/json' \
+     -d '{"query": "rocket league"}'
+```
+
+→ `{ "clips", "error" }`, in the same clip shape `/profile` returns, so the links can be pasted
+straight into the box. Medal caps a search at 50 clips and can't page past them; queries shorter
+than two characters are refused. Never throws — a failure arrives as `error`.
+
+---
+
+## `POST /sizes`
+
+```bash
+curl -N -X POST http://localhost:21475/sizes \
+     -H 'content-type: application/json' \
+     -d '{"urls": ["https://cdn.medal.tv/…"]}'
+```
+
+Responds `application/x-ndjson`: `{"i":0,"bytes":43637588}`. `bytes` is `0` when the size is
+unknown, and any url that isn't on Medal's CDN gets a free "unknown" rather than being fetched.
+
+Probing from the browser is slow — it only holds a handful of HTTP/1.1 connections to the server,
+so a 137-clip profile trickles through four at a time and each probe pays for a
+browser→server→CDN round trip. Asking the server instead lets the probes run 32-wide straight to
+the CDN, which measured ~10× faster on a full profile.
+
+| Limit | Value |
+| --- | --- |
+| Urls per request | 5,000 |
+| Body size | 4 MB |
+| Parallel probes | 32 |
+
+---
+
+## `POST /resolve`
+
+```bash
+curl -N -X POST http://localhost:21475/resolve \
+     -H 'content-type: application/json' \
+     -d '{"links": ["https://medal.tv/clips/abc"]}'
+```
+
+Responds `application/x-ndjson`:
+
+```json
+{"link":"https://medal.tv/clips/abc","url":"https://cdn.medal.tv/mediac/…"}
+{"link":"https://medal.tv/clips/def","url":""}
+```
+
+`url` is empty when Medal won't hand the clip over. Lines carry the link they belong to rather
+than an index, because resolution finishes out of order and the caller may be asking for a mix of
+clips it already has and clips it doesn't.
+
+Links are deduped server-side, so the same clip pasted as a share url and an invite url only
+costs one page. It also fixes a collection that has gone stale: a download that fails comes back
+through this endpoint for a fresh url and retries once before giving up.
+
+| Limit | Value |
+| --- | --- |
+| Links per request | 2,000 (over the limit is a `400`, not a partial answer) |
+| Parallel lookups | 12 |
+
+The parallelism is deliberately lower than the list walks use: every disguised clip costs a full
+clip page against a hard rate limit, and past ~12 the extra workers mostly earn 429s and sit out
+the 10-second window they were told to wait for.
+
+---
+
+## `POST /download`
+
+Downloads the selected clips into the server's output folder (`OUTPUT_DIR`) — into a dated subfolder
+named for the fetch time in the browser's timezone (see the `x-badge-tz` header below), each clip as
+its own `.mp4` — and streams progress back as `application/x-ndjson`. The batch runs as a **job**
+(see [Jobs](#jobs)), so the save survives a reload. The body is a JSON array of clip records:
+
+```bash
+curl -N -X POST http://localhost:21475/download \
+     -H 'content-type: application/json' \
+     -H 'x-badge-tz: 480' \
+     -d '[{"url":"https://cdn.medal.tv/…","name":"Minecraft_title","date":"2022-01-17T14:05:33.000Z","size":43637588,"link":"https://medal.tv/clips/abc"}]'
+```
+
+The optional `x-badge-tz` header is the caller's UTC offset in minutes — the value of JavaScript's
+`Date.prototype.getTimezoneOffset()`, so `480` for UTC−8. The server stamps the dated subfolder with
+the fetch time shifted into that zone, so a server running in UTC (as the Docker image does) still
+names the folder with the user's wall-clock time. Omit it and the server's own local time is used.
+
+The first line is a `snapshot` of where the batch stands, then one line per clip as it moves, then a
+closing `batch` line:
+
+```json
+{"status":"snapshot","job":"…","total":2,"done":1,"failed":0,"cancelled":false,"running":true,"active":[…]}
+{"index":0,"name":"Minecraft_title","file":"Minecraft_title.mp4","status":"start"}
+{"index":0,"file":"Minecraft_title.mp4","status":"progress","bytes":1048576,"total":43637588}
+{"index":0,"file":"Minecraft_title.mp4","status":"done","bytes":43637588}
+{"index":1,"name":"Other","file":"Other.mp4","status":"error","error":"CDN responded 403"}
+{"status":"batch","job":"…","ok":1,"failed":1,"cancelled":false}
+```
+
+`index` is the position in the array that was sent, so the caller can match a line to its clip
+without the two ends agreeing on order. `progress` lines are throttled to at most one per clip per
+300 ms. A clip that fails is reported and skipped — the batch continues — and the stream ends when
+every clip has been attempted.
+
+The server writes each clip to a temporary file, then renames it into place and stamps its modified
+time with the clip's `date`, so the file on disk carries the moment the clip was recorded rather
+than when it was downloaded.
+
+| Limit | Value |
+| --- | --- |
+| Body size | 4 MB |
+| Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
+
+Filenames are sanitised — only the final path component of `name` is used, path separators and
+control characters are stripped, and `.mp4` is appended when missing — so a hostile `name` can
+never write outside the output folder. Duplicates within a batch get `_1`, `_2`, …
+
+The legacy `application/x-www-form-urlencoded` `data=<json>` body is still accepted, but a raw JSON
+array is what the page sends now.
+
+---
+
+## `GET /proxy`
+
+```
+GET /proxy?url=https://cdn.medal.tv/…&size=43637588
+```
+
+Browsers can't fetch from Medal's CDN directly (CORS), so the server does it for them. `size` is
+optional: it's the clip's byte count from the size probe, and it lets the server skip the CDN
+round trip that confirms a clip is worth splitting.
+
+| Behaviour | |
+| --- | --- |
+| `size` ≥ 8 MB | probed, then fetched in parallel byte ranges and reassembled |
+| `size` < 8 MB, or absent | one plain passthrough |
+| `Range: bytes=…` | forwarded when well-formed, so a client can cheaply probe a total |
+
+A malformed or multi-part `Range` is ignored and the whole file served, rather than passed to
+`fetch()` unchecked. If a split download fails part way through, the response is *destroyed*
+rather than ended — a truncated file is worse than a failed one, so the browser reports the
+download as broken instead of saving half a clip.
+
+---
+
+[← How it works](how-it-works.md) · [Configuration →](configuration.md)

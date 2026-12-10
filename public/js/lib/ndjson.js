@@ -1,0 +1,51 @@
+// Reading a `application/x-ndjson` response one record at a time.
+//
+// Both /sizes and /resolve stream: one JSON object per line, flushed as soon as it's ready, so
+// the page can paint progress instead of waiting for the slowest item. Lines arrive split across
+// network chunks, so the trailing fragment has to be held back until its rest turns up.
+//
+// A torn final line (the stream died mid-object) is dropped rather than thrown: a partial answer
+// is normal here — the caller counts what it got against what it asked for.
+
+/**
+ * Reads `response` to the end, calling `onRecord(parsedObject)` for each complete line.
+ *
+ * Resolves when the stream ends, is cancelled or breaks — never rejects, because a stream that
+ * stops early is how these endpoints behave when a tab goes away.
+ */
+export async function readNdjson(response, onRecord) {
+  if (!response.body) return;
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+
+  const consume = (line) => {
+    if (!line.trim()) return;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      return; // A torn final line; nothing useful to do with it.
+    }
+    onRecord(record);
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop(); // keep the trailing partial line for the next chunk
+      for (const line of lines) consume(line);
+    }
+    consume(pending);
+  } catch {
+    // Aborted or disconnected mid-stream; whatever was reported already stands.
+    // Only a bail-out needs the cancel — cancelling a stream we read to the end of makes
+    // Chrome report the finished request as aborted.
+    reader.cancel().catch(() => {});
+  }
+}
