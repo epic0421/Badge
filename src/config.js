@@ -11,18 +11,19 @@ export const PUBLIC_DIR = path.join(APP_ROOT, "public");
 export const SHARED_DIR = path.join(APP_ROOT, "shared");
 
 /**
- * The three settings that must carry a real value once they're declared at all.
+ * The settings that must carry a real value once they're declared at all.
  *
  * They're the ones where a blank is never deliberate: an empty `PORT` publishes nothing, an empty
- * `USER_AGENT` sends a header Medal may not answer, and an empty `ALLOWED_HOSTS` reads like a
- * mistake sitting next to the two that surround it. `docker/.env` is required and declares all
- * three, so a blank there is a half-edited file rather than a choice — and the container would
- * otherwise come up looking healthy while refusing every request.
+ * `USER_AGENT` sends a header Medal may not answer, and an empty `ALLOWED_HOSTS` or `TZ` reads like
+ * a mistake sitting next to the settings around it. `docker/.env` is required and declares all of
+ * them, so a blank there is a half-edited file rather than a choice — and the container would
+ * otherwise come up looking healthy while refusing every request, or quietly stamping every batch
+ * folder in a zone the operator never picked.
  *
  * Absent is different from empty, and stays fine: running without Docker normally sets none of
  * them, and the defaults below are what that gets.
  */
-const REQUIRED_WHEN_SET = new Set(["PORT", "ALLOWED_HOSTS", "USER_AGENT"]);
+const REQUIRED_WHEN_SET = new Set(["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]);
 
 /** Reads an env var, refusing a value that's present but blank. */
 function readSetting(name, fallback) {

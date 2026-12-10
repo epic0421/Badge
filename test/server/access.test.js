@@ -40,6 +40,32 @@ test("the Origin is compared by host, ignoring scheme and port", () => {
   assert.equal(checkAccess(request("POST", { origin: "http://localhost:8080", ...JSON_BODY })).ok, true);
 });
 
+test("an IPv6 host matches its own origin", () => {
+  // `new URL(...).hostname` keeps the brackets around an IPv6 address while the Host header's are
+  // stripped, so the two never matched and every POST and DELETE from http://[::1]:21475 came back
+  // 403 — the page loaded and was then unable to do anything at all.
+  const cases = [
+    ["[::1]:21475", "http://[::1]:21475"],
+    ["[::1]", "http://[::1]"],
+    ["[::1]:21475", "http://[::1]"], // port-insensitive, like every other case here
+    ["[::1]:21475", "https://[::1]"], // and scheme-insensitive, for a TLS-terminating proxy
+    ["[fe80::1]:21475", "http://[fe80::1]:21475"],
+  ];
+  for (const [host, origin] of cases) {
+    const result = checkAccess(request("POST", { host, origin, ...JSON_BODY }));
+    assert.equal(result.ok, true, `${origin} against ${host}`);
+  }
+});
+
+test("an IPv6 host still refuses a different origin", () => {
+  // A malformed bracketed host is a throw, and a throw is a refusal, not a pass.
+  for (const origin of ["http://[::2]:21475", "http://[::1.evil.test]", "http://localhost:21475"]) {
+    const result = checkAccess(request("POST", { host: "[::1]:21475", origin, ...JSON_BODY }));
+    assert.equal(result.ok, false, origin);
+    assert.equal(result.status, 403, origin);
+  }
+});
+
 test("a suffix look-alike origin is refused", () => {
   const result = checkAccess(request("POST", { origin: "http://localhost.evil.test", ...JSON_BODY }));
   assert.equal(result.ok, false);

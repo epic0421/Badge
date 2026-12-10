@@ -92,7 +92,7 @@ cp .env.example .env
 docker compose -f compose.build.yml up --build
 ```
 
-The file holds three settings — `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` — and each ships with a
+The file holds four settings — `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` — and each ships with a
 working value that must keep one: the app refuses to start on a line that's present but blank. To
 take a default instead, delete the line. Everything else, including where clips are written, already
 has a sensible default baked into the image. See [Configuration](configuration.md) for what each of

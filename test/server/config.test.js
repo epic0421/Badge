@@ -31,10 +31,10 @@ async function loadConfig(env) {
   }
 }
 
-test("a declared-but-empty PORT, ALLOWED_HOSTS or USER_AGENT refuses to start", async () => {
+test("a declared-but-empty PORT, ALLOWED_HOSTS, USER_AGENT or TZ refuses to start", async () => {
   // The point of the check: under Docker these arrive from a required .env, so a blank line is a
   // half-edited file, and a server that comes up anyway looks healthy while failing every request.
-  for (const name of ["PORT", "ALLOWED_HOSTS", "USER_AGENT"]) {
+  for (const name of ["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]) {
     const { error } = await loadConfig({ [name]: "" });
     assert.ok(error instanceof Error, `${name}: expected a throw`);
     assert.match(error.message, new RegExp(`^${name} is set but empty`));

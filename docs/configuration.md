@@ -12,15 +12,15 @@ docker compose up
 ```
 
 Omitting a variable is how you take a default. Leaving it *empty* is not the same thing, and for
-three of them it's a startup error: `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` abort with a message
-naming the variable. A blank there is a half-edited file, not a choice — and a container that comes
-up with a blank `PORT` or `USER_AGENT` looks healthy while refusing every request, which is far
+four of them it's a startup error: `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` abort with a
+message naming the variable. A blank there is a half-edited file, not a choice — and a container that
+comes up with a blank `PORT` or `USER_AGENT` looks healthy while refusing every request, which is far
 slower to diagnose than a process that exits and says why. Delete the line instead of emptying it.
 
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
 
-The first three rows are the settings `.env.example` ships with, listed in the order it lists them.
+The first four rows are the settings `.env.example` ships with, listed in the order it lists them.
 The rest follow, grouped by what they affect.
 
 | Variable | Default | In `.env.example` | Meaning |
@@ -28,6 +28,7 @@ The rest follow, grouped by what they affect.
 | `PORT` | `21475` | ✅ | Port to listen on. |
 | `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
 | `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
+| `TZ` | `America/Los_Angeles` | ✅ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. An unrecognised name is reported and the default used. |
 | `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | ❌ | Where a page that failed to parse is written. |
 | `FETCH_TIMEOUT_MS` | `20000` | ❌ | How long Medal may take to answer before a request gives up. |
@@ -35,7 +36,6 @@ The rest follow, grouped by what they affect.
 | `LOOKAHEAD` | `8` | ❌ | How many byte-range pieces of one clip are fetched ahead of the browser. |
 | `BUFFER_BYTES` | `50331648` (48 MB) | ❌ | Ceiling on pieces downloaded but not yet handed to the browser. |
 | `SAVE_CONCURRENCY` | `4` | ❌ | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
-| `TZ` | `America/Los_Angeles` | ❌ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. An unrecognised name is reported and the default used. |
 | `LOG_LEVEL` | `info` | ❌ | How much the server logs. See [Logging](#logging). |
 
 Three more values appear in `.env` but are never read by the app, so they aren't in the table above:
