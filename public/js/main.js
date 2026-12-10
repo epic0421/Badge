@@ -667,10 +667,6 @@ function enterSavingState(cancel) {
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
-  // The stored grid only exists to survive a refresh *of a page that is saving*. With the batch
-  // over there's no job left to come back to, so it's dropped rather than left to be restored by
-  // some later load that has nothing to do with it.
-  collectionStore.clear();
   setSaveButtonMode("save");
   setBusy(linksFrozen);
   syncFilenameLock();
@@ -688,6 +684,10 @@ function leaveSavingState() {
  */
 async function followSave(download, progress) {
   const ready = await download.ready;
+
+  // Anything but "attached" means there's no running batch for the snapshot written before the
+  // request to describe, so it goes back out with the saving state.
+  if (ready.status !== "attached") collectionStore.clear();
 
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
@@ -815,6 +815,10 @@ function onClearCollectionClicked() {
   linksFrozen = false;
   setBusy(false);
   state.clips = [];
+  // The stored grid describes the collection, so it goes with it. Without this, clips the user
+  // deliberately emptied could come back: a save started in another tab and a refresh here would
+  // attach to that batch and restore what this tab had just thrown away.
+  collectionStore.clear();
   resetFilter();
   resetPage();
   render();
