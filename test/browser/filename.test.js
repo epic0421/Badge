@@ -39,6 +39,16 @@ test("titleCase leaves accented letters alone", () => {
   assert.equal(titleCase("JOÃO"), "JOÃO");
 });
 
+test("titleCase leaves the tail of a contraction alone", () => {
+  // An apostrophe is not a letter, so "capitalise after any non-letter" produced "Assassin'S
+  // Creed" and "Don'T" — and game names are full of contractions.
+  assert.equal(titleCase("assassin's creed"), "Assassin's Creed");
+  assert.equal(titleCase("assassin’s creed"), "Assassin’s Creed"); // curly
+  assert.equal(titleCase("don't"), "Don't");
+  assert.equal(titleCase("garry's mod"), "Garry's Mod");
+  assert.equal(titleCase("don't starve together"), "Don't Starve Together");
+});
+
 test("makeFilename joins the parts and sanitises them", () => {
   const name = makeFilename(CLIP);
   // Spaces become hyphens, disallowed characters are dropped, parts are joined with "_".
