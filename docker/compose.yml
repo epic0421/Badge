@@ -1,0 +1,65 @@
+# Runs Badge from the published image — no source checkout needed, and nothing is built.
+#
+# This is the default file, so `docker compose up` from this folder picks it. `compose.build.yml`
+# extends it to build the same service from source instead; the hardening below is defined once,
+# here, and shared by both.
+#
+# Pinned so the Compose project (and its network) stays `badge` rather than taking the folder's
+# name. `container_name` below already fixes the container's own name.
+name: badge
+
+services:
+  badge:
+    image: ghcr.io/epic0421/badge:latest
+    container_name: badge
+    init: true
+    restart: unless-stopped
+
+    # The app force-exits 10s after SIGTERM, so allow a little more before SIGKILL.
+    stop_grace_period: 15s
+
+    # Required — `cp .env.example .env` first. Everything here comes from that file; there is no
+    # `environment` block to duplicate it. Note that `.env` overrides the image's defaults, so
+    # OUTPUT_DIR deliberately stays out of it: the image sets it, and a second copy could drift
+    # away from the mount below.
+    #
+    # Compose reads this file from *this* folder, not the repository root, which is why `.env` lives
+    # here alongside the Compose files rather than at the top level.
+    env_file:
+      - path: .env
+        required: true
+
+    # One PORT value moves both sides. Set it in .env, not the shell: Compose prefers the shell when
+    # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
+    # 8080 while the container kept listening on the port in .env.
+    ports:
+      - "${PORT}:${PORT}"
+
+    # The one writable place besides /tmp. Compose resolves this relative to this file, so the clips
+    # land in `docker/downloads`. Created if missing; it must stay owned by uid 1000 to match the
+    # container's `node` user, or the writes fail under the read-only root.
+    volumes:
+      - ./downloads:/data/downloads
+
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # The only resource limit worth setting. Clips stream to disk in bounded pieces, so this caps a
+    # single clip's slice, not the size of the save. No CPU/PID caps — one thread, no subprocesses.
+    mem_limit: 1g
+    memswap_limit: 1g
+
+    # No healthcheck: the image declares one (HEALTHCHECK in the Dockerfile), so restating it here
+    # would only risk the two drifting apart.
+
+    # Bounded so a long-lived container can't fill the host disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"

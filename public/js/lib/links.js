@@ -1,0 +1,40 @@
+// Cleaning up whatever the user pasted into the box.
+//
+// The rules for what counts as a clip link vs a profile link live in shared/medal-links.js,
+// which the server imports too — the browser decides which links are profiles, and the server
+// re-parses the link it's handed to find the profile name, so the two ends have to agree.
+
+import { clipKey, profileNameFrom, separateMedalLinks, stripTracking } from "@shared/medal-links.js";
+
+/**
+ * Split pasted text into unique medal links (and anything that isn't). Handles links run
+ * together: "…/clips/1https://medal.tv/clips/2" is two links, not one broken one.
+ */
+export function parseLinks(text) {
+  const separated = separateMedalLinks(text);
+
+  const seen = new Set();
+  const profiles = [];
+  const clips = [];
+  const invalid = [];
+
+  for (const rawLine of separated.split("\n")) {
+    const line = rawLine.trim().replace(/[",\s]*$/, "");
+    if (!line) continue;
+
+    if (!/^https:\/\/medal\.tv\/./.test(line)) {
+      invalid.push(line);
+      continue;
+    }
+
+    // Keyed by name, so "/u/Minism" and "/en/u/Minism" count as the same profile.
+    const name = profileNameFrom(line);
+    const key = name ? `profile:${name.toLowerCase()}` : clipKey(line);
+    if (seen.has(key)) continue; // duplicate
+    seen.add(key);
+
+    (name ? profiles : clips).push(stripTracking(line));
+  }
+
+  return { profiles, clips, invalid };
+}

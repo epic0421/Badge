@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+
+# Local config — copy .env.example instead
+.env
+
+# Saved clips. These are downloaded media, not source, and they're bind-mounted into the
+# container as /data/downloads.
+downloads/
+
+# Logs
+*.log
+
+# Test artifacts: static.test.js plants a __test-link-* symlink in public/ and a public-secret/
+# sibling dir. They're normally cleaned up, but ignore them so a stray one never gets committed.
+public/__test-*
+public-secret/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

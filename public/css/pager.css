@@ -1,0 +1,71 @@
+/* Pagination controls under the clips grid. */
+
+.pager {
+  margin-top: 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.pager-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem;
+}
+.pager-nav,
+.pager-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 2.1rem;
+  height: 2.1rem;
+  padding: 0 0.6rem;
+  background: var(--surface-2);
+  color: var(--text-dim);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.pager-nav:hover:not(:disabled),
+.pager-num:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--text-faint);
+}
+.pager-nav:disabled,
+.pager-num:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.pager-num.current {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.pager-gap {
+  padding: 0 0.15rem;
+  color: var(--text-faint);
+  user-select: none;
+}
+.pager-current {
+  display: none;
+  padding: 0 0.35rem;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.pager-info {
+  margin: 0.6rem 0 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}

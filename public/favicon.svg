@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Badge">
+  <!-- Medal mark: a ribbon (lanyard) holding a double-ring medallion with a download arrow.
+       "Badge" = a Medal.tv medal + a bulk downloader. Stroke style mirrors the app's own icons
+       (round caps/joins); the lime accent (#cbf644) sits on the app's dark surface so the tile
+       reads on any background. -->
+  <rect width="64" height="64" rx="14" fill="#121212"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#303030" stroke-width="1.5"/>
+  <g stroke="#cbf644" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <!-- ribbon tails, filled with the tile colour so the medallion sits cleanly on top -->
+    <path d="M18 6 L26 6 L34 28 L28 30 Z" fill="#121212"/>
+    <path d="M46 6 L38 6 L30 28 L36 30 Z" fill="#121212"/>
+    <!-- medallion -->
+    <circle cx="32" cy="40" r="16" fill="#121212"/>
+    <circle cx="32" cy="40" r="10.5" fill="none"/>
+    <!-- download arrow (shaft reaches into the inner ring but not past it) -->
+    <path d="M32 31 V43" fill="none"/>
+    <path d="M27 38 L32 44 L37 38" fill="none"/>
+    <path d="M26 48 H38" fill="none"/>
+  </g>
+</svg>

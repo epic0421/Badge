@@ -1,0 +1,363 @@
+// The download job store: a save runs on the server's own clock, not on the page's connection.
+//
+// A save used to live and die with the HTTP request that started it — `response.on("close")`
+// aborted the whole batch, so reloading the tab (or a phone locking its screen) killed every clip
+// that was mid-write. This moves that work off the request: `POST /download` creates a job that
+// keeps running whether or not anyone is watching, and the page is only a viewer of it. A viewer
+// can detach (reload, navigate away) and come back to `GET /download?job=…`, which hands it a
+// snapshot of where the job got to and then the live events from that point on.
+//
+// The stream is newline-delimited JSON, one object per line:
+//
+//   {"status":"snapshot","job":"…","total":23,"done":5,"failed":1,"cancelled":false,"running":true,"active":[…]}
+//   {"index":0,"name":"My clip","file":"My clip.mp4","status":"start"}
+//   {"index":0,"file":"My clip.mp4","status":"progress","bytes":1048576,"total":43637588}
+//   {"index":0,"file":"My clip.mp4","status":"done","bytes":43637588}
+//   {"index":1,"file":"Other.mp4","status":"error","error":"CDN responded 403"}
+//   {"status":"batch","job":"…","ok":21,"failed":1,"cancelled":false}              (last line)
+//
+// A snapshot is sent *instead of* replaying the events a viewer missed, which keeps a job's memory
+// flat: it holds a handful of counters and the clips in flight, never a log. The counts in the
+// snapshot are the viewer's starting point, so anything it sees afterwards is new.
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { OUTPUT_DIR, SAVE_CONCURRENCY_CLIPS } from "../config.js";
+import { isAllowedVideoUrl } from "../cdn/client.js";
+import { writeClipToDisk } from "../cdn/stream.js";
+import { runPool } from "../utils/concurrency.js";
+import { realVideoUrl } from "../medal/clip-url.js";
+import { clipIdFrom } from "../../shared/medal-links.js";
+import { createJobStore } from "./job-store.js";
+
+const PROGRESS_INTERVAL_MS = 300; // cap how often per-clip byte progress is streamed
+
+// One batch at a time. The page can't start a second (its button is a Cancel while a job runs), so
+// this only bites a second tab or a scripted client — and two batches at once would just make both
+// of them slow, since they share the one CDN socket pool anyway.
+const MAX_ACTIVE_JOBS = 1;
+
+const store = createJobStore({ isRunning: (job) => job.status === "running" });
+
+/**
+ * A job: the clips to fetch, the counters every viewer is told about, and the responses currently
+ * watching it. Nothing here is tied to a request — a job with no viewers at all still runs to
+ * completion, which is the entire point.
+ */
+function createJob(clips, tzOffset) {
+  // Names are assigned serially up front so two clips sharing a title never race for the same
+  // file, and each is a bare basename so a hostile `name` can't escape the output folder.
+  const used = new Set();
+  const job = store.createJob(crypto.randomBytes(12).toString("hex"));
+  job.status = "running"; // "running" | "done" | "cancelled"
+  // Minutes behind UTC the requesting browser reported, so the batch folder is stamped in the
+  // user's wall-clock time even when this server runs in another zone (e.g. UTC in a container).
+  job.tzOffset = Number.isFinite(tzOffset) ? clampTzOffset(tzOffset) : null;
+  job.tasks = clips.map((clip, index) => ({ clip, index, fileName: uniqueFileName(clip.name, used) }));
+  job.total = clips.length;
+  job.done = 0;
+  job.failed = 0;
+  // index -> the last progress event of each clip being fetched right now.
+  job.active = new Map();
+  job.controller = new AbortController();
+  job.summary = null;
+  return job;
+}
+
+/** The one job that's still fetching, if any. */
+export function runningJob() {
+  return store.running();
+}
+
+export function findJob(id) {
+  return store.find(id);
+}
+
+/**
+ * Registers a batch and starts it running detached. Returns `{ ok: false, job }` when a batch is
+ * already in flight — `job` is that batch, which is the one the caller should show rather than
+ * starting a second.
+ *
+ * The batch's first await is a `mkdir`, so nothing is emitted before the caller has had its chance
+ * to attach a viewer: a caller that starts a job and attaches in the same tick sees every event.
+ */
+export function startJob(clips, tzOffset) {
+  store.sweep();
+
+  if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
+
+  const job = store.add(createJob(clips, tzOffset));
+  // Deliberately not awaited: the batch outlives the request that started it. runBatch never
+  // rejects, so there's nothing here that can become an unhandled rejection.
+  runBatch(job);
+  return { ok: true, job };
+}
+
+const VIEWERS = { snapshot, terminal: (job) => job.summary };
+
+/**
+ * Hands `response` the job's current state and, while the job runs, every event after it.
+ *
+ * The snapshot and the listener registration happen in the same tick, which is what makes the deal
+ * honest: no event can slip out between the counts the viewer was given and the events it's sent
+ * afterwards. A finished job sends its snapshot and summary and closes immediately, so every viewer
+ * — first one or late one — ends on the same `batch` line.
+ */
+export function attach(job, response) {
+  store.attach(job, response, VIEWERS);
+}
+
+/** Asks a running job to stop. Clips already on disk stay; the ones mid-write are discarded. */
+export function cancelJob(job) {
+  if (job.status !== "running") return false;
+  job.controller.abort();
+  return true;
+}
+
+/**
+ * Drives a job to the end: a small pool of workers pulls clips off the queue, each writing one file
+ * at a time. Never rejects — a clip that fails is counted and skipped, and an aborted job simply
+ * stops pulling work — because nobody is awaiting it once the first viewer has gone.
+ */
+async function runBatch(job) {
+  const { signal } = job.controller;
+  const dir = await batchOutputDir(job.tzOffset);
+
+  let next = 0;
+  async function worker() {
+    while (!signal.aborted && next < job.tasks.length) {
+      await runTask(job, job.tasks[next++], dir);
+    }
+  }
+
+  try {
+    await runPool(job.tasks.length, SAVE_CONCURRENCY_CLIPS, worker);
+  } catch (error) {
+    // runTask swallows everything it can, so this is our bug rather than a bad clip. Say so, but
+    // still close out the job and its viewers instead of leaving them hanging.
+    console.error("Download job ended early:", error?.stack || error);
+  }
+
+  finish(job, signal.aborted ? "cancelled" : "done");
+}
+
+/**
+ * The folder one batch writes into: `OUTPUT_DIR` plus a subfolder stamped with the moment the batch
+ * was fetched, in the same shape as the default filename's date and time (`2026-12-07_02.55.13`).
+ * The stamp is the fetch time — the moment Download all was pressed — not the clips' recorded dates,
+ * so everything one batch saves shares one folder regardless of when the clips were made.
+ *
+ * Only one batch runs at a time, but a fresh batch can start the same second a previous one ended,
+ * so a name already on disk gets `_1`, `_2`, … rather than having two batches share a folder. The
+ * first `mkdir` is the batch's first await, which is what lets a caller that starts a job and
+ * attaches in the same tick see every event.
+ */
+async function batchOutputDir(tzOffset) {
+  const stamp = fetchStamp(new Date(), tzOffset);
+  for (let n = 0; ; n += 1) {
+    const name = n === 0 ? stamp : `${stamp}_${n}`;
+    const dir = path.join(OUTPUT_DIR, name);
+    try {
+      // Not `recursive: true`: that resolves happily when `dir` already exists, which would let a
+      // second batch in the same second share the first one's folder and rename straight over its
+      // files. Creating the parent separately keeps this call strict about the last component.
+      await fs.promises.mkdir(path.dirname(dir), { recursive: true });
+      await fs.promises.mkdir(dir);
+      return dir;
+    } catch (error) {
+      if (error.code === "EEXIST") continue; // a batch already claimed this second
+      // Anything else (permissions, a file sitting where the folder should be): fall back to the
+      // flat output folder rather than failing the whole batch over where it wanted to file itself.
+      console.error("Could not create the dated output folder, saving flat:", error?.message || error);
+      return OUTPUT_DIR;
+    }
+  }
+}
+
+/**
+ * `2026-12-07_02.55.13` — date and time, filename-safe, matching the default filename parts.
+ *
+ * `tzOffset` is the requesting browser's UTC offset in minutes (its `getTimezoneOffset()`, so
+ * positive for zones behind UTC). When present, the instant is shifted into that zone before
+ * reading the parts, so a server running in UTC still stamps the folder with the user's wall-clock
+ * time. Without it, the server's own local time is used.
+ */
+function fetchStamp(date, tzOffset) {
+  const p = (n) => String(n).padStart(2, "0");
+  const local = Number.isFinite(tzOffset) ? new Date(date.getTime() - tzOffset * 60_000) : date;
+  return `${local.getFullYear()}-${p(local.getMonth() + 1)}-${p(local.getDate())}_${p(local.getHours())}.${p(local.getMinutes())}.${p(local.getSeconds())}`;
+}
+
+/** Keeps a client-supplied UTC offset sane: whole minutes within the real range of zones. */
+function clampTzOffset(offset) {
+  const minutes = Math.round(offset);
+  return Math.max(-14 * 60, Math.min(14 * 60, minutes));
+}
+
+/**
+ * Downloads one clip to a temporary file, then atomically renames it to its final name and stamps
+ * the original clip date as its modified time. A stale page URL is retried once against the
+ * authoritative clip endpoint. Failures are reported to any viewer and the partial file removed.
+ */
+async function runTask(job, task, dir) {
+  const { clip, index, fileName } = task;
+  const finalPath = path.join(dir, fileName);
+  const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
+  const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
+  const progress = makeProgressReporter(job, index, fileName);
+  const { signal } = job.controller;
+
+  emit(job, { index, name: clip.name, file: fileName, status: "start" });
+  try {
+    // A clip with no url is the normal state of one Medal disguises, not an error: the page
+    // stays selectable and the lookup happens here, so one clip we hadn't resolved yet costs
+    // that clip and not the batch.
+    const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip);
+    if (!target) throw new Error("Couldn't find a video link for this clip.");
+
+    let bytes;
+    try {
+      bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, progress);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const freshUrl = await recoverUrl(clip);
+      if (!freshUrl) throw error;
+      bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, progress);
+    }
+
+    await fs.promises.rename(tmpPath, finalPath);
+    await applyClipDate(finalPath, clip.date);
+    job.done += 1;
+    emit(job, { index, name: clip.name, file: fileName, status: "done", bytes });
+  } catch (error) {
+    await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+    // Aborting a job throws for every clip it had in flight; those aren't failures, they're clips
+    // the user asked to stop, and counting them would report a cancelled batch as a broken one.
+    if (!signal.aborted) {
+      job.failed += 1;
+      emit(job, { index, name: clip.name, file: fileName, status: "error", error: error.message });
+    }
+  }
+}
+
+/** The state a viewer needs to carry on from: totals, what's in flight, and where the job stands. */
+function snapshot(job) {
+  return {
+    status: "snapshot",
+    job: job.id,
+    total: job.total,
+    done: job.done,
+    failed: job.failed,
+    cancelled: job.status === "cancelled",
+    // Whether there's still work to do. A viewer that comes back to a batch that finished while it
+    // was away reports the outcome rather than showing a progress bar that never moves.
+    running: job.status === "running",
+    active: [...job.active.values()],
+  };
+}
+
+/** Closes the job out: no more events, one summary line, and every viewer's stream ends. */
+function finish(job, status) {
+  if (job.status !== "running") return;
+  job.status = status;
+  job.finishedAt = Date.now();
+  job.active.clear();
+  job.summary = {
+    status: "batch",
+    job: job.id,
+    ok: job.done,
+    failed: job.failed,
+    cancelled: status === "cancelled",
+  };
+
+  store.broadcast(job, job.summary);
+  store.endViewers(job);
+}
+
+/** Fans one event out to every viewer. A job that's over emits nothing. */
+function emit(job, event) {
+  if (job.status !== "running") return;
+  // A clip that has started is in flight whether or not it has reported bytes yet, so both events
+  // claim the slot: a viewer attaching in the first moments of a clip still gets it named.
+  if (event.status === "start" || event.status === "progress") job.active.set(event.index, event);
+  else if (event.status === "done" || event.status === "error") job.active.delete(event.index);
+
+  store.broadcast(job, event);
+}
+
+/**
+ * Turns a clip title into a unique, safe `<base>.mp4` filename within the output folder. Only the
+ * final path component of the title is used and all path separators and control characters are
+ * stripped, so the result can never be a path that leaves the folder. `used` tracks names already
+ * handed out in this batch so duplicates get a numeric suffix instead of overwriting each other.
+ */
+function uniqueFileName(name, used) {
+  let base = String(name ?? "")
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
+    .replace(/^\.+/, "")
+    .trim()
+    .replace(/\.mp4$/i, "")
+    .slice(0, 120);
+  if (!base) base = "clip";
+
+  let candidate = `${base}.mp4`;
+  for (let n = 1; used.has(candidate.toLowerCase()); n += 1) {
+    candidate = `${base}_${n}.mp4`;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+/**
+ * Sets a saved file's modified (and access) time to the clip's original date, so the file on disk
+ * carries the moment the clip was recorded rather than the moment it was downloaded. Silently does
+ * nothing if the clip has no usable date.
+ */
+async function applyClipDate(filePath, dateValue) {
+  const date = toValidDate(dateValue);
+  if (!date) return;
+  await fs.promises.utimes(filePath, date, date).catch(() => {});
+}
+
+function toValidDate(value) {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Builds a throttled progress callback that streams at most one `progress` line per clip per
+ * interval, so a fast download doesn't flood every viewer with byte counts.
+ */
+function makeProgressReporter(job, index, fileName) {
+  let last = 0;
+  return (bytes, total) => {
+    const now = Date.now();
+    if (now - last < PROGRESS_INTERVAL_MS) return;
+    last = now;
+    emit(job, { index, file: fileName, status: "progress", bytes, total: Number.isFinite(total) ? total : null });
+  };
+}
+
+/**
+ * When a download fails, asks Medal for the clip's authoritative URL and returns it if it differs
+ * from the one we tried and is still an allowed host. Returns null if the clip id is unknown, the
+ * lookup itself fails, or the URL is unchanged — in which case the original error stands.
+ */
+async function recoverUrl(clip) {
+  const clipId = clip.link ? clipIdFrom(clip.link) : "";
+  if (!clipId) return null;
+  let freshUrl;
+  try {
+    // useCache: false — the url we just failed on is still inside its signature window, so a
+    // cached answer would be that same dead url handed straight back.
+    freshUrl = await realVideoUrl(clipId, { useCache: false });
+  } catch {
+    return null;
+  }
+  return freshUrl && freshUrl !== clip.url && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
+}

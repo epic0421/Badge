@@ -1,0 +1,16 @@
+/* Narrow-screen overrides. Must load last: these rules intentionally win over the
+   base rules for the same selectors in the other files. */
+
+@media (max-width: 480px) {
+  .app { padding-top: 2.5rem; }
+  .collection-head { flex-direction: column; align-items: stretch; }
+  .collection-head .btn { justify-content: center; }
+  .status { margin-left: 0; width: 100%; }
+
+  /* Pager: swap the numbered buttons for a compact "Page X of Y" label and let
+     prev/next split the row so they stay comfortably tappable. */
+  .pager { gap: 0.5rem; }
+  .pager-pages { display: none; }
+  .pager-current { display: inline; margin: 0 auto; }
+  .pager-nav { flex: 1 1 0; justify-content: center; min-width: 0; }
+}

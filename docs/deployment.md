@@ -1,0 +1,239 @@
+# Deployment
+
+Docker is the primary way to run Badge. The app has no runtime dependencies, so the image is just
+Node plus the source.
+
+There are two ways to get that image: pull one that's already built, or build it from this
+repository. Pulling is quicker and runs no source of its own — you only take the Compose files from
+the checkout, never the app code; building means you're running exactly the code in front of you.
+Both produce the same thing, and everything below this section applies to either.
+
+Everything Docker-related lives in the `docker` folder:
+
+| File | What it's for |
+| --- | --- |
+| `docker/compose.yml` | runs the published image — the default, picked up by a bare `docker compose up` |
+| `docker/compose.build.yml` | builds the same service from this repository's source |
+| `docker/Dockerfile` | the image itself |
+| `docker/Dockerfile.dockerignore` | what `COPY` may see; the name is what BuildKit looks for beside the Dockerfile |
+| `docker/.env.example` | template for the required `docker/.env` |
+| `docker/downloads/` | where saved clips land |
+
+The two Compose files aren't two copies of the same config. `compose.build.yml` inherits everything
+from `compose.yml` with `extends` and adds only a `build:` block and a local `image:` name, so the
+hardening has one definition and can't drift between the two ways of running it.
+
+One consequence of the folder: Compose resolves `env_file:` and `volumes:` relative to the Compose
+file, not the repository root, and reads `.env` for `${PORT}` from that same folder. That's why `.env`
+belongs in `docker/` and why the clips go to `docker/downloads`.
+
+---
+
+## Pulling the published image
+
+A prebuilt image is published to the GitHub Container Registry for every release and every commit to
+`main`, for both `linux/amd64` and `linux/arm64`:
+
+```
+ghcr.io/epic0421/badge
+```
+
+Note the lowercase `badge`. The repository is named `Badge`, but the registry requires image names to
+be lowercase, so the two differ only in capitalisation.
+
+Tags follow the usual convention:
+
+| Tag | Points at |
+| --- | --- |
+| `1.2.3` | the `v1.2.3` release, exactly |
+| `1.2`, `1` | the newest patch within that minor / major line |
+| `latest` | the tip of `main` — never an older release |
+
+`latest` moves with `main`, so pin a version tag if you'd rather not be moved along by someone
+else's idea of the current version. There's no per-commit tag, so to hold an exact commit on `main`,
+pin the digest instead: `ghcr.io/epic0421/badge@sha256:<digest>`.
+
+The image is public, so pulling it needs no `docker login` and no token — an anonymous
+`docker pull` works:
+
+```bash
+docker pull ghcr.io/epic0421/badge
+```
+
+Then run it with Compose, which is where all the hardening described below already lives. You need
+`docker/compose.yml` from the repository and a `docker/.env` beside it — the latter isn't checked in,
+so create it from the template. You don't need the rest of the source, and nothing is built:
+
+```bash
+cd docker
+cp .env.example .env
+docker compose up -d
+```
+
+`compose.yml` is the file that pulls, so a bare `docker compose up` finds it and needs no flags. To
+run a release rather than the tip of `main`, change the `image:` tag in that file.
+
+If you'd rather not use Compose at all, the plain `docker run` invocation in
+[Without Compose](#without-compose-docker-build--docker-run) works unchanged once you swap the image
+name — it has no build step to begin with.
+
+---
+
+## Building it yourself
+
+`docker/.env` is required — Compose refuses to start without it — so create it first, then name the
+build file:
+
+```bash
+cd docker
+cp .env.example .env
+docker compose -f compose.build.yml up --build
+```
+
+The file holds three settings — `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` — and only `PORT` needs a
+value; leave the others at their defaults. Everything else, including where clips are written,
+already has a sensible default baked into the image. See [Configuration](configuration.md) for what
+each of the ten settings does and how to change one.
+
+The `-f` is needed because Compose only auto-loads `compose.yml`, and that one pulls. Everything
+besides the `build:` block is inherited from it, so the two run the same locked-down service.
+
+Then open <http://localhost:21475>. Downloaded clips land in the `downloads` folder inside `docker`.
+To run on another port, change `PORT` in `.env` — both the container's listen port and the published
+host port follow it.
+
+Change it in the file rather than in your shell. Compose prefers the shell when it substitutes
+`${PORT}` into the `ports:` line, but reads `.env` itself for the container, so
+`PORT=8080 docker compose up` would publish 8080 while the app kept listening on the port in `.env`.
+An unset or empty `PORT` fails outright with `no port specified`, so the mistake surfaces as an error
+rather than as a broken mapping.
+
+By default the published port is reachable from your whole LAN. Badge has no authentication, so to
+keep it to your own machine, bind the host side to loopback instead:
+
+```yaml
+ports:
+  - "127.0.0.1:${PORT}:${PORT}"
+```
+
+See [Security](security.md) for what that means in practice.
+
+Compose is preferred over a bare `docker run` because all of the hardening below is already in the
+file, where the equivalent `docker run` needs a long flag list to be typed correctly.
+
+---
+
+## What the Compose file locks down
+
+| | |
+| --- | --- |
+| Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and a `docker/downloads` bind mount at `/data/downloads` for saved clips |
+| Privileges | runs as the image's `node` user (UID/GID `1000:1000`), all capabilities dropped, `no-new-privileges` |
+| Limits | 1 GB memory |
+| Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
+| Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
+
+The app writes to `/tmp` (the guest-token cache and the failed-page dump) and to `/data/downloads`
+(the downloaded clips). `/data/downloads` is bind-mounted from `docker/downloads` on the host, so
+your clips survive the container and you can open them directly. The host folder is owned by your own
+UID (1000), which matches the container's `node` user, so the app can write there even though the
+rest of the filesystem is read-only. Compose creates `docker/downloads` if it's missing; if you
+create it with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads` fixes it. The
+memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams
+to disk in bounded pieces.
+
+Shutdown is coordinated across three places. The server installs a `SIGTERM` handler that refuses
+new connections and lets in-flight downloads finish, then force-exits 10 s later if a stuck client
+keeps one open. `STOPSIGNAL SIGTERM` in the `Dockerfile` makes `docker stop` send exactly that
+signal, and `init: true` puts a real init at PID 1 to forward it. The 15 s `stop_grace_period`
+gives Docker a little more than the app's own 10 s, so a draining download is `SIGKILL`ed only as a
+last resort — not on the same tick the app itself gives up.
+
+The healthcheck lives in the image (`HEALTHCHECK` in the `Dockerfile`) rather than in the Compose
+file, so it applies to `docker run` too, and there's only one copy to keep correct. It uses Node's own `fetch` instead of `wget`, so it depends on the runtime and not on
+whatever shell tools the base image ships, and it requests `/` — which proves static serving works,
+not just that the socket is open.
+
+---
+
+## Reaching it by hostname
+
+The server refuses unknown `Host` headers as a DNS-rebinding defence (see
+[Security](security.md)). `localhost` and any IP literal are always accepted, so a local run needs
+no configuration. To reach the container by a real name, set it in `.env`:
+
+```ini
+ALLOWED_HOSTS=medal.lan
+```
+
+Behind a reverse proxy, list the name the browser used, not the address the proxy connects to. Caddy
+and nginx forward the original `Host` header by default, so a request for `https://medal.lan` arrives
+at Badge reading `Host: medal.lan` and is refused with `400 bad host` unless that exact name is
+listed. The proxy's own upstream address (`127.0.0.1:21475`, say) is irrelevant here — it never
+appears in the header.
+
+No edit to `compose.yml` is needed: every variable in `.env` is passed to the container, so any
+setting can be changed there. Restart afterwards, since Compose reads `.env` when the container is
+created:
+
+```bash
+docker compose up -d
+```
+
+---
+
+## Without Compose: `docker build` / `docker run`
+
+From the repository root, point the build at the Dockerfile in `docker/`:
+
+```bash
+docker build -f docker/Dockerfile -t badge .
+docker run --rm -p 127.0.0.1:21475:21475 \
+  -v "$PWD/docker/downloads:/data/downloads" \
+  --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --memory 1g --init --stop-timeout 15 \
+  badge
+```
+
+The `-f` matters as much as the context: the build context is the repository root, so the app's
+source is what gets copied, while the Dockerfile (and its `docker/Dockerfile.dockerignore`) is found
+in `docker/`.
+
+The `-v …:/data/downloads` mount is where clips are written; the image already points `OUTPUT_DIR`
+there, so no `-e` is needed. Without the mount there is no `/data` at all, and every clip in a save
+fails to write. Make sure the host folder is writable by UID 1000 (the container's `node` user).
+
+Settings are passed with `-e`, one flag per variable: `-e ALLOWED_HOSTS=medal.lan`. Unlike Compose,
+`docker run` has no `.env` to read unless you add `--env-file docker/.env`.
+
+`PORT` is the exception worth remembering: it has to match the `-p` mapping, so moving it means
+changing both. Setting only `-e PORT` leaves the published host port pointing at a port nothing
+listens on, and the healthcheck won't catch it — it reads `PORT` and probes the new port from inside.
+
+`--init` is the flag that's easy to forget: without it `node` is PID 1, which reaps nothing that
+exits. `docker stop` still works, since the app installs its own `SIGTERM` handler, but an init is
+the safer default.
+
+---
+
+## Running without Docker
+
+Badge is plain Node with no dependencies, so it runs directly if you'd rather not use a container.
+Requires Node.js 26 or newer, and there is no install step:
+
+```bash
+node server.js          # or: npm start
+```
+
+To use another port: `PORT=8080 node server.js`.
+
+What you give up is the container's isolation. The [request restrictions](security.md) — the CDN
+allow-list, the redirect policing, the static-path confinement and the `Host` allow-list — are
+enforced by the app itself and apply either way. What's lost is the read-only filesystem, the
+dropped Linux capabilities, the `no-new-privileges` bit, and the memory ceiling. On a machine you
+control that's usually fine; anything reachable from a network is a reason to use the container.
+
+---
+
+[← Configuration](configuration.md) · [Security →](security.md)

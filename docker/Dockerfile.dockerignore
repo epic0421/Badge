@@ -1,0 +1,38 @@
+# Ignore patterns are relative to the build context, which is the repository root — not to this
+# file's folder. So everything below is spelled from the root, and the Docker folder is `docker/`.
+#
+# BuildKit looks for this file as `<dockerfile>.dockerignore` beside the Dockerfile, i.e.
+# docker/Dockerfile.dockerignore for docker/Dockerfile. A root-level `.dockerignore` would be
+# ignored in favour of it.
+
+node_modules
+npm-debug.log*
+.git
+.gitignore
+.github
+
+# The whole Docker folder: the Dockerfile, this file, both Compose files, and the `.env` holding
+# local settings. Compose reads that `.env` and injects the three settings the app needs, so the
+# image never wants the file itself — and Compose requires it to exist, which means `COPY . .` would
+# otherwise bake it in.
+docker/
+
+# Left over from when the Dockerfile lived at the root; harmless, and they'd catch a stray
+# root-level copy if one ever reappeared.
+Dockerfile
+docker-compose.yml
+
+README.md
+docs
+test
+*.log
+.DS_Store
+
+# Test artifacts: static.test.js plants a __test-link-* symlink in public/ and a public-secret/
+# sibling dir. They're normally cleaned up, but ignore them so a stray one never ships in an image.
+public/__test-*
+public-secret
+
+# Saved clips land in ./downloads (bind-mounted into the container as /data/downloads). Never bake
+# them into an image.
+downloads/

@@ -1,0 +1,102 @@
+/* Panels and the shared form controls that live inside them: the links box and the buttons. */
+
+/* Panels */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+.field-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-faint);
+  margin-bottom: 0.6rem;
+}
+
+textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: none;
+  /* Grows/shrinks to fit the number of lines, so it never scrolls vertically; a line longer
+     than the box scrolls sideways instead. */
+  overflow-y: hidden;
+  overflow-x: auto;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 0.85rem;
+  font-family: inherit;
+  font-size: 0.92rem;
+  line-height: 1.55;
+  /* One link per line: a line longer than the box scrolls sideways rather than wrapping. */
+  white-space: nowrap;
+}
+textarea::placeholder { color: var(--text-faint); }
+textarea:focus { outline: none; border-color: var(--accent); }
+/* Frozen while a fetch, link pass or save runs. Kept legible (not washed out) so the links
+   stay readable mid-job, but dimmed and non-interactive like the other disabled controls. */
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  background: var(--surface);
+}
+
+/* Small note under the links box explaining the profile-link shortcut. */
+.field-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+.field-hint b { color: var(--text-dim); font-weight: 600; }
+
+/* Slim, theme-matched scrollbar for the links box */
+textarea {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+textarea::-webkit-scrollbar { height: 10px; }
+textarea::-webkit-scrollbar-track { background: transparent; }
+textarea::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid var(--bg);
+  border-radius: 999px;
+}
+textarea::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+
+.add-actions { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; flex-wrap: wrap; }
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.95rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn.primary { background: linear-gradient(180deg, var(--accent-strong), var(--accent)); color: var(--accent-ink); font-weight: 650; }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-hover), var(--accent-strong)); }
+.btn.primary:active:not(:disabled) { transform: translateY(1px); }
+.btn.cancel {
+  background: linear-gradient(180deg, var(--danger-strong), var(--danger));
+  color: var(--danger-ink);
+  font-weight: 650;
+}
+.btn.cancel:hover:not(:disabled) { background: linear-gradient(180deg, #ff9a9a, var(--danger-strong)); }
+.btn.cancel:active:not(:disabled) { transform: translateY(1px); }
+.btn.ghost { background: var(--surface-2); color: var(--text-dim); border-color: var(--border-strong); }
+.btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: var(--text-faint); }
+
+.status { margin-left: auto; font-size: 0.85rem; color: var(--text-dim); }

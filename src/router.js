@@ -1,0 +1,104 @@
+// The request table: one place that says which method+path runs which handler.
+//
+// server.js used to chain `if` statements, which meant every route had to remember to check
+// the method itself, and a typo in one path silently fell through to the static handler. A
+// table makes the server's surface explicit — and lets the router enforce the things every
+// route needs (method checks, oversized bodies, error shapes) in one place.
+
+import { sendError, BodyTooLargeError } from "./http/helpers.js";
+
+/**
+ * Wraps one route's handler.
+ *
+ * Failures are answered in plain text, which is what the browser shows: main.js reads the
+ * body of any non-OK reply with `response.text()` and puts it straight in the status line, so
+ * a JSON envelope would just display as `{"error":"…"}`.
+ */
+function route({ method, path: routePath, handler }) {
+  const fail = (response, status, message) => sendError(response, status, message);
+
+  return async function handle(request, response, url) {
+    if (request.method !== method) {
+      response.setHeader("allow", method);
+      return fail(response, 405, "method not allowed");
+    }
+
+    try {
+      await handler(request, response, url);
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) return fail(response, 413, "body too large");
+
+      // Anything else that escapes a handler is our bug or Medal's, never something to show
+      // the user: log the detail, answer with a fixed sentence.
+      console.error(`${method} ${routePath} failed:`, error?.stack || error);
+      if (response.headersSent) response.destroy();
+      else fail(response, 500, "internal error");
+    }
+  };
+}
+
+export function createRoutes({
+  handleMetadata,
+  handleProfile,
+  handleProfileStatus,
+  handleProfileCancel,
+  handleSearch,
+  handleSizes,
+  handleResolve,
+  handleDownload,
+  handleDownloadStatus,
+  handleDownloadCancel,
+  handleProxy,
+  serveStatic,
+}) {
+  const routes = new Map();
+  /** path -> the methods it answers, for the `Allow` header of a wrong-method call. */
+  const apiMethods = new Map();
+
+  const add = (method, routePath, options) => {
+    routes.set(`${method} ${routePath}`, route({ method, path: routePath, ...options }));
+    if (routePath === "*") return;
+    if (!apiMethods.has(routePath)) apiMethods.set(routePath, []);
+    apiMethods.get(routePath).push(method);
+  };
+
+  add("POST", "/metadata", { handler: handleMetadata });
+  // A profile read is a job the server owns (so a reload can resume it), addressed three ways.
+  add("POST", "/profile", { handler: handleProfile });
+  add("GET", "/profile", { handler: handleProfileStatus });
+  add("DELETE", "/profile", { handler: handleProfileCancel });
+  add("POST", "/search", { handler: handleSearch });
+  add("POST", "/sizes", { handler: handleSizes });
+  add("POST", "/resolve", { handler: handleResolve });
+  // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
+  add("POST", "/download", { handler: handleDownload });
+  add("GET", "/download", { handler: handleDownloadStatus });
+  add("DELETE", "/download", { handler: handleDownloadCancel });
+  add("GET", "/proxy", { handler: handleProxy });
+
+  // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
+  const serve = (request, response, url) => serveStatic(request, response, url.pathname);
+  add("GET", "*", { handler: serve });
+  add("HEAD", "*", { handler: serve });
+
+  return {
+    /** Runs the handler for this request, or answers 404 / 405. */
+    async dispatch(request, response, url) {
+      // A known API path with the wrong method should say so rather than fall through to the
+      // file lookup and report "not found" — that's what tells a developer they forgot the POST.
+      const exact = routes.get(`${request.method} ${url.pathname}`);
+      if (exact) return exact(request, response, url);
+
+      const allowed = apiMethods.get(url.pathname);
+      if (allowed) {
+        response.setHeader("allow", allowed.join(", "));
+        return sendError(response, 405, "method not allowed");
+      }
+
+      const fallback = routes.get(`${request.method} *`);
+      if (fallback) return fallback(request, response, url);
+
+      return sendError(response, 404, "not found");
+    },
+  };
+}

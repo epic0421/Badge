@@ -1,0 +1,83 @@
+<div align="center">
+  <img src="public/favicon.svg" alt="Badge logo" width="96" height="96" />
+</div>
+
+# Badge
+
+Badge is a simple way to download a lot of [Medal.tv](https://medal.tv) clips at once. Paste in a
+few clip links (or a whole profile), pick what you want, and download them all as plain `.mp4`
+files into a folder — no watermarks, and as fast as Medal's servers will allow.
+
+It runs in [Docker](https://www.docker.com), and there's nothing to install first.
+
+## Quick start
+
+Badge runs from a prebuilt image published to
+[`ghcr.io/epic0421/badge`](https://ghcr.io/epic0421/badge) for every release and every commit to
+`main`. Nothing is compiled and nothing needs installing, so the only thing Docker has to do is pull
+it.
+
+Everything Docker-related lives in the `docker` folder — the Compose files, the `.env` template, and
+the folder your clips land in. Clone the repository to get them, then start the container:
+
+```bash
+git clone https://github.com/epic0421/Badge.git
+cd Badge/docker
+cp .env.example .env
+docker compose up
+```
+
+Nothing is built here — Compose pulls the image above, so the source you just cloned isn't used
+until you ask it to build instead.
+
+Then open <http://localhost:21475> in your browser and start pasting links. The `.env` file is
+required and every value in it can be left at its default.
+
+That's the whole install. If you'd rather run exactly the source in front of you than a published
+image, `docker compose -f compose.build.yml up --build` builds it instead — same service, same
+lockdown. [Deployment](docs/deployment.md) covers both, plus tags, ports and hostnames.
+
+Downloaded clips are written to the `downloads` folder inside `docker`. Each download batch lands in
+its own subfolder named for the moment you fetched it, in your own timezone (like
+`2026-12-07_03.08.09`), and inside it each clip is its own `.mp4` file whose modified date is the
+date the clip was recorded.
+
+That's it. The container runs locked-down and starts again automatically when your machine reboots.
+If you'd rather not use Docker, Badge also runs on plain [Node.js](https://nodejs.org) (version 26
+or newer) with `node server.js` — no dependencies to install.
+
+## What it's good at
+
+- **Whole profiles, not just single clips** — paste one link and grab everything someone's posted.
+- **Handles big collections** — even very long profiles, and batches of a thousand clips, without
+  hogging your memory.
+- **Fast** — large clips download in parallel, so big saves finish quicker.
+- **Private** — everything runs on your own machine. The only thing that leaves it is the request
+  to Medal.tv itself.
+
+## Documentation
+
+The details live in the `docs` folder:
+
+| Doc | What's in it |
+| --- | --- |
+| [Using Badge](docs/usage.md) | Adding clips, the collection, filtering, saving |
+| [How it works](docs/how-it-works.md) | The story behind the scenes |
+| [API reference](docs/api.md) | For talking to Badge programmatically |
+| [Configuration](docs/configuration.md) | Settings and tuning |
+| [Deployment](docs/deployment.md) | Running it with Docker, ports, and hostnames |
+| [Security](docs/security.md) | What the server will and won't do |
+| [Development](docs/development.md) | Working on Badge itself |
+
+## Disclaimers
+
+AI assistance was used in developing this project. I guided the process, reviewed the generated
+output, and tested everything before it was included. However, I did not personally write most of
+the code, and I believe it is important to be transparent about that with anyone who may read, use,
+or rely on it. That does not change my responsibility for the final result. The tests are real, the
+bugs are real, and I take responsibility for both.
+
+This is an independent, unofficial project. It isn't affiliated with, endorsed by, or maintained by
+Medal or Medal.tv, and "Medal" is a trademark of its respective owner. Downloading clips is subject
+to Medal's terms of service and the rights of the people who uploaded them — please be considerate
+about rate limits, which Badge already works hard to respect.

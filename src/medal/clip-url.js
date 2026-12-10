@@ -1,0 +1,133 @@
+// Getting the real file for a clip Medal is pretending is private.
+//
+// The content API doesn't withhold the clips it wants to look private — it swaps the file,
+// pointing `contentUrl` at a stand-in of Medal's own branding (see `isStandInUrl` in
+// ../shared/medal-links.js) and flagging the record `requireLogin`. That's what makes Medal's
+// profile grid say "Log in to watch". The clips themselves are public, which is why opening one
+// by its link works: the clip page embeds the real signed url in its JSON-LD, and the API will
+// hand the same url to anyone at
+//
+//     GET /api/content/<id>/socialVideoUrl   ->  307, location: <signed cdn.medal.tv url>
+//
+// which is the endpoint Medal's own `og:video` tag points logged-out visitors at. It needs no
+// auth token, so unlike the rest of the API it costs nothing against a guest's request budget.
+//
+// Two sources are used, because they don't always agree:
+//
+//   1. the redirect — one small request;
+//   2. the clip page — bigger (~285 KB gzipped), but authoritative.
+//
+// The disagreement that makes (2) necessary: `socialVideoUrl` sometimes points at
+// `ugcc/content-social/…`, a separate re-encode Medal renders for sharing. It's a different
+// file from the clip — measured on one: same 1920x1080@60 and frame count, but 16.3 Mbps
+// against the original's 8.3, and 0.3s longer. The player uses the original, so a redirect to
+// the share render is treated as no answer and the page is asked instead.
+//
+// Which one gets asked depends on how many clips are being resolved. For a single clip the
+// redirect is tried first and is usually enough. For a batch it isn't: on profiles that disguise
+// their clips at all, nearly every disguised clip comes back `content-social`, so the redirect is
+// a wasted request every time (measured: usable for 2 of 197 disguised clips, 0 of 15 on
+// another). See `realVideoUrl`'s `preferRedirect`.
+//
+// What comes back is a signed url, so nothing downstream treats these differently. It is not
+// signed for the same length of time as the `contentUrl` in a content list, though: each url
+// carries its own deadline nested in `auth=exp=`, and a url obtained this way lasts about six
+// hours where a content list's `contentUrl` lasts about one. `./url-cache.js` reads the deadline
+// from the url rather than assuming either figure.
+
+import { USER_AGENT } from "../config.js";
+import { isAllowedVideoUrl } from "../cdn/client.js";
+import { fromJsonLd } from "./clip-html.js";
+import { isStandInUrl } from "../../shared/medal-links.js";
+import { API, fetchWithRetry, apiHeaders } from "./guest-session.js";
+import { cachedVideoUrl, rememberVideoUrl } from "./url-cache.js";
+
+/** Medal's share render of a clip: a re-encode, not the file the clip plays from. */
+const SHARE_RENDER = "content-social";
+
+// Medal rate-limits the clip page and answers 429 with `retry-after: 10`. A page fetch that gives
+// up on the first 429 is indistinguishable from a clip that really is unreadable, so every
+// throttled clip silently disappears from the results — which is where "N clips couldn't be read"
+// comes from on a big profile.
+const PAGE_RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
+// These are only a floor for responses that omit `retry-after`. Retrying early just burns another
+// request against the same window: a probe that retried on 0.3/1/2.5/6s recovered 19 of 67
+// throttled clips, while one that waited out the advertised 10s recovered 255 of 256.
+const PAGE_RETRY_DELAYS_MS = [1000, 3000, 8000, 12000];
+// Has to clear the 10s Medal advertises, or the cap would truncate the header back to 8s.
+const PAGE_MAX_RETRY_WAIT_MS = 15_000;
+
+/**
+ * A url worth handing to the downloader: on the CDN /proxy accepts, and neither Medal's
+ * stand-in nor its share render. This is the only gate a `location` header passes on its way to
+ * being downloaded, so it's what stops a redirect from turning /proxy into an open proxy.
+ */
+export function isUsableVideoUrl(url) {
+  if (!isAllowedVideoUrl(url) || isStandInUrl(url)) return false;
+  return !url.includes(SHARE_RENDER);
+}
+
+/** The redirect's target if it's a real clip file, else "". */
+async function fromRedirect(clipId) {
+  try {
+    const response = await fetchWithRetry(`${API}/content/${encodeURIComponent(clipId)}/socialVideoUrl`, {
+      headers: apiHeaders(),
+      redirect: "manual",
+    });
+    const url = response.headers.get("location") ?? "";
+    // A redirect we decline to follow still owns a socket; release it either way.
+    await response.body?.cancel().catch(() => {});
+    return isUsableVideoUrl(url) ? url : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The url the clip page's JSON-LD names, if it's a real clip file, else "". */
+async function fromClipPage(clipId) {
+  try {
+    const response = await fetchWithRetry(`https://medal.tv/clips/${encodeURIComponent(clipId)}`, {
+      headers: { "user-agent": USER_AGENT },
+      redirect: "follow",
+      retryStatuses: PAGE_RETRY_STATUSES,
+      retryDelays: PAGE_RETRY_DELAYS_MS,
+      honorRetryAfter: true,
+      maxRetryWaitMs: PAGE_MAX_RETRY_WAIT_MS,
+    });
+    if (!response.ok) return "";
+
+    const clip = await fromJsonLd(await response.text());
+    return isUsableVideoUrl(clip?.url) ? clip.url : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The real video url for one clip, or "" if Medal won't give it. Best-effort by design: a clip
+ * we can't resolve is one clip missing, never a whole fetch failed.
+ *
+ * `preferRedirect` tries the cheap redirect first. Worth it for a single clip, where one extra
+ * request is nothing — but not for a batch, where it's ~932 requests that answer usefully about
+ * 1% of the time (measured: 2 of 197 disguised clips, 0 of 15 on another profile).
+ *
+ * A url Medal has already handed over is reused while its own signature still holds (see
+ * ./url-cache.js), which is what makes a re-resolve of a collection the user already looked at
+ * nearly free. `useCache: false` skips that and pays for the page again — the caller retrying a
+ * failed download wants a *different* url, and handing it back the one that just failed is
+ * useless.
+ */
+export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true } = {}) {
+  if (!clipId) return "";
+  if (useCache) {
+    const cached = cachedVideoUrl(clipId);
+    if (cached) return cached;
+  }
+
+  const url = preferRedirect
+    ? (await fromRedirect(clipId)) || (await fromClipPage(clipId))
+    : await fromClipPage(clipId);
+
+  rememberVideoUrl(clipId, url);
+  return url;
+}

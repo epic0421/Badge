@@ -1,0 +1,151 @@
+# Development
+
+## Tests
+
+No dependencies — it uses Node's built-in test runner.
+
+```bash
+npm test          # or: node --test test/
+```
+
+149 tests. The suite covers the parts with real logic behind them, not the wiring:
+
+| Area | What's checked |
+| --- | --- |
+| Link parsing | every spelling of a clip dedupes to one; run-together pastes split; near-miss hosts (`notmedal.tv`) don't |
+| Static serving | path traversal, symlink escapes, sibling directories sharing the root's name, malformed escapes |
+| CDN allow-list | wrong port, wrong scheme, wrong host all refused |
+| `isUsableVideoUrl` | Medal's stand-in and its share re-encode both refused |
+| Request bodies | oversized bodies, and a multi-byte character split across chunks surviving |
+| Retry policy | `retry-after` honoured and capped, sockets released between attempts |
+| Worker pool | input order preserved, limit honoured, first error propagated |
+| `/metadata`, `/resolve` | ndjson streaming, out-of-order records, fast clips flushed before slow ones finish |
+| Profile jobs | snapshot/progress/result lines, re-attaching mid-scrape, joining a scrape already running, cancel-by-id |
+| `/download` | files written to disk, stale-url retry, per-file modified date set to the clip's date, name sanitising and de-duplication, per-clip failure skipped |
+| Download jobs | job attach and snapshot, cancel reporting its counters, job-id validation on both verbs |
+| Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
+| Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
+| Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting |
+
+Everything is pure Node — no external tools needed to run the suite.
+
+---
+
+## Where to start reading
+
+The tree is grouped by *what a file is for*, not by which runtime it runs in.
+
+```
+server.js                HTTP server: timeouts, security headers, Host allow-list, shutdown
+
+shared/
+  medal-links.js         link parsing — imported by BOTH the server and the browser
+
+src/                     the server
+  config.js              shared constants and environment configuration
+  router.js              the route table (method checks, error shapes)
+
+  routes/                one file per endpoint — start here to follow a request
+    clips.js             POST /metadata (many clip links -> clip records)
+    profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
+    search.js            POST /search (Medal's own clip search)
+    sizes.js             POST /sizes (bulk file-size probe, streamed)
+    resolve.js           POST /resolve (streams clip video urls)
+    download.js          POST/GET/DELETE /download (writes each clip to the output folder, streams progress)
+    proxy.js             GET /proxy (streams/splits cdn.medal.tv videos)
+
+  jobs/                  work that runs on the server's clock, not the request's
+    job-store.js         the registry, viewer handshake and finished-job sweep both jobs share
+    profile-jobs.js      a profile scrape as a resumable job
+    download-jobs.js     a save batch as a resumable job
+
+  medal/                 everything that reads Medal itself (API + HTML)
+    clip.js              reads one clip's info (API first, then page fallback)
+    clip-url.js          finds the real file for a clip Medal shows as login-only
+    clip-html.js         pulls clip data out of a clip page (JSON-LD, then meta tags)
+    records.js           turns Medal's clip records into our clip shape (profile/search/resolve)
+    profile.js           reads every clip on a medal.tv/u/<name> profile
+    url-cache.js         remembers resolved urls until each one's own signature expires
+    guest-session.js     Medal guest tokens: sign-up, pool, budget-aware rotation on 401/429
+
+  cdn/                   everything that talks to cdn.medal.tv
+    client.js            url allow-list, redirect policing, socket budget, byte ranges
+    stream.js            assembles one video as one continuous response (plain or split)
+    size.js              asks the CDN how big a clip's file is
+
+  http/                  the HTTP plumbing under the routes
+    helpers.js           request-body / JSON-response helpers, plus the ndjson stream and
+                         job-id lookup both job endpoints share
+    static.js            serves public/ and shared/ (path-traversal defence)
+
+  utils/
+    concurrency.js       the worker-pool the POST endpoints share
+
+public/                  what the browser loads
+  index.html             page markup
+  css/                   styles, one file per area (base.css first, responsive.css last)
+    base.css             design tokens, reset, page shell, masthead, footer
+    controls.css         panels, the links box, buttons
+    collection.css       collection head, progress bar, clip cards, empty state
+    filter.css           title filter
+    pager.css            pagination
+    filename.css         the Advanced filename-builder panel
+    responsive.css       narrow-screen overrides
+  js/
+    main.js              button handlers (start reading here)
+
+    app/                 long-running jobs and the state they share
+      state.js           the list of clips
+      profile.js         reads a profile by following its server job (POST/GET /profile)
+      download.js        asks the server to save the batch into its output folder, and follows the job
+      resolve.js         asks for clip video urls as they arrive (POST /resolve)
+
+    ui/                  everything that touches the DOM
+      render.js          drawing clip cards + status text
+      filename-panel.js  the Advanced panel for filename parts
+
+    lib/                 DOM-free logic (so it can be unit-tested)
+      links.js           cleaning up pasted links (delegates to shared/)
+      filename.js        GAME_uploader_title_yyyy-MM-dd_hh.mm.ss
+      filter.js          title matching for the collection filter box
+      format.js          formatBytes, formatDate
+      ndjson.js          reads a streamed ndjson response one record at a time
+      job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
+
+test/                    node --test suite, mirroring the source layout
+  server/                tests for src/
+  browser/               tests for public/js/lib/
+  shared/                tests for shared/medal-links.js
+```
+
+---
+
+## Conventions
+
+- **Comments explain *why*.** Nearly every non-obvious constant in this codebase carries a measured
+  number or a failure it exists to prevent. When changing one, update the reason with it.
+- **Endpoints never throw at the caller.** Handlers return an error shape (`{ clips, error }`) or a
+  plain-text response; the router catches anything that escapes, logs the detail, and answers with
+  a fixed sentence. A detail from Medal is never shown to a user verbatim.
+- **A stream that stops early is normal.** A closed response means the tab went away — the handler
+  stops fetching and says nothing.
+- **`shared/` must stay runtime-agnostic.** No Node APIs, no DOM: it is imported by both ends.
+- **No dependencies.** Adding one means a lockfile, an install step, and an audit surface. The
+  absence of both is the feature; the tests use Node's runner and everything the app needs comes
+  from the standard library.
+
+---
+
+## Adding an endpoint
+
+1. Write the handler in `src/routes/`, one file per endpoint.
+2. Register it in `src/router.js` with `add("POST", "/path", { handler })`. The router then enforces
+   the method check, the 413 on oversized bodies, and the error shape for you — a handler that
+   forgets to check its own method is no longer possible.
+3. Answer failures with `sendError()` (plain text) so the page can show them verbatim.
+4. Add a test in `test/server/`. The existing route tests drive handlers against a real
+   `node:http` server, which is the pattern to copy.
+
+---
+
+[← Security](security.md) · [README](../README.md)

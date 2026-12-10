@@ -1,0 +1,149 @@
+// Everything the server and the browser both need to know about Medal's link shapes.
+//
+// This file is plain ESM with no runtime imports, so the same module is loaded by Node
+// (`import from "../shared/medal-links.js"`) and by the page (`/shared/medal-links.js`).
+// Keeping the parsing in one place matters because the two ends have to agree: the browser
+// decides which links are profiles, and the server re-parses the link it is handed to find
+// the profile name. Any drift between them shows up as a profile being fetched as a clip.
+
+const MEDAL_PAGE_HOST = "medal.tv";
+export const MEDAL_CDN_HOST = "cdn.medal.tv";
+
+/** A link to a Medal page. Anything else (a CDN url, a pasted fragment) isn't one. */
+const PAGE_LINK = /^https:\/\/medal\.tv\/./;
+
+/**
+ * A profile link ("…/u/<name>", with or without a Medal locale prefix like /en/ or /zh-Hans/)
+ * points at a whole page of clips rather than one clip, so it's handled separately from
+ * clip links. The name is captured; anything after it is ignored.
+ */
+const PROFILE_LINK = /^https:\/\/medal\.tv\/(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?\/)?u\/([^/?#]+)/;
+
+/** The clip id inside a path, wherever "clips" appears: /clips/abc, /games/x/clips/abc/embed. */
+const CLIP_ID = /(?:^|\/)clips\/([^/?#]+)/;
+
+/**
+ * Every place a Medal link starts inside pasted text, so we can break run-together links onto
+ * their own lines. The scheme is optional (people paste "medal.tv/…" bare), but the bare form
+ * carries a lookbehind: without it a *different* host that merely ends in "medal.tv"
+ * (notmedal.tv, sub.medal.tv) would be split too, turning "https://notmedal.tv/clips/x" into a
+ * bogus "https://medal.tv/clips/x" clip plus a junk "https://not" fragment. A scheme always
+ * marks a host boundary, so only the bare form needs the guard.
+ */
+const MEDAL_LINK_START = /(?:https?:\/\/(?:www\.)?|(?<![A-Za-z0-9.-])(?:www\.)?)medal\.tv\//g;
+
+/** Characters that must never appear in a url we put in an href or hand to fetch(). */
+const UNSAFE_IN_URL = /[^\x21-\x7E]/;
+
+export function isMedalLink(link) {
+  return typeof link === "string" && PAGE_LINK.test(link);
+}
+
+/**
+ * Break pasted text at every Medal link, so links pasted with no separator between them
+ * ("…/clips/1https://medal.tv/clips/2") end up on their own lines. Non-Medal text is left
+ * untouched; the caller splits on newlines and classifies each piece.
+ */
+export function separateMedalLinks(text) {
+  return String(text).replace(MEDAL_LINK_START, "\nhttps://medal.tv/");
+}
+
+/** The clip id from any Medal link, or "" if the link doesn't carry one. */
+export function clipIdFrom(link) {
+  return CLIP_ID.exec(String(link))?.[1] ?? "";
+}
+
+/**
+ * The part of a link that identifies the clip. A clip is uniquely known by the id after
+ * "clips", so we key on that alone — this treats "…/clips/abc", "…/clips/abc/embed",
+ * "…/games/minecraft/clips/abc" and any "?query"/"#fragment" as the same clip. Links
+ * without a clip id fall back to their path so they still dedup against themselves.
+ */
+export function clipKey(link) {
+  const clipId = clipIdFrom(link);
+  if (clipId) return `clip:${clipId}`;
+  return toPath(link);
+}
+
+/**
+ * Drop tracking noise (a query string like ?utm_source=… and #fragments) from a link. The
+ * path is kept exactly as-is — only the parts after the path are removed, since the clip is
+ * identified by its path and the rest is share cruft.
+ */
+export function stripTracking(link) {
+  return String(link).replace(/[?#].*$/, "");
+}
+
+/** The link's path on medal.tv, without host, query or fragment. */
+function toPath(link) {
+  return stripTracking(link).replace(/^https?:\/\/medal\.tv\//i, "");
+}
+
+/**
+ * The profile name from a "…/u/<name>" link, or "" if this isn't one. Locale prefixes are
+ * accepted so we can always re-request the canonical page. Percent-escapes are decoded,
+ * falling back to the raw text if they aren't valid UTF-8.
+ */
+export function profileNameFrom(link) {
+  const match = PROFILE_LINK.exec(String(link));
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+/**
+ * The canonical clip page for a pasted link: everything up to and including the clip id, so
+ * "…/clips/abc/whatever?x=1" becomes "https://medal.tv/…/clips/abc". Links with no clip id
+ * keep their path (minus tracking noise), which is all we can do with them.
+ */
+export function canonicalClipUrl(link) {
+  const segments = toPath(link).split("/");
+  const clipsIndex = segments.indexOf("clips");
+
+  if (clipsIndex !== -1 && segments[clipsIndex + 1]) {
+    return `https://medal.tv/${segments.slice(0, clipsIndex + 2).join("/")}`;
+  }
+  return `https://medal.tv/${segments.join("/")}`;
+}
+
+/**
+ * A link safe to put in an href. `link` comes from whatever was pasted (or from Medal's API),
+ * and an href is a classic injection point, so anything that isn't a plain https medal.tv
+ * url — or that carries whitespace, control characters or quotes — gets no link at all.
+ */
+export function medalPageUrl(link) {
+  if (typeof link !== "string" || !PAGE_LINK.test(link)) return "";
+  if (UNSAFE_IN_URL.test(link)) return "";
+  try {
+    const url = new URL(link);
+    return url.protocol === "https:" && url.hostname === MEDAL_PAGE_HOST ? link : "";
+  } catch {
+    return "";
+  }
+}
+
+/** True for a url on Medal's video CDN. Used by the browser to sanity-check what it's shown. */
+export function isCdnUrl(raw) {
+  try {
+    return new URL(raw).hostname === MEDAL_CDN_HOST;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True for Medal's stand-in file rather than a real clip.
+ *
+ * When the content API decides a clip should look private — the ones that make Medal's own
+ * profile grid say "Log in to watch" — it doesn't withhold the clip, it swaps the file:
+ * `contentUrl` comes back pointing at a clip of Medal's own branding, named
+ * `privacy-protected-guest-*.mp4`. Downloading it gets you Medal's promo reel, not the clip,
+ * so it's never a usable answer. Matched on the marker in the name rather than the whole path
+ * so it survives Medal renaming the file.
+ */
+export function isStandInUrl(url) {
+  return typeof url === "string" && url.includes("privacy-protected");
+}

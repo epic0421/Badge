@@ -1,0 +1,94 @@
+name: Publish image
+
+# Builds the container described in docs/deployment.md (docker/Dockerfile) and publishes it to
+# ghcr.io.
+#
+# Tags:
+#   push to main   ->  latest
+#   push tag v1.2.3 ->  1.2.3, 1.2, 1
+#
+# `latest` always means the tip of main, never an older release, so pulling it can't move you
+# backwards. Pin a version tag if you want a fixed release, or a digest if you need an exact commit.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# A newer push to the same ref supersedes an in-flight build, so cancel the old one rather than
+# racing it to the `latest` tag.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # engines.node is >=26 and the tests use node:test features from that line.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      # No dependencies to install — package.json has none — so this is just the test script.
+      - run: node --test test/
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Cross-building linux/arm64 on an amd64 runner needs a QEMU user-mode emulator. Badge is
+      # plain JavaScript with no native compilation, so QEMU only runs the trivial final layers and
+      # the cost is a few seconds, not the usual slow arm64 build.
+      - uses: docker/setup-qemu-action@v4.4.0
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          # The built-in workflow token, not a personal one. `packages: write` above is what grants
+          # it; nothing to store in Secrets for a package in this repo.
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Derives the tag list from the event. Image names are lowercased here, which matters: the
+      # repository is "Badge" but ghcr.io rejects uppercase in image names, so the published image
+      # is ghcr.io/epic0421/badge.
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          # Context is the repository root, so the Dockerfile's `COPY . .` sees the app's source.
+          # `file` (not `dockerfile` — that's buildx's flag, not an input of this action) points at
+          # the Dockerfile in docker/, and BuildKit then picks up docker/Dockerfile.dockerignore as
+          # its ignore file. Both paths are relative to the checked-out repository, which is the
+          # working directory here — unlike Compose, which resolves them against the Compose file.
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Reuses layers across runs. The image is Node plus the source, so the win is mostly
+          # skipping the base-image pull rather than recompiling anything.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
