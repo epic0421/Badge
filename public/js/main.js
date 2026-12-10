@@ -6,6 +6,7 @@ import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { startDownload, watchRunningDownload, probeSizes, progressLabel } from "./app/download.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
+import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
   elements,
@@ -43,46 +44,9 @@ let profileHandle = null;
 // take it away from whoever is actually waiting on it.
 let profileOwned = false;
 
-// The scrape this *tab* started, remembered across a reload. sessionStorage is scoped to the tab,
-// which is exactly the right reach: a reload keeps the claim, a second tab never sees it.
-const SCRAPE_CLAIM_KEY = "medal.ownedProfileJob";
-
-// Storage can throw (private mode, a full quota), and a lost claim only means the page declines to
-// cancel a scrape it isn't sure is its own — which is the safe direction to err in.
-const claimScrape = (id) => {
-  try {
-    sessionStorage.setItem(SCRAPE_CLAIM_KEY, id);
-  } catch {}
-};
-const claimedScrapeId = () => {
-  try {
-    return sessionStorage.getItem(SCRAPE_CLAIM_KEY) || "";
-  } catch {
-    return "";
-  }
-};
-const releaseScrapeClaim = (id) => {
-  if (claimedScrapeId() !== id) return;
-  try {
-    sessionStorage.removeItem(SCRAPE_CLAIM_KEY);
-  } catch {}
-};
-
-/**
- * Whether the scrape this page just attached to is its own to stop.
- *
- * A page that *asked* for the scrape is told so on the snapshot (`joined: false`), and a page that
- * walked into one already running is told that instead (`joined: true`). A bare `GET` — a reload,
- * or a second tab that never named a job — gets no flag at all, because the server has no way to
- * know how the viewer arrived; for those, the only evidence is that this tab claimed the id before
- * it reloaded.
- */
-function ownsScrape(ready) {
-  if (ready.status !== "attached") return false;
-  if (ready.joined === true) return false;
-  if (ready.joined === false) return true;
-  return Boolean(ready.job) && claimedScrapeId() === ready.job;
-}
+// Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
+// lib/scrape-ownership.js for why the server can't answer that question for a bare `GET`.
+const scrapeClaim = createScrapeClaim(sessionStorage);
 
 /**
  * Lets go of the scrape this page is watching — and stops it on the server only when this page
@@ -99,7 +63,7 @@ function releaseScrape() {
   // watching first and that tail only runs for the handle it still holds. `ready` has already
   // settled by the time a claim can exist, so this resolves immediately.
   Promise.resolve(handle.ready).then((ready) => {
-    if (ready.status === "attached") releaseScrapeClaim(ready.job);
+    if (ready.status === "attached") scrapeClaim.release(ready.job);
   });
   if (owned) handle.cancel();
   else handle.abandon();
@@ -193,7 +157,13 @@ async function watchScrape(makeHandle, name = "", at = 0) {
     if (!name && event.status === "snapshot" && event.url) name = profileNameFrom(event.url) || event.url;
     // The snapshot carries everything read so far; progress lines carry only the page that just
     // arrived. Either way the collection grows in front of the user.
-    const incoming = event.status === "snapshot" ? event.clips : event.newClips;
+    //
+    // A page that came back to a scrape that had *finished* gets neither: a finished job's snapshot
+    // is deliberately empty (its clips arrive on the result line, so they aren't serialised twice),
+    // and asking for a job by id is exactly how you land on one. Taking them from the result line is
+    // what stops the page announcing "Read 400 clips" over an empty grid. On a live scrape these are
+    // the same clips already added, and `addClips` dedupes them away.
+    const incoming = event.status === "progress" ? event.newClips : event.clips;
     if (Array.isArray(incoming) && incoming.length) {
       for (const clip of addClips(incoming, at)) keys.add(clipKey(clip.link));
       // The collection is growing in front of the user, so the grid has to follow it.
@@ -209,11 +179,11 @@ async function watchScrape(makeHandle, name = "", at = 0) {
   profileHandle = scrape;
 
   const ready = await scrape.ready;
-  profileOwned = ownsScrape(ready);
+  profileOwned = ownsScrape(ready, scrapeClaim.claimed());
   if (ready.status === "attached") {
     // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
     // tell a reload from a second tab — both arrive as a bare `GET` — so this is the only evidence.
-    if (profileOwned) claimScrape(ready.job);
+    if (profileOwned) scrapeClaim.claim(ready.job);
     if (!name && ready.url) name = profileNameFrom(ready.url) || ready.url;
     setStatus(`Reading ${label()}… ${ready.count || 0} clips so far`);
     // The page is watching a job now, and the controls have to say so. A page that came back to a
@@ -229,7 +199,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
     profileOwned = false;
     // Back out of the claim: the scrape is over, and a stale id would only be a line of junk in
     // storage (job ids are UUIDs, so it could never be mistaken for a later one).
-    if (ready.status === "attached") releaseScrapeClaim(ready.job);
+    if (ready.status === "attached") scrapeClaim.release(ready.job);
     syncFetchButton();
     syncClearButton();
   }
@@ -1011,9 +981,17 @@ async function resumeSave() {
 /**
  * Follows a scrape this page found rather than started, dropping its clips into the collection as
  * they land — the same thing a live fetch does, from the other side.
+ *
+ * If this tab started the scrape before it reloaded, it asks for that one by id: up to four reads
+ * run at once and a bare `GET` attaches to whichever the server lists first, so without the id a
+ * reload can land on a different profile's scrape and fill the grid with clips nobody asked for.
+ * With no claim (a second tab, or a plain load) it asks blind, which is the documented way to
+ * browse whatever is running — and `ownsScrape` then declines to let it be cancelled.
  */
 async function resumeScrape() {
-  const { outcome, keys, name, ready } = await watchScrape((onEvent) => watchRunningProfile({ onEvent }));
+  const { outcome, keys, name, ready } = await watchScrape((onEvent) =>
+    watchRunningProfile({ onEvent, job: scrapeClaim.claimed() }),
+  );
   // Nothing was running (or it ended before we got here): an ordinary load, and not worth a word.
   if (ready.status !== "attached") return;
 

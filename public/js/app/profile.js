@@ -65,7 +65,7 @@ export function startProfileFetch(url, { onEvent } = {}) {
 }
 
 /**
- * Attaches to whichever scrape the server is running, without starting one.
+ * Attaches to a scrape that's already running, without starting one.
  *
  * This is how a page comes back to a profile read it lost by reloading: the scrape has been running
  * on the server's clock the whole time, so the page re-attaches, is redrawn from the snapshot, and
@@ -74,19 +74,27 @@ export function startProfileFetch(url, { onEvent } = {}) {
  * main.js) — the scrape belongs to whoever asked for it, and a page that merely looked at it has no
  * right to stop it.
  *
+ * `job` names the scrape to rejoin. Up to four read at once and a bare `GET` attaches to whichever
+ * one the server happens to list first, so a tab that reloads mid-read would otherwise land on a
+ * different profile's scrape and start filling its grid. With an id the page gets the scrape it
+ * actually started — or, if that one has finished, its closing line rather than a `404`.
+ *
  * Same handle shape as `startProfileFetch`, with one extra `ready` status:
- *   `{ status: "idle" }` — nothing is running, which is the normal case and not an error.
+ *   `{ status: "idle" }` — nothing to attach to, which is the normal case and not an error.
  *   `{ status: "attached", job, url, state, count, running }` — there's a scrape, and `promise`
  *     follows it to its end.
  */
-export function watchRunningProfile({ onEvent } = {}) {
+export function watchRunningProfile({ onEvent, job } = {}) {
   const view = createJobStream({ path: "/profile", onEvent });
   const fold = scrapeFold(view);
 
   view.run(async () => {
     let response;
     try {
-      response = await view.open();
+      // An id is asked for by id and nothing else. If it's gone — finished and forgotten — the page
+      // goes idle rather than adopting whichever scrape happens to be running: those clips aren't
+      // the ones this tab asked for, and filling the grid with them would look like a result.
+      response = await view.open(job);
     } catch {
       return view.idle();
     }
