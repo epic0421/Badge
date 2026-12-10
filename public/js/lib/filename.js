@@ -10,7 +10,13 @@ import { MAX_STEM_BYTES, truncateToBytes, utf8Bytes } from "../../../shared/file
 const pad2 = (number) => String(number).padStart(2, "0");
 
 // "league of legends" -> "League Of Legends" (also used for the on-screen game chip).
-export const titleCase = (text) => text.replace(/\b\w/g, (letter) => letter.toUpperCase());
+//
+// `\b\w` is the obvious pattern and it is wrong: `\w` is ASCII-only while `\b` counts every
+// non-ASCII letter as a boundary, so "pokémon" came out "PokéMon" and "joão" came out "JoãO". A
+// word is now anything made of Unicode letters or numbers, and only the letter right after a
+// break gets capitalised.
+export const titleCase = (text) =>
+  text.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (match, before, letter) => before + letter.toUpperCase());
 
 /**
  * Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.

@@ -30,6 +30,15 @@ test("titleCase capitalises words", () => {
   assert.equal(titleCase(""), "");
 });
 
+test("titleCase leaves accented letters alone", () => {
+  // `\b\w` treats every non-ASCII letter as a word boundary, so these used to come out as
+  // "PokéMon", "JoãO" and "üBer".
+  assert.equal(titleCase("pokémon"), "Pokémon");
+  assert.equal(titleCase("joão"), "João");
+  assert.equal(titleCase("über league"), "Über League");
+  assert.equal(titleCase("JOÃO"), "JOÃO");
+});
+
 test("makeFilename joins the parts and sanitises them", () => {
   const name = makeFilename(CLIP);
   // Spaces become hyphens, disallowed characters are dropped, parts are joined with "_".
