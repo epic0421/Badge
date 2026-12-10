@@ -68,6 +68,25 @@ export function createJobStream({ path, onEvent }) {
     return { status: "gone" };
   };
 
+  /**
+   * The server refused to start this job because another one is already running. Distinct from
+   * `fail` because the caller must not show a stream error for it — the other job is healthy, and
+   * the honest message is "wait for that one".
+   */
+  const busy = () => {
+    settleReady({ status: "busy" });
+    return { status: "busy" };
+  };
+
+  /**
+   * There was no job to attach to. Like `busy`, this is a normal state rather than a failure, so it
+   * settles quietly and the caller draws an idle page instead of an error.
+   */
+  const idle = () => {
+    settleReady({ status: "idle" });
+    return { status: "idle" };
+  };
+
   /** Settles both halves as cancelled, carrying whatever counts the caller has so far. */
   const cancelled = (extra) => {
     settleReady({ status: "cancelled", ...extra });
@@ -97,6 +116,8 @@ export function createJobStream({ path, onEvent }) {
     attached,
     fail,
     gone,
+    busy,
+    idle,
     cancelled,
     /** Starts the work and resolves `promise` with whatever it returns. */
     run: (work) => {

@@ -8,8 +8,9 @@
 // a server-side refusal is shown as a message instead of a half-started browser download.
 //
 // The batch itself belongs to the server, not to this fetch: closing the connection only detaches
-// the viewer, so a second tab that asks to save while a batch is running is pointed at the one in
-// flight rather than starting a competing batch.
+// the viewer. Only one batch runs at a time, so a second tab that asks to save is refused — its
+// clips are not added to the batch in flight, and the page says so rather than reporting that
+// tab's clips were saved.
 
 import { makeFilename } from "../lib/filename.js";
 import { createJobStream } from "../lib/job-stream.js";
@@ -23,6 +24,8 @@ import { readNdjson } from "../lib/ndjson.js";
  *   `promise` resolves once the whole batch is over:
  *     { status: "done", ok, failed }        — every clip was attempted; `ok`/`failed` are counts.
  *     { status: "error", message }          — the server refused before any clip ran; show `message`.
+ *     { status: "busy" }                    — another batch is already running; these clips were
+ *                                             not saved, so say so rather than reporting counts.
  *     { status: "cancelled", ok, failed }   — the user hit Cancel part way through.
  *   `ready` resolves as soon as the server answers, with { status, job, total, running } — the job
  *     id is what lets the page stop this exact batch on the server, so it has to be captured the
@@ -79,20 +82,58 @@ export function startDownload(clips, { onEvent } = {}) {
       return view.fail(error?.message || "Couldn't reach the server.");
     }
 
-    // A batch is already running — another tab's, or one this page lost by reloading. Starting a
-    // second would only make both of them slow, so watch the one that exists instead of refusing.
-    if (response.status === 409) {
-      const existing = await view.open();
-      if (existing.status === 404) return view.gone(); // it finished in the gap between the two
-      if (!existing.ok || !existing.body) return view.fail("A download is already running.");
-      return follow(existing);
-    }
+    // A batch is already running — another tab's, or one this page lost by reloading. Its clips are
+    // not ours, and two batches writing to the same folder would collide on filenames, so this
+    // request is refused rather than started.
+    //
+    // Watching the other batch from here would be a lie: the page would report "Saved N clips" from
+    // a stream that counts *that* batch, while the clips the user actually ticked were never
+    // fetched. Report it as busy and let the user wait for the first one to finish.
+    if (response.status === 409) return view.busy();
 
     if (!response.ok || !response.body) {
       const message = await response.text().catch(() => "");
       return view.fail(message || "The server refused the download.");
     }
     return follow(response);
+  });
+
+  return view.handle;
+}
+
+/**
+ * Attaches to whichever batch the server is running, without starting one.
+ *
+ * This is how a page comes back to a save it lost by reloading: the batch has been running on the
+ * server's clock the whole time, so the page re-attaches, is redrawn from the snapshot, and carries
+ * on reporting progress. The page is a *viewer* of that batch, not its owner — it must not cancel
+ * it when it goes away again (see the departure handlers in main.js).
+ *
+ * Same handle shape as `startDownload`, with one extra `ready` status:
+ *   `{ status: "idle" }` — nothing is running, which is the normal case and not an error.
+ *   `{ status: "attached", job, total, running }` — there's a batch, and `promise` follows it.
+ */
+export function watchRunningDownload({ onEvent } = {}) {
+  const view = createJobStream({ path: "/download", onEvent });
+  const counts = { ok: 0, failed: 0, total: 0, running: true, cancelled: false };
+
+  view.run(async () => {
+    let response;
+    try {
+      response = await view.open();
+    } catch {
+      return view.idle();
+    }
+    // 404 is the documented answer to "is anything running?" when nothing is, and a stream we can't
+    // read is treated the same way: the page falls back to an idle load rather than an error.
+    if (response.status === 404 || !response.ok || !response.body) return view.idle();
+
+    await view.read(response, (event) => {
+      applyEvent(event, counts);
+      view.attached({ total: counts.total, running: counts.running });
+    });
+
+    return counts.batch ?? { status: "done", ok: counts.ok, failed: counts.failed };
   });
 
   return view.handle;
