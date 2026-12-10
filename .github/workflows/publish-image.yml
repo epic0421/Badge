@@ -98,3 +98,64 @@ jobs:
           # skipping the base-image pull rather than recompiling anything.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Prunes the leftovers of old publishes, after every publish to main.
+  #
+  # A multi-arch publish lands as a group of versions: one tagged image *index* plus its
+  # per-platform manifests and attestations, which the registry lists as separate untagged
+  # versions. This deletes only the untagged ones that no surviving tagged index still
+  # references — the orphans an interrupted build can leave behind.
+  #
+  # It never deletes a tagged version, and never deletes a manifest a tagged index points at, so
+  # `latest`, every release, and every per-commit SHA tag keep resolving. Because every main push
+  # now carries its own SHA tag, that push's whole group is protected, so in normal operation this
+  # finds nothing to delete — it's a safety net against orphans, not a space reclaimer. To reclaim
+  # space from old commits, delete their SHA tags (or versions) from the package's registry page.
+  prune:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Delete untagged, unreferenced versions
+        env:
+          OWNER: ${{ github.repository_owner }}
+          PKG: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          pkg_lc="$(echo "$PKG" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${OWNER}/${pkg_lc}"
+          api="/users/${OWNER}/packages/container/${pkg_lc}/versions"
+
+          # id <TAB> digest <TAB> tags, for every version.
+          gh api "${api}?per_page=100" --paginate \
+            --jq '.[] | "\(.id)\t\(.name)\t\((.metadata.container.tags // []) | join(","))"' > versions.tsv
+
+          # Refuse to prune if nothing is tagged: with no `latest` to protect, deleting untagged
+          # versions could empty the package, which is never the intent here.
+          if ! cut -f3 versions.tsv | grep -qv '^$'; then
+            echo "no tagged versions found; refusing to prune"
+            exit 0
+          fi
+
+          # Protect every tagged version, and every manifest its index references by digest.
+          : > protected.txt
+          while IFS=$'\t' read -r id digest tags; do
+            [ -n "$tags" ] || continue
+            printf '%s\n' "$digest" >> protected.txt
+            docker manifest inspect "${image}@${digest}" 2>/dev/null \
+              | python3 -c 'import json,sys; m=json.load(sys.stdin); [print(x["digest"]) for x in m.get("manifests", [])]' >> protected.txt \
+              || true
+          done < versions.tsv
+
+          # Delete untagged versions that nothing protected references.
+          deleted=0
+          while IFS=$'\t' read -r id digest tags; do
+            [ -z "$tags" ] || continue
+            if grep -qxF "$digest" protected.txt; then continue; fi
+            echo "deleting ${id} (${digest})"
+            gh api -X DELETE "${api}/${id}" || echo "  (already gone or failed)"
+            deleted=$((deleted + 1))
+          done < versions.tsv
+          echo "prune: ${deleted} untagged unreferenced version(s) removed"
