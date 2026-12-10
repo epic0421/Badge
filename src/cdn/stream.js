@@ -1,18 +1,15 @@
-// Turning one CDN video into one continuous HTTP response, as fast as Medal allows.
+// Fetching one CDN video and writing it to disk, as fast as Medal allows.
 //
 // Medal's CDN throttles every connection to about 2.5 MB/s, but lets us reach roughly
 // 6.25 MB/s in total — so a big clip goes more than twice as fast when it's fetched in
-// several byte ranges at once. Doing this in the browser doesn't work: it only keeps six
-// HTTP/1.1 connections open to us and spends most of those on other clips. So the browser
-// asks us to fan a single clip out, and we stitch the pieces back together and stream them
-// on as one ordinary response. The browser sees nothing unusual.
+// several byte ranges at once. The pieces are launched ahead of the writer and stitched back
+// together in order, so a save of any size streams through a fixed memory budget rather than
+// needing the clip in RAM.
 //
 // Which url we may fetch, how redirects are policed and how the sockets are budgeted all
-// live in ./client.js; this file is only about assembling the response. The route that
-// decides between the plain and split paths is ../routes/proxy.js.
+// live in ./client.js; this file is only about assembling the bytes.
 
 import fs from "node:fs";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS, MAX_BUFFERED_BYTES } from "../config.js";
 import { fetchVideo, fetchRange, withCdnSlot } from "./client.js";
@@ -26,42 +23,8 @@ const MIN_CHUNK_BYTES = 2 << 20;
 const MAX_CHUNK_BYTES = 8 << 20;
 /** Aim for this many pieces. */
 const TARGET_PARTS = 16;
-// LOOKAHEAD_PARTS (pieces fetched ahead of the browser) and MAX_BUFFERED_BYTES are env-tunable
+// LOOKAHEAD_PARTS (pieces fetched ahead of the writer) and MAX_BUFFERED_BYTES are env-tunable
 // and live in ../config.js.
-
-/** Stream `upstream` on to the browser and tear the CDN socket down when they part. */
-function pipeThrough(upstream, response) {
-  const headers = {
-    "content-type": upstream.headers.get("content-type") || "video/mp4",
-    "cache-control": "no-store",
-    "accept-ranges": "bytes",
-  };
-  const length = upstream.headers.get("content-length");
-  if (length) headers["content-length"] = length;
-  const contentRange = upstream.headers.get("content-range");
-  if (contentRange) headers["content-range"] = contentRange;
-
-  response.writeHead(upstream.status, headers);
-  if (!upstream.body) {
-    response.end();
-    return;
-  }
-
-  const source = Readable.fromWeb(upstream.body).on("error", () => response.destroy());
-  // If the browser goes away mid-stream (cancelled download, timed-out probe), tear the
-  // upstream fetch down too so we don't leave a CDN socket dangling.
-  response.on("close", () => {
-    source.destroy();
-    upstream.body?.cancel().catch(() => {});
-  });
-  source.pipe(response);
-}
-
-/** One plain request/response, exactly what we did before we could split clips up. */
-export async function passthrough(target, response, range) {
-  const upstream = await withCdnSlot(() => fetchVideo(target, range));
-  pipeThrough(upstream, response);
-}
 
 /**
  * Ask the CDN how big the file is and whether it will honour Range requests.
@@ -266,51 +229,4 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
     }
     return writeChunksToFile(bodyChunks(upstream, signal), filePath, signal, onProgress, total);
   });
-}
-
-/** Resolves when the response has room again, or immediately if the browser went away. */
-function drained(response) {
-  return new Promise((resolve) => {
-    const finish = () => {
-      response.off("drain", finish);
-      response.off("close", finish);
-      response.off("error", finish);
-      resolve();
-    };
-    response.once("drain", finish);
-    response.once("close", finish);
-    response.once("error", finish);
-  });
-}
-
-/** Fetch `target` in parallel pieces and write them out as a single continuous stream. */
-export async function pipeMultipart(target, total, response) {
-  const controller = new AbortController();
-  // The browser giving up mid-download is the only reason to stop early. Note this is the
-  // *response*'s close, not the request's — a bodyless GET completes its request stream
-  // immediately, which would abort us before we'd sent anything.
-  response.on("close", () => controller.abort());
-
-  response.writeHead(200, {
-    "content-type": "video/mp4",
-    "content-length": String(total),
-    "cache-control": "no-store",
-    "accept-ranges": "bytes",
-  });
-
-  try {
-    for await (const bytes of rangeParts(target, total, controller.signal)) {
-      if (response.destroyed || response.writableEnded) return;
-      if (!response.write(bytes)) await drained(response);
-    }
-  } catch (error) {
-    // A truncated file is worse than a failed one, so the response is destroyed rather than
-    // ended: the browser reports the download as broken instead of saving half a clip.
-    if (!response.destroyed && !response.writableEnded) {
-      log.error("multipart download failed", { url: redactUrl(target), error: error?.message || error });
-      response.destroy();
-      return;
-    }
-  }
-  if (!response.destroyed && !response.writableEnded) response.end();
 }

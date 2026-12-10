@@ -1,8 +1,8 @@
 # Security
 
-The server is a proxy that fetches from the internet on the user's behalf, so its threat model is
-mostly about *not* becoming an open proxy. Each control below is enforced in code, not by
-convention.
+The server fetches from the internet on the user's behalf, and writes what it gets to disk, so its
+threat model is mostly about *not* becoming a general-purpose fetcher and *not* letting another
+website drive it. Each control below is enforced in code, not by convention.
 
 ---
 
@@ -14,12 +14,13 @@ has the right hostname but is a different service, and `http://cdn.medal.tv/` is
 spoofable.
 
 Redirects are followed with `redirect: "manual"` so every hop is checked. A hop off-host is an
-error, not a "keep going" — returning the 3xx response instead would hand the browser a redirect
-with no Location to follow, which reads as a corrupt download. So `/proxy` can't be turned into an
-open proxy.
+error, not a "keep going": a clip url comes from Medal's API and is then written to disk, so
+following a bounce to an arbitrary host would mean saving bytes from somewhere else into the
+user's downloads folder.
 
 The allow-list lives in `src/cdn/client.js`, deliberately next to the fetch that uses it, which is
-what makes it hard to bypass.
+what makes it hard to bypass. Every path into that fetch goes through it — the save job checks the
+clip's url before writing it, and re-checks any url it recovers from Medal afterwards.
 
 ---
 
@@ -35,10 +36,9 @@ not `startsWith` — `/app/public` is a prefix of `/app/public-secret`, but `rel
 ## The `Host` header is allow-listed
 
 `localhost` and IP literals are always accepted; anything else must be in `ALLOWED_HOSTS`.
-This is a DNS-rebinding defence. Without it, a page on any site the user visits can point a
-`<video>` or `fetch` at `http://localhost:21475/proxy?url=…` and drive the server as an open proxy —
-the browser sends whatever Host the attacker's DNS resolves to, so the only defence is to reject
-hosts we didn't expect.
+This is a DNS-rebinding defence. Without it, a page on any site the user visits can point `fetch`
+at `http://localhost:21475/download` and drive the server — the browser sends whatever Host the
+attacker's DNS resolves to, so the only defence is to reject hosts we didn't expect.
 
 In a rebinding attack the browser is told to talk to the attacker's own domain, so the header reads
 `evil.test:21475` even though the address resolved to `127.0.0.1` — which is exactly what this check

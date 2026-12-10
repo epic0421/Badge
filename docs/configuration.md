@@ -139,7 +139,7 @@ directory, user id, timezone, log level, and whether the user agent is the defau
 That's the line to read first when a container misbehaves and you can't see its environment.
 
 The scope column names the subsystem: `badge` (lifecycle), `http` (requests), `medal` (page
-scraping), `cdn` (streaming), `proxy`, `batch`, `profile`.
+scraping), `cdn` (fetching and writing video), `batch`, `profile`.
 
 Medal's CDN links carry a signature in the query string that authorises the download on its own, so
 any URL reaching a log line has its query replaced with `<N params redacted>`. The path still
