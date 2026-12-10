@@ -48,10 +48,12 @@ Tags follow the usual convention:
 | `1.2.3` | the `v1.2.3` release, exactly |
 | `1.2`, `1` | the newest patch within that minor / major line |
 | `latest` | the tip of `main` — never an older release |
+| `7987cb2` | one commit on `main`, by its short SHA |
 
 `latest` moves with `main`, so pin a version tag if you'd rather not be moved along by someone
-else's idea of the current version. There's no per-commit tag, so to hold an exact commit on `main`,
-pin the digest instead: `ghcr.io/epic0421/badge@sha256:<digest>`.
+else's idea of the current version. To hold an exact commit on `main`, pull it by its short SHA —
+`ghcr.io/epic0421/badge:7987cb2` — which is the same thing as pinning the digest
+(`ghcr.io/epic0421/badge@sha256:<digest>`), just readable.
 
 The image is public, so pulling it needs no `docker login` and no token — an anonymous
 `docker pull` works:

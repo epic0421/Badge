@@ -4,11 +4,13 @@ name: Publish image
 # ghcr.io.
 #
 # Tags:
-#   push to main   ->  latest
+#   push to main   ->  latest, <short-sha>   (e.g. latest and 7987cb2)
 #   push tag v1.2.3 ->  1.2.3, 1.2, 1
 #
 # `latest` always means the tip of main, never an older release, so pulling it can't move you
-# backwards. Pin a version tag if you want a fixed release, or a digest if you need an exact commit.
+# backwards. Every main push is also tagged with its short commit SHA, so you can pull the exact
+# commit you deployed (`ghcr.io/epic0421/badge:7987cb2`) instead of reaching for a digest. Pin a
+# version tag if you want a fixed release.
 
 on:
   push:
@@ -71,6 +73,10 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            # Every main push also gets its short commit SHA (7 chars) as a tag, so a deployed
+            # commit can be pulled by name. `prefix=` drops the default `sha-` prefix for a bare
+            # tag like `7987cb2`.
+            type=sha,prefix=,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
