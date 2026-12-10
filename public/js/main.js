@@ -8,6 +8,7 @@ import { startDownload, watchRunningDownload, probeSizes } from "./app/download.
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
+import { createCollectionStore } from "./lib/collection-store.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
@@ -49,6 +50,9 @@ let profileOwned = false;
 // Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
 // lib/scrape-ownership.js for why the server can't answer that question for a bare `GET`.
 const scrapeClaim = createScrapeClaim(sessionStorage);
+
+// The grid, remembered for as long as a save is in flight. See lib/collection-store.js.
+const collectionStore = createCollectionStore(sessionStorage);
 
 /**
  * Lets go of the scrape this page is watching — and stops it on the server only when this page
@@ -663,6 +667,10 @@ function enterSavingState(cancel) {
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
+  // The stored grid only exists to survive a refresh *of a page that is saving*. With the batch
+  // over there's no job left to come back to, so it's dropped rather than left to be restored by
+  // some later load that has nothing to do with it.
+  collectionStore.clear();
   setSaveButtonMode("save");
   setBusy(linksFrozen);
   syncFilenameLock();
@@ -760,6 +768,9 @@ async function startSave() {
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
   // can start.
   enterSavingState(download.cancel);
+  // The grid is remembered for the length of the batch, so a refresh brings the clips back with the
+  // progress bar instead of leaving the bar attached to clips nobody can see.
+  collectionStore.save(state.clips);
   setProgress(0, `Starting ${clips.length} download${clips.length === 1 ? "" : "s"}…`);
   await followSave(download, progress);
 }
@@ -884,8 +895,9 @@ window.addEventListener("pagehide", (event) => {
 
 // ---- Boot ----
 
-// Nothing is restored, so a load always starts empty. The links box is cleared explicitly in case
-// the browser re-populates the form field on reload — a refresh is meant to drop those links too.
+// The links box is cleared explicitly in case the browser re-populates the form field on reload — a
+// refresh is meant to drop those links too. The grid is the one thing that can come back, and only
+// when a save is in flight: `resumeSave` below reads it out of session storage.
 linksBox.value = "";
 autoGrowLinks();
 
@@ -932,23 +944,65 @@ async function resumeSave() {
   const ready = await download.ready;
   // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
   // to resume, and an ordinary load is the common case — so neither is worth a status message.
-  if (ready.status !== "attached") return;
+  if (ready.status !== "attached") {
+    // Nothing in flight, so any grid still sitting in storage belongs to a save this tab is done
+    // with. Dropping it here stops a later load from mistaking it for one that's running.
+    collectionStore.clear();
+    return;
+  }
 
   // A job that finished in the moment between the request and this line has nothing left to watch:
   // locking the page around a stream that closes a line later would only flash the button.
   const locked = ready.running !== false;
   painting = locked;
   if (locked) {
+    // Locked first, so the link pass `restoreCollection` starts knows the save owns the progress bar
+    // and keeps its own count off it (see `linkProgress`).
+    enterSavingState(download.cancel);
+    // The grid this page had when it reloaded. Without it the progress bar is attached to a batch
+    // whose clips nobody can see, and the counts on screen have nothing to point at. Painted before
+    // the bar so both appear together — a bar that shows up a frame ahead of the cards it's
+    // downloading reads as two separate things happening.
+    restoreCollection();
     // Paint now, from the counts already collected. The snapshot and any lines after it arrived
     // while `painting` was still false, so every one of them was folded into the counts and then
     // dropped — without this the bar stays hidden until the *next* event, which on a batch between
     // clips can be a couple of seconds. The reload then reads as the progress bar vanishing and
     // coming back, when nothing about the batch changed.
     progress.paint();
-    enterSavingState(download.cancel);
     setStatus("A download is already running — following it.");
+  } else {
+    // It finished in the moment before we got here, so the grid it was saving is finished with too.
+    collectionStore.clear();
   }
   await drainSave(download, progress, { locked });
+}
+
+/**
+ * Puts back the grid this tab had when it reloaded, and refills whatever it still needs.
+ *
+ * Only the clips come back, never the work: `sizeQueued` and `linkWaiting` are dropped on the way
+ * into storage (see lib/collection-store.js), so the sizes are re-probed here rather than left
+ * waiting on a probe that died with the old page.
+ *
+ * The link pass is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
+ * and the pass is slow by design; a save is using the same CDN socket pool right now, and starting
+ * the walk underneath it would slow the download the user is actually waiting on. So the cards say
+ * "no link yet" — the same honest wording `cancelLinkPass` uses — and their sizes are closed out so
+ * the summary stops hinting at a total that isn't coming.
+ *
+ * A page that already has clips — a fetch this tab started that raced the resume — keeps them.
+ */
+function restoreCollection() {
+  const stored = collectionStore.load();
+  if (!stored.length || state.clips.length) return;
+  state.clips = stored;
+  render();
+  probeClipSizes(state.clips);
+
+  const stranded = missingLinks();
+  setLinksWaiting(stranded, false);
+  for (const clip of stranded) setClipSize(clip, 0);
 }
 
 /**

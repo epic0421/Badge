@@ -13,7 +13,8 @@
 //                     collection the user was looking at — so it still asks
 //   the metadata pass lives in this page's `fetch()`; it dies with the tab and can't be resumed
 //   the link pass     same, and it's the slow one (a disguised clip costs a whole clip page each)
-//   the collection    is never stored, so a refresh really does empty the grid
+//   the collection    is only remembered while a save is in flight, which is the one case the rule
+//                     already waves through; outside a save a refresh really does empty the grid
 //
 // A save outranks everything else. It's the job that runs for minutes, and a link pass can be
 // running underneath it; prompting because of the *shorter* of the two would be the opposite of

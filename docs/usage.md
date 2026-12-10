@@ -172,15 +172,16 @@ The phrases worth knowing:
 | `A download is already running. Wait for it to finish, then save again.` | Another tab (or a batch this page lost) holds the one save slot, so your ticked clips were not fetched. |
 
 A save that was already running when the page loaded is picked up again silently — the page
-re-attaches to it and the progress line resumes where it left off. The same goes for a profile read.
-Reloading never stops either one; they run on the server's clock, and leaving the page only detaches
-it.
+re-attaches to it, the progress line resumes where it left off, and the grid comes back with it. The
+same goes for a profile read. Reloading never stops either one; they run on the server's clock, and
+leaving the page only detaches it.
 
 So **you can refresh during a download** — the browser won't even ask, and the next load picks the
-batch up where it left off. It does ask before a refresh that would cost you something: while a
-fetch is in progress (the clip-metadata and link lookups run in the page, not on the server, so they
-can't be resumed), or when the grid holds clips you'd lose, since the collection isn't stored
-anywhere.
+batch up where it left off, clips and all. It does ask before a refresh that would cost you
+something: while a fetch is in progress (the clip-metadata and link lookups run in the page, not on
+the server, so they can't be resumed), or when the grid holds clips you'd lose. Outside a download
+the grid isn't stored, so a refresh really does empty it; while one runs, the clips are kept for as
+long as the batch does, and dropped the moment it ends.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder
