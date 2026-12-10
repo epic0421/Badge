@@ -731,6 +731,12 @@ async function drainSave(download, progress, { locked }) {
 
   const ok = Number(outcome.ok ?? progress.done());
   const bad = Number(outcome.failed ?? progress.failed());
+  // A batch that never ran reports the reason rather than a count of failures: "Saved 0 clips — 12
+  // failed" hides that the output folder couldn't be written to, which is the fixable part.
+  if (outcome.message && ok === 0) {
+    setStatus(outcome.message);
+    return;
+  }
   if (outcome.status === "cancelled") {
     setStatus(`Stopped — ${ok} saved, ${bad} failed before you cancelled.`);
   } else {

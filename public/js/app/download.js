@@ -180,6 +180,10 @@ export function applyEvent(event, counts) {
         status: event.cancelled ? "cancelled" : "done",
         ok: Number(event.ok) || 0,
         failed: Number(event.failed) || 0,
+        // Only a batch that never ran carries this — the output folder couldn't be created. The
+        // counts alone would read as "every clip failed for its own reason", which is a much less
+        // useful thing to tell someone than the one thing they can go and fix.
+        ...(event.error ? { message: String(event.error) } : {}),
       };
       break;
   }

@@ -164,7 +164,13 @@ export async function shutdownJobs() {
  */
 async function runBatch(job) {
   const { signal } = job.controller;
-  const dir = await batchOutputDir(job.tzOffset);
+  let dir;
+  try {
+    dir = await batchOutputDir(job.tzOffset);
+  } catch (error) {
+    failBatch(job, error?.message || String(error));
+    return;
+  }
   job.startedAt = Date.now();
   // The folder is the one thing about a save nobody can guess afterwards, so it's named here
   // rather than left to be inferred from the mount.
@@ -198,6 +204,8 @@ async function runBatch(job) {
  * so a name already on disk gets `_1`, `_2`, … rather than having two batches share a folder. The
  * first `mkdir` is the batch's first await, which is what lets a caller that starts a job and
  * attaches in the same tick see every event.
+ *
+ * Rejects when the folder can't be made, which `runBatch` turns into a failed batch.
  */
 async function batchOutputDir(tzOffset) {
   const stamp = fetchStamp(new Date(), tzOffset);
@@ -213,10 +221,13 @@ async function batchOutputDir(tzOffset) {
       return dir;
     } catch (error) {
       if (error.code === "EEXIST") continue; // a batch already claimed this second
-      // Anything else (permissions, a file sitting where the folder should be): fall back to the
-      // flat output folder rather than failing the whole batch over where it wanted to file itself.
-      log.warn("could not create the dated output folder, saving flat", { dir, error: error?.message || error });
-      return OUTPUT_DIR;
+      // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
+      // There used to be a fallback that saved into OUTPUT_DIR itself, but it could never rescue
+      // anything: the same permissions that blocked the `mkdir` block the flat write too, so all
+      // it did was trade a clear failure for a silent one — `fs.rename` overwrites, so a batch
+      // landing here quietly replaced the previous batch's identically-named clips.
+      // The OS message already names the path, so it isn't repeated here.
+      throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
     }
   }
 }
@@ -326,8 +337,25 @@ function snapshot(job) {
   };
 }
 
-/** Closes the job out: no more events, one summary line, and every viewer's stream ends. */
-function finish(job, status) {
+/**
+ * Closes out a batch that never got to fetch anything, because its output folder couldn't be made.
+ *
+ * Every clip is counted as failed — none of them were saved — and the reason is carried on the
+ * summary line so the page can name it. Without that, a misconfigured `OUTPUT_DIR` looked like a
+ * batch of clips that each failed for their own reasons.
+ */
+function failBatch(job, message) {
+  job.failed = job.tasks.length;
+  finish(job, "done", message);
+}
+
+/**
+ * Closes the job out: no more events, one summary line, and every viewer's stream ends.
+ *
+ * `error` is only for a batch that never ran (see `failBatch`). The counts alone would read as "N
+ * clips failed", which hides the one thing the user can act on — that the output folder is wrong.
+ */
+function finish(job, status, error) {
   if (job.status !== "running") return;
   job.status = status;
   job.finishedAt = Date.now();
@@ -338,16 +366,18 @@ function finish(job, status) {
     ok: job.done,
     failed: job.failed,
     cancelled: status === "cancelled",
+    ...(error ? { error } : {}),
   };
 
   // A batch that lost clips is worth a warning even though it completed: the browser shows the
   // counts, but nobody watching the container afterwards should have to guess.
-  const level = status === "cancelled" ? "warn" : job.failed ? "warn" : "info";
-  log.at(level, "batch finished", {
+  const level = error ? "error" : status === "cancelled" || job.failed ? "warn" : "info";
+  log.at(level, error ? "batch could not start" : "batch finished", {
     job: job.id,
     ok: job.done,
     failed: job.failed,
     cancelled: status === "cancelled",
+    error,
     ms: job.startedAt ? Date.now() - job.startedAt : undefined,
   });
 

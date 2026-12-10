@@ -77,6 +77,20 @@ test("a cancelled batch line keeps its status", () => {
   assert.deepEqual(counts.batch, { status: "cancelled", ok: 1, failed: 0 });
 });
 
+test("a batch line that never ran carries its reason", () => {
+  // A batch whose output folder couldn't be created reports every clip as failed. Reporting only
+  // the counts would tell the user "0 saved, 12 failed" and hide the one fixable fact: the folder.
+  const counts = fresh();
+  applyEvent({ status: "batch", ok: 0, failed: 12, cancelled: false, error: "Could not create the output folder" }, counts);
+  assert.deepEqual(counts.batch, { status: "done", ok: 0, failed: 12, message: "Could not create the output folder" });
+});
+
+test("a batch line without an error gets no message", () => {
+  const counts = fresh();
+  applyEvent({ status: "batch", ok: 3, failed: 0, cancelled: false }, counts);
+  assert.equal("message" in counts.batch, false, "an ordinary batch must not look like a failure");
+});
+
 // ---- progressLabel ----
 
 test("the caption names the .mp4 filename from the very first line", () => {
