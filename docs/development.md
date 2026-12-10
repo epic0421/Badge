@@ -8,24 +8,29 @@ No dependencies — it uses Node's built-in test runner.
 npm test          # or: node --test test/
 ```
 
-166 tests. The suite covers the parts with real logic behind them, not the wiring:
+196 tests. The suite covers the parts with real logic behind them, not the wiring:
 
 | Area | What's checked |
 | --- | --- |
 | Link parsing | every spelling of a clip dedupes to one; run-together pastes split; near-miss hosts (`notmedal.tv`) don't |
+| Cross-site gate | a foreign `Origin` refused, `Sec-Fetch-Site` honoured, a non-JSON `POST` refused, `curl` still allowed |
 | Static serving | path traversal, symlink escapes, sibling directories sharing the root's name, malformed escapes |
 | CDN allow-list | wrong port, wrong scheme, wrong host all refused |
 | `isUsableVideoUrl` | Medal's stand-in and its share re-encode both refused |
+| CDN socket budget | a piece cancelled while queued for a socket never fetches |
+| Size probes | `content-range` and `content-length` both read, a redirect off-host refused |
 | Request bodies | oversized bodies, and a multi-byte character split across chunks surviving |
 | Retry policy | `retry-after` honoured and capped, sockets released between attempts |
 | Worker pool | input order preserved, limit honoured, first error propagated |
 | `/metadata`, `/resolve` | ndjson streaming, out-of-order records, fast clips flushed before slow ones finish |
 | Profile jobs | snapshot/progress/result lines, re-attaching mid-scrape, joining a scrape already running, cancel-by-id |
 | `/download` | files written to disk, stale-url retry, per-file modified date set to the clip's date, name sanitising and de-duplication, per-clip failure skipped |
-| Download jobs | job attach and snapshot, cancel reporting its counters, job-id validation on both verbs |
+| Download jobs | job attach and snapshot, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
+| Shutdown | a running batch cancelled and its temp file cleaned before exit, a batch asked for during shutdown refused |
 | Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
+| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
-| Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting |
+| Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
 Everything is pure Node — no external tools needed to run the suite.
 
@@ -40,6 +45,7 @@ server.js                HTTP server: timeouts, security headers, Host allow-lis
 
 shared/
   medal-links.js         link parsing — imported by BOTH the server and the browser
+  filename-limit.js      the 255-byte path-component limit — same reason
 
 src/                     the server
   config.js              shared constants and environment configuration
@@ -74,6 +80,7 @@ src/                     the server
     size.js              asks the CDN how big a clip's file is
 
   http/                  the HTTP plumbing under the routes
+    access.js            the cross-site gate: Origin, Sec-Fetch-Site and JSON-only bodies
     helpers.js           request-body / JSON-response helpers, plus the ndjson stream and
                          job-id lookup both job endpoints share
     static.js            serves public/ and shared/ (path-traversal defence)

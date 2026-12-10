@@ -22,8 +22,9 @@ A few things the box forgives, because people paste in a hurry:
   same clip — `/clips/abc`, `/clips/abc/embed`, `/games/x/clips/abc` — counts as one clip.
 
 Re-fetching is cheap and safe. Clips already in the collection are skipped, so re-reading a
-profile only adds what's new; the links box is rewritten to drop the ones you already have.
-Profiles *are* re-read every time, since their clip lists change.
+profile only adds what's new. The links box is left exactly as you typed it — clearing it is the
+**Clear links box** button's job, not Fetch's. Profiles *are* re-read every time, since their clip
+lists change.
 
 New clips land on **top** of the collection, so the last thing you fetched is the first thing
 you see. Within one Fetch, profiles come first (in the order you listed them) and then pasted
@@ -111,6 +112,10 @@ produces:
 Minecraft_username_Best-clip-title-ever_2022-01-17_14.05.33.mp4
 ```
 
+Letters from any script survive — a Japanese title stays a Japanese title, and `João` keeps its
+`ã`. A name is capped at 255 bytes, which is what a filesystem counts rather than what you see, so
+a very long title is shortened and the Date and Time parts are never the ones that lose out.
+
 ---
 
 ## Saving
@@ -164,9 +169,16 @@ The phrases worth knowing:
 | `Saved 23 clips to the downloads folder.` | The save finished. |
 | `Saved 23 clips to the downloads folder — 1 failed.` | Finished, but 1 clip couldn't be fetched. |
 | `Tick at least one clip to download.` | Nothing was selected for the save. |
+| `A download is already running. Wait for it to finish, then save again.` | Another tab (or a batch this page lost) holds the one save slot, so your ticked clips were not fetched. |
 
 A save that was already running when the page loaded is picked up again silently — the page
-re-attaches to it and the progress line resumes where it left off.
+re-attaches to it and the progress line resumes where it left off. The same goes for a profile read.
+Reloading never stops either one; they run on the server's clock, and leaving the page only detaches
+it.
+
+Only one save runs at a time, because two batches writing to the same folder would collide on
+filenames. Pressing **Download** while one is running says so rather than quietly following the
+other batch — the clips you just ticked were not fetched.
 
 ---
 

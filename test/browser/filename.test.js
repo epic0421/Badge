@@ -16,6 +16,7 @@ import {
   titleCase,
   togglePart,
 } from "../../public/js/lib/filename.js";
+import { MAX_STEM_BYTES, utf8Bytes } from "../../shared/filename-limit.js";
 
 const CLIP = {
   game: "league of legends",
@@ -33,6 +34,29 @@ test("makeFilename joins the parts and sanitises them", () => {
   const name = makeFilename(CLIP);
   // Spaces become hyphens, disallowed characters are dropped, parts are joined with "_".
   assert.equal(name, "League-Of-Legends_Minism_My-Clip_2024-03-05_10.11.12");
+});
+
+test("a title in another script survives", () => {
+  // Stripping everything outside a-zA-Z used to save "João" as "Joo" and a title written entirely
+  // in Japanese as nothing at all.
+  assert.equal(makeFilename({ title: "João", date: "2024-03-05T10:11:12" }), "João_2024-03-05_10.11.12");
+  assert.match(makeFilename({ title: "ゲームの実況", date: "2024-03-05T10:11:12" }), /^ゲームの実況_/);
+});
+
+test("a long title loses bytes, the date and time don't", () => {
+  // Slicing the joined name used to cut the timestamp off the end, which is the only part that
+  // tells two clips with the same title apart.
+  resetParts();
+  const name = makeFilename({ title: "あ".repeat(200), date: "2024-03-05T10:11:12" });
+  assert.ok(utf8Bytes(name) <= MAX_STEM_BYTES, `${utf8Bytes(name)} bytes`);
+  assert.match(name, /_2024-03-05_10\.11\.12$/);
+  assert.match(name, /^あ+/);
+});
+
+test("a trimmed name is never cut mid-character", () => {
+  const name = makeFilename({ title: "😀".repeat(200), date: "2024-03-05T10:11:12" });
+  assert.ok(utf8Bytes(name) <= MAX_STEM_BYTES);
+  assert.doesNotMatch(name, /[\uD800-\uDFFF]/, "a lone surrogate would reach the disk as a ?");
 });
 
 test("a clip with nothing on it still gets a filename", () => {

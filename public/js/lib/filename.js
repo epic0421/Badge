@@ -2,13 +2,30 @@
 // The Advanced panel lets you drag the tiles to reorder them, click one to include/exclude it,
 // and pick a date format. At least one part always stays on.
 
+// Relative, not the "@shared/" import-map specifier: this module is also loaded directly by
+// `node --test`, and Node has no import map. The relative path resolves to /shared/... in the page
+// and to <repo>/shared/... in Node, so both ends still load the same file.
+import { MAX_STEM_BYTES, truncateToBytes, utf8Bytes } from "../../../shared/filename-limit.js";
+
 const pad2 = (number) => String(number).padStart(2, "0");
 
 // "league of legends" -> "League Of Legends" (also used for the on-screen game chip).
 export const titleCase = (text) => text.replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-// Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.
-const clean = (text) => text.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9-]/g, "");
+/**
+ * Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.
+ *
+ * "Letters and numbers" means every script, not just ASCII — a Japanese title is a real title, and
+ * stripping anything outside a-zA-Z used to save "João" as "Joo" and a title written entirely in
+ * Japanese as nothing at all. Marks (`\p{M}`) are kept so a name written with combining accents
+ * survives; a leading one is dropped, since a file that starts with an orphaned accent is unreadable
+ * in every file browser.
+ */
+const clean = (text) =>
+  text
+    .replace(/\s+/g, "-")
+    .replace(/[^\p{L}\p{N}\p{M}-]/gu, "")
+    .replace(/^[-\p{M}]+/u, "");
 
 // Date formats the user can pick. `label` is the standard format pattern shown in the menu; `build` makes the fragment.
 export const DATE_FORMATS = {
@@ -34,11 +51,13 @@ function dateFragment(value) {
   return isNaN(date) ? format.placeholder : format.build(date);
 }
 
-// Every part the user can drop into a filename, in default order.
+// Every part the user can drop into a filename, in default order. `trimmable` marks the parts whose
+// text comes from the clip and so can be arbitrarily long: when a name has to be shortened, those are
+// the parts that lose characters, never the date or the time.
 export const PARTS = {
-  game: { label: "Game", build: (clip) => clean(titleCase(clip.game || "")) },
-  username: { label: "Uploader", build: (clip) => clean(clip.username || "") },
-  title: { label: "Title", build: (clip) => clean(clip.title || "") },
+  game: { label: "Game", trimmable: true, build: (clip) => clean(titleCase(clip.game || "")) },
+  username: { label: "Uploader", trimmable: true, build: (clip) => clean(clip.username || "") },
+  title: { label: "Title", trimmable: true, build: (clip) => clean(clip.title || "") },
   date: { label: "Date", build: (clip) => dateFragment(clip.date) },
   time: { label: "Time", build: (clip) => timeFragment(clip.date) },
 };
@@ -139,11 +158,64 @@ export function resetParts() {
   persist();
 }
 
-// Join the enabled parts (in tile order, skipping any that come out empty) into a filename stem.
+/**
+ * Join the enabled parts (in tile order, skipping any that come out empty) into a filename stem.
+ *
+ * The stem is bounded in *bytes*, because that's what the filesystem counts: 255 bytes is the hard
+ * limit on a single path component, and a name over it fails the final rename with ENAMETOOLONG —
+ * which, since the clip is written to a temp file first, means losing a clip that had already
+ * finished downloading.
+ *
+ * When the parts don't fit, the long text gives way and the date and time don't. Slicing the joined
+ * name instead was the old behaviour, and with the default order it cut the timestamp off the end, so
+ * a long title cost the user the part of the name that actually distinguishes two clips.
+ */
 export function makeFilename(clip) {
   const pieces = order
     .filter((part) => enabled.has(part))
-    .map((part) => PARTS[part].build(clip))
-    .filter(Boolean);
-  return (pieces.join("_") || "clip").slice(0, 196);
+    .map((part) => ({ part, text: PARTS[part].build(clip) }))
+    .filter((piece) => piece.text);
+  if (!pieces.length) return "clip";
+
+  const flexible = pieces.filter((piece) => PARTS[piece.part].trimmable);
+  if (!flexible.length) return truncateToBytes(pieces.map((p) => p.text).join("_"), MAX_STEM_BYTES);
+
+  const fixedBytes = pieces
+    .filter((piece) => !PARTS[piece.part].trimmable)
+    .reduce((sum, piece) => sum + utf8Bytes(piece.text), 0);
+  // Every piece costs a separator; a piece trimmed to nothing is dropped and gives its separator
+  // back, so reserving one per piece can only ever over-reserve.
+  const budget = MAX_STEM_BYTES - (pieces.length - 1) - fixedBytes;
+
+  const shares = shareBytes(flexible.map((piece) => utf8Bytes(piece.text)), budget);
+  flexible.forEach((piece, index) => {
+    piece.text = truncateToBytes(piece.text, shares[index]);
+  });
+
+  return pieces
+    .filter((piece) => piece.text)
+    .map((piece) => piece.text)
+    .join("_");
+}
+
+/**
+ * Splits `budget` bytes between `lengths` as evenly as possible, without ever giving a piece more
+ * than it needs.
+ *
+ * The shortest pieces are served first: whatever they don't use is handed to the longer ones, so a
+ * short uploader name doesn't waste a third of the allowance while the title gets chopped. The shares
+ * never sum to more than `budget`.
+ */
+function shareBytes(lengths, budget) {
+  const shares = new Array(lengths.length).fill(0);
+  if (budget <= 0) return shares;
+
+  const bySize = lengths.map((bytes, index) => ({ bytes, index })).sort((a, b) => a.bytes - b.bytes);
+  let left = budget;
+  for (const [rank, piece] of bySize.entries()) {
+    const share = Math.floor(left / (bySize.length - rank));
+    shares[piece.index] = Math.min(piece.bytes, share);
+    left -= shares[piece.index];
+  }
+  return shares;
 }

@@ -1,9 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyEvent, progressLabel } from "../../public/js/app/download.js";
+import { applyEvent, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
 
 const fresh = () => ({ ok: 0, failed: 0, total: 0, running: true, cancelled: false });
+
+/** An NDJSON Response whose body is `lines`. */
+const ndjson = (lines, status = 200) =>
+  new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
+    status,
+    headers: { "content-type": "application/x-ndjson" },
+  });
+
+/** Installs a fake `fetch` for one test and records what it saw. */
+function stubFetch(routes) {
+  const seen = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    const method = (options.method || "get").toUpperCase();
+    seen.push({ method, url, body: options.body });
+    const handler = routes[`${method} ${url}`];
+    if (handler) return handler;
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+  return { seen, restore: () => (globalThis.fetch = previous) };
+}
+
+const CLIPS = [{ link: "https://medal.tv/clips/abc", name: "A clip", url: "https://cdn.medal.tv/a.mp4" }];
 
 test("a snapshot seeds the totals a late viewer never saw", () => {
   const counts = fresh();
@@ -75,4 +98,72 @@ test("a clip with no filename falls back to its title", () => {
 
 test("the caption drops the filename once nothing is in flight", () => {
   assert.equal(progressLabel(4, 4, []), "Downloaded 4/4");
+});
+
+// ---- the two job-handling paths a second tab and a reload take ----
+
+test("a second tab is told the batch is someone else's, not that its own clips saved", async () => {
+  // The bug this guards: a 409 used to be read as a stream error, and the page quietly followed the
+  // batch already running. It then reported "Saved N clips" from *that* batch's counts while the
+  // clips the user had just ticked were never fetched.
+  const api = stubFetch({ "POST /download": new Response("A download is already running.", { status: 409 }) });
+  try {
+    const download = startDownload(CLIPS);
+    assert.deepEqual(await download.ready, { status: "busy" });
+    assert.deepEqual(await download.promise, { status: "busy" });
+  } finally {
+    api.restore();
+  }
+});
+
+test("a reload re-attaches to the batch still running on the server", async () => {
+  const api = stubFetch({
+    "GET /download": ndjson([
+      { status: "snapshot", job: "j9", total: 5, done: 2, failed: 0, running: true, active: [] },
+      { index: 2, file: "c.mp4", status: "done" },
+      { status: "batch", job: "j9", ok: 5, failed: 0, cancelled: false },
+    ]),
+  });
+  try {
+    const watched = watchRunningDownload();
+    const ready = await watched.ready;
+    assert.equal(ready.status, "attached");
+    assert.equal(ready.job, "j9", "the id is needed so Cancel stops this batch");
+    assert.equal(ready.total, 5, "the snapshot seeds totals this page never saw happen");
+    assert.equal(ready.running, true);
+
+    assert.deepEqual(await watched.promise, { status: "done", ok: 5, failed: 0 });
+    assert.deepEqual(api.seen.map((r) => `${r.method} ${r.url}`), ["GET /download"], "watching must not start a batch");
+  } finally {
+    api.restore();
+  }
+});
+
+test("a reload with nothing running loads idle rather than as an error", async () => {
+  const api = stubFetch({ "GET /download": new Response("no job", { status: 404 }) });
+  try {
+    const watched = watchRunningDownload();
+    assert.deepEqual(await watched.ready, { status: "idle" });
+    assert.equal((await watched.promise).status, "idle");
+  } finally {
+    api.restore();
+  }
+});
+
+test("a reload that arrives after the batch already finished reports the outcome", async () => {
+  // The snapshot's `running: false` is what stops the page locking itself around a stream that ends
+  // one line later.
+  const api = stubFetch({
+    "GET /download": ndjson([
+      { status: "snapshot", job: "j8", total: 3, done: 3, failed: 0, running: false, cancelled: false },
+      { status: "batch", job: "j8", ok: 3, failed: 0, cancelled: false },
+    ]),
+  });
+  try {
+    const watched = watchRunningDownload();
+    assert.equal((await watched.ready).running, false);
+    assert.deepEqual(await watched.promise, { status: "done", ok: 3, failed: 0 });
+  } finally {
+    api.restore();
+  }
 });

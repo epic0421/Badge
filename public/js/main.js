@@ -4,8 +4,8 @@ import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
 import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
-import { startDownload, probeSizes, progressLabel } from "./app/download.js";
-import { startProfileFetch } from "./app/profile.js";
+import { startDownload, watchRunningDownload, probeSizes, progressLabel } from "./app/download.js";
+import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
   elements,
@@ -31,14 +31,12 @@ const selectedClips = () => state.clips.filter((clip) => clip.selected !== false
 
 // ---- Fetching ----
 
-// The clip-metadata pass (for pasted links) and the profile scrape each need their own handle.
-// Both are ordinary requests this page either finishes or abandons: a refresh cancels them, so
-// there is nothing to re-attach to.
+// The clip-metadata pass (for pasted links) needs its own handle: it's an ordinary request this
+// page either finishes or abandons. A profile scrape does not — it runs as a server job, so a
+// refresh leaves it running and the next load re-attaches (see `resumeRunningJobs` at the foot of
+// this file).
 let fetchController = null;
 let profileHandle = null;
-// The scrape this page is watching, as the server knows it. Kept only so the departure handler can
-// stop the server-side job with a keepalive request when the page is torn down. "" when idle.
-let profileJobId = "";
 // Size probing and link resolution both run on after a fetch finishes, so each needs its own
 // handle: clearing the list, or starting another fetch, has to stop the old one from writing
 // into clips that are no longer displayed.
@@ -95,18 +93,37 @@ function reportScrapeProgress(event, prefix) {
  * moment it lands.
  *
  * It runs as a job so the clips stream in and the collection fills up live, rather than appearing
- * all at once at the end. A refresh mid-scrape cancels it (see the departure handlers at the foot
- * of this file) — nothing is kept, so there is nothing to re-attach to.
+ * all at once at the end. Leaving the page mid-scrape doesn't stop it: the scrape carries on on the
+ * server's clock and the next load re-attaches to it (see `resumeRunningJobs` at the foot of this
+ * file), so the clips read so far are not thrown away.
  *
  * Resolves with the scrape's outcome plus how many clips this profile contributed.
  */
 async function fetchProfile(url, at = 0) {
-  const name = profileNameFrom(url) || url;
+  return watchScrape((onEvent) => startProfileFetch(url, { onEvent }), profileNameFrom(url) || url, at);
+}
+
+/**
+ * Reads one scrape to the end, from whichever side of it this page is on: `makeHandle` starts one
+ * (`startProfileFetch`) or joins the one already running (`watchRunningProfile`).
+ *
+ * Everything after that is the same job, so it's the same code — collect the clips as they land,
+ * keep the count in the status line climbing, and remember which clips this scrape contributed so
+ * the finished (sorted) list can be laid back over the slots they occupy.
+ *
+ * `name` is only a hint: a page that joined a scrape it didn't start learns whose profile it is from
+ * the snapshot's own `url`.
+ */
+async function watchScrape(makeHandle, name = "", at = 0) {
   // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
   // the slots they occupy without disturbing anything else that's in the collection.
   const keys = new Set();
+  // A page that joined a scrape it didn't start has no url of its own, but the snapshot carries the
+  // one the scrape is reading — and it arrives before the `ready` continuation below runs.
+  const label = () => (name ? `@${name}` : "that profile");
 
   const record = (event) => {
+    if (!name && event.status === "snapshot" && event.url) name = profileNameFrom(event.url) || event.url;
     // The snapshot carries everything read so far; progress lines carry only the page that just
     // arrived. Either way the collection grows in front of the user.
     const incoming = event.status === "snapshot" ? event.clips : event.newClips;
@@ -118,24 +135,21 @@ async function fetchProfile(url, at = 0) {
     // And the status line has to keep pace with the grid. Without this the count sat on "0 clips
     // so far" for the whole scrape while a thousand cards quietly appeared, which read as a fetch
     // that had stalled.
-    reportScrapeProgress(event, `Reading @${name}…`);
+    reportScrapeProgress(event, `Reading ${label()}…`);
   };
 
-  const scrape = startProfileFetch(url, { onEvent: record });
+  const scrape = makeHandle(record);
   profileHandle = scrape;
 
   const ready = await scrape.ready;
   if (ready.status === "attached") {
-    // Remembered only so a refresh can stop the server-side scrape; not stored anywhere.
-    profileJobId = ready.job || "";
-    setStatus(`Reading @${name}… ${ready.count || 0} clips so far`);
+    if (!name && ready.url) name = profileNameFrom(ready.url) || ready.url;
+    setStatus(`Reading ${label()}… ${ready.count || 0} clips so far`);
   }
 
   const outcome = await scrape.promise;
   if (profileHandle === scrape) profileHandle = null;
-  // The scrape is over (finished, cancelled, or errored) — nothing left to cancel on the server.
-  profileJobId = "";
-  return { outcome, keys, name };
+  return { outcome, keys, name, ready };
 }
 
 // ---- Sizes ----
@@ -560,16 +574,17 @@ async function onFetchClicked() {
 // Clear) can abort it. It's null once the batch is over. The freeze helpers read it to decide
 // whether anything is in flight, so it must be truthy for the whole download.
 let saveController = null;
-// The id of the batch the server is running for this page. Kept only so the departure handler can
-// stop the server-side batch with a keepalive request when the page is torn down. "" when idle.
-let saveJobId = "";
 
 /**
  * Tracks a batch's progress for one viewer. The counts come from the stream rather than from what
  * this viewer happened to see: a job holds counters, not a log, so a page that arrives halfway
  * through is sent a snapshot of the totals and only the events after it.
+ *
+ * `shouldPaint` can hold the bar back: a page that attaches on reload doesn't know yet whether the
+ * job it found is still running, and drawing a bar for a batch that ends a line later is a flash,
+ * not progress. The counts are still collected either way, so the closing report is accurate.
  */
-function createProgress(totalHint) {
+function createProgress(totalHint, shouldPaint = () => true) {
   let total = totalHint;
   let done = 0;
   let failed = 0;
@@ -577,6 +592,7 @@ function createProgress(totalHint) {
   const current = new Map();
 
   const paint = () => {
+    if (!shouldPaint()) return;
     const finished = done + failed;
     const active = [...current.values()];
     setProgress(total ? finished / total : 1, progressLabel(finished, total, active));
@@ -611,8 +627,7 @@ function createProgress(totalHint) {
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
  * on the server, not merely this page's view of it.
  */
-function enterSavingState(jobId, cancel) {
-  saveJobId = jobId || "";
+function enterSavingState(cancel) {
   saveController = { cancel };
   setBusy(true);
   syncFilenameLock();
@@ -624,7 +639,6 @@ function enterSavingState(jobId, cancel) {
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
-  saveJobId = "";
   setSaveButtonMode("save");
   setBusy(linksFrozen);
   syncFilenameLock();
@@ -638,8 +652,7 @@ function leaveSavingState() {
  * work to do, then reports how it ended.
  *
  * The caller has already locked the page before the request went out (so the button is "Cancel"
- * immediately); this fills in the job id as soon as the server names it and hands the state back
- * on the way out.
+ * immediately); this hands the state back on the way out.
  */
 async function followSave(download, progress) {
   const ready = await download.ready;
@@ -655,9 +668,27 @@ async function followSave(download, progress) {
     setStatus(ready.message || "Couldn't reach the server.");
     return;
   }
+  if (ready.status === "busy") {
+    // Another batch is already running — a second tab's, or one this page lost. The clips the user
+    // just ticked were *not* fetched, so the only honest thing is to say so and hand the page back;
+    // following the other batch would report its counts as if they were this one's.
+    leaveSavingState();
+    setStatus("A download is already running. Wait for it to finish, then save again.");
+    return;
+  }
 
-  if (ready.running) saveJobId = ready.job || saveJobId;
+  await drainSave(download, progress, { locked: true });
+}
 
+/**
+ * Waits for a batch to finish and reports the result. Shared by a save this page started and one it
+ * found already running on reload, because from here on the two are the same job.
+ *
+ * `locked` is false when the page never took the "saving" state — a job that had already finished by
+ * the time the reload attached — in which case there's no state to hand back and no counts to claim
+ * as this page's.
+ */
+async function drainSave(download, progress, { locked }) {
   let outcome;
   try {
     outcome = await download.promise;
@@ -666,7 +697,7 @@ async function followSave(download, progress) {
     outcome = { status: "error", message: `Download failed: ${error?.message || error}` };
   }
 
-  leaveSavingState();
+  if (locked) leaveSavingState();
 
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");
@@ -697,8 +728,8 @@ async function startSave() {
   const progress = createProgress(clips.length);
   const download = startDownload(clips, { onEvent: progress.onEvent });
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
-  // can start; the job's id is filled in as soon as the server names it.
-  enterSavingState("", download.cancel);
+  // can start.
+  enterSavingState(download.cancel);
   setProgress(0, `Starting ${clips.length} download${clips.length === 1 ? "" : "s"}…`);
   await followSave(download, progress);
 }
@@ -732,7 +763,6 @@ function onClearCollectionClicked() {
   // clip objects that are no longer displayed.
   profileHandle?.cancel();
   profileHandle = null;
-  profileJobId = "";
   fetchController?.abort();
   linkController?.abort();
   linkController = null;
@@ -787,15 +817,14 @@ linksBox.addEventListener("input", () => {
 
 // ---- Leaving the page ----
 //
-// A refresh is a clean slate: nothing is restored, so leaving the page costs whatever is on it.
-// Two handlers make that safe and honest. `beforeunload` asks the browser to warn before a refresh
-// or close throws away work that's still running (or a collection that would be lost); `pagehide`
-// then actually stops the server-side jobs the moment the page really does go away, so a cancelled
-// fetch or download doesn't keep running for a page that no longer exists.
+// A save and a profile scrape both run on the server's clock, so leaving the page doesn't stop them
+// — it only detaches this page, and the next load picks them up again (see `resumeRunningJobs`
+// below). Cancelling them here would undo the whole point of that: closing a second tab used to stop
+// a batch that tab had merely looked at. What genuinely dies with the page is the in-page work — the
+// metadata pass and the link pass — so that's all this stops.
 
-/** Anything the user would notice losing: a job in flight, or a collection on the page. */
-const hasWorkOrCollection = () =>
-  !!profileHandle || !!fetchController || !!linkController || !!saveController || state.clips.length > 0;
+/** Anything this page would actually lose: in-page work, or a collection that isn't stored. */
+const hasWorkOrCollection = () => !!fetchController || !!linkController || state.clips.length > 0;
 
 window.addEventListener("beforeunload", (event) => {
   // Nothing to lose — let the refresh through without a prompt.
@@ -810,28 +839,12 @@ window.addEventListener("pagehide", (event) => {
   // Only when the page is really going away (a refresh, a close, a navigation) — not when it's
   // merely frozen for the back/forward cache, where it may come straight back with its jobs intact.
   if (event.persisted) return;
-  abandonWork();
-});
-
-/**
- * Stops everything still running, as the page is torn down.
- *
- * The server-side jobs (a scrape, a download) keep going on their own clock, so they have to be
- * cancelled by name. `keepalive` is what lets those DELETE requests leave at all — an ordinary
- * fetch is killed the instant the document goes away. The in-page work dies with the page, but the
- * controllers are aborted so nothing tries to paint into a DOM that's already gone.
- */
-function abandonWork() {
-  if (profileJobId) {
-    fetch(`/profile?job=${encodeURIComponent(profileJobId)}`, { method: "delete", keepalive: true }).catch(() => {});
-  }
-  if (saveJobId) {
-    fetch(`/download?job=${encodeURIComponent(saveJobId)}`, { method: "delete", keepalive: true }).catch(() => {});
-  }
+  // The in-page work dies with the page anyway; aborting it here is what stops a half-finished pass
+  // trying to paint into a DOM that's already gone.
   fetchController?.abort();
   linkController?.abort();
   sizeController?.abort();
-}
+});
 
 // ---- Boot ----
 
@@ -843,3 +856,82 @@ autoGrowLinks();
 syncFetchButton();
 syncClearButton(); // keeps the links box and Clear button in their "nothing running" state
 render();
+resumeRunningJobs();
+
+/**
+ * Picks up whatever the server is still doing.
+ *
+ * A save and a profile scrape both run on the server's clock (see src/jobs/job-store.js), so a
+ * reload doesn't stop them — it only detaches this page. Without this, refreshing mid-save left the
+ * page idle while clips quietly landed in the downloads folder, with no way to tell whether the save
+ * had finished, failed, or been thrown away with the tab; and a profile read that had collected four
+ * hundred clips started again from nothing.
+ *
+ * Both watches are a `GET` with no job id, so each attaches to whichever job of its kind is running.
+ * When nothing is, the server replies `404` and the watch settles "idle" — the normal case, and not
+ * an error. The two are independent: a scrape can be running while a save is, and neither is the
+ * other's business.
+ */
+function resumeRunningJobs() {
+  resumeSave();
+  resumeScrape();
+}
+
+/**
+ * Follows a batch this page found rather than started.
+ *
+ * A batch in flight is still a batch in flight: the page locks itself the same way a save always
+ * locks, and the button becomes the control that stops it. That includes a batch another tab started
+ * — two batches writing to the same folder would collide on filenames, so the page can't offer a
+ * second save while one is running, and the button is the only way to stop the one that is.
+ */
+async function resumeSave() {
+  // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be
+  // a question the progress tracker asks, not a decision taken once up front.
+  let painting = false;
+  const progress = createProgress(0, () => painting);
+  const download = watchRunningDownload({ onEvent: progress.onEvent });
+
+  const ready = await download.ready;
+  // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
+  // to resume, and an ordinary load is the common case — so neither is worth a status message.
+  if (ready.status !== "attached") return;
+
+  // A job that finished in the moment between the request and this line has nothing left to watch:
+  // locking the page around a stream that closes a line later would only flash the button.
+  const locked = ready.running !== false;
+  painting = locked;
+  if (locked) {
+    enterSavingState(download.cancel);
+    setStatus("A download is already running — following it.");
+  }
+  await drainSave(download, progress, { locked });
+}
+
+/**
+ * Follows a scrape this page found rather than started, dropping its clips into the collection as
+ * they land — the same thing a live fetch does, from the other side.
+ */
+async function resumeScrape() {
+  const { outcome, keys, name, ready } = await watchScrape((onEvent) => watchRunningProfile({ onEvent }));
+  // Nothing was running (or it ended before we got here): an ordinary load, and not worth a word.
+  if (ready.status !== "attached") return;
+
+  // Sizes and links are filled in behind the list, exactly as after a fetch this page started.
+  probeClipSizes(state.clips);
+  resolveMissingLinks();
+
+  if (outcome.status === "cancelled") {
+    setStatus(`Stopped reading ${name ? `@${name}` : "that profile"}.`);
+    return;
+  }
+  if (outcome.status !== "result") return;
+
+  applyProfileOrder(keys, outcome.clips);
+  resetPage();
+  render();
+  const who = name ? `@${name}` : "that profile";
+  if (outcome.error) setStatus(`Couldn't finish reading ${who} — ${outcome.error}`);
+  else setStatus(`Read ${outcome.clips.length} clip${outcome.clips.length === 1 ? "" : "s"} from ${who}.`);
+}
+
