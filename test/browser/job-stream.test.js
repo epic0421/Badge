@@ -161,6 +161,53 @@ test("cancel falls back to aborting when the server can't be reached", async () 
   }
 });
 
+test("abandon drops the view without stopping the job on the server", async () => {
+  const stream = createJobStream({ path: "/job" });
+  // A stream that stays open until the view's own signal is aborted — i.e. a job that is genuinely
+  // still running while this page watches it.
+  const hanging = (lines, signal) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const line of lines) controller.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`));
+          signal.addEventListener(
+            "abort",
+            () => controller.error(new DOMException("The user aborted a request.", "AbortError")),
+            { once: true },
+          );
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/x-ndjson" } },
+    );
+
+  const api = stubFetch({
+    "POST /job": ({ options }) => hanging([{ status: "snapshot", job: "job-4" }], options.signal),
+  });
+  try {
+    stream.run(async () => {
+      const response = await fetch("/job", { method: "post", signal: stream.controller.signal });
+      await stream.read(response, (event) => stream.attached({ count: 1 }));
+      return { status: "lost", count: 1 };
+    });
+
+    await stream.handle.ready;
+    assert.equal(stream.handle.isAbandoned(), false, "watching a job isn't abandoning it");
+
+    stream.handle.abandon();
+
+    assert.equal(stream.handle.isAbandoned(), true);
+    assert.equal(stream.controller.signal.aborted, true, "this view's stream should close");
+    assert.deepEqual(await stream.handle.promise, { status: "lost", count: 1 });
+    assert.deepEqual(
+      api.seen.filter((r) => r.method === "DELETE"),
+      [],
+      "a viewer that walked away must not stop the job it never started",
+    );
+  } finally {
+    api.restore();
+  }
+});
+
 test("`open` re-attaches by id, or to whatever is running with no id", async () => {
   const stream = createJobStream({ path: "/job" });
   const api = stubFetch({ "GET /job": ndjsonResponse([]), "GET /job?job=xyz": ndjsonResponse([]) });

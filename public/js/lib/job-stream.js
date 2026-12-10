@@ -27,6 +27,9 @@ import { readNdjson } from "./ndjson.js";
 export function createJobStream({ path, onEvent }) {
   const controller = new AbortController();
   let jobId = "";
+  // Set when the caller walked away on purpose (`abandon`), which is how a stream that ends early
+  // is told apart from one the network dropped.
+  let detached = false;
 
   let settlePromise;
   const promise = new Promise((resolve) => (settlePromise = resolve));
@@ -93,6 +96,21 @@ export function createJobStream({ path, onEvent }) {
     return { status: "cancelled", ...extra };
   };
 
+  /**
+   * Detaches from the job without stopping it on the server: drops this view's stream and records
+   * that the caller walked away rather than the connection failing.
+   *
+   * A page that joined a job it didn't start is only a viewer of it, so "stop" has to mean "stop
+   * watching" — otherwise a second tab's Cancel would kill a read the first tab is waiting on.
+   */
+  const abandon = () => {
+    detached = true;
+    controller.abort();
+  };
+
+  /** True once this view has abandoned the job, so a dropped stream reads as a walk-away. */
+  const wasAbandoned = () => detached;
+
   const cancel = async () => {
     if (!jobId) {
       // The job's id hasn't arrived yet, so there's nothing to address by name. Dropping the
@@ -119,6 +137,8 @@ export function createJobStream({ path, onEvent }) {
     busy,
     idle,
     cancelled,
+    abandon,
+    wasAbandoned,
     /** Starts the work and resolves `promise` with whatever it returns. */
     run: (work) => {
       work().then(settlePromise, (error) => {
@@ -128,6 +148,6 @@ export function createJobStream({ path, onEvent }) {
         settlePromise(outcome);
       });
     },
-    handle: { promise, ready, cancel },
+    handle: { promise, ready, cancel, abandon, isAbandoned: wasAbandoned },
   };
 }
