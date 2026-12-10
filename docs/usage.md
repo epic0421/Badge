@@ -185,8 +185,10 @@ the next load that finds nothing downloading.
 
 A second tab opened mid-download shows the same thing: the batch runs on the server, so the tab
 follows it and paints the clips it's saving rather than an empty page beside a moving progress bar.
-The one thing that doesn't cross over is **Clear collection** — it empties the grid everywhere, so a
-later refresh of the tab still downloading comes back to progress without cards.
+That works however many tabs you have, and **whatever order you opened them in** — a tab that was
+already sitting there when you pressed Download in another one notices and joins in too. The one
+thing that doesn't cross over is **Clear collection** — it empties the grid everywhere, so a later
+refresh of the tab still downloading comes back to progress without cards.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder
