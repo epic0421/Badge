@@ -141,6 +141,12 @@ const routes = createRoutes({
 // The API paths, so the access log can log a request at info but a page's file lookups at debug.
 const API_PATHS = routes.apiPaths();
 
+// The two job-status endpoints. A `GET` here with no `?job=` is the page's routine "is anything
+// still running?" probe (see resumeRunningJobs in public/js/main.js), and `404` is its documented
+// answer when nothing is — so it's not a warning. A `404` that *does* name a job means that job was
+// finished and forgotten, which is worth the warn.
+const JOB_STATUS_PATHS = new Set(["/download", "/profile"]);
+
 const server = http.createServer(
   {
     headersTimeout: HEADERS_TIMEOUT_MS,
@@ -209,11 +215,14 @@ const server = http.createServer(
  */
 function logAccess(request, response, url) {
   const isStatic = !API_PATHS.has(url.pathname);
+  // A page load asks both job endpoints whether anything is running, and takes the 404 as "no".
+  // Logging that as a warning made every ordinary refresh print two lines of nothing-wrong.
+  const idleProbe = request.method === "GET" && JOB_STATUS_PATHS.has(url.pathname) && !url.searchParams.has("job");
   const started = process.hrtime.bigint();
 
   response.once("finish", () => {
     const status = response.statusCode;
-    const level = status >= 500 ? "error" : status >= 400 ? "warn" : isStatic ? "debug" : "info";
+    const level = status >= 500 ? "error" : status >= 400 ? (idleProbe && status === 404 ? "debug" : "warn") : isStatic ? "debug" : "info";
     httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {
       ms: Number(process.hrtime.bigint() - started) / 1e6 | 0,
       bytes: Number(response.getHeader("content-length") ?? 0) || undefined,
