@@ -41,7 +41,6 @@ test("paint() draws the counts collected during the hold", () => {
   progress.paint();
 
   assert.equal(seen.length, 1, "the bar is drawn as soon as it's allowed, not on the next event");
-  // 4 of 10 finished (3 done + 1 failed from the snapshot, plus the clip that just landed).
   // 5 of 10 finished: the snapshot's 3 done + 1 failed, plus the clip that just landed.
   assert.equal(seen[0].fraction, 0.5);
   assert.equal(seen[0].text, "Downloaded 5/10");
@@ -66,4 +65,25 @@ test("a batch with nothing finished yet still shows a moving bar", () => {
   progress.onEvent({ status: "start", index: 0, name: "first" });
   assert.equal(seen[0].fraction, 1, "an unknown total paints as fully working");
   assert.match(seen[0].text, /Downloading 0\/0/);
+});
+
+// The closing `batch` line is the one event on the stream that carries no `index` and no `file`.
+// Only `start` and `progress` describe a clip that is still in flight, so only those may join the
+// set the caption names one from. Folding any other line in there puts an entry with an undefined
+// `file` in front of the caption builder, which renders "Downloading 2/2 — undefined".
+test("the closing batch line never reaches the caption", () => {
+  const { seen, draw } = draws();
+  const progress = createProgress(2, draw);
+
+  progress.onEvent({ status: "snapshot", total: 2, done: 0, failed: 0, active: [] });
+  progress.onEvent({ index: 0, name: "A", file: "A.mp4", status: "start" });
+  progress.onEvent({ index: 0, file: "A.mp4", status: "done", bytes: 10 });
+  progress.onEvent({ index: 1, name: "B", file: "B.mp4", status: "start" });
+  progress.onEvent({ index: 1, file: "B.mp4", status: "done", bytes: 10 });
+  progress.onEvent({ status: "batch", job: "j", ok: 2, failed: 0, cancelled: false });
+
+  const last = seen.at(-1);
+  assert.equal(last.fraction, 1);
+  assert.equal(last.text, "Downloaded 2/2", "the caption must not name a clip that isn't running");
+  assert.doesNotMatch(last.text, /undefined/);
 });
