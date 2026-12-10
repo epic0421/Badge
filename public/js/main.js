@@ -4,7 +4,8 @@ import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
 import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
-import { startDownload, watchRunningDownload, probeSizes, progressLabel } from "./app/download.js";
+import { startDownload, watchRunningDownload, probeSizes } from "./app/download.js";
+import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
@@ -647,54 +648,6 @@ async function onFetchClicked() {
 let saveController = null;
 
 /**
- * Tracks a batch's progress for one viewer. The counts come from the stream rather than from what
- * this viewer happened to see: a job holds counters, not a log, so a page that arrives halfway
- * through is sent a snapshot of the totals and only the events after it.
- *
- * `shouldPaint` can hold the bar back: a page that attaches on reload doesn't know yet whether the
- * job it found is still running, and drawing a bar for a batch that ends a line later is a flash,
- * not progress. The counts are still collected either way, so the closing report is accurate.
- */
-function createProgress(totalHint, shouldPaint = () => true) {
-  let total = totalHint;
-  let done = 0;
-  let failed = 0;
-  // Clips being fetched right now, so the caption can name one and show its byte count.
-  const current = new Map();
-
-  const paint = () => {
-    if (!shouldPaint()) return;
-    const finished = done + failed;
-    const active = [...current.values()];
-    setProgress(total ? finished / total : 1, progressLabel(finished, total, active));
-  };
-
-  const onEvent = (event) => {
-    switch (event.status) {
-      case "snapshot":
-        total = Number(event.total) || total;
-        done = Number(event.done) || 0;
-        failed = Number(event.failed) || 0;
-        for (const active of event.active || []) current.set(active.index, active);
-        break;
-      case "done":
-        done += 1;
-        current.delete(event.index);
-        break;
-      case "error":
-        failed += 1;
-        current.delete(event.index);
-        break;
-      default:
-        current.set(event.index, event);
-    }
-    paint();
-  };
-
-  return { onEvent, done: () => done, failed: () => failed };
-}
-
-/**
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
  * on the server, not merely this page's view of it.
  */
@@ -796,7 +749,7 @@ async function startSave() {
     return;
   }
 
-  const progress = createProgress(clips.length);
+  const progress = createProgress(clips.length, setProgress);
   const download = startDownload(clips, { onEvent: progress.onEvent });
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
   // can start.
@@ -967,7 +920,7 @@ async function resumeSave() {
   // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
-  const progress = createProgress(0, () => painting);
+  const progress = createProgress(0, setProgress, () => painting);
   const download = watchRunningDownload({ onEvent: progress.onEvent });
 
   const ready = await download.ready;
@@ -980,6 +933,12 @@ async function resumeSave() {
   const locked = ready.running !== false;
   painting = locked;
   if (locked) {
+    // Paint now, from the counts already collected. The snapshot and any lines after it arrived
+    // while `painting` was still false, so every one of them was folded into the counts and then
+    // dropped — without this the bar stays hidden until the *next* event, which on a batch between
+    // clips can be a couple of seconds. The reload then reads as the progress bar vanishing and
+    // coming back, when nothing about the batch changed.
+    progress.paint();
     enterSavingState(download.cancel);
     setStatus("A download is already running — following it.");
   }
