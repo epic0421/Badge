@@ -26,14 +26,15 @@ total — it's grown since this doc was written, and a number here only goes sta
 | `/metadata`, `/resolve` | ndjson streaming, out-of-order records, fast clips flushed before slow ones finish |
 | Profile jobs | snapshot/progress/result lines, re-attaching mid-scrape, joining a scrape already running, cancel-by-id |
 | `/download` | files written to disk, stale-url retry, per-file modified date set to the clip's date, name sanitising and de-duplication, per-clip failure skipped |
-| Download jobs | job attach and snapshot, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
+| Download jobs | job attach and snapshot, the snapshot carrying the batch's cards, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
+| Status channel | a client told the current state on connect, every client hearing a batch open and close, a hung-up socket dropped, the doorbell never carrying a job id |
+| `/status` route | the stream opening with the current state and staying open, and a batch started after a page connects ringing that page — the only test that boots the route against the job store |
 | Shutdown | a running batch cancelled and its temp file cleaned before exit, a batch asked for during shutdown refused, a profile read waited for rather than abandoned |
 | Leaving the page (browser) | a refresh during a save not prompted for, one mid-fetch and one that would empty the grid prompted for |
 | Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
-| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle |
+| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them |
 | Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
-| Collection store (browser) | the grid surviving a round trip through local storage, work-in-progress fields dropped, junk and a throwing storage treated as empty |
-| Tab mirroring (browser) | an already-open tab adopting a save started elsewhere, a busy tab staying out of it, and only one probe in flight |
+| Status watch (browser) | an idle page going to look when the doorbell rings, a busy page holding the bell and retrying, a bell naming no save ignored |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
 | Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
@@ -62,11 +63,13 @@ src/                     the server
     sizes.js             POST /sizes (bulk file-size probe, streamed)
     resolve.js           POST /resolve (streams clip video urls)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, streams progress)
+    status.js            GET /status (the doorbell telling open pages a save started or stopped)
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry, viewer handshake and finished-job sweep both jobs share
     profile-jobs.js      a profile scrape as a resumable job
     download-jobs.js     a save batch as a resumable job
+    status.js            the server-sent-events channel a save batch rings when it opens or closes
 
   medal/                 everything that reads Medal itself (API + HTML)
     clip.js              reads one clip's info (API first, then page fallback)
@@ -123,8 +126,7 @@ public/                  what the browser loads
       ndjson.js          reads a streamed ndjson response one record at a time
       job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
       scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
-      collection-store.js the grid kept in local storage while a save is in flight
-      tab-mirror.js     an already-open tab adopting a save another tab started
+      status-watch.js    listens for the server's "a save started" bell, and looks when it's safe to
       leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 
 test/                    node --test suite, mirroring the source layout

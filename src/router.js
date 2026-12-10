@@ -50,6 +50,7 @@ export function createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
+  handleStatus,
   serveStatic,
 }) {
   const routes = new Map();
@@ -74,6 +75,8 @@ export function createRoutes({
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
+  // The doorbell every open page listens on, so a save started in one tab reaches the others.
+  add("GET", "/status", { handler: handleStatus });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);

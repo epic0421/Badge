@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyEvent, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
+import { applyEvent, clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
 
 const fresh = () => ({ ok: 0, failed: 0, total: 0, running: true, cancelled: false });
 
@@ -180,4 +180,109 @@ test("a reload that arrives after the batch already finished reports the outcome
   } finally {
     api.restore();
   }
+});
+
+test("the snapshot's cards reach the caller that has to draw them", async () => {
+  // A page that joins mid-batch has nothing to render a grid from unless the snapshot's `clips`
+  // survive the trip through `ready`. Without them the progress bar counts clips nobody can see.
+  const cards = [
+    { index: 0, file: "a.mp4", title: "A", name: "a", game: "minecraft", username: "u", thumbnail: "https://cdn.medal.tv/t.png", link: "https://medal.tv/games/minecraft/clips/a", url: "https://cdn.medal.tv/a.mp4", date: "2024-05-01T12:00:00.000Z", size: 10 },
+    { index: 1, file: "b.mp4", title: "B", name: "b", game: "", username: "", thumbnail: "", link: "", url: "", date: null, size: 0 },
+  ];
+  const api = stubFetch({
+    "GET /download": ndjson([
+      { status: "snapshot", job: "j7", total: 2, done: 0, failed: 0, running: true, active: [], clips: cards },
+      { status: "batch", job: "j7", ok: 2, failed: 0, cancelled: false },
+    ]),
+  });
+  try {
+    const ready = await watchRunningDownload().ready;
+    assert.equal(ready.clips.length, 2);
+    assert.equal(ready.clips[0].title, "A");
+  } finally {
+    api.restore();
+  }
+});
+
+test("a snapshot without cards is a grid of nothing, not a crash", async () => {
+  const api = stubFetch({
+    "GET /download": ndjson([
+      { status: "snapshot", job: "j6", total: 1, done: 0, running: true, active: [] },
+      { status: "batch", job: "j6", ok: 1, failed: 0, cancelled: false },
+    ]),
+  });
+  try {
+    assert.deepEqual((await watchRunningDownload().ready).clips, []);
+  } finally {
+    api.restore();
+  }
+});
+
+test("a save request carries the fields a mirrored card is drawn from", async () => {
+  // The server never uses title/game/username/thumbnail to do the download. It echoes them back in
+  // the snapshot, which is what lets a second tab draw the batch's cards instead of blank tiles.
+  const api = stubFetch({ "POST /download": ndjson([{ status: "snapshot", job: "j5", total: 1, running: true }]) });
+  try {
+    await startDownload([
+      { link: "https://medal.tv/games/minecraft/clips/abc", title: "My clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t.png", url: "https://cdn.medal.tv/a.mp4", date: "2024-05-01T12:00:00.000Z", sizeBytes: 42 },
+    ]);
+    const sent = JSON.parse(api.seen[0].body)[0];
+    assert.equal(sent.title, "My clip");
+    assert.equal(sent.game, "minecraft");
+    assert.equal(sent.username, "TestUser");
+    assert.equal(sent.thumbnail, "https://cdn.medal.tv/t.png");
+    assert.equal(sent.size, 42);
+  } finally {
+    api.restore();
+  }
+});
+
+test("a snapshot card becomes a clip record the page can render", () => {
+  const clip = clipFromCard({
+    index: 0,
+    file: "a.mp4",
+    title: "My clip",
+    name: "my-clip",
+    game: "minecraft",
+    username: "TestUser",
+    thumbnail: "https://cdn.medal.tv/t.png",
+    link: "https://medal.tv/games/minecraft/clips/abc",
+    url: "https://cdn.medal.tv/a.mp4",
+    date: "2024-05-01T12:00:00.000Z",
+    size: 43637588,
+  });
+
+  assert.equal(clip.title, "My clip");
+  assert.equal(clip.game, "minecraft");
+  assert.equal(clip.username, "TestUser");
+  assert.equal(clip.thumbnail, "https://cdn.medal.tv/t.png");
+  assert.equal(clip.link, "https://medal.tv/games/minecraft/clips/abc");
+  assert.equal(clip.url, "https://cdn.medal.tv/a.mp4");
+  assert.equal(clip.date, "2024-05-01T12:00:00.000Z");
+  assert.equal(clip.sizeBytes, 43637588);
+  // A batch is a list of clips the user chose, and selection is frozen while it runs.
+  assert.equal(clip.selected, true);
+
+  // The fields that describe work *this page* is doing must not come back: they'd claim a size probe
+  // or a link pass that no longer exists.
+  assert.equal(clip.sizeQueued, undefined);
+  assert.equal(clip.sizeProbed, undefined);
+  assert.equal(clip.linkWaiting, undefined);
+  assert.equal(clip.linkFailed, undefined);
+});
+
+test("a card missing fields still becomes a usable clip", () => {
+  const clip = clipFromCard({ index: 0, file: "a.mp4" });
+  assert.deepEqual(clip, {
+    title: "",
+    name: "",
+    game: "",
+    username: "",
+    thumbnail: "",
+    link: "",
+    url: "",
+    date: null,
+    sizeBytes: 0,
+    selected: true,
+  });
 });

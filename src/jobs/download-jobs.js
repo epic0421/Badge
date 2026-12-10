@@ -9,7 +9,7 @@
 //
 // The stream is newline-delimited JSON, one object per line:
 //
-//   {"status":"snapshot","job":"…","total":23,"done":5,"failed":1,"cancelled":false,"running":true,"active":[…]}
+//   {"status":"snapshot","job":"…","total":23,"done":5,"failed":1,"cancelled":false,"running":true,"active":[…],"clips":[…]}
 //   {"index":0,"name":"My clip","file":"My clip.mp4","status":"start"}
 //   {"index":0,"file":"My clip.mp4","status":"progress","bytes":1048576,"total":43637588}
 //   {"index":0,"file":"My clip.mp4","status":"done","bytes":43637588}
@@ -18,7 +18,9 @@
 //
 // A snapshot is sent *instead of* replaying the events a viewer missed, which keeps a job's memory
 // flat: it holds a handful of counters and the clips in flight, never a log. The counts in the
-// snapshot are the viewer's starting point, so anything it sees afterwards is new.
+// snapshot are the viewer's starting point, so anything it sees afterwards is new. The `clips` the
+// snapshot carries are the batch's work list rather than a record of what happened, so that promise
+// still holds — see `snapshot` below for why the page needs them.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -31,6 +33,7 @@ import { realVideoUrl } from "../medal/clip-url.js";
 import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { createJobStore } from "./job-store.js";
+import { createStatusChannel } from "./status.js";
 import { createLogger, redactUrl } from "../log.js";
 
 const log = createLogger("batch");
@@ -41,6 +44,12 @@ const PROGRESS_INTERVAL_MS = 300; // cap how often per-clip byte progress is str
 // this only bites a second tab or a scripted client — and two batches at once would just make both
 // of them slow, since they share the one CDN socket pool anyway.
 const MAX_ACTIVE_JOBS = 1;
+
+// The doorbell every open page listens on, so a save started in one tab is picked up by the others
+// without any of them polling. `startJob` rings it when a batch opens and `finish()` when one
+// closes — only this module knows which of its exits are terminal, so both rings live here rather
+// than in the shared store.
+export const statusChannel = createStatusChannel({ hasRunning: () => store.activeCount() > 0 });
 
 const store = createJobStore({ isRunning: (job) => job.status === "running" });
 
@@ -103,6 +112,9 @@ export function startJob(clips, tzOffset) {
 
   const job = store.add(createJob(clips, tzOffset));
   log.info("batch started", { job: job.id, clips: job.total });
+  // Rings before the batch's first await, so a page already listening hears about it in the same
+  // tick the POST is answered. The bell carries no id — see ../jobs/status.js.
+  statusChannel.notify();
   // Deliberately not awaited: the batch outlives the request that started it. runBatch never
   // rejects, so there's nothing here that can become an unhandled rejection.
   // Kept on the job so `shutdownJobs` can wait for the clips in flight to release their files.
@@ -321,7 +333,15 @@ async function runTask(job, task, dir) {
   }
 }
 
-/** The state a viewer needs to carry on from: totals, what's in flight, and where the job stands. */
+/**
+ * The state a viewer needs to carry on from: totals, what's in flight, and where the job stands.
+ *
+ * `clips` is the batch's own card list, so a page that never saw the save begin can draw the cards
+ * the progress bar is counting. It costs nothing to keep: these are the records the job already
+ * holds to do the work, and the header's promise that a job stores "no log" still holds — a log
+ * would be every event, whereas this is the work list, which is fixed at the moment the batch is
+ * created and never grows.
+ */
 function snapshot(job) {
   return {
     status: "snapshot",
@@ -334,7 +354,49 @@ function snapshot(job) {
     // was away reports the outcome rather than showing a progress bar that never moves.
     running: job.status === "running",
     active: [...job.active.values()],
+    clips: job.tasks.map(cardFor),
   };
+}
+
+// Longest title/thumbnail the snapshot will echo, per field. The body cap already bounds the whole
+// request, but these keep one absurd field from being re-sent to every viewer on every attach.
+const MAX_TITLE_CHARS = 500;
+const MAX_URL_CHARS = 2_000;
+
+/**
+ * The viewer-facing half of a stored clip: what a card is drawn from, plus the filename the clip is
+ * being saved as.
+ *
+ * The fields are listed rather than spread from the stored clip on purpose. Everything here goes
+ * back out to every page watching the batch, and a page renders clip text with `textContent` and
+ * clip urls through `thumbnailUrl`/`medalPageUrl` — so a hostile value can't execute, but it still
+ * shouldn't be echoed in unlimited quantity or under names the page never asked for.
+ */
+function cardFor(task) {
+  const clip = task.clip;
+  return {
+    index: task.index,
+    file: task.fileName,
+    title: text(clip.title, MAX_TITLE_CHARS),
+    // The page's own filename stem, so a restored card can preview the name it was saved under.
+    name: text(clip.name, MAX_TITLE_CHARS),
+    game: text(clip.game, 100),
+    username: text(clip.username, 100),
+    thumbnail: text(clip.thumbnail, MAX_URL_CHARS),
+    link: text(clip.link, MAX_URL_CHARS),
+    // The signed CDN link. It's the user's own clip and the user's own tabs that receive it, and
+    // without it a page that joins mid-batch can't re-probe sizes for clips it never saw.
+    url: text(clip.url, MAX_URL_CHARS),
+    // Echoed as it came in: the page sends an ISO string and renders it through `new Date()`, so
+    // narrowing this to a number would blank every date on a mirrored card.
+    date: typeof clip.date === "string" || typeof clip.date === "number" ? clip.date : null,
+    size: Number.isFinite(clip.size) && clip.size > 0 ? clip.size : 0,
+  };
+}
+
+function text(value, max) {
+  if (typeof value !== "string") return "";
+  return value.length > max ? value.slice(0, max) : value;
 }
 
 /**
@@ -383,6 +445,9 @@ function finish(job, status, error) {
 
   store.broadcast(job, job.summary);
   store.endViewers(job);
+  // The other half of the doorbell. A page that was showing this batch can now come out of its
+  // "saving" state, and one that was waiting can start the save the user had already given up on.
+  statusChannel.notify();
 }
 
 /** Fans one event out to every viewer. A job that's over emits nothing. */

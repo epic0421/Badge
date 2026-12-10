@@ -4,12 +4,11 @@ import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
 import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
-import { startDownload, watchRunningDownload, probeSizes } from "./app/download.js";
+import { startDownload, watchRunningDownload, probeSizes, clipFromCard } from "./app/download.js";
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
-import { createCollectionStore, COLLECTION_KEY } from "./lib/collection-store.js";
-import { installJobHandoff } from "./lib/tab-mirror.js";
+import { watchServerStatus } from "./lib/status-watch.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
@@ -51,11 +50,6 @@ let profileOwned = false;
 // Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
 // lib/scrape-ownership.js for why the server can't answer that question for a bare `GET`.
 const scrapeClaim = createScrapeClaim(sessionStorage);
-
-// The grid, remembered for as long as a save is in flight. See lib/collection-store.js.
-// Unlike the claim above, this one is deliberately shared: a second tab opened mid-download shows
-// the batch it is watching, not an empty page.
-const collectionStore = createCollectionStore(localStorage);
 
 /**
  * Lets go of the scrape this page is watching — and stops it on the server only when this page
@@ -654,6 +648,13 @@ async function onFetchClicked() {
 // whether anything is in flight, so it must be truthy for the whole download.
 let saveController = null;
 
+// True while a resume probe is in flight. The probe runs at load *and* every time the server's
+// doorbell rings, and until the first one comes back the page genuinely looks idle to `isIdle` —
+// so without this a page that reloaded into a running batch would attach to it twice and drive one
+// progress bar from two streams. Declared here rather than beside `resumeSave` because the boot
+// sequence at the foot of this file runs before that function is reached.
+let saveResumeInFlight = false;
+
 /**
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
  * on the server, not merely this page's view of it.
@@ -687,11 +688,6 @@ function leaveSavingState() {
  */
 async function followSave(download, progress) {
   const ready = await download.ready;
-
-  // Only once the batch exists does this grid become the one it's saving. Written any earlier, a
-  // save that's refused (another batch holds the slot) would overwrite the grid describing *that*
-  // batch with the clips that never got fetched.
-  if (ready.status === "attached") collectionStore.save(state.clips);
 
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
@@ -816,10 +812,10 @@ function onClearCollectionClicked() {
   linksFrozen = false;
   setBusy(false);
   state.clips = [];
-  // The stored grid describes the collection, so it goes with it. Without this, clips the user
-  // deliberately emptied could come back: a save started in another tab and a refresh here would
-  // attach to that batch and restore what this tab had just thrown away.
-  collectionStore.clear();
+  // Nothing to un-remember: while a save runs, the grid is the batch's own clip list and the server
+  // is where it comes from (see `restoreCollection`), so a tab that re-attaches simply draws it
+  // again. Clearing here is a local act, which is what it should be — one tab emptying its own
+  // view rather than one tab emptying everybody's.
   resetFilter();
   resetPage();
   render();
@@ -902,7 +898,7 @@ window.addEventListener("pagehide", (event) => {
 
 // The links box is cleared explicitly in case the browser re-populates the form field on reload — a
 // refresh is meant to drop those links too. The grid is the one thing that can come back, and only
-// when a save is in flight: `resumeSave` below reads it out of session storage.
+// when a save is in flight: `resumeSave` below gets it from the batch itself.
 linksBox.value = "";
 autoGrowLinks();
 
@@ -930,15 +926,14 @@ function resumeRunningJobs() {
   resumeScrape();
 }
 
-// A tab that was already open when another tab started a save has no way of knowing: the resume
-// above runs once, at load. So the shared snapshot doubles as the announcement, and an idle tab
-// that hears it goes and looks. See lib/tab-mirror.js for why the `storage` event is the right
-// reach, and why a page already running something of its own stays out of it.
-installJobHandoff({
-  target: window,
-  key: COLLECTION_KEY,
+// The resume above runs once, at load, so a tab that was already open when another tab started a
+// save would never hear about it. The server's doorbell closes that gap: it rings whenever a batch
+// opens or closes, and an idle tab that hears it goes and looks. See lib/status-watch.js for why the
+// page asks rather than being told the batch's contents, and why a page already running something of
+// its own stays out of it.
+watchServerStatus({
   isIdle: () => !saveController && !isFetching(),
-  onHandoff: () => resumeSave({ clearsWhenIdle: false }),
+  onLook: () => resumeSave(),
 });
 
 /**
@@ -949,8 +944,23 @@ installJobHandoff({
  * — only one save runs at a time (they share the one CDN socket pool, so a second buys nothing), so
  * the page can't offer another save while one is running, and the button is the only way to stop the
  * one that is.
+ *
+ * Called at load, and again every time the doorbell rings. Only one probe is in flight at a time:
+ * the boot probe and the connection's opening frame both fire immediately, and until the probe
+ * comes back the page genuinely looks idle to `isIdle`, so without the `saveResumeInFlight` guard
+ * above a page that reloaded into a running batch would attach to it twice.
  */
-async function resumeSave({ clearsWhenIdle = true } = {}) {
+async function resumeSave() {
+  if (saveResumeInFlight) return;
+  saveResumeInFlight = true;
+  try {
+    await lookForRunningSave();
+  } finally {
+    saveResumeInFlight = false;
+  }
+}
+
+async function lookForRunningSave() {
   // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
@@ -960,32 +970,21 @@ async function resumeSave({ clearsWhenIdle = true } = {}) {
   const ready = await download.ready;
   // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
   // to resume, and an ordinary load is the common case — so neither is worth a status message.
-  if (ready.status !== "attached") {
-    // Nothing in flight, so any grid still sitting in storage belongs to a save this tab is done
-    // with. Dropping it here stops a later load from mistaking it for one that's running.
-    //
-    // Only on a load. A tab that was woken by another tab's snapshot asks the same question, but a
-    // "no" there can also be a dropped request rather than a finished batch — and wiping the
-    // snapshot then would throw away the grid of a batch that is very much still running. A load
-    // that finds nothing running clears it anyway, so the waking tab has nothing to gain and
-    // something to lose.
-    if (clearsWhenIdle) collectionStore.clear();
-    return;
-  }
+  if (ready.status !== "attached") return;
 
   // A job that finished in the moment between the request and this line has nothing left to watch:
   // locking the page around a stream that closes a line later would only flash the button.
   const locked = ready.running !== false;
   painting = locked;
   if (locked) {
-    // Locked first, so the link pass `restoreCollection` starts knows the save owns the progress bar
-    // and keeps its own count off it (see `linkProgress`).
+    // Locked first, so the size probes `restoreCollection` starts know the save owns the progress
+    // bar and keep their own count off it (see `linkProgress`).
     enterSavingState(download.cancel);
-    // The grid this page had when it reloaded. Without it the progress bar is attached to a batch
-    // whose clips nobody can see, and the counts on screen have nothing to point at. Painted before
-    // the bar so both appear together — a bar that shows up a frame ahead of the cards it's
-    // downloading reads as two separate things happening.
-    restoreCollection();
+    // The batch's own cards. Without them the progress bar is attached to a batch whose clips nobody
+    // can see, and the counts on screen have nothing to point at. Painted before the bar so both
+    // appear together — a bar that shows up a frame ahead of the cards it's downloading reads as two
+    // separate things happening.
+    restoreCollection(ready.clips);
     // Paint now, from the counts already collected. The snapshot and any lines after it arrived
     // while `painting` was still false, so every one of them was folded into the counts and then
     // dropped — without this the bar stays hidden until the *next* event, which on a batch between
@@ -993,32 +992,41 @@ async function resumeSave({ clearsWhenIdle = true } = {}) {
     // coming back, when nothing about the batch changed.
     progress.paint();
     setStatus("A download is already running — following it.");
-  } else {
-    // It finished in the moment before we got here, so the grid it was saving is finished with too.
-    collectionStore.clear();
   }
   await drainSave(download, progress, { locked });
 }
 
 /**
- * Puts back the grid this tab had when it reloaded, and refills whatever it still needs.
+ * Puts the batch's own cards on the page, and refills whatever they still need.
  *
- * Only the clips come back, never the work: `sizeQueued` and `linkWaiting` are dropped on the way
- * into storage (see lib/collection-store.js), so the sizes are re-probed here rather than left
- * waiting on a probe that died with the old page.
+ * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so
+ * this is the same grid the progress bar is counting, whether this page started the save, reloaded
+ * into it, or opened a fresh tab halfway through. That's why nothing is stored any more: the server
+ * already had to remember what it's saving, and a second copy of that list in web storage was a
+ * thing to keep in step rather than a feature.
+ *
+ * Only the clips come back, never the work: `clipFromCard` leaves out `sizeQueued` and `linkWaiting`,
+ * so the sizes are re-probed here rather than left waiting on a probe that died with an old page.
  *
  * The link pass is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
  * and the pass is slow by design; a save is using the same CDN socket pool right now, and starting
- * the walk underneath it would slow the download the user is actually waiting on. So the cards say
- * "no link yet" — the same honest wording `cancelLinkPass` uses — and their sizes are closed out so
- * the summary stops hinting at a total that isn't coming.
+ * the walk underneath it would slow the download the user is actually waiting on. So a card whose
+ * link this page never got says "no link yet" — the same honest wording `cancelLinkPass` uses — and
+ * its size is closed out so the summary stops hinting at a total that isn't coming. (The batch is
+ * looking up that link itself; it just has no reason to tell the page it did.)
  *
- * A page that already has clips — a fetch this tab started that raced the resume — keeps them.
+ * The grid is replaced, not merged. A tab that already shows something — an earlier batch it
+ * followed, or a collection it fetched itself — has to show *this* batch, because the progress bar
+ * it's about to draw is counting this batch's clips. Leaving the old cards up means a bar reading
+ * "3/167" over fifteen tiles that have nothing to do with it.
+ *
+ * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid
+ * to show nothing would be a worse outcome than a bar with the previous tiles under it.
  */
-function restoreCollection() {
-  const stored = collectionStore.load();
-  if (!stored.length || state.clips.length) return;
-  state.clips = stored;
+function restoreCollection(cards) {
+  if (!cards?.length) return;
+  state.clips = cards.map(clipFromCard);
+  resetPage();
   render();
   probeClipSizes(state.clips);
 

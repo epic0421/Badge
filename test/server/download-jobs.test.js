@@ -367,6 +367,64 @@ test("a viewer attaching mid-batch is seeded with the counts so far", async () =
   });
 });
 
+test("the snapshot carries the batch's own cards, so a late viewer can draw them", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    const starter = watch(
+      await server.postStream([
+        clip({ name: "first", title: "My first clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t/1.png", link: "https://medal.tv/games/minecraft/clips/aaa", date: "2024-05-01T12:00:00.000Z", size: 43637588 }),
+        clip({ name: "second", title: "My second clip", url: clipUrl("bbb") }),
+      ]),
+    );
+    const snapshot = await starter.until((line) => line.status === "snapshot", "the starting snapshot");
+
+    // One card per clip, in the order the batch was asked for, each naming the file it will be
+    // saved as. This is the list a second tab rebuilds its grid from, so it has to be complete.
+    assert.equal(snapshot.clips.length, 2);
+    assert.deepEqual(
+      snapshot.clips.map((card) => ({ index: card.index, file: card.file, title: card.title })),
+      [
+        { index: 0, file: "first.mp4", title: "My first clip" },
+        { index: 1, file: "second.mp4", title: "My second clip" },
+      ],
+    );
+
+    const first = snapshot.clips[0];
+    assert.equal(first.game, "minecraft");
+    assert.equal(first.username, "TestUser");
+    assert.equal(first.thumbnail, "https://cdn.medal.tv/t/1.png");
+    assert.equal(first.link, "https://medal.tv/games/minecraft/clips/aaa");
+    // The date comes back as the page sent it. It's rendered through `new Date()`, and narrowing it
+    // to a number here would blank the date on every mirrored card.
+    assert.equal(first.date, "2024-05-01T12:00:00.000Z");
+    assert.equal(first.size, 43637588);
+    assert.ok(first.url.startsWith(CDN), "the video link has to come back or sizes can't be re-probed");
+
+    gate.release();
+    await starter.until((line) => line.status === "batch", "the summary line");
+  });
+});
+
+test("a snapshot card never carries more than its own fields", async () => {
+  await withCdn(videoCdn(), async (server) => {
+    const result = await server.post([
+      clip({ name: "odd", title: "x".repeat(900), thumbnail: "javascript:alert(1)", date: { evil: true }, size: -5, extra: "not asked for" }),
+    ]);
+    const [card] = events(result.text)[0].clips;
+
+    assert.deepEqual(
+      Object.keys(card).sort(),
+      ["date", "file", "game", "index", "link", "name", "size", "thumbnail", "title", "url", "username"],
+      "a card is a fixed shape, not the stored clip echoed back",
+    );
+    assert.equal(card.title.length, 500, "an absurd title is trimmed rather than streamed to every viewer");
+    assert.equal(card.thumbnail, "javascript:alert(1)", "the page refuses a non-http thumbnail itself");
+    assert.equal(card.date, null, "a date that isn't a string or number is dropped, not forwarded");
+    assert.equal(card.size, 0);
+    assert.equal(card.extra, undefined);
+  });
+});
+
 test("a title too long for the filesystem still saves", async () => {
   // 200 Japanese characters is 600 bytes, well over the 255-byte limit on a path component. The
   // clip is streamed to a temp file and renamed at the end, so an over-long name loses a clip that
