@@ -90,10 +90,11 @@ cp .env.example .env
 docker compose -f compose.build.yml up --build
 ```
 
-The file holds three settings — `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` — and only `PORT` needs a
-value; leave the others at their defaults. Everything else, including where clips are written,
-already has a sensible default baked into the image. See [Configuration](configuration.md) for what
-each of the ten settings does and how to change one.
+The file holds three settings — `PORT`, `ALLOWED_HOSTS` and `USER_AGENT` — and each ships with a
+working value that must keep one: the app refuses to start on a line that's present but blank. To
+take a default instead, delete the line. Everything else, including where clips are written, already
+has a sensible default baked into the image. See [Configuration](configuration.md) for what each of
+the twelve settings does and how to change one.
 
 The `-f` is needed because Compose only auto-loads `compose.yml`, and that one pulls. Everything
 besides the `build:` block is inherited from it, so the two run the same locked-down service.
@@ -128,19 +129,19 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 | | |
 | --- | --- |
 | Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and a `docker/downloads` bind mount at `/data/downloads` for saved clips |
-| Privileges | runs as the image's `node` user (UID/GID `1000:1000`), all capabilities dropped, `no-new-privileges` |
+| Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
 The app writes to `/tmp` (the guest-token cache and the failed-page dump) and to `/data/downloads`
 (the downloaded clips). `/data/downloads` is bind-mounted from `docker/downloads` on the host, so
-your clips survive the container and you can open them directly. The host folder is owned by your own
-UID (1000), which matches the container's `node` user, so the app can write there even though the
-rest of the filesystem is read-only. Compose creates `docker/downloads` if it's missing; if you
-create it with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads` fixes it. The
-memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams
-to disk in bounded pieces.
+your clips survive the container and you can open them directly. The host folder has to be writable
+by the uid the container runs as — 1000 unless you built the image with different ids, see
+[Running as your own user](#running-as-your-own-user). Compose creates `docker/downloads` if it's
+missing; if you create it with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads`
+fixes it. The memory cap bounds how big a *single* clip can be, not the size of the whole save — each
+clip streams to disk in bounded pieces.
 
 Shutdown is coordinated across three places. The server installs a `SIGTERM` handler that refuses
 new connections and lets in-flight downloads finish, then force-exits 10 s later if a stuck client
@@ -153,6 +154,40 @@ The healthcheck lives in the image (`HEALTHCHECK` in the `Dockerfile`) rather th
 file, so it applies to `docker run` too, and there's only one copy to keep correct. It uses Node's own `fetch` instead of `wget`, so it depends on the runtime and not on
 whatever shell tools the base image ships, and it requests `/` — which proves static serving works,
 not just that the socket is open.
+
+---
+
+## Running as your own user
+
+The container writes clips into a folder on your machine, so it matters who owns those files. By
+default the image runs as `node`, uid and gid `1000` — which is your uid on most single-user Linux
+boxes, but not all, and a mismatch means the save fails with permission errors you can't read from
+inside the container.
+
+`PUID` and `PGID` fix that, and they are **build** arguments, not environment variables:
+
+```bash
+cd docker
+PUID=$(id -u) PGID=$(id -g) docker compose -f compose.build.yml up -d --build
+```
+
+`compose.build.yml` forwards both into the build, where the Dockerfile renumbers the `node` user in
+`/etc/passwd` and `/etc/group`. The image's `USER node` line then resolves to your ids, the app files
+are copied owned by them, and nothing at run time has to be overridden — so a plain `docker run` of
+that image gets it too. That's why there's no `user:` line in the Compose files: it would apply to
+the pulled image as well, where the ids baked into it are the ones that matter.
+
+Two consequences worth knowing:
+
+- **They only apply to an image you build.** The published image is built once by CI at `1000:1000`,
+  so `docker compose up` (which pulls) ignores them. If you pull and the folder ends up owned by
+  someone else, fix the folder instead: `sudo chown -R "$(id -u):$(id -g)" downloads`, or
+  `sudo setfacl -R -m u:1000:rwx downloads` to leave the owner alone.
+- **They're build-time, so changing one means rebuilding.** Editing `PUID` in `.env` and running
+  `docker compose up -d` reuses the existing image and changes nothing.
+
+The startup log prints the uid and gid the process actually has, so `docker logs badge` confirms
+which identity the image came up with.
 
 ---
 
@@ -188,6 +223,8 @@ From the repository root, point the build at the Dockerfile in `docker/`:
 
 ```bash
 docker build -f docker/Dockerfile -t badge .
+# ...or build it as your own user:
+docker build -f docker/Dockerfile --build-arg PUID=$(id -u) --build-arg PGID=$(id -g) -t badge .
 docker run --rm -p 127.0.0.1:21475:21475 \
   -v "$PWD/docker/downloads:/data/downloads" \
   --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop ALL \
@@ -202,7 +239,8 @@ in `docker/`.
 
 The `-v …:/data/downloads` mount is where clips are written; the image already points `OUTPUT_DIR`
 there, so no `-e` is needed. Without the mount there is no `/data` at all, and every clip in a save
-fails to write. Make sure the host folder is writable by UID 1000 (the container's `node` user).
+fails to write. Make sure the host folder is writable by the container's uid — 1000, unless you passed
+`--build-arg PUID`/`PGID` above.
 
 Settings are passed with `-e`, one flag per variable: `-e ALLOWED_HOSTS=medal.lan`. Unlike Compose,
 `docker run` has no `.env` to read unless you add `--env-file docker/.env`.

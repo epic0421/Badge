@@ -11,6 +11,65 @@ export const PUBLIC_DIR = path.join(APP_ROOT, "public");
 export const SHARED_DIR = path.join(APP_ROOT, "shared");
 
 /**
+ * The three settings that must carry a real value once they're declared at all.
+ *
+ * They're the ones where a blank is never deliberate: an empty `PORT` publishes nothing, an empty
+ * `USER_AGENT` sends a header Medal may not answer, and an empty `ALLOWED_HOSTS` reads like a
+ * mistake sitting next to the two that surround it. `docker/.env` is required and declares all
+ * three, so a blank there is a half-edited file rather than a choice — and the container would
+ * otherwise come up looking healthy while refusing every request.
+ *
+ * Absent is different from empty, and stays fine: running without Docker normally sets none of
+ * them, and the defaults below are what that gets.
+ */
+const REQUIRED_WHEN_SET = new Set(["PORT", "ALLOWED_HOSTS", "USER_AGENT"]);
+
+/** Reads an env var, refusing a value that's present but blank. */
+function readSetting(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = raw.trim();
+  if (value === "" && REQUIRED_WHEN_SET.has(name)) {
+    // Thrown rather than logged-and-continued: a server that starts with a blank PORT or
+    // USER_AGENT looks healthy from outside and fails every request, which is much slower to
+    // diagnose from `docker logs` than a process that exits immediately and says why.
+    throw new Error(`${name} is set but empty. Remove the line to use the default, or give it a value.`);
+  }
+  return value === "" ? fallback : value;
+}
+
+/** Number from an env var, falling back when it's unset, blank or not a usable number. */
+function numberFromEnv(name, fallback) {
+  const value = Number(readSetting(name, fallback));
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/**
+ * A current desktop Chrome UA, named so the startup log and the docs can point at one value
+ * instead of repeating a literal. It's what `USER_AGENT` falls back to.
+ *
+ * Medal doesn't gate on it today, but it's cheap insurance against bot checks and matches the
+ * desktop markup the scraper expects.
+ */
+export const DEFAULT_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
+export const USER_AGENT = readSetting("USER_AGENT", DEFAULT_USER_AGENT);
+
+export const PORT = numberFromEnv("PORT", 21475);
+
+/**
+ * Hostnames accepted in the `Host` header, comma-separated.
+ *
+ * `localhost` is the default rather than nothing: it's already always accepted regardless of this
+ * list (see `hostIsAllowed` in server.js), so the default adds no exposure while making the
+ * setting's shape obvious in `.env`. Add the real names you use — a reverse proxy forwards the
+ * browser's `Host` untouched, so an unlisted name is refused as `bad host`.
+ */
+export const DEFAULT_ALLOWED_HOSTS = "localhost";
+export const ALLOWED_HOSTS = readSetting("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS);
+
+/**
  * Where saved clips are written. A bulk save drops each clip here as its own `.mp4`, so this is
  * the folder the user actually goes to for their files.
  *
@@ -19,30 +78,14 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  * the host — the app directory itself is mounted read-only, so the output has to live somewhere
  * else.
  */
-export const OUTPUT_DIR = process.env.OUTPUT_DIR || path.join(APP_ROOT, "downloads");
-
-/** Number from an env var, falling back when it's unset, blank or not a usable number. */
-function numberFromEnv(name, fallback) {
-  const raw = process.env[name];
-  if (raw === undefined || raw.trim() === "") return fallback;
-  const value = Number(raw);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
-}
-
-// A current desktop Chrome UA. Medal doesn't gate on it today, but it's cheap insurance
-// against bot checks and matches the desktop markup the scraper expects.
-export const USER_AGENT =
-  process.env.USER_AGENT ||
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
-
-export const PORT = numberFromEnv("PORT", 21475);
+export const OUTPUT_DIR = readSetting("OUTPUT_DIR", path.join(APP_ROOT, "downloads"));
 
 /**
  * Where a page we failed to parse is written for inspection. Defaults to the system temp dir
  * so it works when the app directory is mounted read-only (as it is in the Docker setup), and
  * stays outside `public/` so a dump of a Medal page can never be served to a browser.
  */
-export const DEBUG_DIR = process.env.DEBUG_DIR || path.join(os.tmpdir(), "badge-debug");
+export const DEBUG_DIR = readSetting("DEBUG_DIR", path.join(os.tmpdir(), "badge-debug"));
 
 /** How long Medal may take to answer before we give up on a request. */
 export const FETCH_TIMEOUT_MS = numberFromEnv("FETCH_TIMEOUT_MS", 20_000);
@@ -66,3 +109,29 @@ export const CDN_CONNECTIONS = numberFromEnv("CDN_CONNECTIONS", 8);
  * an upper bound on simultaneous files, not a guarantee.
  */
 export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
+
+/**
+ * The timezone the server reports dates in, and the one it stamps a batch folder with when the
+ * browser didn't send its own offset.
+ *
+ * Assigning `process.env.TZ` here, at import time, is what makes it take effect: Node reads `TZ`
+ * lazily on the first date formatting and caches it, so this has to run before anything builds a
+ * date string. An unrecognised name would silently fall back to UTC, so it's checked first.
+ */
+export const DEFAULT_TIMEZONE = "America/Los_Angeles";
+
+function resolveTimezone() {
+  const requested = readSetting("TZ", DEFAULT_TIMEZONE);
+  try {
+    // The only portable way to ask whether a zone name is real: Intl throws on a bad one, while
+    // Date would quietly keep using UTC and every batch folder would be stamped hours out.
+    new Intl.DateTimeFormat("en-US", { timeZone: requested }).format(new Date());
+  } catch {
+    console.error(`TZ="${requested}" is not a recognised timezone — using ${DEFAULT_TIMEZONE}`);
+    return DEFAULT_TIMEZONE;
+  }
+  return requested;
+}
+
+export const TIMEZONE = resolveTimezone();
+process.env.TZ = TIMEZONE;

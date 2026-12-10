@@ -6,6 +6,9 @@
 
 import { isAllowedVideoUrl, DisallowedRedirectError } from "../cdn/client.js";
 import { MULTIPART_MIN_BYTES, passthrough, probeTotal, pipeMultipart } from "../cdn/stream.js";
+import { createLogger, redactUrl } from "../log.js";
+
+const log = createLogger("proxy");
 
 /** A Range header we're willing to forward: "bytes=START-END", "bytes=START-", "bytes=-SUFFIX". */
 const SAFE_RANGE = /^bytes=\d*-\d*$/;
@@ -13,6 +16,9 @@ const SAFE_RANGE = /^bytes=\d*-\d*$/;
 export async function handleProxy(request, response, requestUrl) {
   const target = requestUrl.searchParams.get("url");
   if (!isAllowedVideoUrl(target)) {
+    // A refusal here is either a probe or a Medal url whose host changed, and the two are worth
+    // telling apart — so the rejected value is logged (without its signature) rather than dropped.
+    log.warn("url refused", { url: redactUrl(target) });
     response.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
     response.end("url not allowed");
     return;
@@ -45,7 +51,7 @@ export async function handleProxy(request, response, requestUrl) {
     if (error instanceof DisallowedRedirectError) {
       // The CDN bounced us off-host. That's a real problem worth logging, and the browser
       // needs to know the download failed rather than receiving a truncated file.
-      console.error("Rejected redirect while proxying", target, "-", error.message);
+      log.error("rejected redirect while proxying", { url: redactUrl(target), error: error.message });
       if (!response.headersSent) {
         response.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
         response.end("upstream refused");

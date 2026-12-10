@@ -30,6 +30,9 @@ import { runPool } from "../utils/concurrency.js";
 import { realVideoUrl } from "../medal/clip-url.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { createJobStore } from "./job-store.js";
+import { createLogger, redactUrl } from "../log.js";
+
+const log = createLogger("batch");
 
 const PROGRESS_INTERVAL_MS = 300; // cap how often per-clip byte progress is streamed
 
@@ -88,6 +91,7 @@ export function startJob(clips, tzOffset) {
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
   const job = store.add(createJob(clips, tzOffset));
+  log.info("batch started", { job: job.id, clips: job.total });
   // Deliberately not awaited: the batch outlives the request that started it. runBatch never
   // rejects, so there's nothing here that can become an unhandled rejection.
   runBatch(job);
@@ -111,6 +115,7 @@ export function attach(job, response) {
 /** Asks a running job to stop. Clips already on disk stay; the ones mid-write are discarded. */
 export function cancelJob(job) {
   if (job.status !== "running") return false;
+  log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total });
   job.controller.abort();
   return true;
 }
@@ -123,6 +128,10 @@ export function cancelJob(job) {
 async function runBatch(job) {
   const { signal } = job.controller;
   const dir = await batchOutputDir(job.tzOffset);
+  job.startedAt = Date.now();
+  // The folder is the one thing about a save nobody can guess afterwards, so it's named here
+  // rather than left to be inferred from the mount.
+  log.info("batch output", { job: job.id, dir });
 
   let next = 0;
   async function worker() {
@@ -136,7 +145,7 @@ async function runBatch(job) {
   } catch (error) {
     // runTask swallows everything it can, so this is our bug rather than a bad clip. Say so, but
     // still close out the job and its viewers instead of leaving them hanging.
-    console.error("Download job ended early:", error?.stack || error);
+    log.error("batch ended early", { job: job.id, error });
   }
 
   finish(job, signal.aborted ? "cancelled" : "done");
@@ -169,7 +178,7 @@ async function batchOutputDir(tzOffset) {
       if (error.code === "EEXIST") continue; // a batch already claimed this second
       // Anything else (permissions, a file sitting where the folder should be): fall back to the
       // flat output folder rather than failing the whole batch over where it wanted to file itself.
-      console.error("Could not create the dated output folder, saving flat:", error?.message || error);
+      log.warn("could not create the dated output folder, saving flat", { dir, error: error?.message || error });
       return OUTPUT_DIR;
     }
   }
@@ -209,6 +218,8 @@ async function runTask(job, task, dir) {
   const { signal } = job.controller;
 
   emit(job, { index, name: clip.name, file: fileName, status: "start" });
+  log.debug("clip started", { job: job.id, index, file: fileName });
+  const startedAt = Date.now();
   try {
     // A clip with no url is the normal state of one Medal disguises, not an error: the page
     // stays selectable and the lookup happens here, so one clip we hadn't resolved yet costs
@@ -221,6 +232,9 @@ async function runTask(job, task, dir) {
       bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, progress);
     } catch (error) {
       if (signal.aborted) throw error;
+      // A stale signed url is the usual reason, and the retry succeeding is the normal outcome —
+      // so this is info rather than a warning, but it's the line that explains a slow clip.
+      log.info("clip retrying with a fresh url", { job: job.id, index, file: fileName, error: error.message });
       const freshUrl = await recoverUrl(clip);
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, progress);
@@ -229,6 +243,9 @@ async function runTask(job, task, dir) {
     await fs.promises.rename(tmpPath, finalPath);
     await applyClipDate(finalPath, clip.date);
     job.done += 1;
+    // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
+    // long batch, which is otherwise invisible from outside a container.
+    log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     emit(job, { index, name: clip.name, file: fileName, status: "done", bytes });
   } catch (error) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
@@ -236,6 +253,14 @@ async function runTask(job, task, dir) {
     // the user asked to stop, and counting them would report a cancelled batch as a broken one.
     if (!signal.aborted) {
       job.failed += 1;
+      log.warn("clip failed", {
+        job: job.id,
+        index,
+        file: fileName,
+        link: clip.link,
+        url: redactUrl(clip.url),
+        error: error.message,
+      });
       emit(job, { index, name: clip.name, file: fileName, status: "error", error: error.message });
     }
   }
@@ -270,6 +295,17 @@ function finish(job, status) {
     failed: job.failed,
     cancelled: status === "cancelled",
   };
+
+  // A batch that lost clips is worth a warning even though it completed: the browser shows the
+  // counts, but nobody watching the container afterwards should have to guess.
+  const level = status === "cancelled" ? "warn" : job.failed ? "warn" : "info";
+  log.at(level, "batch finished", {
+    job: job.id,
+    ok: job.done,
+    failed: job.failed,
+    cancelled: status === "cancelled",
+    ms: job.startedAt ? Date.now() - job.startedAt : undefined,
+  });
 
   store.broadcast(job, job.summary);
   store.endViewers(job);

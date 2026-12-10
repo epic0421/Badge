@@ -6,6 +6,9 @@
 // route needs (method checks, oversized bodies, error shapes) in one place.
 
 import { sendError, BodyTooLargeError } from "./http/helpers.js";
+import { createLogger } from "./log.js";
+
+const log = createLogger("http");
 
 /**
  * Wraps one route's handler.
@@ -30,7 +33,7 @@ function route({ method, path: routePath, handler }) {
 
       // Anything else that escapes a handler is our bug or Medal's, never something to show
       // the user: log the detail, answer with a fixed sentence.
-      console.error(`${method} ${routePath} failed:`, error?.stack || error);
+      log.error(`${method} ${routePath} failed`, { error });
       if (response.headersSent) response.destroy();
       else fail(response, 500, "internal error");
     }
@@ -82,6 +85,9 @@ export function createRoutes({
   add("HEAD", "*", { handler: serve });
 
   return {
+    /** The API paths in the table, so the access log can tell a request from a file lookup. */
+    apiPaths: () => new Set(apiMethods.keys()),
+
     /** Runs the handler for this request, or answers 404 / 405. */
     async dispatch(request, response, url) {
       // A known API path with the wrong method should say so rather than fall through to the

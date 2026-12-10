@@ -12,6 +12,9 @@ import { USER_AGENT, DEBUG_DIR } from "../config.js";
 import { extractClip, describePage } from "./clip-html.js";
 import { realVideoUrl } from "./clip-url.js";
 import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
+import { createLogger } from "../log.js";
+
+const log = createLogger("medal");
 
 // What we return for a link we couldn't read. The page treats an empty `url` as "not found".
 const NOT_FOUND = { username: "", title: "", game: "", date: "", url: "", thumbnail: "", link: "" };
@@ -92,11 +95,13 @@ export async function scrapeClip(link) {
     const clip = await extractClip(html);
     if (clip) return { ...clip, link: pageUrl };
 
-    console.error(`Could not find clip data for ${link}`);
-    console.error(`  Page was: ${describePage(response, html)}`);
-    console.error(`  Saved it to ${saveFailedPage(html)}`);
+    // Three facts that used to be three lines. They stay one record each because the page
+    // description is long and the dump path is the one you actually copy out of the log.
+    log.error("no clip data in page", { link });
+    log.error("page was", { describe: describePage(response, html) });
+    log.error("saved page dump", { file: saveFailedPage(html) });
   } catch (error) {
-    console.error("Could not scrape", link, "-", error.message);
+    log.error("could not scrape", { link, error: error.message });
   }
   return NOT_FOUND;
 }

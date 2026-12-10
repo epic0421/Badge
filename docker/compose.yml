@@ -36,10 +36,18 @@ services:
       - "${PORT}:${PORT}"
 
     # The one writable place besides /tmp. Compose resolves this relative to this file, so the clips
-    # land in `docker/downloads`. Created if missing; it must stay owned by uid 1000 to match the
-    # container's `node` user, or the writes fail under the read-only root.
+    # land in `docker/downloads`. Created if missing; it must stay owned by the same uid the image
+    # was built for (1000 unless you passed PUID/PGID build args), or the writes fail under the
+    # read-only root.
     volumes:
       - ./downloads:/data/downloads
+
+    # No `user:` line on purpose. The identity is baked into the image instead (PUID/PGID build
+    # args in docker/Dockerfile renumber the `node` user), so `USER node` already runs as the right
+    # ids and a plain `docker run` gets them too — which a Compose-only `user:` could not do.
+    #
+    # That means PUID/PGID are *build* settings, and this file pulls a prebuilt image, so setting
+    # them here has no effect on `docker compose up`. Build with compose.build.yml to change them.
 
     read_only: true
     tmpfs:

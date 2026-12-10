@@ -11,6 +11,9 @@
 import { readJsonBody, sendJson, sendError } from "../http/helpers.js";
 import { toClip } from "../medal/records.js";
 import { createSession, apiGet, releaseSession } from "../medal/guest-session.js";
+import { createLogger } from "../log.js";
+
+const log = createLogger("medal");
 
 // Medal caps a search page at 50 clips and ignores anything larger. Enough to fill a screen of
 // results without the user having to page through.
@@ -38,7 +41,7 @@ async function searchClips(query) {
     const clips = (Array.isArray(found?.content) ? found.content : []).map(toClip);
     return { clips, error: "" };
   } catch (error) {
-    console.error("Search failed for", JSON.stringify(term), "-", error.message);
+    log.warn("search failed", { query: term, error: error.message });
     return { ...empty, error: "Couldn't reach Medal — please try again." };
   } finally {
     releaseSession(session);
