@@ -31,6 +31,7 @@ total — it's grown since this doc was written, and a number here only goes sta
 | Leaving the page (browser) | a refresh during a save not prompted for, one mid-fetch and one that would empty the grid prompted for |
 | Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
 | Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle |
+| Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
 | Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
@@ -105,6 +106,7 @@ public/                  what the browser loads
       state.js           the list of clips
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
+      save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       resolve.js         asks for clip video urls as they arrive (POST /resolve)
 
     ui/                  everything that touches the DOM
