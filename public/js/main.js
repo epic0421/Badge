@@ -7,6 +7,7 @@ import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { startDownload, watchRunningDownload, probeSizes, progressLabel } from "./app/download.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
+import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
   elements,
@@ -329,7 +330,7 @@ let linksFrozen = false;
  * "anything in flight" test, so they're kept in step here and every caller gets all three free.
  */
 function syncClearButton() {
-  const running = !!profileHandle || !!fetchController || !!linkController || !!saveController;
+  const running = isFetching() || !!saveController;
   clearButton.disabled = running;
   clearCollectionButton.disabled = running;
   linksBox.disabled = running;
@@ -868,13 +869,21 @@ function autoGrowLinks() {
 }
 
 /**
+ * Whether a profile read, the metadata pass, or the link pass is in progress. Three places ask the
+ * same question — the Fetch button's label, the Clear buttons, and the leave prompt — and a link
+ * pass outlives the fetch that started it, so "running" has to mean all three or the button goes
+ * back to "Fetch clips" mid-pass and the only way to stop it disappears.
+ */
+function isFetching() {
+  return !!profileHandle || !!fetchController || !!linkController;
+}
+
+/**
  * Disabled while a download is running (so you can't start a fetch mid-save) or when there's
  * nothing to fetch — except while a fetch is in flight, when the button is the "Cancel" control.
  */
 function syncFetchButton() {
-  // A link pass outlives the profile fetch that started it, so "running" has to mean both —
-  // otherwise the button goes back to "Fetch clips" mid-pass and the only way to stop it is gone.
-  const running = !!profileHandle || !!fetchController || !!linkController;
+  const running = isFetching();
   // `setFetchButtonMode` re-enables the button, so the disabled state has to be applied after it.
   setFetchButtonMode(running ? "cancel" : "fetch");
   fetchButton.disabled = !!saveController || (!running && linksBox.value.trim() === "");
@@ -892,17 +901,15 @@ linksBox.addEventListener("input", () => {
 // below). Cancelling them here would undo the whole point of that: closing a second tab used to stop
 // a batch that tab had merely looked at. What genuinely dies with the page is the in-page work — the
 // metadata pass and the link pass — so that's all this stops.
+//
+// The prompt follows the same split, and it matters more than it looks: a save is the job that runs
+// for minutes, so "refreshing kills your download" is the impression a blanket prompt would leave,
+// and it would be wrong. While a save is in flight a refresh is free, and the page says nothing.
 
-/** Anything this page would actually lose: in-page work, or a collection that isn't stored. */
-const hasWorkOrCollection = () => !!fetchController || !!linkController || state.clips.length > 0;
-
-window.addEventListener("beforeunload", (event) => {
-  // Nothing to lose — let the refresh through without a prompt.
-  if (!hasWorkOrCollection()) return;
-  // The browser shows its own generic warning (the text below is ignored on purpose, to stop pages
-  // spoofing a custom message); setting these is what makes it appear at all.
-  event.preventDefault();
-  event.returnValue = "";
+installLeaveWarning({
+  fetching: isFetching,
+  saving: () => !!saveController,
+  hasCollection: () => state.clips.length > 0,
 });
 
 window.addEventListener("pagehide", (event) => {

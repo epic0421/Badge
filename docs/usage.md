@@ -176,6 +176,12 @@ re-attaches to it and the progress line resumes where it left off. The same goes
 Reloading never stops either one; they run on the server's clock, and leaving the page only detaches
 it.
 
+So **you can refresh during a download** — the browser won't even ask, and the next load picks the
+batch up where it left off. It does ask before a refresh that would cost you something: while a
+fetch is in progress (the clip-metadata and link lookups run in the page, not on the server, so they
+can't be resumed), or when the grid holds clips you'd lose, since the collection isn't stored
+anywhere.
+
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder
 clash: each batch gets its own dated subfolder.) Pressing **Download** while one is running says so
