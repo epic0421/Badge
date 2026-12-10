@@ -8,7 +8,8 @@ import { startDownload, watchRunningDownload, probeSizes } from "./app/download.
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
-import { createCollectionStore } from "./lib/collection-store.js";
+import { createCollectionStore, COLLECTION_KEY } from "./lib/collection-store.js";
+import { installJobHandoff } from "./lib/tab-mirror.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
@@ -929,6 +930,17 @@ function resumeRunningJobs() {
   resumeScrape();
 }
 
+// A tab that was already open when another tab started a save has no way of knowing: the resume
+// above runs once, at load. So the shared snapshot doubles as the announcement, and an idle tab
+// that hears it goes and looks. See lib/tab-mirror.js for why the `storage` event is the right
+// reach, and why a page already running something of its own stays out of it.
+installJobHandoff({
+  target: window,
+  key: COLLECTION_KEY,
+  isIdle: () => !saveController && !isFetching(),
+  onHandoff: () => resumeSave({ clearsWhenIdle: false }),
+});
+
 /**
  * Follows a batch this page found rather than started.
  *
@@ -938,7 +950,7 @@ function resumeRunningJobs() {
  * the page can't offer another save while one is running, and the button is the only way to stop the
  * one that is.
  */
-async function resumeSave() {
+async function resumeSave({ clearsWhenIdle = true } = {}) {
   // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
@@ -951,7 +963,13 @@ async function resumeSave() {
   if (ready.status !== "attached") {
     // Nothing in flight, so any grid still sitting in storage belongs to a save this tab is done
     // with. Dropping it here stops a later load from mistaking it for one that's running.
-    collectionStore.clear();
+    //
+    // Only on a load. A tab that was woken by another tab's snapshot asks the same question, but a
+    // "no" there can also be a dropped request rather than a finished batch — and wiping the
+    // snapshot then would throw away the grid of a batch that is very much still running. A load
+    // that finds nothing running clears it anyway, so the waking tab has nothing to gain and
+    // something to lose.
+    if (clearsWhenIdle) collectionStore.clear();
     return;
   }
 

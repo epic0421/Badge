@@ -33,6 +33,7 @@ total — it's grown since this doc was written, and a number here only goes sta
 | Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle |
 | Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
 | Collection store (browser) | the grid surviving a round trip through local storage, work-in-progress fields dropped, junk and a throwing storage treated as empty |
+| Tab mirroring (browser) | an already-open tab adopting a save started elsewhere, a busy tab staying out of it, and only one probe in flight |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
 | Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
@@ -123,6 +124,7 @@ public/                  what the browser loads
       job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
       scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
       collection-store.js the grid kept in local storage while a save is in flight
+      tab-mirror.js     an already-open tab adopting a save another tab started
       leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 
 test/                    node --test suite, mirroring the source layout

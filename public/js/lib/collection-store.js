@@ -34,7 +34,9 @@
 // `thumbnailUrl`, links through `medalPageUrl`. So a hand-edited value in storage can't get
 // anywhere, and the only thing worth checking here is that it's still a list of objects.
 
-const KEY = "medal.collection";
+// Exported because the snapshot doubling as the "a save started" announcement means another module
+// has to watch the same key (see ./tab-mirror.js); a second copy of the string could drift.
+export const COLLECTION_KEY = "medal.collection";
 
 /**
  * Fields that describe work in progress rather than the clip, dropped on the way out.
@@ -51,7 +53,7 @@ export function createCollectionStore(storage) {
     /** Remembers `clips` until the next `clear()`. Storage can throw (private mode, quota). */
     save(clips) {
       try {
-        storage.setItem(KEY, JSON.stringify(clips.map(stripTransient)));
+        storage.setItem(COLLECTION_KEY, JSON.stringify(clips.map(stripTransient)));
       } catch {}
     },
 
@@ -59,7 +61,7 @@ export function createCollectionStore(storage) {
     load() {
       let text;
       try {
-        text = storage.getItem(KEY);
+        text = storage.getItem(COLLECTION_KEY);
       } catch {
         return [];
       }
@@ -75,7 +77,7 @@ export function createCollectionStore(storage) {
 
     clear() {
       try {
-        storage.removeItem(KEY);
+        storage.removeItem(COLLECTION_KEY);
       } catch {}
     },
   };
