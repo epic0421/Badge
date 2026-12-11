@@ -23,7 +23,8 @@ A few things the box forgives, because people paste in a hurry:
 
 Re-fetching is cheap and safe. Clips already in the collection are skipped, so re-reading a
 profile only adds what's new. The links box is left exactly as you typed it — clearing it is the
-**Clear text** button's job, not Fetch's. Profiles *are* re-read every time, since their clip
+**Clear text** button's job, not Fetch's — and it comes back after a reload or in a second tab,
+so a refresh doesn't cost you a long paste. Profiles *are* re-read every time, since their clip
 lists change.
 
 New clips land on **top** of the collection, so the last thing you fetched is the first thing

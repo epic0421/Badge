@@ -2,6 +2,7 @@
 
 import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
+import { loadLinksDraft, saveLinksDraft } from "./lib/links-draft.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { fetchClipInfo } from "./app/metadata.js";
 import { startDownload, watchRunningDownload, probeSizes, clipFromCard, partitionFailed } from "./app/download.js";
@@ -1025,6 +1026,9 @@ function onRetryFailedClicked() {
 /** Empties the links box only. Disabled while anything is in flight, so it never races a job. */
 function onClearTextClicked() {
   linksBox.value = "";
+  // Setting the value doesn't fire `input`, so the remembered draft has to be cleared here too —
+  // otherwise "Clear text" empties the box and a reload quietly refills it.
+  saveLinksDraft("");
   // The box grew to fit the links that were just cleared; without this it stays at that height.
   autoGrowLinks();
   setStatus("Cleared the links box.");
@@ -1102,18 +1106,26 @@ function isFetching() {
 
 /**
  * Disabled while a download is running (so you can't start a fetch mid-save) or when there's
- * nothing to fetch — except while a fetch is in flight, when the button is the "Cancel" control.
+ * nothing to fetch. While a fetch is in flight *and* no save owns the page, it's the "Cancel"
+ * control instead.
  */
 function syncFetchButton() {
-  const running = isFetching();
+  // A save owns the page's Cancel button, so while one runs this button is never the cancel control —
+  // even when a link pass or a scrape is still in flight behind it. Showing "Cancel" here and then
+  // disabling it (below) gave the page two red Cancel buttons, one of which did nothing.
+  const saving = !!saveController;
+  const running = !saving && isFetching();
   // `setFetchButtonMode` re-enables the button, so the disabled state has to be applied after it.
   setFetchButtonMode(running ? "cancel" : "fetch");
-  fetchButton.disabled = !!saveController || (!running && linksBox.value.trim() === "");
+  fetchButton.disabled = saving || (!running && linksBox.value.trim() === "");
 }
 
 linksBox.addEventListener("input", () => {
   autoGrowLinks();
   syncFetchButton();
+  // Typed or pasted text is remembered as it goes, so a reload — or a second tab — finds the same
+  // draft. Only "Clear" empties it, because Fetch deliberately leaves the box alone.
+  saveLinksDraft(linksBox.value);
 });
 
 // ---- Leaving the page ----
@@ -1185,11 +1197,11 @@ window.addEventListener("pageshow", (event) => {
 
 // ---- Boot ----
 
-// The links box is cleared explicitly in case the browser re-populates the form field on reload — a
-// refresh is meant to drop those links too. The grid is the one thing that comes back, and it comes
-// back from the server: `resumeRunningJobs` below draws a batch's own clip list when a save is in
-// flight, and the stored collection otherwise.
-linksBox.value = "";
+// The box comes back with whatever was typed into it last, because pasted links are the user's own
+// text and nothing on the server can be re-derived from it. The grid is the other thing that comes
+// back, and it comes back from the server: `resumeRunningJobs` below draws a batch's own clip list
+// when a save is in flight, and the stored collection otherwise.
+linksBox.value = loadLinksDraft();
 autoGrowLinks();
 
 syncFetchButton();
