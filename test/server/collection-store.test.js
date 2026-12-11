@@ -355,6 +355,28 @@ test("a corrupt file starts empty rather than throwing", (t) => {
   assert.deepEqual(createCollectionStore({ file }).get(), [], "a half-written file is treated as empty");
 });
 
+test("an unparseable file is moved aside, not overwritten by the next write", (t) => {
+  const { file } = fileStore(t);
+  const junk = "{ this is not json, but it is data";
+  fs.writeFileSync(file, junk);
+
+  const store = createCollectionStore({ file });
+  assert.deepEqual(store.get(), [], "and the grid starts empty");
+
+  // The unreadable bytes are kept under a sibling name, so a human can look at them and the next
+  // write can't destroy them.
+  const dir = path.dirname(file);
+  const aside = fs.readdirSync(dir).filter((name) => name.startsWith("collection.json.corrupt-"));
+  assert.equal(aside.length, 1, "the corrupt file was renamed aside");
+  assert.equal(fs.readFileSync(path.join(dir, aside[0]), "utf8"), junk, "with its contents intact");
+  assert.ok(!fs.existsSync(file), "the original path is free for the next write");
+
+  // A subsequent write lands at the real path, not the rescued one.
+  store.set([card("https://medal.tv/c/2")]);
+  store.flush();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((c) => c.link), ["https://medal.tv/c/2"]);
+});
+
 test("a file that isn't a JSON array starts empty", (t) => {
   const { file } = fileStore(t);
   fs.writeFileSync(file, JSON.stringify({ clips: [] })); // an object, not the array we write
