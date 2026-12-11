@@ -204,6 +204,119 @@ test("a merge sanitises the cards it's given, exactly as a write does", () => {
   assert.ok(merged[0].title.length < 10_000, "a patch is not a way around the card limits");
 });
 
+// ---- stampSaved: the save marks the grid itself, as each file lands ----
+
+test("stamping a clip by link marks its card as saved", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/games/rl/clips/abc", { title: "Goal" })]);
+
+  const stamped = store.stampSaved("https://medal.tv/clips/abc", "Goal.mp4", "2026-12-11T01:00:00.000Z");
+  assert.equal(stamped, 1);
+  assert.deepEqual(
+    [store.get()[0].savedAs, store.get()[0].savedAt],
+    ["Goal.mp4", "2026-12-11T01:00:00.000Z"],
+    "the mark lands on the card the user is looking at",
+  );
+});
+
+test("stamping matches by clip id, so the two spellings of a link agree", () => {
+  // The grid holds the /games/… spelling; the save reports the bare /clips/… one. Both key to the
+  // same clip, and matching by id is the whole point — matching by link string would miss.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/games/rl/clips/abc")]);
+
+  assert.equal(store.stampSaved("https://medal.tv/clips/abc", "a.mp4", "t"), 1);
+  assert.equal(store.get()[0].savedAs, "a.mp4");
+});
+
+test("stamping a clip that isn't on the grid is ignored", () => {
+  // A save can name a clip the user removed from the grid while the batch ran. The grid is what's
+  // on screen, so a mark for a clip that isn't there has nowhere to go — and must not throw.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/keep")]);
+
+  assert.equal(store.stampSaved("https://medal.tv/clips/gone", "x.mp4", "t"), 0);
+  assert.equal(store.get()[0].savedAs, "", "the untouched card stays untouched");
+});
+
+test("stamping a link with no clip id does nothing", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/u/Minism")]);
+  assert.equal(store.stampSaved("https://medal.tv/u/Minism", "x.mp4", "t"), 0);
+});
+
+test("a stamp survives a restart", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
+  store.flush();
+
+  const reopened = createCollectionStore({ file });
+  assert.equal(reopened.get()[0].savedAs, "abc.mp4", "the mark was written, not just held in memory");
+  assert.equal(reopened.get()[0].savedAt, "2026-12-11T01:00:00.000Z");
+});
+
+// ---- mark preservation: a stale tab's write must not un-download a saved clip ----
+//
+// The download mark is the one field a page can be *behind* on: the server stamps it itself as a
+// save lands (`stampSaved`), so a tab that started before the save finished still holds the clip
+// without the mark. When that tab pushes its grid (whole, or as a pagehide patch), the mark must
+// survive the write rather than being erased by a card that simply never learned about it.
+
+test("a write keeps a saved mark the incoming card doesn't carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
+
+  // A stale tab pushes the same clip back without the mark. The mark stays.
+  const kept = store.set([card("https://medal.tv/clips/abc")]);
+  assert.equal(kept[0].savedAs, "abc.mp4");
+  assert.equal(kept[0].savedAt, "2026-12-11T01:00:00.000Z");
+});
+
+test("a write keeps the mark across the two spellings of a clip link", () => {
+  const store = createCollectionStore();
+  // Stored under the page's short spelling, stamped by the save's long spelling.
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampSaved("https://medal.tv/games/fifa/clips/abc", "abc.mp4", "t");
+
+  // The tab pushes the short spelling back without a mark; matching by clip id keeps it.
+  const kept = store.set([card("https://medal.tv/clips/abc")]);
+  assert.equal(kept[0].savedAs, "abc.mp4", "clip id, not link string, is the match key");
+});
+
+test("a write still honours a mark the incoming card does carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { savedAs: "old.mp4", savedAt: "old" })]);
+
+  // An incoming card that carries its own mark wins — the page is authoritative about its own grid.
+  const kept = store.set([card("https://medal.tv/clips/abc", { savedAs: "new.mp4", savedAt: "new" })]);
+  assert.equal(kept[0].savedAs, "new.mp4");
+  assert.equal(kept[0].savedAt, "new");
+});
+
+test("a write to a different clip doesn't borrow another clip's mark", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+  // A grid that no longer contains the saved clip gains nothing from the old mark.
+  const kept = store.set([card("https://medal.tv/clips/xyz")]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].savedAs, "", "an unrelated clip is not stamped");
+});
+
+test("a pagehide patch keeps a saved mark the patch doesn't carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { size: 100 })]);
+  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
+
+  // A stale tab patches the card with a fresh size but no mark. The size updates; the mark stays.
+  const kept = store.mergeCards([card("https://medal.tv/clips/abc", { size: 250 })]);
+  assert.equal(kept[0].size, 250, "the patch still applies its own fields");
+  assert.equal(kept[0].savedAs, "abc.mp4", "and doesn't erase the download mark");
+});
+
 // ---- persistence: the grid survives a restart ----
 
 test("a flush writes the grid, and a new store reads it back", (t) => {

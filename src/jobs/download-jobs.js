@@ -29,6 +29,7 @@ import { runPool } from "../utils/concurrency.js";
 import { realVideoUrl } from "../medal/clip-url.js";
 import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
+import { collectionStore } from "../collection/store.js";
 import { createJobStore } from "./job-store.js";
 import { createLogger, redactUrl } from "../log.js";
 
@@ -315,6 +316,11 @@ async function runTask(job, task, dir) {
     // a batch de-duplicates collisions with `_2` suffixes, so only the writer knows the real name.
     task.savedAs = fileName;
     task.savedAt = new Date().toISOString();
+    // The same fact, written into the grid as the file lands. A page stamps its own cards when it's
+    // there to see the batch end, but a batch that finishes with every tab closed has no page to do
+    // it — so the server records the mark itself, and a grid re-read later already shows the clip as
+    // downloaded. Best-effort: a grid that couldn't be written is a lost badge, not a lost clip.
+    collectionStore.stampSaved(clip.link, task.savedAs, task.savedAt);
     // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
     // long batch, which is otherwise invisible from outside a container.
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });

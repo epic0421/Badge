@@ -21,8 +21,17 @@ process.env.SAVE_CONCURRENCY = "1";
 
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-"));
 process.env.OUTPUT_DIR = OUT_DIR;
+// The save marks the grid singleton as it writes files (see `stampSaved`), and that singleton
+// persists to DATA_DIR. Point it at a throwaway folder so a stamp in these tests can't create a
+// `data/` folder in the repo.
+const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-state-"));
+process.env.DATA_DIR = STATE_DIR;
 
 const { handleDownload, handleDownloadStatus, handleDownloadCancel } = await import("../../src/routes/download.js");
+// The grid the save marks itself. It's the module singleton (the same one `runTask` writes into),
+// and with no DATA_DIR set in the suite it's purely in-memory — a stamp lands on the card but never
+// schedules a disk write, so these tests can't touch a real data folder.
+const { collectionStore } = await import("../../src/collection/store.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -439,5 +448,49 @@ test("a clip that never finished has no savedAs, so it isn't marked downloaded",
     assert.equal(started.clips[0].savedAs, undefined);
     gate.release();
     await finish(server, job);
+  });
+});
+
+// ---- the save marks the grid itself, so a batch that ends with no page open isn't lost ----
+
+test("a finished save stamps the stored grid, with no page to report it", async () => {
+  await withCdn(videoCdn(), async (server) => {
+    // The grid the user is looking at, spelled the way a profile link spells it. The save reports
+    // the clip with the bare /clips/ form, so this also pins the id-matching across the two.
+    collectionStore.reset();
+    collectionStore.set([
+      { link: "https://medal.tv/games/rl/clips/aaa", title: "one", selected: true },
+      { link: "https://medal.tv/clips/zzz", title: "not in this batch", selected: true },
+    ]);
+
+    const { job } = await start(server, [clip({ name: "one", link: "https://medal.tv/clips/aaa" })]);
+    await finish(server, job);
+
+    const saved = collectionStore.get().find((c) => c.link.endsWith("/clips/aaa"));
+    assert.equal(saved.savedAs, "one.mp4", "the server wrote the mark into the grid as the file landed");
+    assert.ok(Number.isFinite(Date.parse(saved.savedAt)), "and stamped when");
+    assert.equal(
+      collectionStore.get().find((c) => c.link.endsWith("/clips/zzz")).savedAs,
+      "",
+      "a clip this batch never touched keeps no mark",
+    );
+    collectionStore.reset();
+  });
+});
+
+test("a cancelled save leaves the grid unmarked", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    collectionStore.reset();
+    collectionStore.set([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
+
+    const { job } = await start(server, [clip({ name: "stopped", link: "https://medal.tv/clips/aaa" })]);
+    await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
+    await server.del(job);
+    gate.release();
+    await finish(server, job);
+
+    assert.equal(collectionStore.get()[0].savedAs, "", "a clip discarded mid-write was never saved");
+    collectionStore.reset();
   });
 });

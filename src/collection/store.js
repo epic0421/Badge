@@ -21,6 +21,7 @@ import path from "node:path";
 
 import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
+import { clipIdFrom } from "../../shared/medal-links.js";
 import { sanitizeCard } from "./cards.js";
 
 const log = createLogger("collection");
@@ -117,17 +118,47 @@ export function createCollectionStore({ file = null } = {}) {
   }
 
   /**
+   * The download marks the grid currently holds, as `clip id -> { savedAs, savedAt }`.
+   *
+   * A mark is the one field a page can be *behind* on: the server writes it itself as a save lands
+   * (`stampSaved`), so a tab that started before the save finished — and hasn't re-read since —
+   * still holds the clip without the mark. When that tab next pushes its whole grid, the mark must
+   * not be erased by a card that simply never learned about it. Matching is by clip id, the same
+   * key `stampSaved` uses, so the two spellings of a clip link agree.
+   */
+  function marksById() {
+    const marks = new Map();
+    for (const card of cards) {
+      if (!card.savedAs) continue;
+      const id = clipIdFrom(card.link);
+      if (id) marks.set(id, { savedAs: card.savedAs, savedAt: card.savedAt });
+    }
+    return marks;
+  }
+
+  /**
    * Replaces the grid wholesale.
    *
    * Wholesale rather than merged, because the page is the only writer and it always sends the whole
    * grid it's showing. A merge would have to guess what a missing card meant — "removed" or "didn't
    * know yet" — and guessing wrong is how a clip silently vanishes from somebody's list.
    *
+   * The one thing carried across is a download mark the incoming card doesn't have (see `marksById`):
+   * a stale tab's write must not un-download a clip the server already recorded as saved.
+   *
    * Returns the stored cards (sanitised, capped) so the caller can echo them back and the page can
    * adopt exactly what the server kept rather than what it meant to send.
    */
   function set(next) {
+    const marks = marksById();
     cards = cap(Array.isArray(next) ? next : []);
+    if (marks.size) {
+      for (const card of cards) {
+        if (card.savedAs) continue;
+        const mark = marks.get(clipIdFrom(card.link));
+        if (mark) Object.assign(card, mark);
+      }
+    }
     scheduleWrite();
     return cards;
   }
@@ -170,13 +201,16 @@ export function createCollectionStore({ file = null } = {}) {
    * caller is expected to notice when it can't merge (see `sameMembership`).
    *
    * A card already in the grid keeps its slot; a new one joins the end, subject to the cap. A card
-   * with no link can't be matched to anything, so it's skipped rather than appended.
+   * with no link can't be matched to anything, so it's skipped rather than appended. A download mark
+   * the incoming card doesn't carry is kept from the grid, exactly as in `set` — a patch built from a
+   * stale tab must not un-download a clip the server already recorded.
    *
    * Returns the cards, or null when the grid is empty and so has nothing to merge into.
    */
   function mergeCards(incoming) {
     if (cards.length === 0) return null;
 
+    const marks = marksById();
     const slotOf = new Map();
     cards.forEach((card, index) => {
       if (card.link) slotOf.set(card.link, index);
@@ -185,6 +219,10 @@ export function createCollectionStore({ file = null } = {}) {
     for (const raw of Array.isArray(incoming) ? incoming : []) {
       const clean = sanitizeCard(raw);
       if (!clean || !clean.link) continue;
+      if (!clean.savedAs) {
+        const mark = marks.get(clipIdFrom(clean.link));
+        if (mark) Object.assign(clean, mark);
+      }
       const slot = slotOf.get(clean.link);
       if (slot !== undefined) cards[slot] = clean;
       else if (cards.length < MAX_CARDS) {
@@ -195,6 +233,36 @@ export function createCollectionStore({ file = null } = {}) {
 
     scheduleWrite();
     return cards;
+  }
+
+  /**
+   * Marks the card for one clip as saved, by clip id.
+   *
+   * The save writes this itself, as each file lands, rather than waiting for a page to report it:
+   * a batch runs on the server's clock, so it can finish with every tab closed, and a mark that
+   * only a page could make would be lost exactly then. Matching is by clip id rather than by link
+   * because the two ends spell a clip link differently — the page sends whatever it was given
+   * (`/clips/abc`, `/games/x/clips/abc`) — and the id is the part both agree on.
+   *
+   * A clip that isn't on the grid is ignored: the grid is what the user is looking at, and a save
+   * can name a clip that was removed from it while the batch ran.
+   *
+   * Returns the number of cards stamped, so a caller can tell a hit from a miss.
+   */
+  function stampSaved(link, savedAs, savedAt) {
+    const id = clipIdFrom(link);
+    if (!id) return 0;
+
+    let stamped = 0;
+    for (const card of cards) {
+      if (clipIdFrom(card.link) !== id) continue;
+      card.savedAs = savedAs;
+      card.savedAt = savedAt;
+      stamped++;
+    }
+
+    if (stamped) scheduleWrite();
+    return stamped;
   }
 
   function clear() {
@@ -209,6 +277,7 @@ export function createCollectionStore({ file = null } = {}) {
     set,
     patchSelection,
     mergeCards,
+    stampSaved,
     clear,
     /** Writes the grid to disk now, bypassing the debounce. Called on shutdown. */
     flush: writeSync,
