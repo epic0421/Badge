@@ -8,37 +8,19 @@ No dependencies — it uses Node's built-in test runner.
 npm test          # or: node --test test/
 ```
 
-The suite covers the parts with real logic behind them, not the wiring (the runner prints the
-total — it's grown since this doc was written, and a number here only goes stale):
+The suite lives in `test/`, mirroring the source: `test/server/` for `src/`, `test/browser/` for
+`public/js/`, and `test/shared/` for the code both ends import. It covers the parts with real logic
+behind them, not the wiring — a link that dedupes wrong, a byte range that aborts its siblings, a
+debounce that never fires, a card cap that evicts the newest entry. The route tests drive handlers
+against a real `node:http` server rather than a mock, because the interesting failures (the access
+gate, oversized bodies, the error shape) only show up when something is actually listening.
 
-| Area | What's checked |
-| --- | --- |
-| Link parsing | every spelling of a clip dedupes to one; run-together pastes split; near-miss hosts (`notmedal.tv`) don't |
-| Cross-site gate | a foreign `Origin` refused, `Sec-Fetch-Site` honoured, a non-JSON `POST` refused, `curl` still allowed |
-| Static serving | path traversal, symlink escapes, sibling directories sharing the root's name, malformed escapes |
-| CDN allow-list | wrong port, wrong scheme, wrong host all refused |
-| `isUsableVideoUrl` | Medal's stand-in and its share re-encode both refused |
-| CDN socket budget | a piece cancelled while queued for a socket never fetches |
-| Size probes | `content-range` and `content-length` both read, a redirect off-host refused |
-| Request bodies | oversized bodies, and a multi-byte character split across chunks surviving |
-| Retry policy | `retry-after` honoured and capped, sockets released between attempts |
-| Worker pool | input order preserved, limit honoured, first error propagated |
-| `/metadata`, `/resolve` | ndjson streaming, out-of-order records, fast clips flushed before slow ones finish |
-| Profile jobs | the `202` snapshot, `?seen=` sending only what a poller hasn't been told, the finished list sent whole regardless of `seen`, arriving mid-scrape, joining a scrape already running, cancel-by-id |
-| `/download` | files written to disk, stale-url retry, per-file modified date set to the clip's date, name sanitising and de-duplication, per-clip failure skipped |
-| Download jobs | the `202` snapshot, a poll naming no job answering the running batch, the snapshot carrying the batch's cards, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
-| Collection store | replace-not-merge writes, cards that aren't clip-shaped dropped, the card and client caps, eviction never taking the newest, a read keeping a grid alive |
-| Collection identity | ids unguessable and round-tripping, a hand-made id ignored, a bogus one not hiding a good one, the cookie's flags on the wire |
-| `/collection` route | a fresh browser given an identity by its first read, one browser never seeing another's grid, a body that isn't a clip list refused rather than taken as "cleared", `PATCH` of a gone collection answering `404`, a cross-site write refused — the only test that boots the route through the router and the access gate |
-| Shutdown | a running batch cancelled and its temp file cleaned before exit, a batch asked for during shutdown refused, a profile read waited for rather than abandoned |
-| Leaving the page (browser) | a refresh during a save or a fetch not prompted for, and one that isn't |
-| Job poll (browser) | the loop that asks: the first answer delivered and the next scheduled, `seen` sent back, a failed poll retried rather than fatal, a server that stops answering ending as lost, `404` and `running: false` ending it cleanly, `stop()` and `refresh()` |
-| Job watch (browser) | an idle page asking whether another tab started a save, and a busy page not asking at all |
-| Save handling (browser) | a second tab reported as busy, a reload finding the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them, a mirrored card that already has a size marked final |
-| Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
-| Tab bridge (browser) | a tab that changes the grid telling its siblings to re-read it, and a browser that isn't listening to the channel still finding the same grid on the server |
-| Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
-| Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
+A good test here is named for the behaviour rather than the function, and says what would go wrong
+without it — the same rule the comments follow. The browser tests import the DOM-free modules
+directly and inject their collaborators (`fetchImpl`, `timer`, `now`), so the timing failures can be
+driven from a fake clock instead of waiting on a real one. `main.js` and `ui/render.js` are the two
+files a test can't import — they need the import map and a live DOM — so they're covered through the
+behaviours around them rather than directly.
 
 Everything is pure Node — no external tools needed to run the suite.
 
@@ -94,7 +76,9 @@ src/                     the server
     access.js            the cross-site gate: Origin, Sec-Fetch-Site and JSON-only bodies
     helpers.js           request-body / JSON-response helpers, plus the ndjson stream and the
                          job-id lookup both job endpoints share
-    static.js            serves public/ and shared/ (path-traversal defence)
+    security-headers.js  the CSP and the rest of the response headers
+    static.js            serves public/ and shared/ (path-traversal defence, and the page's
+                         per-response CSP nonce)
 
   utils/
     concurrency.js       the worker-pool the POST endpoints share
@@ -116,7 +100,8 @@ public/                  what the browser loads
       state.js           the list of clips
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
-      collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection)
+      collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection),
+                         and decides when those writes happen
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       resolve.js         asks for clip video urls as they arrive (POST /resolve)
 
