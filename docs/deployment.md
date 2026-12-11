@@ -70,8 +70,15 @@ so create it from the template. You don't need the rest of the source, and nothi
 ```bash
 cd docker
 cp .env.example .env
+mkdir -p downloads state
 docker compose up -d
 ```
+
+`mkdir -p downloads state` matters more than it looks: Compose will happily create a missing folder
+for you, but it creates it as **root**, and the app runs as uid 1000 — so a folder Compose made on
+your behalf can't be written by the app, and the clip grid silently fails to save. Creating them
+your first time means they're owned by you. See
+[the filesystem section](#what-the-compose-file-locks-down) for the whole story.
 
 `compose.yml` is the file that pulls, so a bare `docker compose up` finds it and needs no flags. To
 run a release rather than the tip of `main`, change the `image:` tag in that file.
@@ -79,6 +86,27 @@ run a release rather than the tip of `main`, change the `image:` tag in that fil
 If you'd rather not use Compose at all, the plain `docker run` invocation in
 [Without Compose](#without-compose-docker-build--docker-run) works unchanged once you swap the image
 name — it has no build step to begin with.
+
+---
+
+## Upgrading
+
+To move to a newer image, pull it and recreate the container:
+
+```bash
+cd docker
+docker compose pull
+docker compose up -d
+```
+
+`up -d` recreates the service only if the image changed, so this is safe to run any time. Your clips
+(`docker/downloads`) and your clip grid (`docker/state`) live on the host and are untouched — they're
+bind mounts, not part of the image.
+
+If you set up before the grid folder existed and never made `docker/state` yourself, an upgrade is
+where you'll notice it: the grid has been failing to save the whole time. Run `mkdir -p downloads
+state` once (inside `docker`), then `sudo chown 1000:1000 downloads state` if Compose had already
+created them as root, and `docker compose up -d` again.
 
 ---
 
@@ -90,6 +118,7 @@ build file:
 ```bash
 cd docker
 cp .env.example .env
+mkdir -p downloads state
 docker compose -f compose.build.yml up --build
 ```
 
@@ -153,8 +182,11 @@ downloaded clips) and to `/data/state` (the clip grid). Both `/data` folders are
 `docker/downloads` and `docker/state` on the host, so your clips and your grid survive the container
 and you can open the clips directly. The host folders have to be writable by the uid the container runs
 as — 1000 unless you built the image with different ids, see
-[Running as your own user](#running-as-your-own-user). Compose creates them if they're missing; if you
-create one with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads` fixes it. The
+[Running as your own user](#running-as-your-own-user). **Create them yourself before the first
+`up`** (`mkdir -p downloads state`, run inside `docker`): Compose does create a missing folder, but it
+creates it as **root**, and the app runs as uid 1000 — so a folder Compose made for you can't be
+written by the app, and the grid never saves. If you've already hit that, `sudo chown 1000:1000
+docker/downloads docker/state` fixes both. The
 memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams to
 disk in bounded pieces.
 

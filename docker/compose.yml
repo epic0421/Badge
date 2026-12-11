@@ -33,8 +33,9 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-21475}:${PORT:-21475}"
 
     # The only writable places besides /tmp. Relative to this file, so clips land in `docker/downloads`
-    # and the grid in `docker/state`. Created if missing; must stay owned by the uid the image was built
-    # for (1000 unless you passed PUID/PGID), or writes fail under the read-only root.
+    # and the grid in `docker/state`. Create both yourself (`mkdir -p downloads state`) before the first
+    # `up`: Compose makes a missing folder, but as root, and the app runs as uid 1000 (unless you passed
+    # PUID/PGID) — a root-owned folder means the grid can't be saved. See docs/deployment.md.
     volumes:
       - ./downloads:/data/downloads
       - ./state:/data/state
