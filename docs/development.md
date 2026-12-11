@@ -124,6 +124,7 @@ public/                  what the browser loads
 
     lib/                 DOM-free logic (so it can be unit-tested)
       links.js           cleaning up pasted links (delegates to shared/)
+      links-draft.js     the links box's text, kept across a reload or a second tab
       filename.js        GAME_uploader_title_yyyy-MM-dd_hh.mm.ss
       filter.js          title matching for the collection filter box
       format.js          formatBytes, formatDate
