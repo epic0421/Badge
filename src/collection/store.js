@@ -15,13 +15,21 @@
 // and not the *work* state. Sizes and links are expensive to obtain, so they're worth keeping; a
 // running scrape or save is a job with its own store and its own rules, and this module knows
 // nothing about either.
+//
+// The grid is changed by *operations* — add these clips, remove those, tick these, record these
+// sizes — and never by a page handing over a whole grid. That's what lets any tab write at any time:
+// an operation only ever touches the fields it's named for, so a tab whose view is a minute out of
+// date can't undo a "Downloaded" mark or a link a job paid for by writing its own blank card over
+// the stored one. A whole-grid write would have to be merged to be safe, and a merge has to guess
+// whether a card it didn't receive means "removed" or "hasn't heard yet" — which is exactly the guess
+// that used to need a pile of carry-across rules to get wrong safely.
 
 import fs from "node:fs";
 import path from "node:path";
 
 import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
-import { clipIdFrom } from "../../shared/medal-links.js";
+import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
 import { MAX_CARDS } from "../../shared/collection-limit.js";
 import { sanitizeCard } from "./cards.js";
 
@@ -151,163 +159,143 @@ export function createCollectionStore({ file = null } = {}) {
   }
 
   /**
-   * The download marks the grid currently holds, as `clip id -> { savedAs, savedAt }`.
+   * The grid keyed by clip *key*, which is the clip id when there is one and the path when there isn't.
    *
-   * A mark is the one field a page can be *behind* on: the server writes it itself as a save lands
-   * (`stampSaved`), so a tab that started before the save finished — and hasn't re-read since —
-   * still holds the clip without the mark. When that tab next pushes its whole grid, the mark must
-   * not be erased by a card that simply never learned about it. Matching is by clip id, the same
-   * key `stampSaved` uses, so the two spellings of a clip link agree.
+   * Keyed this way rather than by whole link because the two ends spell a clip's page differently —
+   * `/clips/abc`, `/games/x/clips/abc`, a locale prefix — and `clipKey` is the part they agree on, for
+   * the same reason `stampSaved` matches on the id. The path fallback is there for the odd link that
+   * carries no clip id at all, which still has to dedup against itself.
    */
-  function marksById() {
-    const marks = new Map();
+  function byClipKey() {
+    const found = new Map();
     for (const card of cards) {
-      if (!card.savedAs) continue;
-      const id = clipIdFrom(card.link);
-      if (id) marks.set(id, { savedAs: card.savedAs, savedAt: card.savedAt });
+      const key = clipKey(card.link);
+      if (key && !found.has(key)) found.set(key, card);
     }
-    return marks;
+    return found;
   }
 
   /**
-   * The video urls the grid currently holds, as `clip id -> url`.
+   * Adds clips, skipping any the grid already holds, at either end.
    *
-   * A url is the other field the server can write itself: a link job resolves a disguised clip's
-   * url and stamps it (`stampUrl`), so a tab that closed before the job reached that clip — and a
-   * tab that never learned about it — must not erase it by pushing a card that simply has no url
-   * yet. A blank url never means "this clip should have none"; it means "this writer doesn't know
-   * it yet", so carrying the stored one across is always the right merge. Matched by clip id for
-   * the same reason `marksById` is: the two ends spell a clip link differently.
+   * This is the only way a clip enters the grid, and the dedupe is the point of it: two tabs pasting
+   * the same link, a scrape that streams a clip it already streamed, a page that re-runs a fetch — all
+   * of them arrive here, and none of them may produce a second tile for one clip.
+   *
+   * A clip that's already there is *left alone*, not overwritten. That's what makes an add from a
+   * stale tab harmless: a page that has never heard of a clip can name it all it likes and can't
+   * replace the stored card with its own blank one, so it can't undo a "Downloaded" mark or a link a
+   * job paid for. Anything the page might want to change about a clip it didn't add has its own
+   * operation, and each of those only ever touches the fields it's named for.
+   *
+   * `at` is "start" or "end" — a profile read goes above what's already showing, a paste below. The
+   * page used to send a numeric index; nothing it does actually needs one, and an index is a claim
+   * about a grid this tab may not be looking at.
+   *
+   * Returns `{ cards, added, dropped }`: the stored grid, how many clips joined it, and how many valid
+   * clips the cap refused. The last is the one worth telling a user about — a collection that quietly
+   * stops growing looks like the app is losing clips at random.
    */
-  function urlsById() {
-    const urls = new Map();
-    for (const card of cards) {
-      if (!card.url) continue;
-      const id = clipIdFrom(card.link);
-      if (id) urls.set(id, card.url);
-    }
-    return urls;
-  }
-
-  /**
-   * Replaces the grid wholesale.
-   *
-   * Wholesale rather than merged, because the page is the only writer and it always sends the whole
-   * grid it's showing. A merge would have to guess what a missing card meant — "removed" or "didn't
-   * know yet" — and guessing wrong is how a clip silently vanishes from somebody's list.
-   *
-   * The one thing carried across is a download mark the incoming card doesn't have (see `marksById`):
-   * a stale tab's write must not un-download a clip the server already recorded as saved.
-   *
-   * Returns `{ cards, dropped }`: the stored cards (sanitised, capped) so the caller can echo them
-   * back and the page can adopt exactly what the server kept rather than what it meant to send, and
-   * the count of valid clips the cap cut off — which the page should tell the user about, because
-   * silently losing the tail of a big list is exactly the thing that looks like a bug.
-   */
-  function set(next) {
-    const marks = marksById();
-    const urls = urlsById();
-    const capped = cap(Array.isArray(next) ? next : []);
-    cards = capped.cards;
-    if (marks.size) {
-      for (const card of cards) {
-        if (card.savedAs) continue;
-        const mark = marks.get(clipIdFrom(card.link));
-        if (mark) Object.assign(card, mark);
-      }
-    }
-    // A url the incoming card doesn't have is carried across, exactly as a download mark is: a
-    // link job may have stamped one the pushing tab never learned about, and a blank url is
-    // "doesn't know yet", never "should be empty".
-    if (urls.size) {
-      for (const card of cards) {
-        if (card.url) continue;
-        const url = urls.get(clipIdFrom(card.link));
-        if (url) card.url = url;
-      }
-    }
-    scheduleWrite();
-    return { cards, dropped: capped.dropped };
-  }
-
-  /**
-   * Applies a selection change without a full rewrite.
-   *
-   * Ticking a box is the most common write there is, and sending a thousand cards to change one
-   * boolean would make the page's cheapest action its most expensive. `updates` is
-   * `[{ link, selected }]`; a link that isn't in the grid is ignored rather than added — selection
-   * is a property of a clip that's already on screen.
-   *
-   * Returns the cards, or null when the grid is empty and so has nothing to patch.
-   */
-  function patchSelection(updates) {
-    if (cards.length === 0) return null;
-
-    const byLink = new Map();
-    for (const card of cards) if (card.link) byLink.set(card.link, card);
-
-    for (const update of Array.isArray(updates) ? updates : []) {
-      const card = update?.link ? byLink.get(update.link) : null;
-      if (card) card.selected = update.selected !== false;
-    }
-
-    scheduleWrite();
-    return cards;
-  }
-
-  /**
-   * Lays `cards` over the grid, by link, without a full rewrite.
-   *
-   * This exists for the one write that can't afford the grid: the save a page makes as it's being
-   * torn down. A browser will finish a request started from `pagehide` only if it's small, and a
-   * five-thousand-card grid isn't small — so the page sends the handful of cards whose size or link
-   * landed in the last few seconds instead.
-   *
-   * Upsert only, and deliberately so: a merge that could also delete would have to say what *wasn't*
-   * in the patch, which is the whole grid again. Membership changes therefore go by `set`, and the
-   * caller is expected to notice when it can't merge (see `sameMembership`).
-   *
-   * A card already in the grid keeps its slot; a new one joins the end, subject to the cap. A card
-   * with no link can't be matched to anything, so it's skipped rather than appended. A download mark
-   * the incoming card doesn't carry is kept from the grid, exactly as in `set` — a patch built from a
-   * stale tab must not un-download a clip the server already recorded.
-   *
-   * Returns the cards, or null when the grid is empty and so has nothing to merge into.
-   */
-  function mergeCards(incoming) {
-    if (cards.length === 0) return null;
-
-    const marks = marksById();
-    const urls = urlsById();
-    const slotOf = new Map();
-    cards.forEach((card, index) => {
-      if (card.link) slotOf.set(card.link, index);
-    });
-
+  function addClips(incoming, { at = "end" } = {}) {
+    const known = byClipKey();
+    const fresh = [];
     for (const raw of Array.isArray(incoming) ? incoming : []) {
       const clean = sanitizeCard(raw);
-      if (!clean || !clean.link) continue;
-      if (!clean.savedAs) {
-        const mark = marks.get(clipIdFrom(clean.link));
-        if (mark) Object.assign(clean, mark);
-      }
-      // A url the patch doesn't carry is kept from the grid, exactly as a download mark is: a link
-      // job may have stamped one this patch's tab never learned about, and a blank url is
-      // "doesn't know yet", never "should be empty".
-      if (!clean.url) {
-        const url = urls.get(clipIdFrom(clean.link));
-        if (url) clean.url = url;
-      }
-      const slot = slotOf.get(clean.link);
-      if (slot !== undefined) cards[slot] = clean;
-      else if (cards.length < MAX_CARDS) {
-        slotOf.set(clean.link, cards.length);
-        cards.push(clean);
-      }
+      if (!clean) continue;
+      const key = clipKey(clean.link);
+      // A card with nothing to identify it can't be matched against anything, so it can only be new.
+      if (key && known.has(key)) continue;
+      if (key) known.set(key, clean);
+      fresh.push(clean);
+    }
+    if (!fresh.length) return { cards, added: 0, dropped: 0 };
+
+    const room = Math.max(0, MAX_CARDS - cards.length);
+    const kept = fresh.slice(0, room);
+    const dropped = fresh.length - kept.length;
+    if (!kept.length) return { cards, added: 0, dropped };
+
+    cards = at === "start" ? kept.concat(cards) : cards.concat(kept);
+    scheduleWrite();
+    return { cards, added: kept.length, dropped };
+  }
+
+  /**
+   * Takes clips out of the grid, by link.
+   *
+   * Removal is its own operation rather than a side effect of a write that omits them, which is the
+   * whole reason the grid used to need a whole-grid write: a page had to say "these are all the clips"
+   * for a clip to be able to disappear. Naming the clips that left says the same thing in a few bytes,
+   * and it can't accidentally delete what another tab added in the meantime.
+   *
+   * A link that isn't on the grid is ignored — it may already have gone, from this tab or another.
+   */
+  function removeClips(links) {
+    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipKey(link)).filter(Boolean));
+    if (!wanted.size) return { cards, removed: 0 };
+
+    const before = cards.length;
+    cards = cards.filter((card) => !wanted.has(clipKey(card.link)));
+    const removed = before - cards.length;
+
+    if (removed) scheduleWrite();
+    return { cards, removed };
+  }
+
+  /**
+   * Ticks or unticks clips.
+   *
+   * Ticking a box is the most common write there is, and it only ever changes one boolean — so it gets
+   * an operation that only ever changes one boolean. A tick can't disturb a mark or a link because it
+   * never looks at them.
+   *
+   * `updates` is `[{ link, selected }]`; a link that isn't on the grid is ignored rather than added,
+   * because selection is a property of a clip that's already there.
+   */
+  function setSelection(updates) {
+    const byKey = byClipKey();
+    let changed = 0;
+    for (const update of Array.isArray(updates) ? updates : []) {
+      const card = update?.link ? byKey.get(clipKey(update.link)) : null;
+      if (!card) continue;
+      const value = update.selected !== false;
+      if (card.selected === value) continue;
+      card.selected = value;
+      changed++;
     }
 
-    scheduleWrite();
-    return cards;
+    if (changed) scheduleWrite();
+    return { cards, changed };
+  }
+
+  /**
+   * Records the sizes the page has learned, by link.
+   *
+   * A size costs a CDN round trip, so it's worth storing the moment it's known — which is also what
+   * lets a reload skip clips it's already sized. Like the tick, it touches only the two fields it's
+   * named for, so a page reporting sizes can't undo anything else about the clip.
+   *
+   * `updates` is `[{ link, size, probed }]`. `probed` false with size 0 means "still unknown", which is
+   * not a thing worth writing; `probed` true with size 0 means "asked, and there's no answer", and that
+   * is worth writing because it's what stops the summary's "still counting" sign coming back.
+   */
+  function stampSizes(updates) {
+    const byKey = byClipKey();
+    let stamped = 0;
+    for (const update of Array.isArray(updates) ? updates : []) {
+      const card = update?.link ? byKey.get(clipKey(update.link)) : null;
+      if (!card) continue;
+      const size = Number.isFinite(update.size) && update.size > 0 ? Math.floor(update.size) : 0;
+      const probed = update.probed === true;
+      if (!probed && !size) continue;
+      if (card.size === size && card.probed === probed) continue;
+      card.size = size;
+      card.probed = probed;
+      stamped++;
+    }
+
+    if (stamped) scheduleWrite();
+    return { cards, stamped };
   }
 
   /**
@@ -463,9 +451,10 @@ export function createCollectionStore({ file = null } = {}) {
 
   return {
     get,
-    set,
-    patchSelection,
-    mergeCards,
+    addClips,
+    removeClips,
+    setSelection,
+    stampSizes,
     stampSaved,
     stampUrl,
     stampLinkFailed,

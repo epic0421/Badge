@@ -179,7 +179,7 @@ function reportScrapeProgress(snapshot, prefix) {
  *
  * Resolves with the scrape's outcome plus how many clips this profile contributed.
  */
-async function fetchProfile(url, at = 0) {
+async function fetchProfile(url, at = "start") {
   return watchScrape((onSnapshot) => startProfileFetch(url, { onSnapshot }), profileNameFrom(url) || url, at);
 }
 
@@ -194,7 +194,7 @@ async function fetchProfile(url, at = 0) {
  * `name` is only a hint: a page that joined a scrape it didn't start learns whose profile it is from
  * the snapshot's own `url`.
  */
-async function watchScrape(makeHandle, name = "", at = 0) {
+async function watchScrape(makeHandle, name = "", at = "start") {
   // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
   // the slots they occupy without disturbing anything else that's in the collection.
   const keys = new Set();
@@ -327,10 +327,12 @@ async function drainSizeQueue(signal, generation) {
         await waitForSizes(signal);
       }
       if (!sizeQueue.length || signal.aborted) break;
-      await probeSizes(sizeQueue.splice(0, SIZE_BATCH), setClipSize, signal);
-      // Sizes are the grid's data too, so the server gets them. Debounced, so a thousand clips
-      // arriving over a minute is a handful of writes rather than a thousand.
-      grid.schedulePush();
+      const probed = sizeQueue.splice(0, SIZE_BATCH);
+      await probeSizes(probed, setClipSize, signal);
+      // Sizes are the grid's data too, so the server gets them. Only the clips this batch asked
+      // about, and only the answers it got — the scheduler batches them, so a thousand clips sized
+      // over a minute is a handful of writes rather than a thousand.
+      grid.reportSizes(probed);
     }
   } finally {
     // Only the current pump may hand the slot back — a cleared-and-restarted queue means an
@@ -350,11 +352,11 @@ async function drainSizeQueue(signal, generation) {
 // clock too (see ../../../src/jobs/link-jobs.js) — the page asks for it, paints the answers as they
 // land, and can be closed and reopened in the middle without costing a single extra clip page.
 //
-// That split is worth being precise about, because the page is not merely a viewer here. A *url* is
-// data, and the job writes each one straight into the stored grid as it lands, so the page's copy is
-// only ever a repaint. A *refusal* is a verdict, and verdicts live on the card the page owns and
-// pushes: nothing else can say "Medal won't hand this one over", so the page still has to apply each
-// answer to its own clip objects and let the grid push carry the verdicts out.
+// That split is worth being precise about, because the page is not merely a viewer here. A *url* and a
+// *refusal* are both data, and the job writes each one straight into the stored grid as it lands, so
+// the page's copy of them is only ever a repaint. What the page does add is the consequence: a clip
+// Medal refused has no url to size, so the page closes its size out and reports *that*, which is what
+// stops the summary's "still counting" sign coming back on every reload.
 const linkProgress = (fraction, text) => {
   // A save owns the bar while it's running; the link count would just fight it.
   if (saveOwnsGrid()) return;
@@ -448,7 +450,7 @@ function applyLinkAnswer(clip, url, at) {
  */
 function reportLinks(snapshot) {
   const answers = Array.isArray(snapshot.urls) ? snapshot.urls : [];
-  let applied = 0;
+  const applied = [];
   for (const answer of answers) {
     if (!answer || typeof answer.link !== "string") continue;
     // A clip the walk left alone because the grid already holds a recent refusal says nothing new:
@@ -458,12 +460,14 @@ function reportLinks(snapshot) {
     const clip = clipForLink(answer.link);
     if (!clip) continue;
     applyLinkAnswer(clip, answer.url ?? null, answer.at);
-    applied++;
+    applied.push(clip);
   }
 
-  // Verdicts are the grid's data too, and a refusal costs a whole clip page to rediscover. Debounced,
-  // so a walk that settles a thousand links is a handful of writes rather than a thousand.
-  if (applied) grid.schedulePush();
+  // What a walk settles is grid state, and the page has to hand over the part the walk didn't write
+  // itself: a clip Medal refused has no url to stamp, but it does now have a *closed-out* size, and
+  // without that the summary keeps its "still counting" plus sign across every reload. The urls the
+  // walk found are already in the stored grid — the job wrote them as it paid for them.
+  if (applied.length) grid.reportSizes(applied);
 
   if (snapshot.running === false) return;
   // The bar only, never the status line: a walk can be running behind a scrape that is reporting its
@@ -506,9 +510,9 @@ function releaseLinkWatch(message) {
   for (const clip of stranded) setClipSize(clip, 0);
   retireFetchBar();
   if (message) setStatus(message);
-  // The links that did land, and the clips now marked "no link yet", are all grid state worth
-  // keeping: a reload would otherwise chase the same links all over again.
-  grid.schedulePush();
+  // The clips this page gave up on are closed out as "no size", which is grid state worth keeping:
+  // a reload would otherwise queue every one of them for a probe that can't answer.
+  grid.reportSizes(stranded);
 }
 
 /**
@@ -533,9 +537,9 @@ function askAgainLink(clip) {
   clip.linkFailedAt = "";
   clip.linkWaiting = true;
   render();
-  // The cleared mark is grid state, and pushing it is what stops a reload from putting the refusal
-  // straight back before the new answer lands.
-  grid.schedulePush();
+  // The walk decides whether a clip is worth a clip page by reading the *stored* refusal, so the
+  // server has to clear its own mark before that read — which is what `force` does. Clearing only the
+  // page's copy would have the server skip the clip anyway.
   void resolveMissingLinks({ force: true });
 }
 
@@ -718,18 +722,19 @@ function resumeLinks() {
  * A clip with no video link is still accepted when the server says it can fetch one later
  * (`needsUrl`); a clip that came back blank is a link we couldn't read, and stays out.
  */
-function addClips(clips, at = 0) {
+function addClips(clips, at = "start") {
   const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
   const fresh = clips.filter((clip) => (clip.url || clip.needsUrl) && !known.has(clipKey(clip.link)));
   if (!fresh.length) return [];
 
   // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
   for (const clip of fresh) clip.selected = clip.selected !== false;
-  state.clips = [...state.clips.slice(0, at), ...fresh, ...state.clips.slice(at)];
+  state.clips = at === "start" ? [...fresh, ...state.clips] : [...state.clips, ...fresh];
   // Every path that puts clips on the page comes through here — a paste, a profile scrape's live
   // pages, and a page that re-attached to a scrape mid-flight — so this is the one place that has to
-  // remember them. Debounced, so a scrape that streams a thousand clips writes a handful of times.
-  grid.schedulePush();
+  // tell the server about them. The server dedupes by clip, so a scrape that streams the same clip
+  // twice, or a second tab watching the same scrape, can't produce a second card.
+  grid.addClips(fresh, at);
   return fresh;
 }
 
@@ -773,7 +778,7 @@ function applyProfileOrder(keys, sorted) {
  * handle comes from the link rather than the API's displayName because it's always present (a
  * profile with no clips has no clip to read a displayName off) and it's what the user typed.
  */
-async function fetchProfiles(profiles, at = 0) {
+async function fetchProfiles(profiles, at = "start") {
   const counts = [];
   const problems = [];
   let added = 0;
@@ -864,7 +869,7 @@ async function onFetchClicked() {
     let added = 0;
     // Profiles first: they know where their clips belong, and clips they return are then
     // recognised as duplicates by the clip pass below.
-    const profileResult = await fetchProfiles(parsed.profiles, 0);
+    const profileResult = await fetchProfiles(parsed.profiles);
     notes.push(...profileResult.notes);
     added += profileResult.added;
 
@@ -878,7 +883,6 @@ async function onFetchClicked() {
       resetPage();
       render();
       setStatus(notes.join(" ") || "Fetch cancelled.");
-      grid.schedulePush();
       return;
     }
 
@@ -908,9 +912,6 @@ async function onFetchClicked() {
     // through one queue because two overlapping size probes would cancel each other out.
     probeClipSizes(state.clips);
     resolveMissingLinks();
-    // The new clips are the grid now, so the grid goes to the server. Debounced, so a multi-profile
-    // fetch that added four pages writes once rather than four times.
-    grid.schedulePush();
   } catch (error) {
     if (error?.name === "AbortError") setStatus("Fetch cancelled.");
     else setStatus(`Fetch failed: ${error?.message || error}`);
@@ -935,7 +936,6 @@ async function resumeScrape() {
     watched = await watchScrape(
       (onSnapshot) => watchRunningProfile({ onSnapshot, job: scrapeClaim.claimed() }),
       "",
-      0,
     );
   } catch {
     // A probe that threw before its first answer is a load like any other: the grid the page has

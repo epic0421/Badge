@@ -172,11 +172,11 @@ export function createRenderer({ state }) {
    * Called whenever the *user* changes the grid — ticking a clip, removing one, or select-all.
    *
    * It's a listener rather than a direct call because the persistence lives in main.js (which owns the
-   * server round trip) and render.js only owns the DOM. The argument says which kind of change it was:
-   * `"selection"` can be persisted with a cheap patch, `"structure"` (a clip added or removed) needs the
-   * whole grid re-sent. Sizes and links are deliberately *not* routed through here: they arrive
-   * asynchronously in bulk, and main.js pushes them on its own schedule — repainting a card a hundred
-   * times a second must not mean a request a hundred times a second.
+   * server round trip) and render.js only owns the DOM. The argument says which kind of change it was,
+   * because they're different operations on the server: `"selection"` carries the clips that changed,
+   * `"remove"` names the one clip that left. Sizes and links are deliberately *not* routed through
+   * here: they arrive asynchronously in bulk, and main.js reports them on its own schedule — repainting
+   * a card a hundred times a second must not mean a request a hundred times a second.
    */
   let collectionChanged = () => {};
 
@@ -338,7 +338,10 @@ export function createRenderer({ state }) {
     removeButton.onclick = () => {
       state.clips = state.clips.filter((other) => other !== clip);
       render();
-      collectionChanged("structure");
+      // Named rather than "structure" so the page knows this one is the server's to undo too. Every
+      // other change the renderer reports is the page reacting to something, and only a removal is a
+      // request the user made of the collection.
+      collectionChanged("remove", clip);
     };
 
     const checkbox = document.createElement("input");

@@ -85,8 +85,8 @@ bought one thing — Chrome and Firefox on one machine didn't share a list — a
 per-client cap, an idle sweep, and the reasoning to keep them honest. With no login anywhere, the
 cookie was a second lock on a door the cross-site gate already holds shut.
 
-The cross-site gate is what protects the grid now: a hostile page can't get a JSON `PUT` or `PATCH`
-through, so it can't overwrite what's on screen. See the section above.
+The cross-site gate is what protects the grid now: a hostile page can't get a JSON `POST` or
+`DELETE` through, so it can't change what's on screen. See the section above.
 
 What the grid is *not* is authentication. Anyone who can reach the port can read and write it, which
 is why the port is loopback-only by default. See below.

@@ -18,7 +18,7 @@ flowchart LR
 
     UI -->|"POST /metadata,<br/>/sizes"| R
     UI -->|"POST / GET / DELETE<br/>/profile, /links, /download"| R
-    UI -->|"GET / PUT / PATCH / DELETE<br/>/collection"| R
+    UI -->|"GET / POST / DELETE<br/>/collection"| R
     UI -.->|"every 1.5s: GET /download, /profile, /links<br/>for a snapshot of the job"| R
     R --> J
     R --> M
@@ -281,6 +281,16 @@ loopback-only by default, whoever can reach the port is already the same person.
 The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the collection knows nothing about either.
+
+The grid changes by **operations** — add clips, remove clips, set selection, record sizes — rather than
+by a page handing over a whole grid. That's not a saving in bytes, it's the thing that makes a stale tab
+harmless. A page sending "this is the grid" forces the server to guess whether a card it didn't receive
+means *removed* or *hasn't heard about yet*, and it used to have to carry a download mark or a resolved
+url across from the old grid on every write precisely so that guess couldn't erase what the server itself
+had recorded. An operation can't erase what it doesn't name: `add` skips a clip the grid already holds
+instead of overwriting it, `select` touches `selected` and nothing else, `remove` names the clips that
+left. So no tab has to be current to write safely, and the merges that worked around stale writes are
+gone.
 
 Two of those fields record something that has already been *paid for* and can't be re-derived:
 `savedAs`/`savedAt`, which is what makes a card say "Downloaded", and `linkFailed`/`linkFailedAt`,

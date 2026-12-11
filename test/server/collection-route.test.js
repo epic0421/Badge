@@ -8,11 +8,11 @@ import { createCollectionStore } from "../../src/collection/store.js";
 import { checkAccess } from "../../src/http/access.js";
 import { sendError } from "../../src/http/helpers.js";
 
-// Two things are covered here. The route's own contract (a bad body is refused, a patch of an empty
-// grid is a 404 the page can act on, the reply is always the server's grid rather than the page's
-// intent), and the wiring: this file imports router.js and server.js's handler by name, so a typo in
-// either leaves the suite red rather than green-with-a-server-that-won't-boot — an ESM named import
-// of a missing export is a link-time error that otherwise only shows at startup.
+// Two things are covered here. The route's own contract (a bad body is refused, an unknown `op` is
+// refused, every reply is the server's grid rather than the page's intent), and the wiring: this file
+// imports router.js and server.js's handler by name, so a typo in either leaves the suite red rather
+// than green-with-a-server-that-won't-boot — an ESM named import of a missing export is a link-time
+// error that otherwise only shows at startup.
 
 const card = (link, extra = {}) => ({ link, title: link.split("/").pop(), ...extra });
 
@@ -96,14 +96,18 @@ test("a fresh instance reads as an empty grid, not an error", async () => {
   }
 });
 
-test("a write is seen by the next read", async () => {
+// ---- add ----
+
+test("an add is seen by the next read", async () => {
   const server = await startServer();
   try {
-    const mine = await server.call("PUT", "/collection", {
+    const mine = await server.call("POST", "/collection", {
+      op: "add",
       clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2", { selected: false })],
     });
     assert.equal(mine.status, 200);
     assert.deepEqual(mine.json.clips.map((c) => c.link), ["https://medal.tv/c/1", "https://medal.tv/c/2"]);
+    assert.equal(mine.json.added, 2);
 
     const back = await server.call("GET", "/collection");
     assert.deepEqual(back.json.clips.map((c) => [c.link, c.selected]), [
@@ -115,10 +119,11 @@ test("a write is seen by the next read", async () => {
   }
 });
 
-test("a write echoes what the server kept, not what the page meant to send", async () => {
+test("an add echoes what the server kept, not what the page meant to send", async () => {
   const server = await startServer();
   try {
-    const response = await server.call("PUT", "/collection", {
+    const response = await server.call("POST", "/collection", {
+      op: "add",
       clips: [card("https://medal.tv/c/ok"), { title: "no link, no url" }, null, 7],
     });
     assert.deepEqual(response.json.clips.map((c) => c.link), ["https://medal.tv/c/ok"]);
@@ -127,19 +132,31 @@ test("a write echoes what the server kept, not what the page meant to send", asy
   }
 });
 
-test("a write that hit the card cap tells the page how many clips didn't fit", async () => {
+test("an add at the start lands above what's already there", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/old")] });
+    const response = await server.call("POST", "/collection", { op: "add", at: "start", clips: [card("https://medal.tv/c/new")] });
+    assert.deepEqual(response.json.clips.map((c) => c.link), ["https://medal.tv/c/new", "https://medal.tv/c/old"]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("an add that hit the card cap tells the page how many clips didn't fit", async () => {
   // A stub store, so the test is about the route surfacing `dropped` — not about pushing five
   // thousand cards through HTTP. The real cap and its counting are covered in collection-store.test.js.
   const stub = {
     get: () => [],
-    set: () => ({ cards: [{ link: "https://medal.tv/c/1" }], dropped: 3 }),
-    mergeCards: () => null,
-    patchSelection: () => null,
+    addClips: () => ({ cards: [{ link: "https://medal.tv/c/1" }], added: 1, dropped: 3 }),
+    removeClips: () => ({ cards: [], removed: 0 }),
+    setSelection: () => ({ cards: [], changed: 0 }),
+    stampSizes: () => ({ cards: [], stamped: 0 }),
     clear: () => {},
   };
   const server = await startServer(stub);
   try {
-    const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    const response = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
     assert.equal(response.status, 200);
     assert.equal(response.json.dropped, 3, "the page is told, so it can warn the user");
   } finally {
@@ -147,23 +164,23 @@ test("a write that hit the card cap tells the page how many clips didn't fit", a
   }
 });
 
-test("a write within the cap carries no `dropped` field", async () => {
+test("an add within the cap carries no `dropped` field", async () => {
   const server = await startServer();
   try {
-    const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    const response = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
     assert.equal(response.json.dropped, undefined, "the common case sends nothing extra");
   } finally {
     await server.close();
   }
 });
 
-test("a body that isn't a clip list is refused rather than taken as an empty grid", async () => {
+test("an add whose clips aren't a list is refused rather than taken as nothing to do", async () => {
   // A page with a bug could send `{}`; treating that as "the user cleared everything" would quietly
   // empty somebody's collection, so it's a 400 instead.
   const server = await startServer();
   try {
-    for (const body of [{}, { clips: "nope" }, { clips: {} }, null, "clips"]) {
-      const response = await server.call("PUT", "/collection", body);
+    for (const body of [{}, { op: "add", clips: "nope" }, { op: "add", clips: {} }, null, "clips"]) {
+      const response = await server.call("POST", "/collection", body);
       assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
     }
   } finally {
@@ -171,37 +188,166 @@ test("a body that isn't a clip list is refused rather than taken as an empty gri
   }
 });
 
-test("ticking a clip patches it, and an empty grid says so", async () => {
+// ---- remove ----
+
+test("a remove takes the clip out and leaves the rest", async () => {
   const server = await startServer();
   try {
-    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")] });
 
-    const patched = await server.call("PATCH", "/collection", {
-      updates: [{ link: "https://medal.tv/c/1", selected: false }],
-    });
-    assert.equal(patched.status, 200);
-    assert.equal(patched.json.clips[0].selected, false);
+    const response = await server.call("POST", "/collection", { op: "remove", links: ["https://medal.tv/c/1"] });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.removed, 1);
+    assert.deepEqual(response.json.clips.map((c) => c.link), ["https://medal.tv/c/2"]);
 
-    // Clear, so the next patch lands on an empty grid. 404 rather than a silent no-op: the page's
-    // fallback is to push its whole grid, and it can only choose that if it learns the grid isn't there.
-    await server.call("DELETE", "/collection");
-    const missing = await server.call("PATCH", "/collection", {
-      updates: [{ link: "https://medal.tv/c/1", selected: true }],
-    });
-    assert.equal(missing.status, 404);
-
-    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const malformed = await server.call("PATCH", "/collection", { updates: "nope" });
-    assert.equal(malformed.status, 400);
+    const back = await server.call("GET", "/collection");
+    assert.deepEqual(back.json.clips.map((c) => c.link), ["https://medal.tv/c/2"], "the remove was stored, not just echoed");
   } finally {
     await server.close();
   }
 });
 
+test("a remove of a clip that isn't there is a no-op, not an error", async () => {
+  // A second tab that removed it first is the ordinary case. A 404 here would have the page report a
+  // failure for something that's already exactly how the user wanted it.
+  const server = await startServer();
+  try {
+    const response = await server.call("POST", "/collection", { op: "remove", links: ["https://medal.tv/c/ghost"] });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.removed, undefined);
+    assert.deepEqual(response.json.clips, []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a remove whose links aren't a list is refused", async () => {
+  const server = await startServer();
+  try {
+    const response = await server.call("POST", "/collection", { op: "remove", links: "nope" });
+    assert.equal(response.status, 400);
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- select / sizes ----
+
+test("ticking a clip changes only the tick", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1", { size: 4096 })] });
+
+    const patched = await server.call("POST", "/collection", {
+      op: "select",
+      updates: [{ link: "https://medal.tv/c/1", selected: false }],
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.json.clips[0].selected, false);
+    assert.equal(patched.json.clips[0].size, 4096, "a tick can't disturb anything else about the clip");
+    assert.equal(patched.json.changed, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("ticking a clip that isn't on the grid is ignored, not added", async () => {
+  // The old patch answered 404 here and the page's fallback was to push its whole grid — which is
+  // exactly the write this API exists to remove. An operation that names a clip the server doesn't
+  // have simply doesn't apply, and says so with a zero count.
+  const server = await startServer();
+  try {
+    const response = await server.call("POST", "/collection", {
+      op: "select",
+      updates: [{ link: "https://medal.tv/c/ghost", selected: true }],
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.changed, undefined, "nothing changed, so nothing is claimed to have changed");
+    assert.deepEqual(response.json.clips, []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a size report lands in the grid", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
+
+    const response = await server.call("POST", "/collection", {
+      op: "sizes",
+      updates: [{ link: "https://medal.tv/c/1", size: 4096, probed: true }],
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.clips[0].size, 4096);
+    assert.equal(response.json.clips[0].probed, true);
+    assert.equal(response.json.stamped, 1);
+
+    const back = await server.call("GET", "/collection");
+    assert.equal(back.json.clips[0].size, 4096, "the size was stored, not just echoed");
+  } finally {
+    await server.close();
+  }
+});
+
+test("an update list that isn't a list is refused", async () => {
+  const server = await startServer();
+  try {
+    for (const op of ["select", "sizes"]) {
+      const response = await server.call("POST", "/collection", { op, updates: "nope" });
+      assert.equal(response.status, 400, `${op} with a non-list must be refused`);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("an absurd number of updates at once is refused rather than half-applied", async () => {
+  // A page that got a 413 knows to send less; a page that got a 200 with half its ticks applied
+  // doesn't know it's out of step with the server.
+  const stub = {
+    get: () => [],
+    addClips: () => ({ cards: [], added: 0, dropped: 0 }),
+    removeClips: () => ({ cards: [], removed: 0 }),
+    setSelection: () => ({ cards: [], changed: 0 }),
+    stampSizes: () => ({ cards: [], stamped: 0 }),
+    clear: () => {},
+  };
+  const server = await startServer(stub);
+  try {
+    const updates = Array.from({ length: 6001 }, (_, i) => ({ link: `https://medal.tv/c/${i}`, selected: false }));
+    const response = await server.call("POST", "/collection", { op: "select", updates });
+    assert.equal(response.status, 413);
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- unknown op ----
+
+test("an unknown or missing op is refused, not treated as a no-op", async () => {
+  // A page that got a 200 here would show a change the server never made. A 400 tells it the write
+  // didn't land, which is the only thing it can do about it.
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
+    for (const body of [{ op: "replace", clips: [] }, { clips: [card("https://medal.tv/c/2")] }, { op: "" }]) {
+      const response = await server.call("POST", "/collection", body);
+      assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
+    }
+    const back = await server.call("GET", "/collection");
+    assert.equal(back.json.clips.length, 1, "a refused op left the grid alone");
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- clear ----
+
 test("clearing empties the grid", async () => {
   const server = await startServer();
   try {
-    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
 
     const cleared = await server.call("DELETE", "/collection");
     assert.equal(cleared.status, 200);
@@ -214,9 +360,47 @@ test("clearing empties the grid", async () => {
   }
 });
 
+// ---- the stale tab ----
+
+test("an add from a stale tab can't undo a download mark or a resolved url", async () => {
+  // The whole point of operations. A tab that's been open a while holds a clip it knows nothing
+  // about having been saved or resolved, and it will name that clip when it next adds anything. The
+  // server keeps what it recorded, because an add never overwrites a card it already has.
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
+    server.store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
+
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    const back = await server.call("GET", "/collection");
+    assert.equal(back.json.clips.length, 1, "and didn't add a second tile for it");
+    assert.equal(back.json.clips[0].savedAs, "abc.mp4");
+    assert.equal(back.json.clips[0].url, "https://cdn.medal.tv/abc.mp4");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a stale tab's remove can't delete what another tab added", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/mine")] });
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/theirs")] });
+
+    await server.call("POST", "/collection", { op: "remove", links: ["https://medal.tv/c/mine"] });
+    const back = await server.call("GET", "/collection");
+    assert.deepEqual(back.json.clips.map((c) => c.link), ["https://medal.tv/c/theirs"]);
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- access and methods ----
+
 test("a cross-site page cannot write the grid", async () => {
   // The gate server.js runs in front of the router is the whole defence now that there's no identity
-  // cookie: a hostile page can't get a JSON body through, so it can't overwrite what's on screen.
+  // cookie: a hostile page can't get a JSON body through, so it can't change what's on screen.
   const server = await startServer();
   try {
     const response = await new Promise((resolve, reject) => {
@@ -224,14 +408,14 @@ test("a cross-site page cannot write the grid", async () => {
         {
           host: "127.0.0.1",
           port: server.port,
-          method: "PUT",
+          method: "POST",
           path: "/collection",
           headers: { host: "127.0.0.1", origin: "http://evil.test", "content-type": "application/json" },
         },
         resolve,
       );
       req.on("error", reject);
-      req.end(JSON.stringify({ clips: [card("https://medal.tv/c/pwned")] }));
+      req.end(JSON.stringify({ op: "add", clips: [card("https://medal.tv/c/pwned")] }));
     });
     response.resume();
     await new Promise((resolve) => response.on("end", resolve));
@@ -244,63 +428,23 @@ test("a cross-site page cannot write the grid", async () => {
   }
 });
 
-test("a wrong method on /collection is a 405 that names what's allowed", async () => {
+test("a whole-grid PUT is gone, and says which methods exist", async () => {
+  // Pinned deliberately: a PUT would have to come back before a page could send a grid again, and
+  // the whole stale-tab safety of this API rests on it not being there.
   const server = await startServer();
   try {
-    const response = await server.call("POST", "/collection", {});
+    const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
     assert.equal(response.status, 405);
     assert.match(response.headers.allow, /GET/);
-    assert.match(response.headers.allow, /PUT/);
-  } finally {
-    await server.close();
-  }
-});
+    assert.match(response.headers.allow, /POST/);
+    assert.match(response.headers.allow, /DELETE/);
+    assert.doesNotMatch(response.headers.allow, /PUT|PATCH/);
 
-test("patching whole cards merges them into the grid", async () => {
-  // The write a page makes as the browser tears it down: too small to be the grid, so the server has
-  // to be willing to lay it over the grid instead of replacing it.
-  const server = await startServer();
-  try {
-    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")] });
-
-    const patched = await server.call("PATCH", "/collection", {
-      cards: [card("https://medal.tv/c/2", { size: 4096, probed: true, url: "https://cdn.example/2.mp4" })],
-    });
-    assert.equal(patched.status, 200);
-    assert.deepEqual(
-      patched.json.clips.map((c) => c.link),
-      ["https://medal.tv/c/1", "https://medal.tv/c/2"],
-      "the reply is the merged grid, so the page can adopt it rather than guess",
-    );
-    assert.equal(patched.json.clips[1].size, 4096);
-    assert.equal(patched.json.clips[1].probed, true);
-    assert.equal(patched.json.clips[0].url, "", "the untouched card is untouched");
+    const patched = await server.call("PATCH", "/collection", { cards: [] });
+    assert.equal(patched.status, 405);
 
     const back = await server.call("GET", "/collection");
-    assert.equal(back.json.clips[1].size, 4096, "the merge was stored, not just echoed");
-  } finally {
-    await server.close();
-  }
-});
-
-test("patching whole cards into an empty grid is the same 404 the tick gives", async () => {
-  // One fallback for both patches: the page pushes its whole grid. It can only take it if the two
-  // shapes answer alike.
-  const server = await startServer();
-  try {
-    const missing = await server.call("PATCH", "/collection", { cards: [card("https://medal.tv/c/1")] });
-    assert.equal(missing.status, 404);
-  } finally {
-    await server.close();
-  }
-});
-
-test("a body that is neither cards nor updates is still refused", async () => {
-  const server = await startServer();
-  try {
-    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const malformed = await server.call("PATCH", "/collection", { cards: "nope", updates: "nope" });
-    assert.equal(malformed.status, 400);
+    assert.deepEqual(back.json, { clips: [] }, "and neither left anything behind");
   } finally {
     await server.close();
   }

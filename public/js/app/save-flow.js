@@ -187,20 +187,19 @@ async function drainSave(download, progress, { locked }) {
   if (locked) leaveSavingState();
 
   // The grid is the user's again. A save replaced it with the batch's own work list, and while that
-  // was up nothing was written to the stored collection (see `schedulePush`) — so the working list is
-  // restored from the server rather than left showing a finished batch's tiles.
+  // was up the page's own changes were held back — so the working list is restored from the server
+  // rather than left showing a finished batch's tiles.
   if (locked) await adoptStoredCollection();
 
-  // Whatever the batch wrote is now marked on the grid, so a reload — or a second tab reading the
-  // same grid — shows those clips as downloaded and leaves them out of the next batch. Stamped after
-  // the adopt above, because that replaces the grid; stamping before it would be thrown away. The
-  // repaint is what turns the marks into a badge and takes the saved clips out of the count.
+  // Whatever the batch wrote is now marked on the grid, so this tab shows those clips as downloaded
+  // without waiting for a reload. The *server* stamped them itself as each file landed (see
+  // `stampSaved` in src/collection/store.js), which is why nothing is written back here: the page is
+  // painting an answer it already has. Stamped after the adopt above, because that replaces the grid;
+  // stamping before it would be thrown away. The repaint is what turns the marks into a badge and
+  // takes the saved clips out of the count.
   if (outcome.saved?.length) {
     const changed = markSaved(state.clips, outcome.saved);
-    if (changed.length) {
-      render();
-      grid.schedulePush();
-    }
+    if (changed.length) render();
   }
 
   if (outcome.status === "error") {
@@ -261,9 +260,12 @@ async function startSave(clips = selectedClips()) {
   // trying again. Clearing the set before the request would drop them on a refusal that changed
   // nothing. It's cleared in `followSave`, once the server has actually accepted this batch.
 
-  // Whatever was waiting to be written goes now: `saveController` blocks pushes from here on, so a
-  // tick made seconds before pressing Download would otherwise never reach the server.
-  grid.flushPending();
+  // Whatever was waiting to be written goes now, and *before* the batch starts: the save owns the
+  // grid from here on, so a tick made seconds before pressing Download would otherwise never reach
+  // the server — and a clip the server never heard of can't come back marked Downloaded after a
+  // reload. Awaited, because a batch that finishes while an add is still in flight would have the
+  // server stamp a mark onto a card that isn't there yet.
+  await grid.flushPending();
 
   const progress = createProgress(clips.length, setProgress);
   const download = startDownload(clips, { onSnapshot: progress.onSnapshot });
