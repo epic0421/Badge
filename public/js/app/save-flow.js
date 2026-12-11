@@ -33,6 +33,10 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *                         and reads `fetching` (the idle watch stands down if a fetch is busy) and
  *                         `linksFrozen` (whose freeze it inherits when a batch ends).
  *   `grid`              — the grid's write scheduler (see ./collection.js)
+ *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
+ *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setRetryButton`,
+ *                         `setSaveButtonMode`, `render`, `resetPage`. One object because they're one
+ *                         module's exports and always travel together.
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
  *   `missingLinks` / `probeClipSizes` — refilling a resumed batch's cards
@@ -40,10 +44,16 @@ import { watchServerJobs } from "../lib/job-watch.js";
 export function createSaveFlow({
   store,
   grid,
+  ui = {},
   selectedClips,
   adoptStoredCollection = async () => {},
   missingLinks = () => [],
   probeClipSizes = () => {},
+} = {}) {
+
+// The render controls, pulled out of `ui` so the body reads the same as when each was its own
+// argument. Defaults keep a flow built with no page (a test) callable.
+const {
   setStatus = () => {},
   setProgress = () => {},
   setClipSize = () => {},
@@ -52,7 +62,7 @@ export function createSaveFlow({
   setSaveButtonMode = () => {},
   render = () => {},
   resetPage = () => {},
-} = {}) {
+} = ui;
 
 // ---- The page's flags ----
 //

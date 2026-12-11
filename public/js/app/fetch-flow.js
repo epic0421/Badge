@@ -46,6 +46,11 @@ import { resolveClipUrls } from "./resolve.js";
  *                         `fetching`, `sizing`, `linksFrozen` and `linkPassRunning`, and reads
  *                         `saving` to know whether a save owns the grid and the progress bar.
  *   `grid`              — the grid's write scheduler (see ./collection.js)
+ *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
+ *                         `setProgress`, `setClipSize`, `setClipUrl`, `setLinksWaiting`, `render`,
+ *                         `resetPage`. They arrive as one object because they're one module's
+ *                         exports and always travel together — the same reason `grid` and `store`
+ *                         are single arguments.
  *   `resetRetry`        — drop the last batch's "Retry N failed" offer
  *   `linksBox`          — the textarea the links are pasted into
  *   `storage`           — sessionStorage: the scrape claim this tab carries across a reload
@@ -56,7 +61,15 @@ import { resolveClipUrls } from "./resolve.js";
 export function createFetchFlow({
   store,
   grid,
+  ui = {},
   resetRetry = () => {},
+  linksBox,
+  storage = globalThis.sessionStorage,
+} = {}) {
+
+// The render controls, pulled out of `ui` so the body reads the same as when each was its own
+// argument. Defaults keep a flow built with no page (a test) callable.
+const {
   setStatus = () => {},
   setProgress = () => {},
   setClipSize = () => {},
@@ -64,9 +77,7 @@ export function createFetchFlow({
   setLinksWaiting = () => {},
   render = () => {},
   resetPage = () => {},
-  linksBox,
-  storage = globalThis.sessionStorage,
-} = {}) {
+} = ui;
 
 // ---- The page's flags ----
 //
