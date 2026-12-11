@@ -159,17 +159,27 @@ function adoptStoredCards(cards) {
 // and because each was built from the other's name they had to be wired with lazy arrows that were
 // only safe to call later. Now each publishes its own flag and reads the other's from the store, so
 // they're built in either order and nothing is deferred.
-const fetchFlow = createFetchFlow({
-  store,
-  grid,
-  resetRetry: () => save.resetRetry(),
+//
+// The render controls go across as one `ui` object rather than eight loose arguments: they're all
+// exports of ../ui/render.js, they always travel together, and bundling them is what keeps each
+// factory's signature a handful of named collaborators instead of a wall.
+const ui = {
   setStatus,
   setProgress,
   setClipSize,
   setClipUrl,
   setLinksWaiting,
+  setRetryButton,
+  setSaveButtonMode,
   render,
   resetPage,
+};
+
+const fetchFlow = createFetchFlow({
+  store,
+  grid,
+  ui,
+  resetRetry: () => save.resetRetry(),
   linksBox,
   storage: sessionStorage,
 });
@@ -177,18 +187,11 @@ const fetchFlow = createFetchFlow({
 const save = createSaveFlow({
   store,
   grid,
+  ui,
   selectedClips,
   adoptStoredCollection,
   missingLinks: fetchFlow.missingLinks,
   probeClipSizes: fetchFlow.probeClipSizes,
-  setStatus,
-  setProgress,
-  setClipSize,
-  setLinksWaiting,
-  setRetryButton,
-  setSaveButtonMode,
-  render,
-  resetPage,
 });
 
 /**
