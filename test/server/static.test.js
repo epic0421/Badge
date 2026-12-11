@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { resolveStaticPath, serveStatic } from "../../src/http/static.js";
+import { resolveStaticPath, serveStatic, NONCE_MARKER } from "../../src/http/static.js";
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 
 /** resolveStaticPath must return a real file inside a root, or null. */
@@ -86,7 +86,7 @@ test("directories and missing files are refused", () => {
 
 // ---- serveStatic: revalidation makes repeat loads cheap ----
 
-/** GETs `pathname` (with optional request headers) and returns status, headers and body length. */
+/** GETs `pathname` (with optional request headers) and returns status, headers, body length and body text. */
 function get(pathname, headers = {}) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((request, response) => {
@@ -96,11 +96,16 @@ function get(pathname, headers = {}) {
       http
         .get({ host: "127.0.0.1", port: server.address().port, path: pathname, headers, connection: "close" }, (response) => {
           let size = 0;
-          response.on("data", (chunk) => (size += chunk.length));
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => {
+            size += Buffer.byteLength(chunk);
+            body += chunk;
+          });
           response.on("end", () => {
             const { statusCode, headers: resHeaders } = response;
             server.close();
-            resolve({ statusCode, headers: resHeaders, size });
+            resolve({ statusCode, headers: resHeaders, size, body });
           });
         })
         .on("error", (error) => {
@@ -138,4 +143,50 @@ test("serveStatic serves the file when the validators don't match", async () => 
   const stale = await get("/js/main.js", { "if-none-match": 'W/"deadbeef-cafe"' });
   assert.equal(stale.statusCode, 200);
   assert.ok(stale.size > 0);
+});
+
+// ---- serveStatic: the page's inline scripts are allowed by a per-response nonce ----
+
+/** The nonce named in a CSP header, or null when the policy has none. */
+function nonceOf(csp) {
+  return csp?.match(/script-src 'self' 'nonce-([^']+)'/)?.[1] ?? null;
+}
+
+test("the page's inline scripts are nonce-marked and the CSP names the same nonce", async () => {
+  const page = await get("/");
+  assert.equal(page.statusCode, 200);
+  const nonce = nonceOf(page.headers["content-security-policy"]);
+  assert.ok(nonce, "the page's CSP must allow a nonce");
+  assert.ok(page.body.includes(`nonce="${nonce}"`), "the served body must carry the CSP's nonce");
+  assert.equal(page.body.includes(NONCE_MARKER), false, "the marker must never reach a browser");
+});
+
+test("the page's nonce is different on every load", async () => {
+  const [a, b] = await Promise.all([get("/"), get("/")]);
+  assert.notEqual(nonceOf(a.headers["content-security-policy"]), nonceOf(b.headers["content-security-policy"]));
+});
+
+test("the page is never a 304, because its body depends on the nonce", async () => {
+  // A 304 would leave the browser holding a body whose inline scripts name the *previous*
+  // response's nonce, which the new CSP forbids — the panel would quietly stop applying settings.
+  const first = await get("/");
+  const again = await get("/", { "if-none-match": first.headers.etag || '"anything"' });
+  assert.equal(again.statusCode, 200, "the page must always be re-sent");
+  assert.ok(again.size > 0);
+  assert.equal(again.headers.etag, undefined, "a file etag would describe a body we never send");
+});
+
+test("content-length on the page is the length of the body actually sent", async () => {
+  const page = await get("/");
+  assert.equal(Number(page.headers["content-length"]), page.size);
+});
+
+test("every other file forbids inline scripts entirely", async () => {
+  for (const pathname of ["/js/main.js", "/css/collection.css", "/shared/medal-links.js"]) {
+    const res = await get(pathname);
+    const csp = res.headers["content-security-policy"];
+    assert.equal(csp.includes("unsafe-inline"), false, `${pathname} must not allow inline scripts`);
+    assert.equal(nonceOf(csp), null, `${pathname} has no inline scripts, so it needs no nonce`);
+    assert.match(csp, /script-src 'self';/, `${pathname} must pin script-src to this origin`);
+  }
 });

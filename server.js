@@ -15,6 +15,7 @@ import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
+import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
 import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
@@ -98,35 +99,17 @@ function hostIsAllowed(host) {
 }
 
 /**
- * Headers every response carries. Defence in depth rather than the main line: the app builds
- * its DOM with textContent and never evals, so there's no injection point to close today —
- * but a fixed CSP means a future mistake gets caught in the console instead of in production,
- * and they cost nothing.
+ * Headers that never vary, plus the strict CSP. Defence in depth rather than the main line: the
+ * app builds its DOM with textContent and never evals, so there's no injection point to close
+ * today — but a fixed CSP means a future mistake gets caught in the console instead of in
+ * production, and they cost nothing.
+ *
+ * serveStatic() overrides `content-security-policy` for the page alone, because index.html holds
+ * three inline tags (the import map and two boot scripts) whose policy has to name a per-response
+ * nonce.
  */
-const SECURITY_HEADERS = {
-  // 'unsafe-inline' is required by the two boot scripts in index.html that paint the Advanced
-  // panel before the module loads (they exist to avoid a visible flash on reload). Everything
-  // else is locked to this origin.
-  "content-security-policy": [
-    "default-src 'self'",
-    "script-src 'self' 'unsafe-inline'",
-    "style-src 'self'",
-    // Thumbnails come from Medal's CDN, so they have to be allowed by host.
-    "img-src 'self' data: https://*.medal.tv",
-    "connect-src 'self'",
-    "media-src 'self'",
-    "object-src 'none'",
-    "frame-ancestors 'none'",
-    "base-uri 'self'",
-  ].join("; "),
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-  // Only meaningful over https; harmless over http, and correct the moment this sits behind
-  // a TLS-terminating proxy.
-  "cross-origin-opener-policy": "same-origin",
-};
+const CSP_STRICT = contentSecurityPolicy(null);
+const SECURITY_HEADERS = { "content-security-policy": CSP_STRICT, ...SECURITY_HEADERS_BASE };
 
 const routes = createRoutes({
   handleMetadata,
