@@ -151,6 +151,14 @@ function mergeStoredCards(cards) {
     clip.sizeProbed = fresh.sizeProbed;
     clip.linkFailed = fresh.linkFailed;
     clip.selected = fresh.selected;
+    // The download mark follows the url's rule: a value this page has and the server's copy doesn't
+    // is kept, so re-adopting can't drop a "Downloaded" badge the user is already looking at. When
+    // the server's card does carry one, it wins — it's the authoritative record (a save writes it
+    // there itself, see `stampSaved`).
+    if (fresh.savedAs) {
+      clip.savedAs = fresh.savedAs;
+      clip.savedAt = fresh.savedAt;
+    }
     merged.push(clip);
   }
 
