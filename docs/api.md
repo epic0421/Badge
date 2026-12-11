@@ -22,8 +22,7 @@ as `{"error":"…"}`.
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
 | `GET` | `/collection` | The clip grid on screen |
-| `PUT` | `/collection` | Replace it |
-| `PATCH` | `/collection` | Tick clips, or update a few cards, without a full rewrite |
+| `POST` | `/collection` | Change it with one operation: add, remove, select or sizes |
 | `DELETE` | `/collection` | Empty it |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
@@ -514,7 +513,7 @@ than when it was downloaded.
 
 | Limit | Value |
 | --- | --- |
-| Body size | 12.8 MB — a batch is a subset of the grid, so this is the collection's cap (see [`PUT /collection`](#put-collection)) |
+| Body size | 12.8 MB — a batch is a subset of the grid, so this is the collection's cap (see [`POST /collection`](#collection)) |
 | Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
 
 Filenames are sanitised — only the final path component of `name` is used, path separators and
@@ -555,9 +554,6 @@ There is one grid per server instance, and it survives a restart.
 ```bash
 curl http://localhost:21475/collection
 {"clips":[]}                                  # nothing stored yet
-
-curl -X PUT --data-binary @clips.json http://localhost:21475/collection   # replace the grid
-{"clips":[{"link":"https://medal.tv/games/x/clips/abc","title":"…","selected":true}]}
 ```
 
 There's no login and no identity: the app binds to loopback by default, so whoever can reach the port
@@ -565,25 +561,37 @@ is the same person. It used to be keyed to a `badge_client` cookie so each brows
 that only separated two browsers on one machine, and cost a cookie, a per-client cap and an idle sweep.
 See [security.md](security.md#the-clip-grid).
 
-`PUT` (which `curl` sends as `-X PUT`) replaces the grid wholesale; a full write is never merged, because a merge
-would have to guess whether a card missing from it meant "removed" or "not sent yet", and guessing
-wrong is how a clip silently disappears from somebody's list. `PATCH` has two shapes. `{"updates": […]}`
-touches only `selected`, which is the most common write there is — ticking "select all" on a thousand
-clips is one request, not a thousand. `{"cards": […]}` lays whole cards over the grid by `link`, and
-exists for the one write that can't afford the grid: the save a page makes as the browser tears it down,
-which the browser only finishes if it's small.
+A change is an **operation**, sent as `POST` with `op`, and every operation answers with the grid it
+now holds:
+
+| `op` | Body | What it does |
+| --- | --- | --- |
+| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips the grid doesn't already hold |
+| `remove` | `{"links":[…]}` | Takes those clips out |
+| `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips |
+| `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
 
 ```bash
-curl -X PATCH --data '{"updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
+curl -X POST --data-binary @clips.json http://localhost:21475/collection   # {"op":"add","clips":[…]}
+curl -X POST --data '{"op":"select","updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/collection
-
-curl -X PATCH --data-binary @changed.json http://localhost:21475/collection   # {"cards":[…]}
 ```
 
-A card patch is upsert only — it updates a card in place, appends one the grid doesn't have, and can
-never remove one. So it is never the right write after a clip was added or removed from the grid; a
-caller whose grid changed shape sends the whole `PUT`. A card with no `link` can't be matched to
-anything, so it's skipped rather than appended.
+There is no whole-grid write, and that's the point. A page sending "this is the grid" forces the server
+to guess whether a card it didn't receive means "removed" or "hasn't heard yet", and guessing wrong is
+how a clip silently disappears from somebody's list. It's also why the server used to have to carry a
+"Downloaded" mark or a resolved url across from the old grid on every write: a stale tab's whole-grid
+write would otherwise erase what the server itself had recorded. An operation can't erase what it
+doesn't name, so no tab needs to be current to write safely:
+
+- `add` **skips** a clip the grid already holds rather than overwriting it, so a tab that has never
+  heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
+- `select` touches `selected` and nothing else; `sizes` touches `size` and `probed` and nothing else.
+- `remove` names the clips that left, so it can't delete what another tab added in the meantime.
+
+Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
+one clip everywhere. `at` is a side rather than an index — an index is a claim about a grid this tab
+may not be looking at.
 
 `DELETE` empties the grid — and stops any link walk that's running. A walk spends a clip page per clip
 and writes the answers into the stored grid, so once the grid is empty every page still to be fetched
@@ -591,25 +599,28 @@ is spent on a card that no longer exists. It can't be left to the tab that start
 page only ever cancels a walk it *owns*: the tab that started one may be closed, or may be a second tab
 that never sees this clear at all. The server is the only place that knows the grid is gone.
 
-Every card carries the refusal mark too — `linkFailed` and `linkFailedAt` — so a verdict the page
-learned from a walk survives the reload that would otherwise re-pay for the clip page. Unlike a
-resolved url or a download mark, a refusal is a verdict the page is allowed to *withdraw*, so a write
-that says `linkFailed: false` is honoured rather than merged away.
+Two fields are the server's to write, not the page's, because both cost something to rediscover:
+`savedAs`/`savedAt`, stamped as each file lands in a finished batch, and `url`/`linkFailed`/
+`linkFailedAt`, stamped as each clip page is paid for. A page only ever reads them back. Withdrawing a
+refusal is the one exception, and it goes through `POST /links` with `force` rather than through the
+grid — the walk decides whether a clip is worth a clip page by reading the stored mark, so the server
+has to clear it before that read.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
-intent. A card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's
-dropped. `selected` is `true` unless sent as `false`, which is what lets a save job's work list (which
-carries no `selected` field at all) round-trip as "these are the clips the user chose".
+intent, plus a count of what actually happened: `added`/`dropped`, `removed`, `changed`, `stamped`. A
+card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's dropped.
+`selected` is `true` unless sent as `false`, which is what lets a save job's work list (which carries
+no `selected` field at all) round-trip as "these are the clips the user chose".
 
 | Status | When |
 | --- | --- |
-| `400` | the body isn't `{"clips": […]}`, `{"updates": […]}` or `{"cards": […]}` |
-| `404` | `PATCH` against an empty grid — send the whole grid instead |
-| `413` | body over 12.8 MB, or more than 5 000 cards or selection updates at once |
+| `400` | the body has no `op`, an unknown `op`, or the wrong payload for the `op` it names |
+| `405` | `PUT` or `PATCH` — there is no whole-grid write any more |
+| `413` | body over 12.8 MB, or more than 5 000 cards or updates at once |
 
 | Limit | Value |
 | --- | --- |
-| Cards in the grid | 5 000 — past that, the tail is dropped rather than the write refused |
+| Cards in the grid | 5 000 — past that, the tail is dropped rather than the write refused, and `dropped` says how many |
 | Body size | 12.8 MB — derived as 5 000 cards × 2 560 bytes, the widest card real clip data produces |
 
 ---

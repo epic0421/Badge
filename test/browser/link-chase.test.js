@@ -77,7 +77,7 @@ function buildFlow({ ui = {}, claimed = "" } = {}) {
   const stored = new Map(claimed ? [["medal.ownedLinkJob", claimed]] : []);
   const flow = createFetchFlow({
     store: createStore({ fetching: false, saving: false, sizing: false }),
-    grid: { schedulePush: () => pushes.push(state.clips.length) },
+    grid: { reportSizes: (clips) => pushes.push(clips.length), addClips: () => {} },
     ui: { setStatus: () => {}, setProgress: () => {}, setClipSize: () => {}, setClipUrl: () => {}, setLinksWaiting: () => {}, render: () => {}, ...ui },
     linksBox: null,
     storage: {
@@ -143,7 +143,11 @@ test("\"ask again\" clears the mark and tells the server it was the user who ask
 
     assert.equal(target.linkFailed, false, "the card stops saying \"refused\" the moment it's asked again");
     assert.equal(target.linkFailedAt, "");
-    assert.ok(pushes.length, "the cleared mark is pushed, or a reload puts the refusal straight back");
+
+    // The server's mark is cleared by the walk request itself (`force`), which happens *before* it
+    // reads the grid — so there is no separate write to make, and a page that pushed its own cleared
+    // mark would be racing the walk it just started.
+    assert.deepEqual(pushes, [], "no separate write: the force flag is the write");
 
     const post = pages.asked.find((a) => a.method === "POST");
     assert.deepEqual(

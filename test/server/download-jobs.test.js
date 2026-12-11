@@ -529,7 +529,7 @@ test("a finished save stamps the stored grid, with no page to report it", async 
     // The grid the user is looking at, spelled the way a profile link spells it. The save reports
     // the clip with the bare /clips/ form, so this also pins the id-matching across the two.
     collectionStore.reset();
-    collectionStore.set([
+    collectionStore.addClips([
       { link: "https://medal.tv/games/rl/clips/aaa", title: "one", selected: true },
       { link: "https://medal.tv/clips/zzz", title: "not in this batch", selected: true },
     ]);
@@ -553,7 +553,7 @@ test("a cancelled save leaves the grid unmarked", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     collectionStore.reset();
-    collectionStore.set([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
+    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
 
     const { job } = await start(server, [clip({ name: "stopped", link: "https://medal.tv/clips/aaa" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");

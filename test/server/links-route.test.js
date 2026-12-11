@@ -119,7 +119,7 @@ async function withLinks(stub, cards, run) {
   resetLinkJobs();
   collectionStore.reset();
   clearUrlCache();
-  if (cards?.length) collectionStore.set(cards);
+  if (cards?.length) collectionStore.addClips(cards);
   const active = stub || instantPages();
   const server = await startServer();
   try {

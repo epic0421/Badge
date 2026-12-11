@@ -182,5 +182,6 @@ test("releaseLinkWatch decides ownership the same way, and cleans the clips it s
   // isn't coming. They are *not* marked failed: the next load chases them again, which is the whole
   // point of the three-valued answer.
   assert.match(body, /setLinksWaiting\(stranded, false\)/);
-  assert.match(body, /grid\.schedulePush\(\)/);
+  // ...and the closed-out sizes go to the server, which is what keeps them closed out across a reload.
+  assert.match(body, /grid\.reportSizes\(stranded\)/);
 });

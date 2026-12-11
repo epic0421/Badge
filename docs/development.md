@@ -66,11 +66,11 @@ src/                     the server
     links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
     resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
-    collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held on the server)
+    collection.js        GET/POST/DELETE /collection (the grid, held on the server; changes by operation)
 
   collection/            the grid the page shows, held on the server
     cards.js             the one shape a clip takes when handed back to a page, and its limits
-    store.js             the one grid, in a JSON file: replace, tick, merge, empty, and the card cap
+    store.js             the one grid, in a JSON file: add, remove, tick, sizes, empty, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep all three jobs share
@@ -125,8 +125,8 @@ public/                  what the browser loads
                          offer, and the idle watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
-      collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection),
-                         and decides when those writes happen
+      collection.js      reads the server-side grid and sends the operations that change it, and
+                         decides when they go out (a tick at once, sizes batched, both retried)
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       links.js           follows the server's url walk and paints each answer on its card
 

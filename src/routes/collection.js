@@ -1,24 +1,34 @@
-// GET    /collection                       -> the cards on screen
-// PUT    /collection  { clips: [...] }     -> replace them
-// PATCH  /collection  { updates: [...] }   -> tick/untick, without a full rewrite
-// PATCH  /collection  { cards: [...] }     -> update those cards, without a full rewrite
-// DELETE /collection                       -> empty them
+// GET   /collection                       -> the cards on screen
+// POST  /collection  { op: …, … }         -> change the grid, and get the result back
+// DELETE /collection                       -> empty it
 //
 // The grid the page shows, held on the server so it survives a reload and appears in a tab that was
 // never there. ../collection/store.js explains why the server is the right place for it.
 //
-//   {"clips":[…]}   the stored cards, in the order the page sent them
+//   {"clips":[…]}   the stored cards, in the order they sit
 //   {"clips":[]}    the grid is empty (a fresh instance, or right after a clear)
 //
 // There is one grid and no identity: the app has no login and binds to loopback by default, so the
 // reach of the port is already the reach of the grid. Keying it per browser would only separate two
 // browsers on one machine, and cost a cookie, a per-client cap and an idle sweep to keep.
 //
-// `PUT` replaces wholesale and `PATCH` only touches `selected` or whole cards, because those are the
-// writes the page actually makes — "this is the grid", "this clip is ticked", "these few clips
-// learned their size". There is no general merge, and that's deliberate: a merge would have to guess
-// whether a card missing from a write meant "removed" or "not sent yet", and guessing wrong is how a
-// clip silently disappears from somebody's list.
+// A change is an *operation*, not a grid. `op` says which, and each one carries only what it's about:
+//
+//   {"op":"add","clips":[…],"at":"start"|"end"}  append/prepend, skipping clips already here
+//   {"op":"remove","links":[…]}                  take those clips out
+//   {"op":"select","updates":[{"link":…,"selected":…}]}
+//   {"op":"sizes","updates":[{"link":…,"size":…,"probed":…}]}
+//
+// Every one answers with the grid it now holds, so the page never has to guess what its write did —
+// and the counts (`added`/`dropped`, `removed`, `changed`, `stamped`) say what actually happened,
+// which is not always what the page asked for.
+//
+// There is no whole-grid write, and that's the point. A page sending "this is the grid" forces the
+// server to guess whether a card it didn't receive means "removed" or "hasn't heard yet", and getting
+// that guess wrong is how a clip silently disappears from somebody's list. It's also why the server
+// used to have to carry a "Downloaded" mark or a resolved link across from the old grid on every
+// write: a stale tab's whole-grid write would otherwise erase what the server itself had recorded.
+// An operation can't erase what it doesn't name, so no tab needs to be current to write safely.
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { collectionStore, MAX_CARDS } from "../collection/store.js";
@@ -32,9 +42,9 @@ import { cancelRunningJobs } from "../jobs/link-jobs.js";
 // gap entirely. `MAX_CARD_BYTES` is that measurement with room to spare, so the two limits move
 // together.
 const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
-// Ticking "select all" on a big profile is one write per visible change, and a page that batches
-// them could plausibly send a thousand at once. Past this the request is refused rather than
-// silently half-applied, because a page that got a refusal knows to fall back to a full `PUT`.
+// "Select all" on a big profile is one write, and a page that batches its ticks could plausibly send
+// a thousand at once. Past the grid's own size the request is refused rather than silently
+// half-applied, because a page that got a refusal knows to send less.
 const MAX_UPDATES = MAX_CARDS;
 
 /**
@@ -46,43 +56,50 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
       case "GET":
         return sendJson(response, { clips: store.get() });
 
-      case "PUT": {
+      case "POST": {
         const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });
-        if (!body || !Array.isArray(body.clips)) {
-          return sendError(response, 400, 'expected a JSON body like {"clips": […]}');
-        }
-        // Echo what was kept, not what was sent: cards that failed sanitisation were dropped, and a
-        // page that adopted the server's answer rather than its own intent can't drift from it.
-        // `dropped` is how many valid clips the card cap cut off the end — the page tells the user,
-        // because losing the tail of a big list silently looks like the clips vanished.
-        const { cards, dropped } = store.set(body.clips);
-        return sendJson(response, dropped ? { clips: cards, dropped } : { clips: cards });
-      }
+        const op = body?.op;
 
-      case "PATCH": {
-        const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });
-        // Two shapes, one verb: `updates` changes only `selected`, `cards` replaces whole cards.
-        // The second exists for the write a page makes as it's being torn down — it can't afford the
-        // grid, so it sends the handful of clips whose size or link landed late. See store.mergeCards.
-        if (Array.isArray(body?.cards)) {
-          if (body.cards.length > MAX_UPDATES) {
-            return sendError(response, 413, "Too many cards at once.");
+        if (op === "add") {
+          if (!Array.isArray(body.clips)) {
+            return sendError(response, 400, 'expected a JSON body like {"op":"add","clips":[…]}');
           }
-          const merged = store.mergeCards(body.cards);
-          // An empty grid has nothing to merge into, which means the page's view and the server's
-          // have diverged. 404 rather than a silent no-op, so the page pushes its whole grid.
-          if (!merged) return sendError(response, 404, "That collection is gone. Send it again.");
-          return sendJson(response, { clips: merged });
+          // Echo what the grid holds now, not what was sent: cards that failed sanitisation were
+          // dropped and clips already on the grid were skipped, and a page that adopts the server's
+          // answer rather than its own intent can't drift from it. `dropped` is how many valid clips
+          // the card cap refused — the page tells the user, because losing the tail of a big list
+          // silently looks like the clips vanished.
+          const { cards, added, dropped } = store.addClips(body.clips, { at: body.at === "start" ? "start" : "end" });
+          const payload = { clips: cards };
+          if (added) payload.added = added;
+          if (dropped) payload.dropped = dropped;
+          return sendJson(response, payload);
         }
-        if (!body || !Array.isArray(body.updates)) {
-          return sendError(response, 400, 'expected a JSON body like {"updates": [{"link":…,"selected":…}]}');
+
+        if (op === "remove") {
+          if (!Array.isArray(body.links)) {
+            return sendError(response, 400, 'expected a JSON body like {"op":"remove","links":[…]}');
+          }
+          const { cards, removed } = store.removeClips(body.links);
+          return sendJson(response, removed ? { clips: cards, removed } : { clips: cards });
         }
-        if (body.updates.length > MAX_UPDATES) {
-          return sendError(response, 413, "Too many selection updates at once.");
+
+        if (op === "select" || op === "sizes") {
+          if (!Array.isArray(body.updates)) {
+            return sendError(response, 400, `expected a JSON body like {"op":"${op}","updates":[…]}`);
+          }
+          if (body.updates.length > MAX_UPDATES) {
+            return sendError(response, 413, "Too many updates at once.");
+          }
+          const result = op === "select" ? store.setSelection(body.updates) : store.stampSizes(body.updates);
+          const key = op === "select" ? "changed" : "stamped";
+          return sendJson(response, result[key] ? { clips: result.cards, [key]: result[key] } : { clips: result.cards });
         }
-        const cards = store.patchSelection(body.updates);
-        if (!cards) return sendError(response, 404, "That collection is gone. Send it again.");
-        return sendJson(response, { clips: cards });
+
+        // An unknown or missing `op` is refused rather than treated as a no-op: a page that got a 400
+        // here knows its write didn't land, and can say so, rather than showing a change the server
+        // never made.
+        return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes", …}');
       }
 
       case "DELETE": {

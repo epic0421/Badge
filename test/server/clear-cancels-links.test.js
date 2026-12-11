@@ -119,7 +119,7 @@ function reset(...ids) {
   resetLinkJobs();
   collectionStore.reset();
   clearUrlCache();
-  collectionStore.set(cards(...ids));
+  collectionStore.addClips(cards(...ids));
 }
 
 /** Lets the walk answer one clip, so it is demonstrably mid-flight rather than already over. */
@@ -209,7 +209,7 @@ test("a walk started after the clear is untouched", async () => {
   reset("a", "b");
   try {
     await server.call("DELETE");
-    collectionStore.set(cards("c", "d"));
+    collectionStore.addClips(cards("c", "d"));
 
     const { job } = startLinkJob([link("c"), link("d")]);
     assert.equal(findJob(job.id).state, "running");

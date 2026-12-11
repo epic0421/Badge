@@ -5,15 +5,14 @@ import { createCollectionSync, cardForClip, markSaved, mergeStoredCards } from "
 import { state } from "../../public/js/app/state.js";
 
 // The write scheduler is the part of the collection code that can actually be wrong in a way you'd
-// notice: push too eagerly and a scrape uploads a thousand times, push too lazily and a reload loses
-// every link paid for since the last write, and get the unload diff wrong and a refresh quietly
-// resurrects clips the user deleted.
+// notice: send a membership change twice and a clip the user just deleted comes back, send them out
+// of order and the same, drop one on the floor and a reload loses work the user can see.
 //
 // It's also the first piece that's importable without a page — it takes its collaborators (the tab
 // bridge, the status line, whether a save owns the grid) as arguments, so a test can be the page.
 //
-// Mock timers stand in for the clock: the debounce and the max-wait floor are both about *time*, and
-// waiting four hundred milliseconds at a time would make the suite slow for no reason. `Date` is
+// Mock timers stand in for the clock: the size debounce and its max-wait floor are both about *time*,
+// and waiting four hundred milliseconds at a time would make the suite slow for no reason. `Date` is
 // mocked alongside `setTimeout` because the max-wait compares `Date.now()` readings, and a real clock
 // advancing past a fake one would make the floor never trip.
 
@@ -74,66 +73,99 @@ function harness(clips = [], options = {}) {
   };
 }
 
-test("a run of changes is one write, not one per change", async (t) => {
+// ---- membership operations go out at once, in order ----
+
+test("an add goes straight to the server", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
-  const { sync } = harness([clip()]);
+  const { sync } = harness([]);
 
-  // A profile scrape adds a page at a time; this is a dozen of them inside one quiet gap.
-  for (let page = 0; page < 12; page++) sync.schedulePush();
-  t.mock.timers.tick(399);
-  assert.equal(http.calls.length, 0, "nothing goes out before the debounce has run out");
-
-  t.mock.timers.tick(1);
+  sync.addClips([clip()], "end");
   await settle();
-  assert.equal(http.calls.length, 1, "one write per quiet gap");
-  assert.equal(http.calls[0].method, "PUT");
+  assert.equal(http.calls.length, 1, "a clip the user just pasted is worth a round trip immediately");
+  assert.equal(http.calls[0].method, "POST");
+  assert.equal(http.calls[0].body.op, "add");
+  assert.equal(http.calls[0].body.at, "end");
+  assert.deepEqual(http.calls[0].body.clips.map((c) => c.link), ["https://medal.tv/clip/1"]);
 });
 
-test("a change that keeps arriving still gets written, rather than waiting for a gap", async (t) => {
+test("a profile's clips go on at the start", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([]);
+
+  sync.addClips([clip()], "start");
+  await settle();
+  assert.equal(http.calls[0].body.at, "start");
+});
+
+test("adding nothing sends nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([]);
+
+  sync.addClips([], "end");
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.deepEqual(http.calls, []);
+});
+
+test("a remove names the clip it took away", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
   const { sync } = harness([clip()]);
 
-  // A link walk resolves a link every 300ms for a minute. A debounce alone would be reset every time
-  // and persist nothing until the pass ended — so a reload would re-pay for every link so far.
-  for (let step = 0; step < 20; step++) {
-    t.mock.timers.tick(300);
-    sync.schedulePush();
-    await settle();
-  }
-  assert.ok(
-    http.calls.length >= 1,
-    `a stream of changes must be written as it goes, not only at the end (wrote ${http.calls.length})`,
-  );
+  sync.removeClip(clip({ link: "https://medal.tv/clips/gone" }));
+  await settle();
+  assert.equal(http.calls[0].body.op, "remove");
+  assert.deepEqual(http.calls[0].body.links, ["https://medal.tv/clips/gone"]);
 });
 
-test("nothing is written while a save owns the grid", async (t) => {
+test("an add followed by a remove of the same clip reaches the server that way round", async (t) => {
+  // The reason membership changes are a queue rather than "fire and forget": applied out of order,
+  // the remove lands first (and does nothing) and the add lands second, leaving a clip on the
+  // server's grid that the user deleted from theirs.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const target = clip({ link: "https://medal.tv/clips/x" });
+  const { sync } = harness([target]);
+
+  sync.addClips([target], "end");
+  await settle();
+  sync.removeClip(target);
+  await settle();
+  assert.equal(http.calls.length, 1, "the second operation waits its turn behind the first");
+
+  http.hold();
+  await settle();
+  assert.deepEqual(http.calls.map((call) => call.body.op), ["add", "remove"]);
+});
+
+test("nothing is sent while a save owns the grid", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
   const { sync, lock } = harness([clip()]);
 
   lock();
-  sync.schedulePush();
+  sync.addClips([clip()], "end");
+  sync.removeClip(clip());
+  sync.persistSelection([clip()]);
   t.mock.timers.tick(10_000);
   await settle();
-  assert.equal(http.calls.length, 0, "the batch's work list must not overwrite the user's collection");
-});
-
-test("painting the stored grid doesn't write it back", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  sync.setAdopting(true);
-  sync.schedulePush();
-  t.mock.timers.tick(10_000);
-  await settle();
-  assert.equal(http.calls.length, 0);
+  assert.deepEqual(http.calls, [], "the tiles under a progress bar are the batch's work list, not the user's collection");
 });
 
 test("a refused write is reported, retried a bounded number of times, then left alone", async (t) => {
@@ -142,14 +174,68 @@ test("a refused write is reported, retried a bounded number of times, then left 
   t.after(http.restore);
   const { sync, statuses } = harness([clip()]);
 
-  sync.schedulePush();
+  sync.removeClip(clip());
   for (let round = 0; round < 12; round++) {
     t.mock.timers.tick(10_000);
     await settle();
   }
 
-  assert.equal(http.calls.length, 4, "one attempt plus three retries — a server refusing the body keeps refusing it");
-  assert.match(statuses[0], /HTTP 413/, "and the user is told, rather than losing the grid in silence");
+  assert.equal(http.calls.length, 3, "three attempts, then it stops — a server refusing the body keeps refusing it");
+  assert.match(statuses[0], /HTTP 413/, "and the user is told, rather than losing the change in silence");
+});
+
+test("a refused write stops the queue rather than skipping ahead", async (t) => {
+  // Applying the later operation while the earlier one is still owed would apply the page's changes
+  // to the grid out of order, which is the failure this queue exists to prevent.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: false, status: 500, json: async () => ({}) }) });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.addClips([clip({ link: "https://medal.tv/clips/first" })], "end");
+  await settle();
+  sync.removeClip(clip({ link: "https://medal.tv/clips/second" }));
+  await settle();
+  assert.equal(http.calls.length, 1, "the second operation isn't sent while the first is owed");
+
+  for (let round = 0; round < 6; round++) {
+    t.mock.timers.tick(1_000);
+    await settle();
+  }
+  assert.deepEqual(
+    http.calls.map((call) => call.body.op),
+    ["add", "add", "add"],
+    "and it's retried in order once the wait is up",
+  );
+});
+
+test("a write that was refused is still owed, and heals when the server comes back", async (t) => {
+  // Emptying the queue on giving up would throw away every change the user made during the outage:
+  // a delete that never lands is a clip that comes back the next time they load the page. Retaining
+  // it costs nothing — nothing is retried until the next write or the page goes away.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let down = true;
+  const http = stubFetch({
+    respond: () => (down ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, json: async () => ({ clips: [] }) }),
+  });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.removeClip(clip({ link: "https://medal.tv/clips/gone" }));
+  for (let round = 0; round < 6; round++) {
+    t.mock.timers.tick(1_000);
+    await settle();
+  }
+  assert.equal(http.calls.length, 3, "three tries, then it leaves the server alone");
+
+  down = false;
+  sync.persistSelection([clip()]); // the next thing the user does
+  await settle();
+  assert.deepEqual(
+    http.calls.slice(3).map((call) => call.body.op),
+    ["remove", "select"],
+    "the delete goes out first, then the change that woke it up",
+  );
 });
 
 test("an unreachable server is reported differently from a refusing one", async (t) => {
@@ -162,9 +248,11 @@ test("an unreachable server is reported differently from a refusing one", async 
   t.after(http.restore);
   const { sync, statuses } = harness([clip()]);
 
-  sync.schedulePush();
-  t.mock.timers.tick(500);
-  await settle();
+  sync.removeClip(clip());
+  for (let round = 0; round < 6; round++) {
+    t.mock.timers.tick(1_000);
+    await settle();
+  }
   assert.match(statuses[0], /Can't reach the server/);
 });
 
@@ -174,153 +262,9 @@ test("a successful write tells the other tabs", async (t) => {
   t.after(http.restore);
   const { sync, announced } = harness([clip()]);
 
-  sync.schedulePush();
-  t.mock.timers.tick(500);
+  sync.removeClip(clip());
   await settle();
   assert.deepEqual(announced, ["collection"]);
-});
-
-test("a tick goes up on its own, without the grid", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const target = clip({ link: "https://medal.tv/clip/9", selected: false });
-  const { sync } = harness([clip(), target]);
-
-  await sync.persistSelection([target]);
-  assert.equal(http.calls.length, 1);
-  assert.equal(http.calls[0].method, "PATCH");
-  assert.deepEqual(http.calls[0].body.updates, [{ link: "https://medal.tv/clip/9", selected: false }]);
-});
-
-test("a tick the server has no grid for puts the whole grid back up", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch({ respond: () => ({ ok: true, status: 404, json: async () => ({}) }) });
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  // 404 is the client's signal for "the collection is gone" — a restart, or the entry aged out.
-  await sync.persistSelection([state.clips[0]]);
-  assert.equal(http.calls[0].method, "PATCH");
-
-  t.mock.timers.tick(500);
-  await settle();
-  assert.equal(http.calls[1].method, "PUT", "otherwise the tick silently vanishes");
-});
-
-test("the write a page makes as it goes away is only what the server doesn't have", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const kept = clip({ link: "https://medal.tv/clip/kept" });
-  const grown = clip({ link: "https://medal.tv/clip/grown", sizeBytes: 0 });
-  const { sync } = harness([kept, grown]);
-
-  // The grid as it stood when the server last heard about it: both clips present, `grown` still
-  // unsized. That's what a completed push records.
-  sync.markPushed([kept, grown].map(cardForClip));
-  // …and then a size landed for one of them.
-  grown.sizeBytes = 5_000_000;
-
-  await sync.flushOnLeave();
-  assert.equal(http.calls.length, 1);
-  assert.equal(http.calls[0].method, "PATCH", "a five-thousand card grid can't survive a page going away");
-  assert.deepEqual(http.calls[0].body.cards.map((card) => card.url), ["https://cdn/1.mp4"]);
-  assert.equal(http.calls[0].body.cards[0].size, 5_000_000);
-  assert.equal(http.calls[0].keepalive, true, "and it has to be asked to outlive the page");
-});
-
-test("a grid that lost a clip goes up whole, because a patch can't remove one", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const a = clip({ link: "https://medal.tv/clip/a" });
-  const b = clip({ link: "https://medal.tv/clip/b" });
-  const { sync } = harness([a]);
-
-  sync.markPushed([a, b].map(cardForClip));
-  await sync.flushOnLeave();
-
-  assert.equal(http.calls[0].method, "PUT", "the smaller answer would leave the deleted clip on the server");
-});
-
-test("swapping one clip for another still goes up whole", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const gone = clip({ link: "https://medal.tv/clip/gone" });
-  const fresh = clip({ link: "https://medal.tv/clip/fresh" });
-  const { sync } = harness([fresh]);
-
-  // Same card count on both sides, so a count comparison would call this unchanged — and the patch
-  // that follows would leave `gone` on the server forever.
-  sync.markPushed([gone].map(cardForClip));
-  await sync.flushOnLeave();
-
-  assert.equal(http.calls[0].method, "PUT");
-});
-
-test("a tick that already reached the server isn't sent again on the way out", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const target = clip({ link: "https://medal.tv/clip/ticked", selected: false });
-  const { sync } = harness([target]);
-
-  sync.markPushed([target].map(cardForClip));
-  target.selected = false;
-  await sync.persistSelection([target]);
-  http.calls.length = 0;
-
-  await sync.flushOnLeave();
-  assert.deepEqual(http.calls, [], "otherwise every clip ticked during a session is re-sent on every reload");
-});
-
-test("nothing at all is sent on the way out when the server is already up to date", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  sync.markPushed();
-  await sync.flushOnLeave();
-  assert.deepEqual(http.calls, []);
-});
-
-test("a size that lands during a write is still sent afterwards", async (t) => {
-  // The write is a snapshot: the request carries the grid as it was when it left, and the reply lands
-  // a round trip later. Recording the *live* grid when the reply arrives (the old `markPushed()`)
-  // credited the server with a size that arrived mid-write and was never in the request — so it was
-  // marked saved, never re-sent, and lost on reload. Only the cards that were sent may be recorded.
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch({
-    // Hold the first write open so the test can change the grid mid-flight; answer the rest normally.
-    respond: (_call, nth) =>
-      nth === 1
-        ? new Promise((resolve) => {
-            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
-          })
-        : { ok: true, json: async () => ({ clips: [] }) },
-  });
-  t.after(http.restore);
-  const a = clip({ link: "https://medal.tv/clip/a", sizeBytes: 0 });
-  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 0 });
-  const { sync } = harness([a, b]);
-
-  sync.schedulePush();
-  t.mock.timers.tick(400); // fires pushNow; its PUT is now in flight
-  await settle();
-  // A size lands for `a` while the PUT is still open — it was NOT in the request that's in flight.
-  a.sizeBytes = 9_000_000;
-  http.hold();
-  await settle();
-
-  const before = http.calls.length;
-  await sync.flushOnLeave();
-  const owed = http.calls.slice(before);
-  assert.equal(owed.length, 1, "the mid-write size must still be owed to the server");
-  assert.equal(owed[0].method, "PATCH");
-  assert.equal(owed[0].body.cards[0].size, 9_000_000, "and it goes up with the new value");
 });
 
 test("a write the server capped warns the user how many clips were lost", async (t) => {
@@ -329,8 +273,7 @@ test("a write the server capped warns the user how many clips were lost", async 
   t.after(http.restore);
   const { sync, statuses } = harness([clip()]);
 
-  sync.schedulePush();
-  t.mock.timers.tick(400);
+  sync.addClips([clip()], "end");
   await settle();
 
   const warning = statuses.find((text) => text.includes("42"));
@@ -338,9 +281,120 @@ test("a write the server capped warns the user how many clips were lost", async 
   assert.match(warning, /weren't saved/);
 });
 
-test("a change during a full-grid write is still owed afterwards", async (t) => {
-  // Same discipline on the PUT path. A fresh grid (nothing recorded yet) makes the first write a
-  // full-grid PUT; a size that lands during it must not be credited to that PUT.
+test("a cap warning only follows an add", async (t) => {
+  // `dropped` is an add's field. A remove that somehow carried one must not tell the user they lost
+  // clips they were deliberately deleting.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: true, json: async () => ({ clips: [], dropped: 42 }) }) });
+  t.after(http.restore);
+  const { sync, statuses } = harness([clip()]);
+
+  sync.removeClip(clip());
+  await settle();
+  assert.deepEqual(statuses, []);
+});
+
+// ---- ticks ----
+
+test("a tick goes up on its own, naming only the clip it changed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const target = clip({ link: "https://medal.tv/clip/9", selected: false });
+  const { sync } = harness([clip(), target]);
+
+  sync.persistSelection([target]);
+  await settle();
+  assert.equal(http.calls.length, 1, "a tick is a change to the grid like any other, so it goes at once");
+  assert.equal(http.calls[0].body.op, "select");
+  assert.deepEqual(http.calls[0].body.updates, [{ link: "https://medal.tv/clip/9", selected: false }]);
+});
+
+test("a tick of a clip the server doesn't have is simply not applied", async (t) => {
+  // The old contract was a 404 that meant "push your whole grid" — the write this API exists to
+  // remove. Now the operation names one clip, the server says it changed nothing, and there is
+  // nothing for the page to resend.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: true, json: async () => ({ clips: [] }) }) });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.persistSelection([clip({ link: "https://medal.tv/clips/ghost" })]);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(http.calls.length, 1, "no second write chasing a grid the server never had");
+});
+
+// ---- sizes ----
+
+test("a run of sizes is one report, not one per size", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const clips = Array.from({ length: 12 }, (_, i) => clip({ link: `https://medal.tv/clips/${i}` }));
+  const { sync } = harness(clips);
+
+  // A size pump drains a batch at a time; this is a dozen of them inside one quiet gap.
+  for (const one of clips) sync.reportSizes([one]);
+  t.mock.timers.tick(399);
+  assert.equal(http.calls.length, 0, "nothing goes out before the debounce has run out");
+
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(http.calls.length, 1, "one report per quiet gap");
+  assert.equal(http.calls[0].body.op, "sizes");
+  assert.equal(http.calls[0].body.updates.length, 12);
+});
+
+test("a size that keeps arriving still gets written, rather than waiting for a gap", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  // A link walk resolves a link every 300ms for a minute. A debounce alone would be reset every time
+  // and persist nothing until the pass ended — so a reload would re-pay for every size so far.
+  for (let step = 0; step < 20; step++) {
+    t.mock.timers.tick(300);
+    sync.reportSizes([clip({ link: `https://medal.tv/clips/${step}` })]);
+    await settle();
+  }
+  assert.ok(
+    http.calls.length >= 1,
+    `a stream of sizes must be written as it goes, not only at the end (wrote ${http.calls.length})`,
+  );
+});
+
+test("a clip with no size and no answer isn't reported at all", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.reportSizes([clip({ link: "https://medal.tv/clips/unknown", sizeBytes: 0, sizeProbed: false })]);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.deepEqual(http.calls, [], "an unknown size isn't a fact worth a round trip");
+});
+
+test("a probed size of zero is reported, because it is an answer", async (t) => {
+  // "Asked the CDN, got nothing" is what stops the summary's "still counting" sign coming back on
+  // every reload, so it's worth the byte it costs to store.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.reportSizes([clip({ sizeBytes: 0, sizeProbed: true })]);
+  t.mock.timers.tick(400);
+  await settle();
+  assert.deepEqual(http.calls[0].body.updates, [{ link: "https://medal.tv/clip/1", size: 0, probed: true }]);
+});
+
+test("a size that lands during a report is still sent afterwards", async (t) => {
+  // The report is a snapshot: the request carries the sizes as they were when it left, and the reply
+  // lands a round trip later. Clearing the pending set when the request is *built* and then having a
+  // size arrive mid-flight means that size was never in the request — so it has to be owed again.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch({
     respond: (_call, nth) =>
@@ -352,24 +406,27 @@ test("a change during a full-grid write is still owed afterwards", async (t) => 
   });
   t.after(http.restore);
   const a = clip({ link: "https://medal.tv/clip/a", sizeBytes: 0 });
-  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 0 });
+  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 100 });
   const { sync } = harness([a, b]);
 
-  sync.schedulePush();
-  t.mock.timers.tick(400); // fresh grid → full-grid PUT, now in flight
+  sync.reportSizes([b]);
+  t.mock.timers.tick(400); // fires the report; it's now in flight
   await settle();
-  assert.equal(http.calls[0].method, "PUT");
-  a.sizeBytes = 9_000_000; // lands during the PUT
+  assert.equal(http.calls.length, 1, "the report is in flight");
+  // A size lands for `a` while the report is still open — it was NOT in the request in flight.
+  a.sizeBytes = 9_000_000;
+  sync.reportSizes([a]);
   http.hold();
   await settle();
 
   const before = http.calls.length;
   await sync.flushOnLeave();
   const owed = http.calls.slice(before);
-  assert.equal(owed.length, 1, "the mid-write size is still owed");
-  assert.equal(owed[0].method, "PATCH", "only one clip changed, so it goes up as a patch");
-  assert.equal(owed[0].body.cards[0].size, 9_000_000);
+  assert.equal(owed.length, 1, "the mid-write size must still be owed to the server");
+  assert.equal(owed[0].body.updates[0].size, 9_000_000, "and it goes up with the new value");
 });
+
+// ---- flush and stop ----
 
 test("a pending write is forced out just before a save locks the grid", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -377,30 +434,183 @@ test("a pending write is forced out just before a save locks the grid", async (t
   t.after(http.restore);
   const { sync, lock } = harness([clip()]);
 
-  sync.schedulePush();
-  sync.flushPending();
-  await settle();
+  sync.reportSizes([clip()]);
+  await sync.flushPending();
   assert.equal(http.calls.length, 1, "a tick made seconds before Download would otherwise never arrive");
 
   // And with nothing waiting, it stays out of the way.
   http.calls.length = 0;
   lock();
-  sync.flushPending();
-  await settle();
+  await sync.flushPending();
   assert.deepEqual(http.calls, []);
 });
 
-test("stopping the push cancels a write that hasn't gone out", async (t) => {
+test("a flush waits for a write already on the wire", async (t) => {
+  // A save locks the grid the moment this resolves, so a flush that only *started* a drain would let
+  // the batch start while an add was still in flight — and the server would then have no card to
+  // stamp the "Downloaded" mark onto when the batch finished.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.addClips([clip()], "end");
+  await settle();
+  sync.removeClip(clip());
+  await settle();
+
+  let done = false;
+  const flushed = sync.flushPending().then(() => {
+    done = true;
+  });
+  await settle();
+  assert.equal(done, false, "the flush is still waiting on the write in flight");
+
+  http.hold();
+  await flushed;
+  assert.deepEqual(http.calls.map((call) => call.body.op), ["add", "remove"], "and it went out in order");
+});
+
+test("stopping the queue cancels a write that hasn't gone out", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
   const { sync } = harness([clip()]);
 
-  sync.schedulePush();
-  sync.stopPush();
+  sync.reportSizes([clip()]);
+  sync.stopPending();
   t.mock.timers.tick(10_000);
   await settle();
+  assert.deepEqual(http.calls, [], "a clear must not be undone by a write that was still waiting");
+});
+
+test("stopping the queue also drops a queued membership operation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: () => new Promise((resolve) => { http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) }); }),
+  });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.addClips([clip()], "end"); // goes out at once, and is held open
+  await settle();
+  sync.addClips([clip({ link: "https://medal.tv/clips/two" })], "end"); // queued behind it
+  sync.stopPending();
+  http.hold();
+  await settle();
+
+  assert.equal(http.calls.length, 1, "the queued add never goes out, so a clear isn't resurrected by it");
+});
+
+// ---- leaving the page ----
+
+test("the write a page makes as it goes away is asked to outlive it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.reportSizes([clip()]);
+  await sync.flushOnLeave();
+  assert.equal(http.calls.length, 1);
+  assert.equal(http.calls[0].keepalive, true, "without the flag the browser is free to drop the write outright");
+});
+
+test("a queued membership operation still goes out in order on the way away", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const target = clip({ link: "https://medal.tv/clips/x" });
+  const { sync } = harness([target]);
+
+  sync.addClips([target], "end");
+  await settle();
+  sync.removeClip(target);
+  await settle();
+
+  http.hold();
+  await settle();
+  http.calls.length = 0;
+  await sync.flushOnLeave();
+  assert.deepEqual(http.calls, [], "everything had already gone out, so the page leaves quietly");
+});
+
+test("a leave flush during an in-flight write resends it with the flag", async (t) => {
+  // The operation a drain has on the wire went out *without* `keepalive`, so the browser is free to
+  // drop it the moment the page starts unloading. Resending it is safe because every operation is
+  // idempotent — an add dedupes, a remove of a gone clip is a no-op, a tick written twice is the
+  // same grid — and not resending it is how a refresh lost the last click.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const target = clip({ link: "https://medal.tv/clips/x" });
+  const { sync } = harness([target]);
+
+  sync.addClips([target], "end");
+  await settle();
+  sync.removeClip(target);
+  await settle();
+  assert.equal(http.calls.length, 1, "the first is on the wire, the second is queued");
+
+  await sync.flushOnLeave();
+  assert.deepEqual(
+    http.calls.slice(1).map((call) => [call.body.op, call.keepalive]),
+    [
+      ["add", true],
+      ["remove", true],
+    ],
+    "both go out asked to outlive the page, in order",
+  );
+  http.hold();
+  await settle();
+  assert.equal(http.calls.length, 3, "and the drain that was waiting finds nothing left to send");
+});
+
+test("nothing at all is sent on the way out when the server is already up to date", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  await sync.flushOnLeave();
   assert.deepEqual(http.calls, []);
+});
+
+test("a leave-time write over the keepalive budget is sent without the flag", async (t) => {
+  // The browser *fails* a keepalive request over its 64 KiB budget rather than downgrading it, so
+  // asking unconditionally would turn a write that had a chance into one that had none.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  const huge = Array.from({ length: 4000 }, (_, i) => clip({ link: `https://medal.tv/clips/${i}`, sizeBytes: 1000 }));
+  sync.reportSizes(huge);
+  await sync.flushOnLeave();
+
+  assert.equal(http.calls.length, 1);
+  assert.equal(http.calls[0].keepalive, false, "a request that can't fit is a request that's guaranteed to be dropped");
 });
 
 // ---- markSaved ----

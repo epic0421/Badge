@@ -83,7 +83,7 @@ function reset(cards = []) {
   resetLinkJobs();
   collectionStore.reset();
   clearUrlCache();
-  if (cards.length) collectionStore.set(cards);
+  if (cards.length) collectionStore.addClips(cards);
 }
 
 function card(id, extra = {}) {

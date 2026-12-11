@@ -107,20 +107,22 @@ const tabBridge = createTabBridge({
   onCollection: () => adoptStoredCollection(),
 });
 
-// When the writes happen — the debounced full-grid push, the diff that keeps the write a page makes
-// as it's torn down small enough to survive, and the record of what the server already holds — lives
-// in app/collection.js beside the writes it drives. It takes its collaborators here, which is the
-// only place the page's own state (the tab bridge, the status line, whether a save owns the grid) is
-// visible to it.
+// When the writes happen, and what happens when the server refuses one, lives in app/collection.js
+// beside the writes it drives. It takes its collaborators here, which is the only place the page's own
+// state (the tab bridge, the status line, whether a save owns the grid) is visible to it.
 const grid = createCollectionSync({
   announce: () => tabBridge.announceCollection(),
   setStatus,
   isLocked: () => store.get("saving"),
 });
 
+// The renderer reports *what changed*; this decides which operation that is. Only three of the
+// renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
+// Everything else it reports (a re-render, a filter, a re-read) is the page reacting to the server,
+// and sending anything back for those is how a stale tab used to overwrite a newer one.
 onCollectionChange((kind, changed) => {
   if (kind === "selection") grid.persistSelection(changed ?? []);
-  else grid.schedulePush();
+  else if (kind === "remove") grid.removeClip(changed);
 });
 
 /**
@@ -138,15 +140,9 @@ async function adoptStoredCollection() {
   const cards = await loadCollection();
   if (!cards || store.get("saving") || store.get("fetching")) return;
 
-  // Painting the server's grid over the page is not a change to send back to the server.
-  grid.setAdopting(true);
   adoptStoredCards(cards);
   resetPage();
   render();
-  grid.setAdopting(false);
-  // The server's own cards, not the page's: adoption deliberately keeps a link the server has never
-  // heard of, and the diff that drives the leave-flush has to know that clip still needs sending.
-  grid.markPushed(cards);
 
   fetchFlow.probeClipSizes(state.clips);
   fetchFlow.resolveMissingLinks();
@@ -303,15 +299,13 @@ async function doClearCollection() {
   // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
-  grid.stopPush();
+  // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
+  // would put them back on the server's grid.
+  grid.stopPending();
   // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
   // would have a sibling re-read a grid the server hasn't cleared yet and repopulate it; and if the
   // clear fails outright, the others must not be told about a clear that didn't happen.
   const cleared = await clearStoredCollection();
-  // The server no longer holds any of this grid, so nothing may be *merged* back into it: a patch
-  // after a clear would resurrect the cards the user just deleted. Forgetting what was pushed makes
-  // the page and the server agree that the grid is empty, which is what the leave-flush compares.
-  grid.markPushed([]);
   if (cleared) tabBridge.announceCollection();
   resetFilter();
   resetPage();
@@ -376,15 +370,13 @@ window.addEventListener("pagehide", (event) => {
   if (event.persisted) return;
   // A change that hasn't reached the server yet is a change that's about to be lost. This is the one
   // moment where waiting is worth less than the round trip it costs, so anything still owed goes out
-  // now rather than being cancelled with the page. Asked unconditionally rather than only when a
-  // timer is pending: a write that failed and gave up, or a grid adopted while deliberately ahead of
-  // the server, both leave changes owed with nothing scheduled.
-  grid.stopPush();
+  // now rather than being cancelled with the page — including a write that gave up retrying, which
+  // keeps its place in the queue precisely so this is the last chance it gets.
   // `keepalive` is what lets the request outlive the page at all — without it the browser is free
   // to drop the write the instant it starts unloading, which meant a refresh routinely lost the
   // last half-second of work. It's size-gated inside the client, because the browser *fails* (not
-  // downgrades) a keepalive request over its 64 KiB budget, and a big grid is over it — which is
-  // also why this sends the diff rather than the grid.
+  // downgrades) a keepalive request over its 64 KiB budget. An operation is a handful of clips, so
+  // it nearly always fits — which is another reason the page doesn't send grids.
   grid.flushOnLeave();
   // The BroadcastChannel is this tab's only handle on its siblings, and a tab that's gone away has no
   // business holding one: an unclosed channel keeps the tab's message port alive in the browser until
@@ -448,10 +440,9 @@ resumeRunningJobs();
  * The stored collection is asked for *first*, and the job probes start only once it has landed.
  * That order is the whole reason they can coexist: a scrape adds clips to whatever grid is on the
  * page, so a page that probes first and adopts later would fill the grid with a profile's clips and
- * then have them overwritten by the stored collection — or, if the adoption declined because a probe
- * had already claimed the page, would push its half-built grid to the server and quietly delete the
- * clips that were already saved. Adopting first means a scrape's clips land *on top of* the
- * collection, which is what the user sees when they add a profile to a list they already had.
+ * then have them overwritten by the stored collection. Adopting first means a scrape's clips land
+ * *on top of* the collection, which is what the user sees when they add a profile to a list they
+ * already had.
  *
  * A save is the exception and is left alone: a batch replaces the grid with its own work list,
  * because the tiles under a progress bar have to be the clips it's counting.

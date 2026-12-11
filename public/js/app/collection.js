@@ -7,12 +7,17 @@
 // There is one grid per server instance: the app has no login and binds to loopback by default, so
 // whoever can reach the port is the same person.
 //
-// Three writes, matching the three things the page actually does: `saveCollection` says "this is the
-// grid", `patchSelection` says "this clip is ticked", and `patchCards` says "these few cards changed" —
-// the last one only for the write a page makes as it's being torn down, which is the one write that
-// can't afford the grid. A full write is never merged, and a card patch can never remove a card,
-// because a card missing from a write has to mean "removed" — the alternative is a clip that silently
-// vanishes from somebody's list.
+// The page never sends the grid. It sends *operations* on it — add these clips, remove those, tick
+// these, record these sizes — and each one answers with the grid the server now holds. That's what
+// lets any tab write at any moment without a lock or a version number: an operation can only change
+// the fields it names, so a tab whose view is a minute out of date can't undo a "Downloaded" mark or
+// a link a job paid for. A whole-grid write would need the server to guess whether a card it didn't
+// receive means "removed" or "hasn't heard yet", and that guess is what used to need a pile of
+// carry-across rules to be safe.
+//
+// Membership changes (an add, a remove, a tick) go straight away: they're small, they're what the
+// user just did, and there's nothing to gain from batching them. Sizes are the one thing batched,
+// because a big profile's sizes land a hundred at a time and each report is a write.
 //
 // Every function here is best-effort. A collection is a convenience: if the server is unreachable, the
 // page still shows whatever it's holding and the user can still start a save. So nothing throws — a
@@ -20,10 +25,10 @@
 // caller can decide whether to say anything.
 //
 // `createCollectionSync` at the bottom is the machinery that decides *when* those writes happen: the
-// debounced full-grid push, the diff that makes the write-on-unload small enough to survive, and the
-// bookkeeping of what the server already holds. It lives here next to the writes it drives, and takes
-// its collaborators (the tab bridge, the status line, whether a save owns the grid) as arguments so it
-// can be driven from a test without a page.
+// debounced size report, the retry-and-report behaviour when a write is refused, and the guard that
+// stops the page writing back the grid it has just painted from the server. It takes its collaborators
+// (the tab bridge, the status line, whether a save owns the grid) as arguments so it can be driven
+// from a test without a page.
 
 import { state } from "./state.js";
 import { makeFilename } from "../lib/filename.js";
@@ -66,115 +71,51 @@ export function cardForClip(clip) {
   };
 }
 
-/**
- * Sends the whole grid.
- *
- * Resolves `{ ok: true, clips }` with the cards the server kept, or `{ ok: false, reason }` where
- * `reason` is `"unreachable"` or the status the server answered with. A caller that only cares
- * whether the write landed can test `ok`; one that has to explain the failure to a user has the
- * status to explain it with — "the server refused this collection" and "the server isn't there" are
- * different problems, and a grid of five thousand clips being refused is a different problem again
- * from a network blip.
- *
- * `keepalive` asks the browser to finish the request after the page is gone, which is the only way a
- * write made from `pagehide` has a chance of arriving. Pass `"auto"` to have it decided by size:
- * the browser gives every keepalive request on an origin a shared 64 KiB budget and *fails* the
- * request outright when it's over, so the flag is only worth setting on a body that fits.
- */
-export async function saveCollection(clips, { signal, keepalive = false } = {}) {
-  const body = JSON.stringify({ clips: clips.map(cardForClip) });
-  // A Blob reports the UTF-8 length without the caller having to count it, and a body already over
-  // budget can't fit whatever the encoding turns out to be.
-  const fits = body.length <= KEEPALIVE_BODY_BUDGET_BYTES || new Blob([body]).size <= KEEPALIVE_BODY_BUDGET_BYTES;
-
-  let response;
-  try {
-    response = await fetch("/collection", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body,
-      signal,
-      keepalive: keepalive === "auto" ? fits : keepalive,
-    });
-  } catch {
-    return { ok: false, reason: "unreachable" };
-  }
-  if (!response.ok) return { ok: false, reason: response.status };
-  const parsed = await response.json().catch(() => null);
-  // `dropped` is how many clips the server's card cap cut off the end of the grid. It's absent when
-  // nothing was dropped, so the common case carries no extra field.
-  return {
-    ok: true,
-    clips: Array.isArray(parsed?.clips) ? parsed.clips : null,
-    dropped: Number(parsed?.dropped) || 0,
-  };
-}
-
 // The browser's shared keepalive budget per origin is 64 KiB; the margin is for the headers and for
 // the fact that the budget is shared with any other keepalive request the page has outstanding.
 export const KEEPALIVE_BODY_BUDGET_BYTES = 60_000;
 
 /**
- * Updates whole cards without re-sending the grid.
+ * Sends one operation and reads back the grid it produced.
  *
- * The one write that can't afford the grid: the save a page makes as the browser tears it down. A
- * request started from `pagehide` is only finished by the browser if it's small, and a five-thousand
- * clip grid isn't — so the page sends the handful of clips whose size or link landed in the last few
- * seconds instead.
+ * Every write the page makes goes through here, which is the only place that knows the shape of a
+ * reply: `{ ok: true, clips, …counts }` when the server applied it, `{ ok: false, reason }` where
+ * `reason` is `"unreachable"` or the status it answered with. "The server isn't there" and "the server
+ * refused this" are different problems for a caller that has to explain itself, so both come back.
  *
- * Upsert only. A merge can't say "this clip is gone", so a patch is never the right write after a
- * clip was added or removed; the caller has to notice that and send the grid.
+ * `keepalive` asks the browser to finish the request after the page is gone, which is the only way a
+ * write made from `pagehide` has a chance of arriving. Only small operations are ever sent that way —
+ * the browser gives every keepalive request on an origin a shared 64 KiB budget and *fails* the
+ * request outright when it's over, which is another reason the page doesn't send grids.
  */
-export async function patchCards(clips, { signal, keepalive = false } = {}) {
-  const body = JSON.stringify({ cards: clips.map(cardForClip) });
-  const fits = body.length <= KEEPALIVE_BODY_BUDGET_BYTES || new Blob([body]).size <= KEEPALIVE_BODY_BUDGET_BYTES;
-
+async function sendOp(payload, { signal, keepalive = false } = {}) {
+  const body = JSON.stringify(payload);
+  // `"auto"` means "keepalive if it can possibly work". The browser doesn't downgrade an oversized
+  // keepalive request, it rejects it outright, so asking unconditionally would turn a write that had
+  // a chance into one that had none.
+  const useKeepalive = keepalive === "auto" ? body.length <= KEEPALIVE_BODY_BUDGET_BYTES : keepalive;
   let response;
   try {
     response = await fetch("/collection", {
-      method: "PATCH",
+      method: "POST",
       headers: { "content-type": "application/json" },
       body,
       signal,
-      keepalive: keepalive === "auto" ? fits : keepalive,
+      keepalive: useKeepalive,
     });
   } catch {
     return { ok: false, reason: "unreachable" };
   }
-  if (response.status === 404) return { ok: false, reason: "gone" };
   if (!response.ok) return { ok: false, reason: response.status };
   const parsed = await response.json().catch(() => null);
-  return { ok: true, clips: Array.isArray(parsed?.clips) ? parsed.clips : null };
+  return {
+    ok: true,
+    clips: Array.isArray(parsed?.clips) ? parsed.clips : null,
+    added: Number(parsed?.added) || 0,
+    dropped: Number(parsed?.dropped) || 0,
+    removed: Number(parsed?.removed) || 0,
+  };
 }
-
-/**
- * Ticks or unticks clips without a full rewrite.
- *
- * Ticking a box is the most common write there is, and sending a thousand cards to change one boolean
- * would make the page's cheapest action its most expensive.
- *
- * Resolves with the server's cards, or null when the collection is gone (a server restart, or the
- * entry aged out) and the caller should push the whole grid instead.
- */
-export async function patchSelection(updates, { signal } = {}) {
-  try {
-    const response = await fetch("/collection", {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ updates }),
-      signal,
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) return [];
-    const body = await response.json();
-    return Array.isArray(body.clips) ? body.clips : [];
-  } catch {
-    return [];
-  }
-}
-
-/** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
-export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
 /**
  * Stamps the clips a finished batch wrote onto the grid, and returns the ones it changed.
@@ -284,262 +225,312 @@ export async function clearStoredCollection({ signal } = {}) {
 
 // ---- When the writes happen ----
 
-// How long a structural change waits before going to the server. A profile scrape adds a page of clips
-// at a time, and pushing each page would be a full-grid upload every few seconds; one push per quiet
-// gap says the same thing.
-const PUSH_DEBOUNCE_MS = 400;
-// …but never longer than this. A link walk on a big profile lands answers for minutes, and a debounce alone
-// would sit out the whole thing and persist nothing until it ended — so a reload mid-pass would lose
-// every link paid for so far. This puts a floor under how much work a reload can cost.
-const PUSH_MAX_WAIT_MS = 5_000;
-// A write that failed is tried again a few times, then left alone. A server that's refusing the body
-// (a collection over its cap) will keep refusing it, and hammering it doesn't help anybody.
-const PUSH_MAX_ATTEMPTS = 3;
+// How long a size report waits. A profile's sizes land a hundred at a time, and one report per quiet
+// gap says the same thing as one report per clip.
+const SIZE_DEBOUNCE_MS = 400;
+// …but never longer than this. A link walk on a big profile feeds the size pump for minutes, and a
+// debounce alone would sit out the whole thing and persist nothing until it ended — so a reload
+// mid-pass would re-pay for every size so far. This puts a floor under how much work a reload costs.
+const SIZE_MAX_WAIT_MS = 5_000;
+// A write the server hasn't accepted is tried again a few times, then given up on and reported. A
+// server that's refusing the body will keep refusing it, and hammering it doesn't help anybody.
+const WRITE_MAX_ATTEMPTS = 3;
+const WRITE_RETRY_MS = 400;
+/** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
+export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
-/** The facts about a clip the server stores, squashed to something comparable. */
-const signatureOf = (card) =>
-  `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.linkFailedAt ?? ""}|${card.selected !== false}|${card.name ?? ""}|${card.savedAs ?? ""}`;
+/** One size record for a clip. `probed` with size 0 means "asked, and there's no answer", which is worth storing. */
+export const sizeUpdate = (clip) => ({ link: clip.link ?? "", size: clip.sizeBytes || 0, probed: clip.sizeProbed === true });
+
+/** The sentence a capped grid owes the user. */
+const droppedSentence = (dropped) =>
+  `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`;
 
 /**
  * The write scheduler for the grid the page is showing.
  *
- * It owns three things the page can't do without: a debounced full-grid push (so a scrape that adds a
- * page at a time uploads once per quiet gap, not once per page), the record of what the server already
- * holds (so the write made during unload can be a patch of a dozen cards rather than a PUT of five
- * thousand), and the retry-and-report behaviour when a write is refused.
+ * It owns three things the page can't do without: the queue of membership changes the server hasn't
+ * accepted yet (retried in order, so a later remove can't overtake an earlier add and bring the clip
+ * back), the batched size report, and the retry-and-report behaviour when a write is refused.
  *
  * Collaborators come in as arguments so this can be driven from a test with no page:
  *   `announce`  — tell sibling tabs the grid changed (the tab bridge's `announceCollection`)
- *   `setStatus` — put a sentence in the status line when a write fails
- *   `isLocked`  — true while a save owns the grid, which blocks pushes (see `schedulePush`)
+ *   `setStatus` — put a sentence in the status line when a write fails or the cap bites
+ *   `isLocked`  — true while a save owns the grid, which blocks membership writes (see `addClips`)
  */
 export function createCollectionSync({ announce = () => {}, setStatus = () => {}, isLocked = () => false } = {}) {
-  /** When the current run of changes started being deferred. 0 means nothing is waiting. */
-  let pendingSince = 0;
-  /** True while a stored grid is being painted, so painting it can't trigger a write of its own. */
-  let adopting = false;
-  let pushTimer = null;
-  /** Writes of this grid that have failed in a row, so a refusing server isn't hammered. */
-  let pushFailures = 0;
-
   /**
-   * What the server was last told about each clip, as `link -> signature`.
+   * Membership changes the server hasn't accepted yet, oldest first.
    *
-   * The page pushes the whole grid on a debounce, so it always knows what the server has; this is just
-   * the cheap way of working out what's changed since. It's what lets the write made during unload be a
-   * patch of a dozen cards rather than a PUT of five thousand — and only the small one has any chance
-   * of surviving the page going away.
+   * Order is the reason this is a queue rather than "send it now and shrug if it fails": an add and a
+   * later remove of the same clip have to reach the server that way round, or the clip comes back. So
+   * while anything is owed, a fresh operation joins the back of the queue instead of jumping ahead.
    */
-  let pushedCards = new Map();
+  let owed = [];
+  let owedTimer = null;
+  /** Drains in flight, so two callers can't both start on the front of the queue. */
+  let sending = false;
+  /** The drain currently running, so `flushPending` can wait for it too. */
+  let draining = null;
+  /** Failed drains in a row, so a refusing server isn't hammered. */
+  let attempts = 0;
 
-  /** The clips whose stored card the server doesn't have yet. */
-  const unsyncedClips = () =>
-    state.clips.filter((clip) => pushedCards.get(clip.link ?? "") !== signatureOf(cardForClip(clip)));
+  /** Sizes this page has learned that the server doesn't have, as `link -> update`. */
+  const sizes = new Map();
+  let sizeTimer = null;
+  /** When the current run of sizes started waiting. 0 means nothing is. */
+  let sizesSince = 0;
 
-  /**
-   * Records what the server now holds, so the next diff only reports what changed after this point.
-   *
-   * Defaults to the page's own grid, which is right after a write the page just made. It's passed the
-   * server's cards after an adoption instead — the page is sometimes deliberately ahead there (a link
-   * resolved moments before a sibling's write landed is kept rather than paid for twice), and that
-   * difference is exactly what a later patch needs to report.
-   */
-  function markPushed(cards = state.clips.map(cardForClip)) {
-    pushedCards = new Map(cards.map((card) => [card.link ?? "", signatureOf(card)]));
+  const describe = (reason) =>
+    reason === "unreachable"
+      ? "Can't reach the server — your collection isn't saved yet."
+      : `The server wouldn't store your collection (HTTP ${reason}) — it may be too large.`;
+
+  function armOwed(delay = 0) {
+    if (owedTimer !== null || !owed.length) return;
+    owedTimer = setTimeout(() => {
+      owedTimer = null;
+      void drain();
+    }, delay);
   }
 
   /**
-   * Records that the server now holds exactly these cards.
+   * Runs the queue, oldest first, stopping at the first refusal.
    *
-   * Used after a write instead of `markPushed()`, because a write is a snapshot: the request carried
-   * the cards as they were when it left, and the reply lands a round trip later. Recording the *live*
-   * grid at that point (what `markPushed()` does) would credit the server with changes that arrived
-   * during the await and were never in the request — a size that landed mid-write would be marked
-   * saved, then never re-sent, and lost on reload. So the caller builds the cards before the request
-   * and hands them here; anything that moved during the round trip keeps its old signature and still
-   * shows as unsent.
+   * Stopping rather than skipping is the point: applying a later operation while an earlier one is
+   * still owed would apply the page's changes out of order.
    *
-   * Unlike `markPushed`, this only touches the cards it's given — a patch updated a handful of clips,
-   * not the whole grid, so the rest of what the server holds stays as it was recorded.
+   * Giving up leaves the queue where it is. Emptying it would throw away every change the user made
+   * during the outage — a delete that never lands is a clip that comes back on reload — while
+   * retaining it costs nothing: nothing is retried until the next write or a page going away, so a
+   * server that's down isn't hammered, and the next thing the user does heals the whole queue.
    */
-  function markSent(cards) {
-    for (const card of cards) pushedCards.set(card.link ?? "", signatureOf(card));
+  function drain() {
+    // A drain already running owns the queue; a second caller waits for that one rather than
+    // starting a competing pass over the same operations.
+    draining ??= runDrain().finally(() => {
+      draining = null;
+    });
+    return draining;
   }
 
-  function stopPush() {
-    if (pushTimer === null) return;
-    clearTimeout(pushTimer);
-    pushTimer = null;
-    pendingSince = 0;
-  }
-
-  /**
-   * Writes now if a push is waiting, otherwise does nothing.
-   *
-   * Called just before a save starts: the save locks the grid from here on, so a tick made seconds
-   * before pressing Download would otherwise never reach the server.
-   */
-  function flushPending() {
-    if (pushTimer === null) return;
-    stopPush();
-    pushNow();
-  }
-
-  /**
-   * Queues a full-grid write.
-   *
-   * Refused while a save owns the grid: the tiles under a progress bar are the *batch's* work list, not
-   * the user's working list, and writing that over their collection would quietly mark every clip in the
-   * batch selected (a job's cards carry no selection — the batch *is* what they chose). The batch is
-   * already durable as a job, so nothing is lost by leaving the stored collection alone until it ends.
-   */
-  function schedulePush() {
-    if (adopting || isLocked()) return;
-    const now = Date.now();
-    pendingSince ||= now;
-
-    clearTimeout(pushTimer);
-    // A change that arrives while an old one is still waiting normally just resets the clock. Once the
-    // wait has outlived PUSH_MAX_WAIT_MS it doesn't: it goes now, so a long stream of changes is written
-    // as a stream of snapshots rather than one at the very end.
-    const overdue = now - pendingSince >= PUSH_MAX_WAIT_MS;
-    pushTimer = setTimeout(
-      () => {
-        pushTimer = null;
-        pendingSince = 0;
-        pushNow();
-      },
-      overdue ? 0 : PUSH_DEBOUNCE_MS,
-    );
-  }
-
-  async function pushNow({ keepalive = false } = {}) {
-    if (isLocked()) return;
-    // Snapshot the cards now, before the request. `saveCollection` serialises the same grid on the
-    // next line (no await between the two), so these are exactly the cards that go up — and they're
-    // what gets recorded as saved, not whatever the grid has become by the time the reply lands.
-    const sent = state.clips.map(cardForClip);
-    // The reply is deliberately not adopted: this page is the only writer of *this* grid while it's
-    // showing it (a sibling's change arrives as an announcement and is re-read whole), and replacing
-    // `state.clips` here would swap every clip object out from under the size pump and the link walk,
-    // both of which hold references to the ones currently in flight.
-    const answer = await saveCollection(state.clips, { keepalive });
-    if (answer.ok) {
-      pushFailures = 0;
-      // A full-grid write replaces the server's whole grid, so the record of what it holds is replaced
-      // too — with the cards that were sent, not the live grid (see `markSent` for why the live grid is
-      // wrong). Replacing rather than merging also forgets any clip this write dropped, which a merge
-      // would wrongly keep as "still on the server".
-      markPushed(sent);
-      announce();
-      // The server kept only the first MAX_CARDS clips and cut the rest off the end. Say so — a
-      // collection that quietly stops growing looks like the app is dropping clips at random.
-      if (answer.dropped) {
-        setStatus(
-          `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${answer.dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`,
-        );
-      }
-      return;
-    }
-
-    // A collection is a convenience, so a failed write is a message rather than an error state — but
-    // it has to be a message. A grid the server refuses (a five-thousand-clip list that outgrew the
-    // body cap, say) is otherwise lost on the next reload with nothing on screen to explain it.
-    setStatus(
-      answer.reason === "unreachable"
-        ? "Can't reach the server — your collection isn't saved yet."
-        : `The server wouldn't store your collection (HTTP ${answer.reason}) — it may be too large.`
-    );
-
-    // Re-arm the write, so a grid that didn't land isn't simply gone until the user happens to tick
-    // something. Bounded, because a server refusing the body will keep refusing it.
-    if (pushFailures++ < PUSH_MAX_ATTEMPTS) schedulePush();
-  }
-
-  /**
-   * The last write a page makes before it's gone, in whichever form can still arrive.
-   *
-   * A request started from `pagehide` is only finished by the browser if it's small — the keepalive
-   * budget is 64 KiB per origin, and a big grid is multiples of that — so a full-grid `PUT` from here
-   * is a write that's usually dropped. The diff is what makes the last few seconds of work cheap enough
-   * to survive: sizes and links are the only things still landing at this point (a tick already went up
-   * through `PATCH`), and they touch a handful of clips, not thousands.
-   *
-   * Membership is the exception. A patch can update and add cards but can never remove one, so a grid
-   * that changed shape since the last write has to go up whole — there's no smaller correct answer.
-   */
-  async function flushOnLeave() {
-    const changed = unsyncedClips();
-    // A removal is a change the diff can't see: the clip it's about is simply absent from both sides,
-    // so nothing's signature differs. Without this, deleting a clip and closing the tab inside the
-    // debounce window wrote nothing, and the clip came back on the next load. Comparing membership
-    // rather than counts matters too — deleting one clip and adding another keeps the two equal while
-    // still leaving a card behind on the server.
-    const present = new Set(state.clips.map((clip) => clip.link ?? ""));
-    const removed = [...pushedCards.keys()].some((link) => !present.has(link));
-    if (!changed.length && !removed) return;
-
-    // A patch can add and update cards but can never remove one, so it's only a correct write when
-    // nothing has been removed since the last write. That's a safe read here: a removal made in
-    // another tab reaches this page as an announcement, and the re-read that follows both drops the
-    // card and records the smaller grid, so this page's view is never behind the server's by a removal.
-    if (!removed && changed.length < state.clips.length) {
-      // Same snapshot discipline as `pushNow`: build the cards that go up now, and record those, so a
-      // clip whose size lands during the round trip isn't credited to a patch that never carried it.
-      const sent = changed.map(cardForClip);
-      const answer = await patchCards(changed, { keepalive: "auto" });
-      if (answer.ok) {
-        markSent(sent);
-        announce();
+  async function runDrain() {
+    sending = true;
+    while (owed.length) {
+      const op = owed[0];
+      const answer = await sendOp(op);
+      if (!answer.ok) {
+        sending = false;
+        // Try again a bounded number of times, then say so and stop — the page keeps showing what the
+        // user did, and the status line is what tells them the server doesn't have it yet.
+        if (++attempts < WRITE_MAX_ATTEMPTS) armOwed(WRITE_RETRY_MS);
+        else {
+          attempts = 0;
+          setStatus(describe(answer.reason));
+        }
         return;
       }
-      // A patch the server refused says nothing about the grid fitting either, and retrying the big
-      // write from a page that's already unloading is the one thing worth avoiding.
-      if (answer.reason !== "gone") return;
+      owed.shift();
+      attempts = 0;
+      announce();
+      // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a collection
+      // that quietly stops growing looks like the app is dropping clips at random.
+      if (op.op === "add" && answer.dropped) setStatus(droppedSentence(answer.dropped));
     }
-    await pushNow({ keepalive: "auto" });
+    sending = false;
   }
 
   /**
-   * Persists a selection change on its own, without re-sending the grid.
+   * Runs the queue now and resolves once it's empty.
    *
-   * A `null` from the server means the collection isn't there any more (a restart, or the entry aged
-   * out), so the whole grid goes back up rather than the tick silently vanishing.
-   *
-   * A tick is a change to the grid like any other, so siblings hear about it too. They can't be told by
-   * the patch itself: `PATCH` reaches the server, and the server has no way to speak back to the other
-   * tabs. Without the announcement a tick lands everywhere instantly except in the tabs that were
-   * already open, which only catch up when they next load.
+   * Awaits a drain that's already in flight rather than starting one: a caller that just queued an
+   * operation and wants the server caught up needs *that* operation sent too, not merely a fresh pass
+   * that finds the queue busy and gives up.
    */
-  async function persistSelection(clips) {
-    if (adopting || isLocked()) return;
-    const cards = await patchSelection(clips.map(selectionUpdate));
-    if (cards === null) {
-      schedulePush();
-      return;
+  async function drainNow() {
+    if (owedTimer !== null) {
+      clearTimeout(owedTimer);
+      owedTimer = null;
     }
-    // The tick is on the server now, so it must stop counting as an unsent change — otherwise the
-    // leave-flush would re-send every clip the user has ticked during the session.
-    for (const clip of clips) pushedCards.set(clip.link ?? "", signatureOf(cardForClip(clip)));
-    announce();
+    if (sending) return drain();
+    if (!owed.length) return;
+    return drain();
+  }
+
+  /**
+   * Queues one membership operation and starts it.
+   *
+   * Refused while a save owns the grid: the tiles under a progress bar are the *batch's* work list,
+   * not the user's working list, and writing that over their collection would quietly mark every clip
+   * in the batch selected (a job's cards carry no selection — the batch *is* what they chose). The
+   * batch is already durable as a job, so nothing is lost by leaving the stored collection alone until
+   * it ends.
+   */
+  function send(op) {
+    if (isLocked()) return;
+    owed.push(op);
+    // In backoff after a refusal: a fresh operation joins the queue but doesn't cut the wait short,
+    // or every click the user makes during an outage would be an immediate retry.
+    if (attempts > 0) return armOwed(WRITE_RETRY_MS);
+    // `drain` sets `sending` before its first await, so this is race-free without a lock.
+    if (!sending) void drain();
+  }
+
+  /**
+   * Puts clips on the server's grid.
+   *
+   * `at` is "start" (a profile read lands above what's showing) or "end" (a paste below). The server
+   * dedupes by clip, so a scrape that streams the same clip twice, or a page that re-runs a fetch,
+   * can't produce a second tile.
+   */
+  const addClips = (clips, at = "end") => {
+    if (clips.length) send({ op: "add", at, clips: clips.map(cardForClip) });
+  };
+
+  /** Takes one clip off the grid. */
+  const removeClip = (clip) => {
+    const link = clip?.link ?? "";
+    if (link) send({ op: "remove", links: [link] });
+  };
+
+  /**
+   * Persists a selection change on its own, without re-sending anything else.
+   *
+   * A tick is a change to the grid like any other, so siblings hear about it too. They can't be told
+   * by the request itself: the write reaches the server, and the server has no way to speak back to
+   * the other tabs. Without the announcement a tick lands everywhere instantly except in the tabs that
+   * were already open, which only catch up when they next load.
+   */
+  const persistSelection = (clips) => {
+    if (clips.length) send({ op: "select", updates: clips.map(selectionUpdate) });
+  };
+
+  function armSizes() {
+    if (sizeTimer !== null || !sizes.size) return;
+    const now = Date.now();
+    sizesSince ||= now;
+    // A size that arrives while an old report is still waiting normally just resets the clock. Once the
+    // wait has outlived SIZE_MAX_WAIT_MS it doesn't: it goes now, so a long stream of sizes is written
+    // as a stream of reports rather than one at the very end.
+    const overdue = now - sizesSince >= SIZE_MAX_WAIT_MS;
+    sizeTimer = setTimeout(() => {
+      sizeTimer = null;
+      sizesSince = 0;
+      void flushSizes();
+    }, overdue ? 0 : SIZE_DEBOUNCE_MS);
+  }
+
+  /**
+   * Queues the sizes of these clips for the next report.
+   *
+   * Unlike a membership change, a size is worth batching: a thousand clips sized over a minute is a
+   * handful of reports rather than a thousand, and a report that hasn't landed yet costs nothing to
+   * repeat — the server ignores a size for a clip it doesn't have, and re-writing one it does is a
+   * no-op.
+   */
+  function reportSizes(clips) {
+    for (const clip of clips) {
+      const update = sizeUpdate(clip);
+      if (!update.link || (!update.probed && !update.size)) continue;
+      sizes.set(update.link, update);
+    }
+    armSizes();
+  }
+
+  async function flushSizes() {
+    if (!sizes.size) return;
+    const updates = [...sizes.values()];
+    sizes.clear();
+    const answer = await sendOp({ op: "sizes", updates });
+    if (!answer.ok) {
+      // Put them back so the next report carries them, but bound the retries like everything else:
+      // a size the server never got is the cheapest thing to lose, since re-probing costs a round trip
+      // rather than a clip page.
+      for (const update of updates) if (!sizes.has(update.link)) sizes.set(update.link, update);
+      if (++attempts < WRITE_MAX_ATTEMPTS) armSizes();
+      else {
+        sizes.clear();
+        attempts = 0;
+        setStatus(describe(answer.reason));
+      }
+    }
+  }
+
+  /**
+   * Writes now whatever is waiting, otherwise does nothing.
+   *
+   * Called just before a save starts: the save locks the grid from here on, so a clip added or a tick
+   * made seconds before pressing Download would otherwise never reach the server.
+   */
+  async function flushPending() {
+    if (sizeTimer !== null) {
+      clearTimeout(sizeTimer);
+      sizeTimer = null;
+      sizesSince = 0;
+    }
+    await drainNow();
+    await flushSizes();
+  }
+
+  /** Forgets everything waiting. Called by "Clear collection", so a queued add can't resurrect it. */
+  function stopPending() {
+    if (owedTimer !== null) {
+      clearTimeout(owedTimer);
+      owedTimer = null;
+    }
+    if (sizeTimer !== null) {
+      clearTimeout(sizeTimer);
+      sizeTimer = null;
+    }
+    owed = [];
+    sizes.clear();
+    sizesSince = 0;
+    attempts = 0;
+  }
+
+  /**
+   * The last writes a page makes before it's gone, in whichever form can still arrive.
+   *
+   * A request started from `pagehide` is only finished by the browser if it's small — the keepalive
+   * budget is 64 KiB per origin, and the browser *fails* (not downgrades) a request over it. That's
+   * the reason the page never had a big write to worry about here: an operation is a handful of clips,
+   * so the last half-second of work is cheap enough to survive on its own.
+   *
+   * Everything still owed goes out in order, then the sizes. `keepalive: "auto"` asks for the flag on
+   * any body that fits and leaves it off on one that doesn't, because a request that can't fit is a
+   * request that's guaranteed to be dropped.
+   */
+  async function flushOnLeave() {
+    if (owedTimer !== null) {
+      clearTimeout(owedTimer);
+      owedTimer = null;
+    }
+    if (sizeTimer !== null) {
+      clearTimeout(sizeTimer);
+      sizeTimer = null;
+      sizesSince = 0;
+    }
+    // Everything owed goes out again, including the operation a drain may have on the wire right
+    // now: that one was sent without `keepalive`, so the browser is free to drop it mid-unload, and
+    // every operation here is idempotent — an add dedupes, a remove of a gone clip is a no-op, a
+    // tick or a size written twice is the same grid.
+    const leaving = [...owed];
+    owed = [];
+    for (const op of leaving) await sendOp(op, { keepalive: "auto" });
+
+    if (!sizes.size) return;
+    const updates = [...sizes.values()];
+    sizes.clear();
+    await sendOp({ op: "sizes", updates }, { keepalive: "auto" });
   }
 
   return {
-    schedulePush,
-    stopPush,
-    flushPending,
-    pushNow,
-    flushOnLeave,
+    addClips,
+    removeClip,
     persistSelection,
-    markPushed,
-    /**
-     * Turns the "don't write while painting" guard on or off.
-     *
-     * The adopt path in main.js wraps its repaint in this, because painting the server's grid over the
-     * page is not a change to send back to the server.
-     */
-    setAdopting: (value) => {
-      adopting = value;
-    },
+    reportSizes,
+    flushPending,
+    flushOnLeave,
+    stopPending,
   };
 }
