@@ -75,7 +75,7 @@ export function createRoutes({
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
-  // The grid, held per browser: read it, replace it, tick a clip, or empty it.
+  // The grid, one per instance: read it, replace it, tick a clip, or empty it.
   add("GET", "/collection", { handler: handleCollection });
   add("PUT", "/collection", { handler: handleCollection });
   add("PATCH", "/collection", { handler: handleCollection });
