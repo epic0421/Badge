@@ -116,7 +116,13 @@ export async function handleDownloadStatus(request, response, url) {
   // 200, not the POST's 202: this request asks a question and gets the whole answer back, so there
   // is nothing "accepted, work still pending" about it. The body is the same snapshot the POST gave,
   // which is what lets a page that started a batch and one that came back to it be drawn the same.
-  sendJson(response, snapshotPayload(job));
+  //
+  // `?seen=N` says how many cards the caller already holds, and while the batch runs only the rest
+  // come back — which, for a page that attached and got the whole work list, is none of them. It's
+  // an optimisation and nothing else: leave it off and the reply carries the full list, which is
+  // what a page that lost its grid has to send. A finished batch ignores it and sends everything.
+  const raw = Number(url?.searchParams?.get("seen"));
+  sendJson(response, snapshotPayload(job, Number.isInteger(raw) && raw > 0 ? raw : 0));
 }
 
 /**

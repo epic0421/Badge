@@ -75,6 +75,9 @@ async function startServer() {
   return {
     post: (payload) => send("POST", "/download", JSON.stringify(payload)),
     get: (job) => send("GET", `/download${job ? `?job=${job}` : ""}`),
+    // A poll that says how many cards it already holds — the `?seen=` a watching page sends so a
+    // running batch stops re-sending its whole work list.
+    getSeen: (job, seen) => send("GET", `/download?job=${job}&seen=${seen}`),
     del: (job) => send("DELETE", `/download?job=${job}`),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
@@ -448,6 +451,74 @@ test("a clip that never finished has no savedAs, so it isn't marked downloaded",
     assert.equal(started.clips[0].savedAs, undefined);
     gate.release();
     await finish(server, job);
+  });
+});
+
+// ---- a watching page stops re-fetching the whole work list on every poll ----
+
+test("a running poll that has seen every card is sent an empty list, but keeps its counts", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    const { started, job } = await start(server, [
+      clip({ name: "first", url: clipUrl("first") }),
+      clip({ name: "second", url: clipUrl("second") }),
+    ]);
+    // The answer that started the batch carried both cards, so this is the list a page already holds.
+    assert.equal(started.clips.length, 2);
+    assert.equal(started.count, 2);
+
+    await pollUntil(server, job, (s) => s.active.length === 1, "the first clip to be in flight");
+
+    // The page passes its whole count back as `seen`, so the running batch sends nothing new — the
+    // progress bar only needs the counts, and re-sending two cards every 1.5s is the traffic we're
+    // removing. `count` still rides along so the answer stays self-describing.
+    const answer = await server.getSeen(job, 2);
+    assert.equal(answer.statusCode, 200);
+    const trimmed = body(answer.text);
+    assert.equal(trimmed.running, true);
+    assert.deepEqual(trimmed.clips, [], "a page that has seen everything is sent no cards mid-batch");
+    assert.equal(trimmed.count, 2, "the batch's own total still comes back so the page can re-report it");
+    assert.equal(trimmed.total, 2);
+
+    gate.release();
+    await finish(server, job);
+  });
+});
+
+test("a poll that sends no seen is handed the whole list, as a page that lost its grid needs", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    const { job } = await start(server, [
+      clip({ name: "first", url: clipUrl("first") }),
+      clip({ name: "second", url: clipUrl("second") }),
+    ]);
+    await pollUntil(server, job, (s) => s.active.length === 1, "the first clip to be in flight");
+
+    // A page that reloaded sends no `seen` and must be able to rebuild its grid from scratch, so the
+    // running batch still sends every card to it.
+    const snapshot = body((await server.get(job)).text);
+    assert.equal(snapshot.running, true);
+    assert.equal(snapshot.clips.length, 2, "no seen means the full work list, so a reload can restore it");
+
+    gate.release();
+    await finish(server, job);
+  });
+});
+
+test("a finished batch ignores seen and sends every card, so the saved marks survive", async () => {
+  await withCdn(videoCdn(), async (server) => {
+    const { job } = await start(server, [
+      clip({ name: "one", url: clipUrl("one"), link: "https://medal.tv/clips/one" }),
+      clip({ name: "two", url: clipUrl("two"), link: "https://medal.tv/clips/two" }),
+    ]);
+    await finish(server, job);
+
+    // Even a page that claims to have seen everything gets the full list back at the end — this is
+    // the answer it reads `savedAs` from, and it can only mark clips downloaded from the complete set.
+    const final = body((await server.getSeen(job, 2)).text);
+    assert.equal(final.running, false);
+    assert.equal(final.clips.length, 2, "a finished batch sends every card regardless of seen");
+    assert.deepEqual(final.clips.map((c) => c.savedAs).sort(), ["one.mp4", "two.mp4"]);
   });
 });
 
