@@ -1,0 +1,32 @@
+{
+  // Type-checking is opt-in: a file asks for it with `// @ts-check` at the top.
+  //
+  // The project has no dependencies and no build step, and that's deliberate — so nothing here
+  // requires either. An editor that already ships a TypeScript language service (VS Code does)
+  // reads this file and checks the opted-in files as you type, which is the whole benefit; a
+  // `typecheck` script would only be worth adding once the tree is clean enough to gate a merge on it.
+  //
+  // `checkJs: false` is what makes it opt-in rather than a mass migration. Turning it on globally
+  // would surface a few hundred errors at once, none of which anyone would read.
+  //
+  // `strict: true` applies to the files that do opt in, so an opted-in file is checked as hard as
+  // the language allows — a half-strict setting would let exactly the bugs worth catching through.
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+
+    // The browser resolves `@shared/…` through the import map in index.html, which TypeScript has
+    // no way to see. Mirroring it here means an opted-in file that imports `@shared/medal-links.js`
+    // gets real types instead of an unresolved-module error. `paths` entries are read relative to
+    // this file, so no `baseUrl` is needed.
+    "paths": { "@shared/*": ["./shared/*"] }
+  },
+  "include": ["src", "public/js", "shared", "test", "server.js"],
+  "exclude": ["node_modules", "data"]
+}

@@ -1,3 +1,4 @@
+// @ts-check
 // Who is allowed to stop a profile read.
 //
 // A scrape runs on the server's clock, so several pages can watch one at a time: a second tab, or
@@ -15,6 +16,8 @@
  * `sessionStorage` is exactly the right reach: it survives a reload of the same tab and is invisible
  * to a newly opened one. Storage can throw (private mode, a full quota), and a lost claim only means
  * the page declines to cancel a scrape it isn't sure is its own — the safe direction to err in.
+ *
+ * @param {{ getItem: (key: string) => string | null, setItem: (key: string, value: string) => void, removeItem: (key: string) => void }} storage
  */
 export function createScrapeClaim(storage) {
   const KEY = "medal.ownedProfileJob";
@@ -27,6 +30,7 @@ export function createScrapeClaim(storage) {
   };
 
   return {
+    /** @param {string} id */
     claim: (id) => {
       try {
         storage.setItem(KEY, id);
@@ -34,7 +38,7 @@ export function createScrapeClaim(storage) {
     },
     claimed: read,
     /** Drops the claim only if it still names `id`, so a late release can't clear a newer scrape. */
-    release: (id) => {
+    release: (/** @type {string} */ id) => {
       if (read() !== id) return;
       try {
         storage.removeItem(KEY);
@@ -53,6 +57,10 @@ export function createScrapeClaim(storage) {
  *
  * Coercing that `undefined` to `false` is the trap: it reads as an answer, every reconnecting tab
  * believes it owns the scrape, and a second tab's Cancel stops the first tab's read.
+ *
+ * @param {{ status?: string, joined?: boolean, job?: string }} ready
+ * @param {string} claimedId
+ * @returns {boolean}
  */
 export function ownsScrape(ready, claimedId) {
   if (ready.status !== "attached") return false;

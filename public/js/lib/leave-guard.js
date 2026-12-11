@@ -1,3 +1,4 @@
+// @ts-check
 // Whether leaving the page is worth a "are you sure?" prompt.
 //
 // The prompt is deliberately not a blanket "something is happening" warning. It costs a click every
@@ -22,9 +23,11 @@
 // the prompt is for.
 
 /**
- * @param fetching a profile read, the metadata pass, or the link pass is in progress
- * @param saving   a save batch is in flight on the server
- * @param sizing   file sizes are still being probed from the CDN
+ * @param {{ fetching?: boolean, saving?: boolean, sizing?: boolean }} [states]
+ * `fetching`: a profile read, the metadata pass, or the link pass is in progress
+ * `saving`: a save batch is in flight on the server
+ * `sizing`: file sizes are still being probed from the CDN
+ * @returns {boolean}
  */
 export function needsLeaveWarning({ fetching = false, saving = false, sizing = false } = {}) {
   if (saving) return false;
@@ -41,6 +44,13 @@ export function needsLeaveWarning({ fetching = false, saving = false, sizing = f
  * wrong and impossible to see: a `beforeunload` listener that merely calls `preventDefault()` does
  * nothing on its own — assigning `returnValue` is what the browser actually looks for, and modern
  * browsers ignore the *value* entirely so a page can't invent its own warning text.
+ *
+ * @param {{
+ *   fetching: () => boolean,
+ *   saving: () => boolean,
+ *   sizing: () => boolean,
+ *   target?: { addEventListener: (type: string, listener: (event: { preventDefault: () => void, returnValue?: string }) => void) => void },
+ * }} options
  */
 export function installLeaveWarning({ fetching, saving, sizing, target = globalThis }) {
   target.addEventListener("beforeunload", (event) => {

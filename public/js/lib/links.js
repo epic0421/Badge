@@ -1,3 +1,4 @@
+// @ts-check
 // Cleaning up whatever the user pasted into the box.
 //
 // The rules for what counts as a clip link vs a profile link live in shared/medal-links.js,
@@ -9,13 +10,20 @@ import { clipKey, profileNameFrom, separateMedalLinks, stripTracking } from "@sh
 /**
  * Split pasted text into unique medal links (and anything that isn't). Handles links run
  * together: "…/clips/1https://medal.tv/clips/2" is two links, not one broken one.
+ *
+ * @param {unknown} text
+ * @returns {{ profiles: string[], clips: string[], invalid: string[] }}
  */
 export function parseLinks(text) {
   const separated = separateMedalLinks(text);
 
+  /** @type {Set<string>} */
   const seen = new Set();
+  /** @type {string[]} */
   const profiles = [];
+  /** @type {string[]} */
   const clips = [];
+  /** @type {string[]} */
   const invalid = [];
 
   for (const rawLine of separated.split("\n")) {

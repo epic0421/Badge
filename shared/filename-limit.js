@@ -1,3 +1,4 @@
+// @ts-check
 // How long a saved clip's name may be, and the only safe way to shorten one.
 //
 // The limit is a filesystem rule, not a preference: Linux and macOS both cap a single path
@@ -25,6 +26,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** How many bytes `text` takes as UTF-8, which is what the filesystem counts. */
+/** @param {string} text @returns {number} */
 export function utf8Bytes(text) {
   return encoder.encode(text).length;
 }
@@ -37,6 +39,7 @@ export function utf8Bytes(text) {
  * character. So the cut walks back to the start of the character it broke into — a UTF-8 continuation
  * byte always looks like `10xxxxxx`.
  */
+/** @param {string} text @param {number} maxBytes @returns {string} */
 export function truncateToBytes(text, maxBytes) {
   if (maxBytes <= 0) return "";
   const bytes = encoder.encode(text);

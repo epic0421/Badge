@@ -1,3 +1,4 @@
+// @ts-check
 // One small shape for "ask the server something and read its answer", shared by the poller and the
 // two job starters.
 //
@@ -21,15 +22,28 @@
  *
  * `fetchImpl` is passed in rather than used directly so the timing behaviour built on this can be
  * tested without a network.
+ *
+ * The three answered shapes share one record type with optional fields, because that's how callers
+ * read them: they ask for the field they care about rather than branching on which variant it is.
+ *
+ * @typedef {{ status: number, value?: any, notFound?: boolean, message?: string }} JsonAnswer
+ */
+
+/**
+ * @param {(url: string, init?: RequestInit) => Promise<Response>} fetchImpl
+ * @param {string} url
+ * @param {RequestInit} [init]
+ * @returns {Promise<JsonAnswer | null>}
  */
 export async function requestJson(fetchImpl, url, init) {
+  /** @type {Response} */
   let response;
   try {
     response = await fetchImpl(url, init);
   } catch (error) {
     // An abort is the caller having walked away; everything else is the server being unreachable.
     // Both mean "no answer", and the caller that aborted has already stopped listening.
-    if (error?.name === "AbortError") return null;
+    if (error instanceof Error && error.name === "AbortError") return null;
     return null;
   }
 

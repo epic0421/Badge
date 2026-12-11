@@ -1,3 +1,4 @@
+// @ts-check
 // Everything the server and the browser both need to know about Medal's link shapes.
 //
 // This file is plain ESM with no runtime imports, so the same module is loaded by Node
@@ -35,6 +36,7 @@ const MEDAL_LINK_START = /(?:https?:\/\/(?:www\.)?|(?<![A-Za-z0-9.-])(?:www\.)?)
 /** Characters that must never appear in a url we put in an href or hand to fetch(). */
 const UNSAFE_IN_URL = /[^\x21-\x7E]/;
 
+/** @param {unknown} link */
 export function isMedalLink(link) {
   return typeof link === "string" && PAGE_LINK.test(link);
 }
@@ -44,11 +46,13 @@ export function isMedalLink(link) {
  * ("…/clips/1https://medal.tv/clips/2") end up on their own lines. Non-Medal text is left
  * untouched; the caller splits on newlines and classifies each piece.
  */
+/** @param {unknown} text @returns {string} */
 export function separateMedalLinks(text) {
   return String(text).replace(MEDAL_LINK_START, "\nhttps://medal.tv/");
 }
 
 /** The clip id from any Medal link, or "" if the link doesn't carry one. */
+/** @param {unknown} link @returns {string} */
 export function clipIdFrom(link) {
   return CLIP_ID.exec(String(link))?.[1] ?? "";
 }
@@ -59,6 +63,7 @@ export function clipIdFrom(link) {
  * "…/games/minecraft/clips/abc" and any "?query"/"#fragment" as the same clip. Links
  * without a clip id fall back to their path so they still dedup against themselves.
  */
+/** @param {unknown} link @returns {string} */
 export function clipKey(link) {
   const clipId = clipIdFrom(link);
   if (clipId) return `clip:${clipId}`;
@@ -70,11 +75,13 @@ export function clipKey(link) {
  * path is kept exactly as-is — only the parts after the path are removed, since the clip is
  * identified by its path and the rest is share cruft.
  */
+/** @param {unknown} link @returns {string} */
 export function stripTracking(link) {
   return String(link).replace(/[?#].*$/, "");
 }
 
 /** The link's path on medal.tv, without host, query or fragment. */
+/** @param {unknown} link @returns {string} */
 function toPath(link) {
   return stripTracking(link).replace(/^https?:\/\/medal\.tv\//i, "");
 }
@@ -84,6 +91,7 @@ function toPath(link) {
  * accepted so we can always re-request the canonical page. Percent-escapes are decoded,
  * falling back to the raw text if they aren't valid UTF-8.
  */
+/** @param {unknown} link @returns {string} */
 export function profileNameFrom(link) {
   const match = PROFILE_LINK.exec(String(link));
   if (!match) return "";
@@ -99,6 +107,7 @@ export function profileNameFrom(link) {
  * "…/clips/abc/whatever?x=1" becomes "https://medal.tv/…/clips/abc". Links with no clip id
  * keep their path (minus tracking noise), which is all we can do with them.
  */
+/** @param {unknown} link @returns {string} */
 export function canonicalClipUrl(link) {
   const segments = toPath(link).split("/");
   const clipsIndex = segments.indexOf("clips");
@@ -114,6 +123,7 @@ export function canonicalClipUrl(link) {
  * and an href is a classic injection point, so anything that isn't a plain https medal.tv
  * url — or that carries whitespace, control characters or quotes — gets no link at all.
  */
+/** @param {unknown} link @returns {string} */
 export function medalPageUrl(link) {
   if (typeof link !== "string" || !PAGE_LINK.test(link)) return "";
   if (UNSAFE_IN_URL.test(link)) return "";
@@ -126,9 +136,10 @@ export function medalPageUrl(link) {
 }
 
 /** True for a url on Medal's video CDN. Used by the browser to sanity-check what it's shown. */
+/** @param {unknown} raw @returns {boolean} */
 export function isCdnUrl(raw) {
   try {
-    return new URL(raw).hostname === MEDAL_CDN_HOST;
+    return new URL(String(raw)).hostname === MEDAL_CDN_HOST;
   } catch {
     return false;
   }
@@ -144,6 +155,7 @@ export function isCdnUrl(raw) {
  * so it's never a usable answer. Matched on the marker in the name rather than the whole path
  * so it survives Medal renaming the file.
  */
+/** @param {unknown} url @returns {boolean} */
 export function isStandInUrl(url) {
   return typeof url === "string" && url.includes("privacy-protected");
 }
