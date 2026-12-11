@@ -83,8 +83,15 @@ async function fromRedirect(clipId) {
   }
 }
 
-/** The url the clip page's JSON-LD names, if it's a real clip file, else "". */
-async function fromClipPage(clipId) {
+/**
+ * The url the clip page's JSON-LD names, if it's a real clip file, else "".
+ *
+ * `rethrow` lets a caller tell the two ways a page fails to answer: a page that came back and named
+ * nothing (or refused outright) is Medal saying no, while a fetch that never completed says nothing
+ * at all. Swallowing both is right for a one-off lookup — one clip missing beats a failed request —
+ * and wrong for a walk that has to record a verdict per clip. See `clipPageUrl`.
+ */
+async function fromClipPage(clipId, { rethrow = false } = {}) {
   try {
     const response = await fetchWithRetry(`https://medal.tv/clips/${encodeURIComponent(clipId)}`, {
       headers: { "user-agent": USER_AGENT },
@@ -98,7 +105,8 @@ async function fromClipPage(clipId) {
 
     const clip = await fromJsonLd(await response.text());
     return isUsableVideoUrl(clip?.url) ? clip.url : "";
-  } catch {
+  } catch (error) {
+    if (rethrow) throw error;
     return "";
   }
 }
@@ -128,6 +136,26 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
     ? (await fromRedirect(clipId)) || (await fromClipPage(clipId))
     : await fromClipPage(clipId);
 
+  rememberVideoUrl(clipId, url);
+  return url;
+}
+
+/**
+ * One clip page, with the two failures kept apart: `""` means Medal answered and wouldn't give the
+ * clip, and a thrown error means nobody answered.
+ *
+ * `realVideoUrl` folds both into `""`, which is the right call for a single lookup but not for the
+ * link walk (see ../jobs/link-jobs.js): a clip Medal refused is finished, while a clip whose fetch
+ * threw is still worth chasing. Recording the second group as a refusal is what a server restart
+ * part way through a profile would do to the tail of a thousand-clip list — the page would mark
+ * those cards unavailable and stop asking.
+ */
+export async function clipPageUrl(clipId) {
+  if (!clipId) return "";
+  const cached = cachedVideoUrl(clipId);
+  if (cached) return cached;
+
+  const url = await fromClipPage(clipId, { rethrow: true });
   rememberVideoUrl(clipId, url);
   return url;
 }

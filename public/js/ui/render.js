@@ -233,7 +233,7 @@ export function setLinksWaiting(clips, waiting) {
 
 /**
  * Record a clip's video url ("" when Medal won't give one) and repaint its card's link state.
- * Called as each answer lands from POST /resolve.
+ * Called as each answer lands from the server's link walk (see ../app/links.js).
  */
 export function setClipUrl(clip, url) {
   clip.url = url;
@@ -331,7 +331,7 @@ function createClipCard(clip) {
 
   const sizeEl = makeElement("span", "clip-size", clip.sizeBytes ? formatBytes(clip.sizeBytes) : "");
   const dateEl = makeElement("span", "clip-date", formatDate(clip.date));
-  // A clip whose video link hasn't come in yet (see ../app/resolve.js). The card is still selectable
+  // A clip whose video link hasn't come in yet (see ../app/links.js). The card is still selectable
   // — the download re-resolves anything still missing — so this is a status, not a warning.
   const linkEl = makeElement("span", "clip-link-state", linkStateText(clip));
   paintLinkState(linkEl, clip);

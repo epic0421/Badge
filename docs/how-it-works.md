@@ -10,16 +10,16 @@ The architecture, and the interesting problems Medal presents.
 flowchart LR
     UI["Browser<br/>public/js/main.js"]
     R["router.js"]
-    J["src/jobs<br/>profile + download"]
+    J["src/jobs<br/>profile + links + download"]
     M["src/medal"]
     C["src/cdn"]
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
-    UI -->|"POST /metadata,<br/>/sizes, /resolve"| R
-    UI -->|"POST / GET / DELETE<br/>/profile, /download"| R
+    UI -->|"POST /metadata,<br/>/sizes"| R
+    UI -->|"POST / GET / DELETE<br/>/profile, /links, /download"| R
     UI -->|"GET / PUT / PATCH / DELETE<br/>/collection"| R
-    UI -.->|"every 1.5s: GET /download, /profile<br/>for a snapshot of the job"| R
+    UI -.->|"every 1.5s: GET /download, /profile, /links<br/>for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
@@ -119,8 +119,8 @@ clips used to go missing silently. Retries now honour `retry-after` (a probe tha
 recovered 255 of 256).
 
 **Remembering them.** Resolving a clip is the expensive part of a read, and the same clip gets
-asked for more than once: the page chases every clip that still has no link, and a failed download
-asks again. So `medal/url-cache.js` keeps the url it obtained, keyed by clip id, until the deadline
+asked for more than once: the link walk chases every clip that still has no link, and a failed
+download asks again. So `medal/url-cache.js` keeps the url it obtained, keyed by clip id, until the deadline
 inside that url passes — it reads `auth=exp=` rather than assuming
 a lifetime, and holds back a minute early so a url is never handed out on its last seconds. An
 unsigned url is not cached, because there's no way to know when it dies. The one caller that
@@ -172,8 +172,8 @@ page link and retried once before being skipped.
 ## How a page learns what's happening
 
 Both long jobs answer one question the same way: **a page asks, and the answer is complete on its
-own.** `POST /profile` and `POST /download` start the work and reply `202` with a JSON snapshot;
-`GET /profile` and `GET /download` reply with that same snapshot again, as often as the page likes.
+own.** `POST /profile`, `POST /links` and `POST /download` start the work and reply `202` with a JSON
+snapshot; `GET` on the same path replies with that same snapshot again, as often as the page likes.
 Nothing is pushed, and no connection is held open.
 
 ```mermaid
@@ -222,12 +222,23 @@ counts — is the only thing that tells the page the job is over. Stopping the p
 `DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
 stream; under polling it leaves the page locked around a bar that can never move.
 
-`GET /profile` also takes `?seen=N`: the page passes back the `count` it was last given and only the
-rest comes back in `newClips`, so a thousand-clip profile isn't re-serialised to every open tab on
+`GET /profile` and `GET /links` also take `?seen=N`: the page passes back the count it was last given
+and only the rest comes back, so a thousand-clip profile isn't re-serialised to every open tab on
 every poll. It's an optimisation and nothing else — leave it off and the reply is the same list from
-the beginning, which is what a page that has lost its grid has to be sent. Once the scrape is over the
-whole list goes out regardless, because finishing is the moment the order becomes the one the
-collection is meant to read.
+the beginning, which is what a page that has lost its grid has to be sent.
+
+The two then part company, because the two jobs write to different places. A scrape's list *is* its
+answer, so once it's over the whole sorted list goes out regardless of `seen` — finishing is the
+moment the order becomes the one the collection is meant to read. A link walk's list is a copy of
+something already written elsewhere (each url is stamped into the stored collection as it lands), so
+its `seen` slicing never stops, and a page that comes back late can read the urls off `/collection`
+instead of polling at all.
+
+That difference is the reason the walk is a job at all. A disguised clip's url costs a whole clip page
+(~285 KB, ~7 a second), and the walk used to run inside the page, streaming from `POST /resolve` for as
+long as the tab stayed open — so a reload threw minutes of paid-for pages away and started buying the
+same ones again. On the server's clock it keeps going with nobody watching, and a page that arrives
+halfway through is told where it got to.
 
 ---
 

@@ -97,7 +97,7 @@ test("a change that keeps arriving still gets written, rather than waiting for a
   t.after(http.restore);
   const { sync } = harness([clip()]);
 
-  // A link pass resolves a link every 300ms for a minute. A debounce alone would be reset every time
+  // A link walk resolves a link every 300ms for a minute. A debounce alone would be reset every time
   // and persist nothing until the pass ended — so a reload would re-pay for every link so far.
   for (let step = 0; step < 20; step++) {
     t.mock.timers.tick(300);
@@ -504,7 +504,7 @@ test("a mark survives the merge across the two spellings of a clip link", () => 
 });
 
 test("adoption keeps the page's clip objects, so an in-flight probe still lands", () => {
-  // The size pump and the link pass hold references to the clips they're working on. Replacing them
+  // The size pump and the link walk hold references to the clips they're working on. Replacing them
   // with look-alikes would leave a probe writing into an object nothing is rendering.
   const a = clip({ link: "https://medal.tv/clips/aaa" });
   const merged = mergeStoredCards([a], [stored({ size: 4000 })]);

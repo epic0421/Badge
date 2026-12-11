@@ -6,20 +6,21 @@
 // list; and most of a profile's clips are ones Medal disguises, each costing a whole clip page to
 // unlock, so those are chased in the background for minutes after the clips themselves appeared.
 //
-// So this module owns the page's *in-page* work — the metadata pass, the size pump and the link pass
-// — as distinct from the two server jobs it follows: ./profile.js and ./download.js are the asking
-// half, and ../lib/job-poll.js is the loop. A scrape and a save outlive the page; these three die
-// with it, which is exactly why the departure handlers in ../main.js stop them and nothing else.
+// So this module owns the page's *in-page* work — the metadata pass and the size pump — as distinct
+// from the three server jobs it follows: ./profile.js, ./download.js and ./links.js are the asking
+// half, and ../lib/job-poll.js is the loop. A scrape, a save and a link walk outlive the page; the
+// two passes that remain die with it, which is exactly why the departure handlers in ../main.js stop
+// those and nothing else.
 //
 // The three talk to each other constantly — a link landing feeds the size pump, the size pump holds
-// its batch open while a link pass is still running, the link pass owns the progress bar the scrape
-// was showing — so they live in one file rather than three. What they deliberately can't reach are
+// its batch open while a link walk is still landing answers, the walk owns the progress bar the
+// scrape was showing — so they live in one file rather than three. What they deliberately can't reach are
 // the page's *controls*: the buttons, the status line, the progress bar. Those arrive as
 // collaborators, the same way `createCollectionSync` takes its own, so the whole flow can be driven
 // from a test with no page.
 //
 // The one thing it does *not* take is a callback per control. Whether a fetch is running, whether
-// the size pump is draining, whether a link pass has the collection frozen — those used to be read
+// the size pump is draining, whether a save has the collection frozen — those used to be read
 // through a getter handed in from the page, and written by calling `syncClearButton()` and
 // `syncFetchButton()` and `syncFilenameLock()` and `setBusy()` in a pack at the end of every step
 // (sixteen such calls in this file alone). Now the flow *publishes* its own flags to `store` and the
@@ -34,8 +35,8 @@ import { clipKey, profileNameFrom } from "../../../shared/medal-links.js";
 import { fetchClipInfo } from "./metadata.js";
 import { probeSizes } from "./download.js";
 import { startProfileFetch, watchRunningProfile } from "./profile.js";
-import { createScrapeClaim, ownsScrape } from "../lib/scrape-ownership.js";
-import { resolveClipUrls } from "./resolve.js";
+import { startLinkFetch, watchRunningLinks } from "./links.js";
+import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY } from "../lib/job-claim.js";
 
 /**
  * The fetch side of the page: everything "Fetch clips" starts, and everything that has to be
@@ -43,8 +44,8 @@ import { resolveClipUrls } from "./resolve.js";
  *
  * Collaborators are the page's controls, which this module must not reach for itself:
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes*
- *                         `fetching`, `sizing`, `linksFrozen` and `linkPassRunning`, and reads
- *                         `saving` to know whether a save owns the grid and the progress bar.
+ *                         `fetching` and `sizing`, and reads `saving` to know whether a save owns the
+ *                         grid and the progress bar.
  *   `grid`              — the grid's write scheduler (see ./collection.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setClipUrl`, `setLinksWaiting`, `render`,
@@ -53,7 +54,7 @@ import { resolveClipUrls } from "./resolve.js";
  *                         are single arguments.
  *   `resetRetry`        — drop the last batch's "Retry N failed" offer
  *   `linksBox`          — the textarea the links are pasted into
- *   `storage`           — sessionStorage: the scrape claim this tab carries across a reload
+ *   `storage`           — sessionStorage: the job claims this tab carries across a reload
  *
  * `store` is required rather than defaulted: the flags are the interface between the two flows and
  * the page, so a flow that can't publish them isn't wired up, not running quietly.
@@ -81,18 +82,21 @@ const {
 
 // ---- The page's flags ----
 //
-// Four of the page's flags belong to this flow. They're recomputed from the handles below — never
-// tracked alongside them — because a flag that has to be remembered at every mutation is a flag that
-// eventually gets forgotten at one. `publishFlags` is cheap and only notifies on a real change, so
-// it's called wherever a handle changes rather than being rationed.
+// Both of the page's busy flags belong to this flow. They're recomputed from the handles below —
+// never tracked alongside them — because a flag that has to be remembered at every mutation is a
+// flag that eventually gets forgotten at one. `publishFlags` is cheap and only notifies on a real
+// change, so it's called wherever a handle changes rather than being rationed.
 const saveOwnsGrid = () => store.get("saving");
 
 function publishFlags() {
   store.set({
-    fetching: !!profileHandle || !!fetchController || !!linkController,
+    fetching: !!profileHandle || !!fetchController,
     sizing: !!sizePump,
-    linksFrozen,
-    linkPassRunning: !!linkController,
+    // The link walk is deliberately *not* folded into `fetching`, and has no flag of its own. It runs
+    // on the server's clock, so the page watching it is a viewer rather than a worker — and every
+    // reader of `fetching` is asking "does this work die if the tab closes?", which for a walk it
+    // doesn't. The one thing that does care that links are landing is the size pump, and it reads
+    // `activeLinkPasses` directly rather than going through a flag.
   });
 }
 
@@ -110,8 +114,8 @@ let profileHandle = null;
 let profileOwned = false;
 
 // Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
-// lib/scrape-ownership.js for why the server can't answer that question for a bare `GET`.
-const scrapeClaim = createScrapeClaim(storage);
+// lib/job-claim.js for why the server can't answer that question for a bare `GET`.
+const scrapeClaim = createJobClaim(storage, SCRAPE_JOB_KEY);
 
 /**
  * Lets go of the scrape this page is watching — and stops it on the server only when this page
@@ -131,17 +135,15 @@ function releaseScrape() {
   // tab is waiting on (cancel it). So wait for the answer and act on the real ownership.
   Promise.resolve(handle.ready).then((ready) => {
     // Read ownership before dropping the claim, since a reconnecting owner is recognised by it.
-    const mine = ownsScrape(ready, scrapeClaim.claimed());
+    const mine = ownsJob(ready, scrapeClaim.claimed());
     if (ready.status === "attached") scrapeClaim.release(ready.job);
     if (mine) handle.cancel();
     else handle.abandon();
   });
 }
-// Size probing and link resolution both run on after a fetch finishes, so each needs its own
-// handle: clearing the list, or starting another fetch, has to stop the old one from writing
-// into clips that are no longer displayed.
+// Size probing needs a handle of its own: clearing the list, or starting another fetch, has to stop
+// the old pump from writing sizes into clips that are no longer displayed.
 let sizeController = null;
-let linkController = null;
 
 /**
  * Keeps the status line honest while a scrape is being read.
@@ -157,11 +159,11 @@ function reportScrapeProgress(snapshot, prefix) {
   const count = typeof snapshot.count === "number" ? snapshot.count : 0;
   const caption = `${prefix} ${count} clip${count === 1 ? "" : "s"} so far`;
   setStatus(caption);
-  // The bar runs for the whole fetch, not just the link pass: while we're still scraping we don't
+  // The bar runs for the whole fetch, not just the link walk: while we're still scraping we don't
   // know the total, so it slides on its own (indeterminate) under the live count.
-  // A save owns the bar while it's running, and a link pass (which knows its total) owns it once
+  // A save owns the bar while it's running, and a link walk (which knows its total) owns it once
   // one is going, so the scrape only paints the bar when neither of those has claimed it.
-  if (!saveOwnsGrid() && !linkController) setProgress("indeterminate", caption);
+  if (!saveOwnsGrid() && !linkHandle) setProgress("indeterminate", caption);
 }
 
 /**
@@ -225,7 +227,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
   // handle, and a page that looks busy while nothing is running declines to adopt its own collection
   // — which is exactly how a refresh came back empty.
   if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
-  profileOwned = ownsScrape(ready, scrapeClaim.claimed());
+  profileOwned = ownsJob(ready, scrapeClaim.claimed());
   publishFlags();
   if (ready.status === "attached") {
     // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
@@ -289,7 +291,7 @@ function probeClipSizes(clips) {
   publishFlags();
   // Only a full batch is worth a wake-up. Waking on every arrival would defeat the point: the
   // pump would send one request per clip as they trickle in. The remainder is flushed when the
-  // last link pass finishes.
+  // last link walk finishes.
   if (sizeQueue.length >= SIZE_BATCH) wakeSizePump();
 }
 
@@ -317,7 +319,7 @@ async function drainSizeQueue(signal, generation) {
   try {
     while (!signal.aborted && generation === sizeGeneration) {
       // While links are still landing, hold out for a full batch: a request for a handful of
-      // sizes costs the same round trip as one for the whole batch. Once the last link pass has
+      // sizes costs the same round trip as one for the whole batch. Once the last link walk has
       // finished, whatever is left is everything there is, so send it.
       while (activeLinkPasses && sizeQueue.length < SIZE_BATCH && !signal.aborted) {
         await waitForSizes(signal);
@@ -341,13 +343,20 @@ async function drainSizeQueue(signal, generation) {
 // ---- Clip links ----
 //
 // A profile read returns titles, thumbnails and clip links immediately, but most of a profile's
-// clips are ones Medal disguises, and each of those costs a whole clip page to unlock. So the
-// server hands those clips over without a video link and the page fills them in here, in the
-// background, while you're already looking at the list.
+// clips are ones Medal disguises, and each of those costs a whole clip page to unlock. So the server
+// hands those clips over without a video link, and the walk that fills them in runs on the server's
+// clock too (see ../../../src/jobs/link-jobs.js) — the page asks for it, paints the answers as they
+// land, and can be closed and reopened in the middle without costing a single extra clip page.
+//
+// That split is worth being precise about, because the page is not merely a viewer here. A *url* is
+// data, and the job writes each one straight into the stored grid as it lands, so the page's copy is
+// only ever a repaint. A *refusal* is a verdict, and verdicts live on the card the page owns and
+// pushes: nothing else can say "Medal won't hand this one over", so the page still has to apply each
+// answer to its own clip objects and let the grid push carry the verdicts out.
 const linkProgress = (fraction, text) => {
   // A save owns the bar while it's running; the link count would just fight it.
   if (saveOwnsGrid()) return;
-  // The pass opens at 0 resolved, but a 0% determinate bar is an empty track that reads as "gone"
+  // The walk opens at 0 resolved, but a 0% determinate bar is an empty track that reads as "gone"
   // (it replaces the sliding bar the scrape was showing). Keep the sliding "working" style until
   // the first link actually lands, then fill by fraction. null still hides the bar outright.
   setProgress(fraction === 0 ? "indeterminate" : fraction, text);
@@ -355,149 +364,255 @@ const linkProgress = (fraction, text) => {
 
 /**
  * Retires the fetch bar once a phase ends, but only if nothing still needs it. The bar runs for
- * the whole fetch, so a link pass finishing while a scrape is still adding clips (or the reverse)
+ * the whole fetch, so a link walk finishing while a scrape is still adding clips (or the reverse)
  * must not blank it — the surviving phase repaints it on its next event. A save owns the bar
  * outright, so it's left alone too.
  */
 function retireFetchBar() {
-  if (!saveOwnsGrid() && !linkController && !profileHandle) setProgress(null);
+  if (!saveOwnsGrid() && !linkHandle && !profileHandle) setProgress(null);
 }
 
 /** Clips we have no video link for and haven't already been told are unavailable. */
 const missingLinks = () => state.clips.filter((clip) => !clip.url && !clip.linkFailed);
 
-// Chasing a thousand links takes minutes, and a clip you save before its link lands is a clip
-// that fails. So the collection is frozen for the duration, exactly as it is during a save.
-let linksFrozen = false;
-function freezeForLinks() {
-  if (linksFrozen) return;
-  linksFrozen = true;
-  // The flag is what freezes the cards, their checkboxes and ×, and select-all — the page's
-  // subscriber is what turns it into DOM, and it also unlocks the filename panel and the buttons.
-  publishFlags();
+/**
+ * The walk this page is watching, and whether it's this page's to stop.
+ *
+ * A walk outlives the tab that started it, so several pages can watch one: a second tab, or this tab
+ * after a reload. Only the one that asked for it may cancel it — the others are viewers, and stopping
+ * the walk would take it away from whoever is waiting on the links.
+ */
+let linkHandle = null;
+let linkOwned = false;
+
+// Which walk this *tab* started. The server can't answer that for a bare `GET` — a reload and a
+// second tab arrive identically — so the claim is the only evidence. See lib/job-claim.js.
+const linkClaim = createJobClaim(storage, LINK_JOB_KEY);
+
+/**
+ * The clip this answer is for, or null when the page isn't showing it.
+ *
+ * The walk answers with the link it was *given*, and a clip's link is the one thing about it that
+ * never changes — but the page may have cleared the grid, or adopted a different one, since the
+ * answer was asked for. A clip that isn't here any more is skipped rather than resurrected.
+ */
+function clipForLink(link) {
+  const key = clipKey(link);
+  if (!key) return null;
+  return state.clips.find((clip) => clipKey(clip.link) === key) ?? null;
 }
 
 /**
- * Hands the page back. Callers clear `linkController` first: the published flags read it to decide
- * whether anything is still running, and a superseded pass never calls this at all.
+ * Paints one answer onto its card.
+ *
+ * Three answers, three different things to do, and collapsing them is the bug this guards against:
+ *
+ *   a url  — the card's link goes quiet and the clip becomes worth sizing.
+ *   `""`   — Medal was asked and refused. Permanent: the card says "unavailable", the size is closed
+ *            out, and the clip leaves `missingLinks()` so no later walk chases it again.
+ *   `null` — nobody answered (the server was unreachable, or the walk was cancelled mid-clip). That
+ *            says nothing about the clip, so it must stay savable and stay chaseable. The card drops
+ *            its "getting link…" because no walk is on its way, but nothing else is concluded.
  */
-function thawLinks() {
-  if (!linksFrozen) return;
-  linksFrozen = false;
-  // A save can overlap the pass and still be running, and it owns the freeze from then on — which
-  // is automatic, since the page derives the freeze from `linksFrozen || saving`.
-  publishFlags();
+function applyLinkAnswer(clip, url) {
+  if (url === null) {
+    setLinksWaiting([clip], false);
+    return;
+  }
+  setClipUrl(clip, url);
+  // A clip we're never going to link also has a size we're never going to learn, so close it out —
+  // otherwise the summary keeps its "still counting" plus sign forever.
+  if (url) probeClipSizes([clip]);
+  else setClipSize(clip, 0);
 }
 
 /**
- * Stops the link pass early. The links that have already arrived stay, so what's on screen is
- * exactly what can be saved — which is the reason stopping early is worth offering.
+ * Draws a walk's answer: every verdict it holds, then the bar.
+ *
+ * `urls` is only what has arrived since this page last asked, so a page that has been watching pays
+ * for the answers it hasn't seen; a page that reloaded is handed the whole list and repaints from
+ * scratch. Either way the page must not conclude anything from what it *hasn't* been sent — which is
+ * why the walk's own `failed`/`unanswered` counters drive the status line rather than a tally kept
+ * here.
  */
-function cancelLinkPass() {
-  const controller = linkController;
-  linkController = null;
-  controller?.abort();
-  publishFlags();
-  // Clips still without a link at this point aren't going to get one from this pass. Say so on
-  // the card and close their size out, otherwise they read "getting link…" forever and the
-  // summary keeps a "+" for totals that will never arrive. They stay savable: a save does its
-  // own lookup for a clip that has no url.
+function reportLinks(snapshot) {
+  const answers = Array.isArray(snapshot.urls) ? snapshot.urls : [];
+  let applied = 0;
+  for (const answer of answers) {
+    if (!answer || typeof answer.link !== "string") continue;
+    const clip = clipForLink(answer.link);
+    if (!clip) continue;
+    applyLinkAnswer(clip, answer.url ?? null);
+    applied++;
+  }
+
+  // Verdicts are the grid's data too, and a refusal costs a whole clip page to rediscover. Debounced,
+  // so a walk that settles a thousand links is a handful of writes rather than a thousand.
+  if (applied) grid.schedulePush();
+
+  if (snapshot.running === false) return;
+  // The bar only, never the status line: a walk can be running behind a scrape that is reporting its
+  // own count, and two writers on one line is a line that flickers. What the walk couldn't do is
+  // reported when it ends.
+  const total = Number(snapshot.total) || 0;
+  const done = Number(snapshot.done) || 0;
+  linkProgress(total ? done / total : 0, `Getting clip links ${done}/${total}`);
+}
+
+/**
+ * Called when the page stops following a walk: the bar goes, and the clips it was still working on
+ * admit they aren't getting a link from it.
+ *
+ * They stay savable and stay in `missingLinks()`. A walk that finished has already written every url
+ * it found into the stored grid, so the next load either shows them or asks the server to chase them
+ * again — and a walk that was cancelled is a walk the user can start over.
+ */
+function releaseLinkWatch(message) {
+  const handle = linkHandle;
+  linkHandle = null;
+  linkOwned = false;
+  if (!handle) return;
+
+  // Ownership is only knowable once `ready` has answered, because that's when the page learns whether
+  // it started the walk or merely joined one. A release that races the start request therefore can't
+  // decide synchronously: `linkOwned` is still false, and a walk this page *did* start looks
+  // identical to one it only joined. Deciding on that guess would either strand an owned walk or stop
+  // one the other tab is waiting on — so wait for the answer and act on the real ownership.
+  Promise.resolve(handle.ready).then((ready) => {
+    // Read ownership before dropping the claim, since a reconnecting owner is recognised by it.
+    const mine = ownsJob(ready, linkClaim.claimed());
+    if (ready.status === "attached") linkClaim.release(ready.job);
+    if (mine) handle.cancel();
+    else handle.abandon();
+  });
+
   const stranded = missingLinks();
   setLinksWaiting(stranded, false);
   for (const clip of stranded) setClipSize(clip, 0);
-  thawLinks();
-  linkProgress(null, "");
-  setStatus("Stopped getting links — what's listed is ready to save.");
+  retireFetchBar();
+  if (message) setStatus(message);
   // The links that did land, and the clips now marked "no link yet", are all grid state worth
   // keeping: a reload would otherwise chase the same links all over again.
   grid.schedulePush();
 }
 
 /**
- * Fills in the video links of every clip still missing one, updating the cards and the progress
- * bar as they arrive. Runs detached from the fetch that produced the clips.
+ * Asks the server to walk the links this page is missing, and follows the walk.
+ *
+ * Fired and forgotten: the fetch that produced the clips has already reported, and the cards fill in
+ * behind it. A walk is already running more often than not — a reload, a second tab, the tail of a
+ * profile fetch — and the server appends this page's clips to it rather than starting a second walk
+ * over the same clip pages, so calling this twice is free.
  */
-async function resolveMissingLinks() {
+function resolveMissingLinks() {
   const targets = missingLinks();
   if (!targets.length) {
-    // Nothing to chase: if a scrape had left the bar up, this is the phase that would have taken
-    // it over, so retire it here rather than stranding an indeterminate bar with no owner.
+    // Nothing to chase: if a scrape had left the bar up, this is the phase that would have taken it
+    // over, so retire it here rather than stranding an indeterminate bar with no owner.
     retireFetchBar();
     return;
   }
 
-  // Only one pass at a time: a second fetch supersedes the first, and the old pass must not
-  // clear the new pass's controller when it unwinds.
-  linkController?.abort();
-  const controller = new AbortController();
-  linkController = controller;
-  publishFlags();
-  const { signal } = controller;
+  const links = targets.map((clip) => clip.link);
 
-  const total = targets.length;
-  let done = 0;
-  let failed = 0;
-  let unanswered = 0;
-  linkProgress(0, `Getting clip links 0/${total}`);
-  // Tell the size pump to keep its batch open: links are landing, so a size request that went
-  // out now would be asking about one clip instead of the hundred that follow it.
-  activeLinkPasses++;
-  freezeForLinks();
-
-  try {
-    await resolveClipUrls(
-      targets,
-      (clip, url) => {
-        // `undefined` means nobody answered for this clip — the server was unreachable or the
-        // stream broke. It is not a verdict on the clip, so the card must not read "unavailable"
-        // and the clip must stay in `missingLinks()` for the next pass to try again. Its size
-        // stays open too: a clip we may yet link has a size we may yet learn.
-        if (url === undefined) {
-          setLinksWaiting([clip], false);
-          done++;
-          unanswered++;
-          linkProgress(done / total, `Getting clip links ${done}/${total}`);
-          return;
-        }
-
-        setClipUrl(clip, url);
-        // A clip we're never going to link also has a size we're never going to learn, so close
-        // it out — otherwise the summary keeps its "still counting" plus sign forever.
-        if (url) probeClipSizes([clip]);
-        else setClipSize(clip, 0);
-
-        done++;
-        if (!url) failed++;
-        linkProgress(done / total, `Getting clip links ${done}/${total}${failed ? ` · ${failed} unavailable` : ""}`);
-        // Debounced, so a pass that resolves a thousand links is a handful of writes, not a
-        // thousand. A disguised clip's link costs a whole clip page to obtain; losing one to a
-        // reload means paying for it again.
-        grid.schedulePush();
-      },
-      { signal }
-    );
-  } finally {
-    activeLinkPasses--;
-    wakeSizePump();
-    // Only the pass still holding `linkController` may hand the page back — a superseded pass
-    // leaves it frozen for the pass that replaced it, and a cancelled pass has thawed already.
-    // Clearing it first matters: the sync helpers below read `linkController` to decide whether
-    // anything is still running, so thawing while it's set would just re-lock everything.
-    const current = linkController === controller;
-    if (current) linkController = null;
-    if (current && !signal.aborted) thawLinks();
-    if (current) publishFlags();
+  // Already watching one: hand it the new clips rather than starting a second walk. The server
+  // appends the ones it hasn't queued and answers with the same job, so a second fetch, or an
+  // adoption that brought in clips from a sibling tab, costs one small request and no extra clip
+  // pages. The watch already installed reports the answers and cleans up when the walk ends.
+  if (linkHandle) {
+    void linkHandle.append(links);
+    return linkHandle.promise;
   }
 
-  if (signal.aborted) return;
+  const handle = startLinkFetch(links, { onSnapshot: reportLinks });
+  linkHandle = handle;
+  publishFlags();
 
-  retireFetchBar();
-  // Two different endings: clips Medal said no to, and clips the server never spoke about. The
-  // second group is still on the page and still savable, so it must not read as a loss.
-  const notes = [];
-  if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn't be read`);
-  if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn't get an answer`);
-  if (notes.length) setStatus(`${notes.join(", and ")}.`);
+  // The walk is running now, and the size pump should keep its batch open: links are landing, so a
+  // size request that went out now would be asking about one clip instead of the hundred after it.
+  activeLinkPasses++;
+
+  void handle.ready.then((ready) => {
+    if (linkHandle !== handle) return;
+    linkOwned = ownsJob(ready, linkClaim.claimed());
+    if (ready.status !== "attached") {
+      // Nothing to follow — the server had nothing to do, or wouldn't answer. Either way this page
+      // isn't watching anything, and the flags have to say so.
+      linkHandle = null;
+      publishFlags();
+      retireFetchBar();
+      if (ready.message) setStatus(ready.message);
+      return;
+    }
+    // Remember the id of a walk this tab started, so a reload can claim it back.
+    if (linkOwned) linkClaim.claim(ready.job);
+  });
+
+  return handle.promise.then((outcome) => {
+    activeLinkPasses--;
+    wakeSizePump();
+    if (linkHandle !== handle) return outcome;
+    linkHandle = null;
+    linkOwned = false;
+    linkClaim.release(handle.jobId());
+    publishFlags();
+    retireFetchBar();
+
+    // Two different endings: clips Medal said no to, and clips the walk never spoke about. The second
+    // group is still on the page and still savable, so it must not read as a loss.
+    const notes = [];
+    const failed = Number(outcome?.failed) || 0;
+    const unanswered = Number(outcome?.unanswered) || 0;
+    if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn\u2019t be read`);
+    if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn\u2019t get an answer`);
+    if (notes.length) setStatus(`${notes.join(", and ")}.`);
+    return outcome;
+  });
+}
+
+/**
+ * Picks up a walk this tab started before it reloaded, or one another tab is running.
+ *
+ * The claim is what tells the two apart: with an id, this page asks for *that* walk, and its Cancel
+ * button is live; without one it asks blind, which is the documented way to browse whatever is
+ * running — and `ownsJob` then declines to let it be cancelled.
+ */
+function resumeLinks() {
+  // A page that is already watching one — a fetch started it while the boot resume was still waiting
+  // on the collection — has the walk it needs, and a second watch would give the page two bars.
+  if (linkHandle) return linkHandle.promise;
+
+  const claimed = linkClaim.claimed();
+  const handle = watchRunningLinks({ job: claimed, onSnapshot: reportLinks });
+  linkHandle = handle;
+  publishFlags();
+  // Links are landing, so the size pump should keep its batch open rather than send a request per
+  // clip — the same reason a fresh request above holds it.
+  activeLinkPasses++;
+
+  void handle.ready.then((ready) => {
+    if (linkHandle !== handle) return;
+    linkOwned = ownsJob(ready, claimed);
+    if (ready.status !== "attached" || ready.running === false) {
+      // Nothing to follow, which is the ordinary case on load and not worth a word.
+      linkHandle = null;
+      publishFlags();
+      return;
+    }
+    if (linkOwned) linkClaim.claim(ready.job);
+  });
+
+  return handle.promise.then((outcome) => {
+    activeLinkPasses--;
+    wakeSizePump();
+    if (linkHandle !== handle) return outcome;
+    linkHandle = null;
+    linkOwned = false;
+    linkClaim.release(handle.jobId());
+    publishFlags();
+    retireFetchBar();
+    return outcome;
+  });
 }
 /**
  * Insert `clips` into the list at `at`, skipping anything already there, and return the ones that
@@ -613,14 +728,16 @@ async function fetchProfiles(profiles, at = 0) {
 }
 async function onFetchClicked() {
   // The button doubles as the cancel control while a fetch is running.
-  if (profileHandle || fetchController || linkController) {
+  if (profileHandle || fetchController || linkHandle) {
     // Only a scrape this page started can actually be stopped; on one it merely joined, the button
     // detaches and the other page keeps its read.
     const joinedOnly = !!profileHandle && !profileOwned;
-    const hadOwnWork = !!fetchController || !!linkController;
+    const hadOwnWork = !!fetchController || (!!linkHandle && linkOwned);
     releaseScrape();
     fetchController?.abort();
-    if (linkController) cancelLinkPass();
+    // A walk this page only joined is left running — its urls are landing in the stored grid whether
+    // or not this tab is still looking at them, and another tab may be waiting on them.
+    if (linkHandle) releaseLinkWatch("Stopped following that link fetch — it's still running on the server.");
     publishFlags();
     // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
     // really is still going and this page was never in a position to stop it.
@@ -660,10 +777,11 @@ async function onFetchClicked() {
     added += profileResult.added;
 
     // Cancelled means cancelled — including a profile-only paste, where nothing downstream would
-    // otherwise notice. Without this the tail below runs anyway: it starts a fresh link pass, which
-    // refreezes the page the user just unfroze and replaces "Stopped reading @name." with "Getting
-    // clip links…", so the cancel looks like it did nothing. The report still goes out, because
-    // what the user did was stop something and they're owed to know it stopped.
+    // otherwise notice. Without this the tail below runs anyway: it starts a fresh link walk, which
+    // takes the progress bar back from the message the cancel just wrote and replaces "Stopped
+    // reading @name." with "Getting clip links…", so the cancel looks like it did nothing. The
+    // report still goes out, because what the user did was stop something and they're owed to know
+    // it stopped.
     if (signal.aborted) {
       resetPage();
       render();
@@ -717,7 +835,7 @@ async function onFetchClicked() {
  * run at once and a bare `GET` attaches to whichever the server lists first, so without the id a
  * reload can land on a different profile's scrape and fill the grid with clips nobody asked for.
  * With no claim (a second tab, or a plain load) it asks blind, which is the documented way to
- * browse whatever is running — and `ownsScrape` then declines to let it be cancelled.
+ * browse whatever is running — and `ownsJob` then declines to let it be cancelled.
  */
 async function resumeScrape() {
   let watched;
@@ -757,6 +875,8 @@ async function resumeScrape() {
     onFetchClicked,
     /** Picks up a scrape this tab started before it reloaded, or one another tab is running. */
     resumeScrape,
+    /** Picks up a link walk this tab started before it reloaded, or one another tab is running. */
+    resumeLinks,
     /** Lets go of the scrape, stopping it on the server only when this page started it. */
     releaseScrape,
     probeClipSizes,
@@ -765,13 +885,13 @@ async function resumeScrape() {
     /**
      * Aborts the in-page work as the page goes away, leaving its state alone.
      *
-     * The scrape and the save are not touched: they run on the server's clock and the next load
-     * re-attaches to them. Only the passes that die with the page are stopped here — and nothing is
-     * reset, because a page parked in the back/forward cache comes back to the queue it had.
+     * The scrape, the save and the link walk are not touched: they run on the server's clock and the
+     * next load re-attaches to them. Only the passes that die with the page are stopped here — and
+     * nothing is reset, because a page parked in the back/forward cache comes back to the queue it
+     * had.
      */
     abortInFlight: () => {
       fetchController?.abort();
-      linkController?.abort();
       sizeController?.abort();
     },
     /**
@@ -779,20 +899,22 @@ async function resumeScrape() {
      *
      * "Clear collection" needs this rather than `abortInFlight`: the grid is going away, so a probe
      * still in flight would write sizes into clip objects nothing is displaying, and a page must not
-     * stay frozen behind a link pass for clips that no longer exist. The queue is emptied and the
+     * keep drawing a walk's progress bar for clips that no longer exist. The queue is emptied and the
      * generation bumped, which is what retires a pump that's still unwinding.
      */
     stopEverything: () => {
       releaseScrape();
       fetchController?.abort();
-      linkController?.abort();
-      linkController = null;
+      // The walk is stopped rather than merely unwatched: its clips are about to be deleted, and a
+      // walk that carries on is spending clip pages on a grid that no longer exists. A walk this page
+      // only joined is left to the tab that asked for it.
+      releaseLinkWatch();
+      activeLinkPasses = 0;
       sizeController?.abort();
       sizeController = null;
       sizeQueue = [];
       sizeGeneration++;
       sizePump = null;
-      linksFrozen = false;
       publishFlags();
     },
   };

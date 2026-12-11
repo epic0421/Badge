@@ -12,8 +12,8 @@
 // poll (it passes back the `count` it was given), so a page that comes back halfway through is
 // redrawn from `clips` while one that's been watching isn't sent the profile again from the start.
 //
-// The clips arrive without their video urls (most of a profile's clips are disguised); the browser
-// fills those in from POST /resolve.
+// The clips arrive without their video urls (most of a profile's clips are disguised); a link job
+// fills those in on the server's clock (see ./links.js).
 
 import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
 import { cancelProfileJob, findJob, runningJob, snapshotPayload, startProfileJob } from "../jobs/profile-jobs.js";

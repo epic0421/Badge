@@ -208,7 +208,7 @@ export function markSaved(clips, marks) {
  *
  * Membership and order follow `cards` exactly — a clip the server doesn't list was removed, by this
  * tab or another — but a clip both sides have keeps *its own object*, with its identity intact. That
- * matters because the size pump and the link pass hold references to the clip objects they're working
+ * matters because the size pump and the link walk hold references to the clip objects they're working
  * on, and swapping those out for look-alikes would leave a probe writing its answer into an object
  * nothing is displaying any more.
  *
@@ -284,7 +284,7 @@ export async function clearStoredCollection({ signal } = {}) {
 // at a time, and pushing each page would be a full-grid upload every few seconds; one push per quiet
 // gap says the same thing.
 const PUSH_DEBOUNCE_MS = 400;
-// …but never longer than this. A link pass on a big profile streams for minutes, and a debounce alone
+// …but never longer than this. A link walk on a big profile lands answers for minutes, and a debounce alone
 // would sit out the whole thing and persist nothing until it ended — so a reload mid-pass would lose
 // every link paid for so far. This puts a floor under how much work a reload can cost.
 const PUSH_MAX_WAIT_MS = 5_000;
@@ -417,7 +417,7 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
     const sent = state.clips.map(cardForClip);
     // The reply is deliberately not adopted: this page is the only writer of *this* grid while it's
     // showing it (a sibling's change arrives as an announcement and is re-read whole), and replacing
-    // `state.clips` here would swap every clip object out from under the size pump and the link pass,
+    // `state.clips` here would swap every clip object out from under the size pump and the link walk,
     // both of which hold references to the ones currently in flight.
     const answer = await saveCollection(state.clips, { keepalive });
     if (answer.ok) {

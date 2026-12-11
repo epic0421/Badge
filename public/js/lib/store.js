@@ -1,7 +1,7 @@
 // A tiny observable for the handful of page-wide flags several modules read and one writes.
 //
 // The page has a few booleans that everything else keys off: is a fetch running, is a save running,
-// is a link pass holding the collection frozen, is the size pump still draining. Before this, each
+// is the size pump still draining. Before this, each
 // was reached through a callback handed from module to module (the flows were handed `syncClearButton`
 // and `saveOwnsGrid` and `isFetching` and so on, ~20 call sites and a pair of lazy arrows to break the
 // cycle between the two flows). A flag that two modules read and one writes doesn't need to be passed

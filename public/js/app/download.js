@@ -338,7 +338,7 @@ function failedCards(snapshot) {
  * that can never succeed.
  *
  * A card whose grid clip is marked `linkFailed` — Medal refused its link outright, the one failure
- * `app/resolve.js` treats as permanent — is a guaranteed second failure, so it's counted separately
+ * the link walk treats as permanent — is a guaranteed second failure, so it's counted separately
  * rather than offered again. Everything else (a dropped connection, a CDN hiccup, a clip the grid has
  * since dropped) is retryable.
  *
@@ -414,7 +414,7 @@ function buildDownloadEntries(clips) {
  * size and so never marks it final.
  *
  * The fields that describe *work this page is doing* are still left out on purpose. `sizeQueued` would
- * claim a probe this page never started, and `linkWaiting` would claim a link pass that doesn't exist —
+ * claim a probe this page never started, and `linkWaiting` would claim a walk this page never asked for —
  * so a card whose link is still missing says "getting link…" only once the new page has actually
  * started one (see `restoreCollection`).
  */

@@ -14,7 +14,10 @@ as `{"error":"…"}`.
 | `GET` | `/profile` | One JSON snapshot of a running or finished profile job |
 | `DELETE` | `/profile` | Stop a profile job by id |
 | `POST` | `/sizes` | Many CDN urls → file sizes (streamed) |
-| `POST` | `/resolve` | Many clip links → video urls (streamed) |
+| `POST` | `/links` | Many clip links → starts a link walk (job), answers its snapshot |
+| `GET` | `/links` | One JSON snapshot of a running or finished link walk |
+| `DELETE` | `/links` | Stop a link walk by id |
+| `POST` | `/resolve` | Many clip links → video urls (streamed, one-off) |
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
@@ -46,23 +49,23 @@ falling through to the file lookup and reporting `404`.
 ```
 
 A clip Medal disguises comes back with `"url": ""` and `"needsUrl": true` — its real file costs
-a whole clip page to obtain, so it isn't paid for up front. The browser asks for those
-separately from `/resolve` and paints them in as they land. See
+a whole clip page to obtain, so it isn't paid for up front. Those are chased afterwards by a
+[`/links` job](#post-links), which writes each url into the stored collection as it lands. See
 [Disguised clips](how-it-works.md#disguised-clips).
 
 ---
 
 ## Jobs
 
-`/profile` and `/download` both run as **jobs**: the work happens on the server's clock, not on the
-connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
+`/profile`, `/links` and `/download` all run as **jobs**: the work happens on the server's clock, not
+on the connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
 `GET` answers that same snapshot again, on demand, as often as you like. Nothing is pushed and no
 connection is held open, so a reload, a navigation or a phone locking simply means the next question
 went unanswered for a while — the scrape or save carries on regardless, and any page can ask it how
 it's going.
 
-Each job has an id — a UUID for a profile read, 24 hex digits for a save. The two verbs that go
-with `POST` are the same on both endpoints:
+Each job has an id — a UUID for a profile read, 24 hex digits for a link walk or a save. The two
+verbs that go with `POST` are the same on all three endpoints:
 
 ```bash
 curl "http://localhost:21475/download?job=<id>"   # ask that job how it's going
@@ -243,8 +246,8 @@ limited us, so some clips are missing"), or when the profile is simply empty. `e
 for what's worth retrying — without that split, a quiet profile and a broken fetch look
 identical.
 
-The clips arrive without their video urls (most of a profile's clips are disguised); the browser
-fills those in from `POST /resolve`.
+The clips arrive without their video urls (most of a profile's clips are disguised); a
+[`/links` job](#post-links) fills those in afterwards.
 
 | Limit | Value |
 | --- | --- |
@@ -300,7 +303,84 @@ the CDN, which measured ~10× faster on a full profile.
 
 ---
 
+## `POST /links`
+
+Chases the video urls of disguised clips as a **job** (see [Jobs](#jobs)), and writes each one into
+the stored collection the moment it's known.
+
+```bash
+curl -X POST http://localhost:21475/links \
+     -H 'content-type: application/json' \
+     -d '{"links": ["https://medal.tv/clips/abc"]}'
+```
+
+Answers `202` with the walk's snapshot, and `GET /links` answers it again from then on:
+
+```json
+{
+  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
+  "failed": 0, "unanswered": 0, "urls": [ { "link": "…", "url": "https://cdn.medal.tv/…" } ],
+  "joined": false, "added": 2
+}
+```
+
+`urls` is only what has arrived since the caller last asked — it passes back the `done` it was given
+as `?seen=` — so a page that has been watching is sent the answers it hasn't painted and nothing
+else. A page that reloaded sends no `seen` and is handed the whole list.
+
+The slicing continues after the walk is over, which matters more than it looks: the page that
+*started* the walk doesn't hold the urls itself — the server wrote them into its copy of the
+collection — so a page whose walk finished before its first poll is still owed the answers.
+
+Each url is one of three things, because the three mean different things to the page:
+
+| Answer | Meaning |
+| --- | --- |
+| a url | here it is; it goes into the stored card |
+| `""` (`failed`) | Medal was asked and refused. Permanent; the card says "unavailable" and stops asking |
+| nothing (`unanswered`) | nobody answered — Medal unreachable, the server restarting. Says nothing about the clip, so it stays chaseable |
+
+A refusal is deliberately *not* written into the stored card: a blank there reads as "no url yet" and
+would be chased again. Recording it as a verdict is the page's job, because verdicts live on the cards
+the page pushes.
+
+Asking while a walk is running **joins** it rather than starting a second one, and only the links it
+hasn't already queued are added — so a reload, a second tab, and the tail of a profile read all cost
+Medal one walk over the same clip pages. `joined` says which of the two happened, and `added` how many
+links the walk didn't already have.
+
+| Limit | Value |
+| --- | --- |
+| Links per request | 5,000 (the size of the whole collection) |
+| Parallel lookups | 12 |
+| Concurrent walks | 1 |
+
+The parallelism matches `POST /resolve`'s: both walk the same rate-limited clip page, and two walkers
+each at the limit would be double the traffic Medal allows.
+
+---
+
+## `GET /links`
+
+```bash
+curl "http://localhost:21475/links"                    # whichever walk is running
+curl "http://localhost:21475/links?job=<id>&seen=40"
+```
+
+One JSON snapshot, in the shape `POST /links` answered with. This is the question a page asks on a
+timer, and the way back to a walk it started and lost by reloading, or one running in another tab.
+
+`?job=` must name a walk the server still remembers; a malformed id is a `400` and an unknown one a
+`404`, which is an ordinary answer rather than a failure — those clips are already resolved or already
+abandoned. `?seen=` is the same optimisation as `/profile`'s, and the same rule applies if it's left
+off: the whole list comes back.
+
+---
+
 ## `POST /resolve`
+
+One-off version of the same lookup: it answers a single clip in one request, which is the right shape
+for a retry and the wrong shape for a thousand. The page's background pass uses `/links` instead.
 
 ```bash
 curl -N -X POST http://localhost:21475/resolve \

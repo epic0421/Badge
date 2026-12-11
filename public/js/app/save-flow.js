@@ -15,7 +15,7 @@
 // The page's controls come in as collaborators, exactly as `createCollectionSync` takes its own, so
 // the whole flow can be driven from a test with no page. The one thing it doesn't take is a callback
 // per control: the flow publishes `saving` to `store` and the page's subscriber re-syncs everything
-// that depends on it, including the freeze the save shares with a link pass.
+// that depends on it, including the freeze the grid goes behind while a batch runs.
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard, partitionFailed } from "./download.js";
@@ -413,10 +413,10 @@ async function lookForRunningSave() {
  * Only the clips come back, never the work: `clipFromCard` leaves out `sizeQueued` and `linkWaiting`,
  * so the sizes are re-probed here rather than left waiting on a probe that died with an old page.
  *
- * The link pass is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
- * and the pass is slow by design; a save is using the same CDN socket pool right now, and starting
- * the walk underneath it would slow the download the user is actually waiting on. So a card whose
- * link this page never got says "no link yet" — the same honest wording `cancelLinkPass` uses — and
+ * The link walk is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
+ * and the walk is slow by design; a save is using the same socket pool right now, and starting a walk
+ * underneath it would slow the download the user is actually waiting on. So a card whose link this
+ * page never got says "no link yet" — the same honest wording a cancelled walk leaves behind — and
  * its size is closed out so the summary stops hinting at a total that isn't coming. (The batch is
  * looking up that link itself; it just has no reason to tell the page it did.)
  *

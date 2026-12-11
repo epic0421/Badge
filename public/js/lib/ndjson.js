@@ -1,8 +1,8 @@
 // @ts-check
 // Reading a `application/x-ndjson` response one record at a time.
 //
-// Both /sizes and /resolve stream: one JSON object per line, flushed as soon as it's ready, so
-// the page can paint progress instead of waiting for the slowest item. Lines arrive split across
+// /metadata, /sizes and /download all stream: one JSON object per line, flushed as soon as it's
+// ready, so the page can paint progress instead of waiting for the slowest item. Lines arrive split across
 // network chunks, so the trailing fragment has to be held back until its rest turns up.
 //
 // A torn final line (the stream died mid-object) is dropped rather than thrown: a partial answer

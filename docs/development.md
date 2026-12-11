@@ -62,7 +62,8 @@ src/                     the server
     clips.js             POST /metadata (many clip links -> clip records)
     profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
     sizes.js             POST /sizes (bulk file-size probe, streamed)
-    resolve.js           POST /resolve (streams clip video urls)
+    links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
+    resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
     collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held on the server)
 
@@ -71,15 +72,16 @@ src/                     the server
     store.js             the one grid, in a JSON file: replace, tick, merge, empty, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
-    job-store.js         the registry and finished-job sweep both jobs share
+    job-store.js         the registry and finished-job sweep all three jobs share
     profile-jobs.js      a profile scrape as a resumable job
+    link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls into the grid
     download-jobs.js     a save batch as a resumable job
 
   medal/                 everything that reads Medal itself (API + HTML)
     clip.js              reads one clip's info (API first, then page fallback)
     clip-url.js          finds the real file for a clip Medal shows as login-only
     clip-html.js         pulls clip data out of a clip page (JSON-LD, then meta tags)
-    records.js           turns Medal's clip records into our clip shape (profile/resolve)
+    records.js           turns Medal's clip records into our clip shape (profile, resolve)
     profile.js           reads every clip on a medal.tv/u/<name> profile
     url-cache.js         remembers resolved urls until each one's own signature expires
     guest-session.js     Medal guest tokens: sign-up, pool, budget-aware rotation on 401/429
@@ -116,8 +118,8 @@ public/                  what the browser loads
 
     app/                 long-running jobs and the state they share
       state.js           the list of clips
-      fetch-flow.js      everything "Fetch clips" starts: the metadata pass, the size pump, the
-                         link pass, and following a profile scrape
+      fetch-flow.js      everything "Fetch clips" starts: the metadata pass, the size pump, and
+                         following a profile scrape and a link walk
       save-flow.js       everything "Download" starts: the batch, its progress bar, the Retry
                          offer, and the idle watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
@@ -125,7 +127,7 @@ public/                  what the browser loads
       collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection),
                          and decides when those writes happen
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
-      resolve.js         asks for clip video urls as they arrive (POST /resolve)
+      links.js           follows the server's url walk and paints each answer on its card
 
     ui/                  everything that touches the DOM
       render.js          drawing clip cards + status text
@@ -141,7 +143,7 @@ public/                  what the browser loads
       http.js            one JSON request, and the three ways it can fail
       job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
       job-watch.js        the idle page's slower ask: did another tab start a save?
-      scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
+      job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
       tab-bridge.js      tells sibling tabs the grid changed, so they re-read it from the server
       leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 

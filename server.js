@@ -13,6 +13,7 @@ import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/r
 import { handleSizes } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
+import { handleLinks, handleLinksStatus, handleLinksCancel } from "./src/routes/links.js";
 import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
@@ -20,6 +21,7 @@ import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
 import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
 import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
+import { shutdownJobs as shutdownLinkJobs } from "./src/jobs/link-jobs.js";
 import { collectionStore } from "./src/collection/store.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
@@ -122,6 +124,9 @@ const routes = createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
+  handleLinks,
+  handleLinksStatus,
+  handleLinksCancel,
   handleCollection,
   serveStatic,
 });
@@ -129,7 +134,7 @@ const routes = createRoutes({
 // The API paths, so the access log can log a request at info but a page's file lookups at debug.
 const API_PATHS = routes.apiPaths();
 
-// The two job endpoints, which a page asks two different questions of.
+// The job endpoints, which a page asks two different questions of.
 //
 // A `GET` with no `?job=` is asked once per page load: "is anything running?" (see `resumeRunningJobs`
 // in public/js/main.js). `404` is that question's documented answer when nothing is, so it's not a
@@ -139,7 +144,7 @@ const API_PATHS = routes.apiPaths();
 // that job runs, so a ten-minute batch would write several hundred identical lines per tab. It's
 // debug either way. A `404` naming a job still means that job was finished and forgotten, which is
 // why the level is chosen from the status too rather than from the path alone.
-const JOB_STATUS_PATHS = new Set(["/download", "/profile"]);
+const JOB_STATUS_PATHS = new Set(["/download", "/profile", "/links"]);
 
 const server = http.createServer(
   {
@@ -340,7 +345,7 @@ async function shutdown(signal) {
 
   // Stop new jobs and unwind the running ones before closing the sockets, so a viewer attached to
   // a cancelled batch sees its terminal line instead of a stream that simply stops.
-  await Promise.all([shutdownDownloadJobs(), shutdownProfileJobs()]);
+  await Promise.all([shutdownDownloadJobs(), shutdownProfileJobs(), shutdownLinkJobs()]);
 
   // The grid is written on a debounce, so the last change may still be queued. Flush it now, or a
   // restart would come back to a grid a few seconds older than the one the user was looking at.
