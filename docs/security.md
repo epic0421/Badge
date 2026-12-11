@@ -115,10 +115,13 @@ This is defence in depth rather than the main line: the app builds its DOM with 
 never evals, so there's no injection point to close today. But a fixed CSP means a future mistake
 gets caught in the console instead of in production, and it costs nothing.
 
-`script-src` allows `'unsafe-inline'` only because two boot scripts in `index.html` paint the
-Advanced panel before the module loads (they exist to avoid a visible flash on reload). Everything
-else is locked to this origin; thumbnails are allowed from `https://*.medal.tv` because that's
-where they live.
+`script-src` is `'self'` plus a per-response nonce. The nonce exists because `index.html` carries
+three inline scripts — the import map and two boot scripts that paint the Advanced panel before the
+module loads (they avoid a visible flash on reload). Each response mints a fresh nonce, stamps it on
+those three tags and names it in the header, so no *other* inline script is ever allowed. Every other
+file (CSS, JS, JSON, even a 404) gets `script-src 'self'` with no nonce at all, because none of them
+legitimately contain inline script. Everything else is locked to this origin; thumbnails are allowed
+from `https://*.medal.tv` because that's where they live.
 
 ---
 

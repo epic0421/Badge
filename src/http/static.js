@@ -1,8 +1,26 @@
 // Serves the files in public/, plus shared/ which the browser imports directly.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PUBLIC_DIR, SHARED_DIR } from "../config.js";
+import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./security-headers.js";
+
+/** Files that hold no inline script get the strictest policy the app can state. */
+const CSP_STRICT = contentSecurityPolicy(null);
+
+/**
+ * The one file that is edited on its way out, and the marker it carries.
+ *
+ * index.html has three inline tags (the import map and two boot scripts), so its CSP needs a nonce
+ * that matches them; the nonce is minted per response, so it can't be in the file on disk.
+ * Everything else is streamed untouched.
+ *
+ * Compared by resolved path, not by suffix or content-type: a file someone drops into public/ must
+ * not be able to claim a nonce by calling itself "index.html" in a subdirectory.
+ */
+const NONCE_FILE = path.join(PUBLIC_DIR, "index.html");
+export const NONCE_MARKER = "%%CSP_NONCE%%";
 
 // Two roots because the link-parsing rules in shared/ must be the same code on both ends.
 // Everything else the browser loads lives in public/.
@@ -110,12 +128,17 @@ export function serveStatic(request, response, pathname) {
   const filePath = resolveStaticPath(requested);
 
   if (!filePath) {
-    response.writeHead(404, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff" });
+    response.writeHead(404, { ...SECURITY_HEADERS_BASE, "content-security-policy": CSP_STRICT, "content-type": "text/plain; charset=utf-8" });
     response.end("not found");
     return;
   }
 
   const stat = fs.statSync(filePath);
+  // The page's body depends on a per-response nonce, so the file's own etag no longer describes
+  // what we send. Revalidating it would let a browser keep an old body and re-run its inline boot
+  // scripts against a nonce the CSP no longer lists — the panel would silently stop applying saved
+  // settings. So this one file always gets a fresh body.
+  const rewritten = filePath === NONCE_FILE;
   const etag = etagFor(stat);
   // HTTP dates have one-second resolution, so truncate mtime to match what we advertise — and
   // compare against the same truncated value, or a file touched mid-second would look newer
@@ -129,29 +152,55 @@ export function serveStatic(request, response, pathname) {
   // `no-cache` below: always revalidate, but revalidate cheaply.
   const ifNoneMatch = request.headers["if-none-match"];
   const ifModifiedSince = request.headers["if-modified-since"];
-  const notModified = ifNoneMatch
-    ? etagMatches(ifNoneMatch, etag)
-    : ifModifiedSince
-      ? mtimeSeconds <= Date.parse(ifModifiedSince)
-      : false;
+  const notModified = !rewritten &&
+    (ifNoneMatch
+      ? etagMatches(ifNoneMatch, etag)
+      : ifModifiedSince
+        ? mtimeSeconds <= Date.parse(ifModifiedSince)
+        : false);
 
   if (notModified) {
-    response.writeHead(304, { etag, "last-modified": lastModified, "cache-control": "no-cache" });
+    response.writeHead(304, { ...SECURITY_HEADERS_BASE, "content-security-policy": CSP_STRICT, etag, "last-modified": lastModified, "cache-control": "no-cache" });
     response.end();
     return;
   }
 
-  response.writeHead(200, {
+  // Set here rather than left to server.js so a file's policy is right wherever the handler runs.
+  // server.js sets the same strict value first for every request; writeHead replaces it by name.
+  const headers = {
+    ...SECURITY_HEADERS_BASE,
+    "content-security-policy": CSP_STRICT,
     "content-type": CONTENT_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream",
     // no-cache: revalidate every load, so a redeploy shows up on the next refresh without
     // the user having to hard-reload. The ETag/Last-Modified above make that revalidation a
     // bodyless 304 for anything the browser already holds.
     "cache-control": "no-cache",
-    etag,
     "last-modified": lastModified,
     "x-content-type-options": "nosniff",
-  });
+  };
+  if (!rewritten) headers.etag = etag;
 
+  if (rewritten) {
+    // Minted here rather than in server.js because this is the only place that knows the request
+    // resolved to *the* index.html — the header and the body have to agree, and matching on the
+    // url in server.js would have to repeat the traversal-safe resolution to be as strict.
+    //
+    // Hex, not base64: a base64 nonce can contain '+' or '/', and the CSP nonce parser rejects
+    // those, so the inline scripts get blocked even though the header and the attribute match.
+    const nonce = crypto.randomBytes(16).toString("hex");
+    // Small enough to hold in memory (a few KB), and it must be, since the length has to be
+    // correct after the substitution rather than taken from the file's stat.
+    let body = fs.readFileSync(filePath, "utf8").replaceAll(NONCE_MARKER, nonce);
+    response.writeHead(200, {
+      ...headers,
+      "content-length": Buffer.byteLength(body),
+      "content-security-policy": contentSecurityPolicy(nonce),
+    });
+    response.end(body);
+    return;
+  }
+
+  response.writeHead(200, headers);
   const stream = fs.createReadStream(filePath);
   // A client that hangs up mid-file would otherwise leave the fd open until GC.
   response.on("close", () => stream.destroy());

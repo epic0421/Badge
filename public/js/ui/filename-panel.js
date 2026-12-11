@@ -29,10 +29,10 @@ const formatSelect = document.getElementById("filename-date-format");
 // Locked while a bulk save runs, so names can't change mid-download.
 let locked = false;
 
-// The preview uses the time the page loaded, so it looks like a real clip but stays put.
-// The inline boot script in index.html seeds this exact instant so its pre-paint preview
-// matches ours byte-for-byte (otherwise the time can tick over and the text flickers).
-const PAGE_LOAD_DATE = window.__medalPageLoad || new Date().toISOString();
+// The preview uses the time the page loaded, so it looks like a real clip but stays put rather
+// than ticking. It's the one part of the panel the boot script in index.html leaves to us, because
+// painting it there would mean duplicating this module's filename code.
+const PAGE_LOAD_DATE = new Date().toISOString();
 const sampleClip = () => ({
   game: "Minecraft",
   username: "username",
