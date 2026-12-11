@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import { startProfileFetch, watchRunningProfile } from "../../public/js/app/profile.js";
+import { PUBLIC_DIR } from "../../src/config.js";
 
 /** The single JSON answer both profile endpoints give. */
 const json = (value, status = 200) =>
@@ -63,6 +66,37 @@ test("a bare GET reports no `joined` at all, rather than a misleading false", as
   }
 });
 
+test("a Cancel pressed during the start request still stops the scrape", async () => {
+  // Same race as the download view: the button is live during the POST, but the id only exists once
+  // the server answers, so a fast click used to be dropped and the scrape ran on.
+  let releasePost;
+  const postArrives = new Promise((resolve) => (releasePost = resolve));
+  const previous = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const method = (options.method || "get").toUpperCase();
+    const key = `${method} ${url.split("?")[0]}`;
+    seen.push(key);
+    if (key === "POST /profile") {
+      await postArrives;
+      return json({ job: "j7", state: "running", running: true, count: 0, clips: [], newClips: [], joined: false });
+    }
+    if (key === "DELETE /profile") return json({ job: "j7", state: "cancelled", running: false, count: 0, clips: [], newClips: [] });
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+  try {
+    const scrape = startProfileFetch("https://medal.tv/u/name", { timer: frozenTimer() });
+    await scrape.cancel(); // pressed while the POST is still in flight
+    assert.ok(!seen.includes("DELETE /profile"), "nothing to stop yet — the id hasn't arrived");
+    releasePost();
+    await scrape.ready;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(seen.includes("DELETE /profile"), "the remembered cancel is sent once the id lands");
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
 test("a page that names a scrape that's been forgotten goes idle rather than adopting another", async () => {
   // Up to four scrapes run at once, so a 404 must not fall back to "whichever is running" — those
   // clips belong to a different profile, and filling the grid with them would look like a result.
@@ -114,4 +148,25 @@ test("cancel leaves the watch running so the page learns the scrape stopped", as
   } finally {
     restore();
   }
+});
+
+// ---- releaseScrape: don't cancel a scrape this page only joined ----
+//
+// main.js can't be imported by node --test (import map + real DOM), so the wiring is checked against
+// the source, as ./tab-bridge.test.js does. The bug: a Cancel pressed before the start request
+// answered ran `releaseScrape` while `profileOwned` was still `false` — and a scrape this page *did*
+// start is indistinguishable from one it merely joined until `ready` answers. Cancelling on that
+// guess would stop a read the other tab is waiting on.
+
+const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+
+test("releaseScrape decides ownership from the settled answer, not the pre-ready flag", () => {
+  const start = MAIN.indexOf("function releaseScrape(");
+  assert.notEqual(start, -1);
+  const body = MAIN.slice(start, MAIN.indexOf("\n}", start) + 2);
+  // It must not cancel synchronously on the possibly-stale `profileOwned` flag.
+  assert.doesNotMatch(body, /if\s*\(\s*owned\s*\)\s*handle\.cancel\(\);/);
+  // It must wait for `ready` and use ownsScrape (the same rule watchScrape uses) before cancelling.
+  assert.match(body, /handle\.ready[\s\S]*ownsScrape\(/, "ownership is read from the settled answer");
+  assert.match(body, /if\s*\(\s*mine\s*\)\s*handle\.cancel\(\);[\s\S]*else\s+handle\.abandon\(\);/);
 });

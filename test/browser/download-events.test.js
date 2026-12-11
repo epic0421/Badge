@@ -350,6 +350,39 @@ test("cancel leaves the watch running so the page learns the batch stopped", asy
   }
 });
 
+test("a Cancel pressed during the start request still stops the batch", async () => {
+  // The Cancel button is live the moment the POST goes out, but the batch's id only exists once the
+  // server answers. A fast click used to arrive with nothing to name and did nothing at all — the
+  // batch ran on. The intent is now remembered and sent as soon as the id lands.
+  let releasePost;
+  const postArrives = new Promise((resolve) => (releasePost = resolve));
+  const previous = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, options = {}) => {
+    const method = (options.method || "get").toUpperCase();
+    const key = `${method} ${url.split("?")[0]}`;
+    seen.push(key);
+    if (key === "POST /download") {
+      await postArrives; // hold the start open, so cancel() is called before the id exists
+      return json(running({ job: "j7", total: 4 }));
+    }
+    if (key === "DELETE /download") return json({ job: "j7", cancelled: true, total: 4, done: 0, failed: 0 });
+    throw new Error(`unexpected fetch: ${method} ${url}`);
+  };
+  try {
+    const download = startDownload(CLIPS, { timer: frozenTimer() });
+    await download.cancel(); // pressed while the POST is still in flight
+    assert.ok(!seen.includes("DELETE /download"), "nothing to stop yet — the id hasn't arrived");
+    releasePost(); // the server answers, the id exists
+    await download.ready;
+    // Give the deferred cancel (fired from `follow`) a tick to send its DELETE.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(seen.includes("DELETE /download"), "the remembered cancel is sent once the id lands");
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
 test("a save request carries the fields a mirrored card is drawn from", async () => {
   // The server never uses title/game/username/thumbnail to do the download. It echoes them back in
   // the snapshot, which is what lets a second tab draw the batch's cards instead of blank tiles.
