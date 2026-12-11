@@ -36,26 +36,26 @@ test("a write replaces the whole grid, and echoes what it kept", () => {
 
   // Wholesale, not merged: a card missing from the second write is gone, because the page always
   // sends the whole grid it's showing and a merge would have to guess what "absent" meant.
-  const kept = store.set([card("https://medal.tv/c/3")]);
+  const { cards: kept } = store.set([card("https://medal.tv/c/3")]);
   assert.deepEqual(kept.map((c) => c.link), ["https://medal.tv/c/3"]);
   assert.deepEqual(store.get().map((c) => c.link), ["https://medal.tv/c/3"]);
 });
 
 test("a saved clip's savedAs and savedAt survive the round trip", () => {
   const store = createCollectionStore();
-  const kept = store.set([card("https://medal.tv/c/1", { savedAs: "My Clip.mp4", savedAt: "2026-01-01T00:00:00.000Z" })]);
+  const { cards: kept } = store.set([card("https://medal.tv/c/1", { savedAs: "My Clip.mp4", savedAt: "2026-01-01T00:00:00.000Z" })]);
   assert.equal(kept[0].savedAs, "My Clip.mp4");
   assert.equal(kept[0].savedAt, "2026-01-01T00:00:00.000Z");
 
   // A card that was never saved carries them as empty, so a page can tell the two apart.
-  const plain = store.set([card("https://medal.tv/c/2")]);
+  const { cards: plain } = store.set([card("https://medal.tv/c/2")]);
   assert.equal(plain[0].savedAs, "");
   assert.equal(plain[0].savedAt, "");
 });
 
 test("a card that isn't clip-shaped is dropped rather than stored", () => {
   const store = createCollectionStore();
-  const kept = store.set([
+  const { cards: kept } = store.set([
     null,
     "not an object",
     {}, // no link and no url: a tile that does nothing when clicked
@@ -69,15 +69,22 @@ test("a card that isn't clip-shaped is dropped rather than stored", () => {
 test("a write past the card cap keeps the head of the list, not the tail", () => {
   const store = createCollectionStore();
   const cards = Array.from({ length: MAX_CARDS + 50 }, (_, i) => card(`https://medal.tv/c/${i}`));
-  const kept = store.set(cards);
+  const { cards: kept, dropped } = store.set(cards);
   assert.equal(kept.length, MAX_CARDS);
   assert.equal(kept[0].link, "https://medal.tv/c/0", "losing the tail of a list beats losing the list");
+  assert.equal(dropped, 50, "and the caller is told how many clips didn't fit, so it can say so");
+});
+
+test("a write within the cap reports nothing dropped", () => {
+  const store = createCollectionStore();
+  const { dropped } = store.set([card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
+  assert.equal(dropped, 0);
 });
 
 test("a non-array write stores nothing rather than throwing", () => {
   const store = createCollectionStore();
-  assert.deepEqual(store.set(undefined), []);
-  assert.deepEqual(store.set("clips"), []);
+  assert.deepEqual(store.set(undefined).cards, []);
+  assert.deepEqual(store.set("clips").cards, []);
 });
 
 test("ticking a clip is one write, and doesn't rewrite the grid", () => {
@@ -269,7 +276,7 @@ test("a write keeps a saved mark the incoming card doesn't carry", () => {
   store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
 
   // A stale tab pushes the same clip back without the mark. The mark stays.
-  const kept = store.set([card("https://medal.tv/clips/abc")]);
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc")]);
   assert.equal(kept[0].savedAs, "abc.mp4");
   assert.equal(kept[0].savedAt, "2026-12-11T01:00:00.000Z");
 });
@@ -281,7 +288,7 @@ test("a write keeps the mark across the two spellings of a clip link", () => {
   store.stampSaved("https://medal.tv/games/fifa/clips/abc", "abc.mp4", "t");
 
   // The tab pushes the short spelling back without a mark; matching by clip id keeps it.
-  const kept = store.set([card("https://medal.tv/clips/abc")]);
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc")]);
   assert.equal(kept[0].savedAs, "abc.mp4", "clip id, not link string, is the match key");
 });
 
@@ -290,7 +297,7 @@ test("a write still honours a mark the incoming card does carry", () => {
   store.set([card("https://medal.tv/clips/abc", { savedAs: "old.mp4", savedAt: "old" })]);
 
   // An incoming card that carries its own mark wins — the page is authoritative about its own grid.
-  const kept = store.set([card("https://medal.tv/clips/abc", { savedAs: "new.mp4", savedAt: "new" })]);
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc", { savedAs: "new.mp4", savedAt: "new" })]);
   assert.equal(kept[0].savedAs, "new.mp4");
   assert.equal(kept[0].savedAt, "new");
 });
@@ -301,7 +308,7 @@ test("a write to a different clip doesn't borrow another clip's mark", () => {
   store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
 
   // A grid that no longer contains the saved clip gains nothing from the old mark.
-  const kept = store.set([card("https://medal.tv/clips/xyz")]);
+  const { cards: kept } = store.set([card("https://medal.tv/clips/xyz")]);
   assert.equal(kept.length, 1);
   assert.equal(kept[0].savedAs, "", "an unrelated clip is not stamped");
 });

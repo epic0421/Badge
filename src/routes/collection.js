@@ -52,7 +52,10 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         }
         // Echo what was kept, not what was sent: cards that failed sanitisation were dropped, and a
         // page that adopted the server's answer rather than its own intent can't drift from it.
-        return sendJson(response, { clips: store.set(body.clips) });
+        // `dropped` is how many valid clips the card cap cut off the end — the page tells the user,
+        // because losing the tail of a big list silently looks like the clips vanished.
+        const { cards, dropped } = store.set(body.clips);
+        return sendJson(response, dropped ? { clips: cards, dropped } : { clips: cards });
       }
 
       case "PATCH": {
