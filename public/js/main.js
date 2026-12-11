@@ -871,6 +871,14 @@ async function followSave(download, progress) {
   // Anything that doesn't end up locking the page has no watch left to refresh.
   if (ready.status !== "attached" && saveHandle === download) saveHandle = null;
 
+  // The server took this batch, so it supersedes the last one's failures and the Retry button stops
+  // offering a set that's no longer current. Only now — a "busy" or an error below leaves the set (and
+  // the button) untouched, because those clips were never saved and are still worth another go.
+  if (ready.status === "attached") {
+    retryableFailed = [];
+    setRetryButton(0);
+  }
+
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
     // already in the downloads folder — but the page has to come back out of its saving state.
@@ -982,10 +990,11 @@ async function startSave(clips = selectedClips()) {
     return;
   }
 
-  // Any save — a fresh one or a retry — supersedes the last batch's failures, so the button stops
-  // offering a set that's no longer current.
-  retryableFailed = [];
-  setRetryButton(0);
+  // The last batch's failures are *not* discarded here. A save can be refused — the server answers
+  // "busy" when another batch is already running, or an error when it can't be reached — and on those
+  // paths nothing was saved, so the clips the Retry button offers are still exactly the ones worth
+  // trying again. Clearing the set before the request would drop them on a refusal that changed
+  // nothing. It's cleared in `followSave`, once the server has actually accepted this batch.
 
   // Whatever was waiting to be written goes now: `saveController` blocks pushes from here on, so a
   // tick made seconds before pressing Download would otherwise never reach the server.
