@@ -5,9 +5,9 @@
 // hours later all draw the same grid without any copying — and the page stops being the place a clip
 // list can be lost.
 //
-// The grid belongs to a *browser*, not a machine: the server keys it to the cookie in
-// ../../../src/collection/identity.js, so a second browser reaching the same server gets its own
-// empty grid rather than inheriting somebody else's.
+// There is one grid per server instance, not one per browser: the app has no login and binds to
+// loopback by default, so whoever can reach the port is the same person. It used to be keyed to a
+// per-browser cookie, which only separated two browsers on one machine.
 //
 // Three writes, matching the three things the page actually does: `saveCollection` says "this is the
 // grid", `patchSelection` says "this clip is ticked", and `patchCards` says "these few cards changed" —
@@ -154,7 +154,7 @@ export async function patchSelection(updates, { signal } = {}) {
 /** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
 export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
-/** The stored grid, or null when this browser has nothing stored or the server couldn't be reached. */
+/** The stored grid, or null when the grid is empty or the server couldn't be reached. */
 export async function loadCollection({ signal } = {}) {
   try {
     const response = await fetch("/collection", { signal });
@@ -166,7 +166,7 @@ export async function loadCollection({ signal } = {}) {
   }
 }
 
-/** Empties this browser's collection. */
+/** Empties the grid. */
 export async function clearStoredCollection({ signal } = {}) {
   try {
     const response = await fetch("/collection", { method: "DELETE", signal });

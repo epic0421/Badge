@@ -97,6 +97,18 @@ export const ALLOWED_HOSTS = readSetting("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)
 export const OUTPUT_DIR = readSetting("OUTPUT_DIR", path.join(APP_ROOT, "downloads"));
 
 /**
+ * Where the server keeps its own small state — currently just the clip grid (see
+ * `src/collection/store.js`). Separate from `OUTPUT_DIR` on purpose: that folder is the user's,
+ * full of the clips they asked for, and they should be able to clear it without losing what's on
+ * screen, or vice versa.
+ *
+ * Defaults to `<APP_ROOT>/data`. Under Docker it's `/data/state`, which the Compose files
+ * bind-mount from the host — the app directory is mounted read-only, so the grid has to live on a
+ * writable mount or a restart would find the write fail.
+ */
+export const DATA_DIR = readSetting("DATA_DIR", path.join(APP_ROOT, "data"));
+
+/**
  * Where a page we failed to parse is written for inspection. Defaults to the system temp dir
  * so it works when the app directory is mounted read-only (as it is in the Docker setup), and
  * stays outside `public/` so a dump of a Medal page can never be served to a browser.

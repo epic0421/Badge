@@ -20,6 +20,7 @@ import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
 import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
 import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
+import { collectionStore } from "./src/collection/store.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
@@ -340,6 +341,10 @@ async function shutdown(signal) {
   // Stop new jobs and unwind the running ones before closing the sockets, so a viewer attached to
   // a cancelled batch sees its terminal line instead of a stream that simply stops.
   await Promise.all([shutdownDownloadJobs(), shutdownProfileJobs()]);
+
+  // The grid is written on a debounce, so the last change may still be queued. Flush it now, or a
+  // restart would come back to a grid a few seconds older than the one the user was looking at.
+  collectionStore.flush();
 
   server.close((error) => {
     if (error) log.error("error while closing", { error });

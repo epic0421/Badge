@@ -18,6 +18,7 @@ Everything Docker-related lives in the `docker` folder:
 | `docker/Dockerfile.dockerignore` | what `COPY` may see; the name is what BuildKit looks for beside the Dockerfile |
 | `docker/.env.example` | template for the required `docker/.env` |
 | `docker/downloads/` | where saved clips land |
+| `docker/state/` | where the server keeps its own state (the clip grid) |
 
 The two Compose files aren't two copies of the same config. `compose.build.yml` inherits everything
 from `compose.yml` with `extends` and adds only a `build:` block and a local `image:` name, so the
@@ -140,21 +141,22 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 
 | | |
 | --- | --- |
-| Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and a `docker/downloads` bind mount at `/data/downloads` for saved clips |
+| Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and bind mounts at `/data/downloads` (saved clips) and `/data/state` (the clip grid) |
 | Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
 | Network | the app listens on `0.0.0.0` *inside* the container, and the published port is bound to whatever `BIND_ADDRESS` says — defaulted to `127.0.0.1` in the `ports:` line, so only your own machine can reach it |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
-The app writes to `/tmp` (the guest-token cache and the failed-page dump) and to `/data/downloads`
-(the downloaded clips). `/data/downloads` is bind-mounted from `docker/downloads` on the host, so
-your clips survive the container and you can open them directly. The host folder has to be writable
-by the uid the container runs as — 1000 unless you built the image with different ids, see
-[Running as your own user](#running-as-your-own-user). Compose creates `docker/downloads` if it's
-missing; if you create it with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads`
-fixes it. The memory cap bounds how big a *single* clip can be, not the size of the whole save — each
-clip streams to disk in bounded pieces.
+The app writes to `/tmp` (the guest-token cache and the failed-page dump), to `/data/downloads` (the
+downloaded clips) and to `/data/state` (the clip grid). Both `/data` folders are bind-mounted from
+`docker/downloads` and `docker/state` on the host, so your clips and your grid survive the container
+and you can open the clips directly. The host folders have to be writable by the uid the container runs
+as — 1000 unless you built the image with different ids, see
+[Running as your own user](#running-as-your-own-user). Compose creates them if they're missing; if you
+create one with `sudo` and it ends up root-owned, `chown 1000:1000 docker/downloads` fixes it. The
+memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams to
+disk in bounded pieces.
 
 Shutdown is coordinated across three places. The server installs a `SIGTERM` handler that refuses
 new connections, then cancels any save or profile scrape still running and waits for those to let go

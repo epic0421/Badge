@@ -18,7 +18,7 @@ as `{"error":"…"}`.
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
-| `GET` | `/collection` | The clip grid this browser is showing |
+| `GET` | `/collection` | The clip grid on screen |
 | `PUT` | `/collection` | Replace it |
 | `PATCH` | `/collection` | Tick clips, or update a few cards, without a full rewrite |
 | `DELETE` | `/collection` | Empty it |
@@ -438,19 +438,20 @@ because there's only ever one batch and reading about the wrong one costs nothin
 
 The clip grid the page is showing, held on the server. It's what makes a reload keep the tiles, and
 what lets a second tab — or a third, or a tenth — open onto the same list instead of an empty one.
+There is one grid per server instance, and it survives a restart.
 
 ```bash
-curl -c jar -b jar http://localhost:21475/collection
+curl http://localhost:21475/collection
 {"clips":[]}                                  # nothing stored yet
 
-curl -c jar -b jar -X PUT --data-binary @clips.json http://localhost:21475/collection   # replace the grid
+curl -X PUT --data-binary @clips.json http://localhost:21475/collection   # replace the grid
 {"clips":[{"link":"https://medal.tv/games/x/clips/abc","title":"…","selected":true}]}
 ```
 
-The browser is identified by a `badge_client` cookie the server mints on its first reply, so there's
-nothing to log in to. It's `HttpOnly; SameSite=Strict; Path=/` and a session cookie: every tab and
-window of one browser shares a collection, another browser on the same machine never sees it, and
-closing the browser discards it. See [security.md](security.md#the-collection-cookie).
+There's no login and no identity: the app binds to loopback by default, so whoever can reach the port
+is the same person. It used to be keyed to a `badge_client` cookie so each browser had its own grid;
+that only separated two browsers on one machine, and cost a cookie, a per-client cap and an idle sweep.
+See [security.md](security.md#the-clip-grid).
 
 `PUT` (which `curl` sends as `-X PUT`) replaces the grid wholesale; a full write is never merged, because a merge
 would have to guess whether a card missing from it meant "removed" or "not sent yet", and guessing
@@ -461,10 +462,10 @@ exists for the one write that can't afford the grid: the save a page makes as th
 which the browser only finishes if it's small.
 
 ```bash
-curl -b jar -X PATCH --data '{"updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
+curl -X PATCH --data '{"updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/collection
 
-curl -b jar -X PATCH --data-binary @changed.json http://localhost:21475/collection   # {"cards":[…]}
+curl -X PATCH --data-binary @changed.json http://localhost:21475/collection   # {"cards":[…]}
 ```
 
 A card patch is upsert only — it updates a card in place, appends one the grid doesn't have, and can
@@ -480,15 +481,13 @@ carries no `selected` field at all) round-trip as "these are the clips the user 
 | Status | When |
 | --- | --- |
 | `400` | the body isn't `{"clips": […]}`, `{"updates": […]}` or `{"cards": […]}` |
-| `404` | `PATCH` for a browser with nothing stored — send the whole grid instead |
+| `404` | `PATCH` against an empty grid — send the whole grid instead |
 | `413` | body over 12.8 MB, or more than 5 000 cards or selection updates at once |
 
 | Limit | Value |
 | --- | --- |
-| Cards per collection | 5 000 — past that, the tail is dropped rather than the write refused |
+| Cards in the grid | 5 000 — past that, the tail is dropped rather than the write refused |
 | Body size | 12.8 MB — derived as 5 000 cards × 2 560 bytes, the widest card real clip data produces |
-| Collections held | 8 browsers — the least recently written is evicted |
-| Idle collection | reaped after 7 days |
 
 ---
 

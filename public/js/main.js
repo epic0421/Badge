@@ -46,10 +46,10 @@ const selectedClips = () => state.clips.filter((clip) => clip.selected !== false
 
 // ---- The collection, as the server holds it ----
 //
-// The grid lives on the server, keyed by a cookie that names this browser (see
-// ../../../src/collection/store.js). That's what makes a reload, a duplicated tab, and a tab opened
-// hours later all draw the same clips without anything being copied between them — and it's what lets
-// the page be a renderer of server state rather than the one place a clip list can be lost.
+// The grid lives on the server, one per instance (see ../../../src/collection/store.js). That's what
+// makes a reload, a duplicated tab, and a tab opened hours later all draw the same clips without
+// anything being copied between them — and it's what lets the page be a renderer of server state
+// rather than the one place a clip list can be lost.
 //
 // Three writes, matching the three things a person actually does: "this is the grid" (a debounced
 // `PUT`), "this clip is ticked" (a `PATCH` carrying only the changed clips), and — only as the page is

@@ -65,12 +65,11 @@ src/                     the server
     sizes.js             POST /sizes (bulk file-size probe, streamed)
     resolve.js           POST /resolve (streams clip video urls)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
-    collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held per browser)
+    collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held on the server)
 
   collection/            the grid the page shows, held on the server
     cards.js             the one shape a clip takes when handed back to a page, and its limits
-    identity.js          the cookie that says "this browser", and the flags that make it load-bearing
-    store.js             one collection per browser: replace, tick, empty, and the caps on both
+    store.js             the one grid, in a JSON file: replace, tick, merge, empty, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep both jobs share
