@@ -18,7 +18,7 @@
 //
 // `username`, `note` and `error` are only filled in once the scrape is over. The clips arrive without
 // their video urls (most of a profile's clips are disguised); the browser fills those in from
-// POST /resolve. The finished list is the sorted one, so a page that comes back late
+// a link job afterwards. The finished list is the sorted one, so a page that comes back late
 // gets the order the collection is meant to read rather than the order the pages happened to
 // arrive in.
 

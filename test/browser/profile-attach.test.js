@@ -165,7 +165,22 @@ test("releaseScrape decides ownership from the settled answer, not the pre-ready
   const body = FETCH.slice(start, FETCH.indexOf("\n}", start) + 2);
   // It must not cancel synchronously on the possibly-stale `profileOwned` flag.
   assert.doesNotMatch(body, /if\s*\(\s*owned\s*\)\s*handle\.cancel\(\);/);
-  // It must wait for `ready` and use ownsScrape (the same rule watchScrape uses) before cancelling.
-  assert.match(body, /handle\.ready[\s\S]*ownsScrape\(/, "ownership is read from the settled answer");
+  // It must wait for `ready` and use ownsJob (the same rule watchScrape uses) before cancelling.
+  assert.match(body, /handle\.ready[\s\S]*ownsJob\(/, "ownership is read from the settled answer");
   assert.match(body, /if\s*\(\s*mine\s*\)\s*handle\.cancel\(\);[\s\S]*else\s+handle\.abandon\(\);/);
+});
+
+test("releaseLinkWatch decides ownership the same way, and cleans the clips it strands", () => {
+  const start = FETCH.indexOf("function releaseLinkWatch(");
+  assert.notEqual(start, -1);
+  const body = FETCH.slice(start, FETCH.indexOf("\n}", start) + 2);
+  assert.doesNotMatch(body, /if\s*\(\s*linkOwned\s*\)\s*handle\.cancel\(\);/);
+  assert.match(body, /handle\.ready[\s\S]*ownsJob\(/, "ownership is read from the settled answer");
+  assert.match(body, /if\s*\(\s*mine\s*\)\s*handle\.cancel\(\);[\s\S]*else\s+handle\.abandon\(\);/);
+  // Clips left without a link must stop saying "getting link…" — no walk this page is following is
+  // going to answer them — and their sizes close out so the summary stops promising a total that
+  // isn't coming. They are *not* marked failed: the next load chases them again, which is the whole
+  // point of the three-valued answer.
+  assert.match(body, /setLinksWaiting\(stranded, false\)/);
+  assert.match(body, /grid\.schedulePush\(\)/);
 });

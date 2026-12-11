@@ -11,20 +11,21 @@
 //                     `resumeSave`), so a refresh costs nothing — no prompt
 //   the collection    is held on the server (see ../../../src/collection/store.js), so a refresh
 //                     brings the grid back — no prompt
-//   a profile read    survives as a job, but the size and link passes running behind it do not — so
-//                     it still asks, for their sake rather than its own
+//   a profile read    survives as a job, but the metadata and size passes running behind it do not —
+//                     so it still asks, for their sake rather than its own
 //   the metadata pass lives in this page's `fetch()`; it dies with the tab and can't be resumed
-//   the link pass     same, and it's the slow one (a disguised clip costs a whole clip page each)
-//   the size pass     same, and it's the wide one — a thousand clips is a thousand CDN round trips
-//                     that a reload would pay for all over again
+//   the link walk     survives as a job too, and pays for its clip pages on the server's clock, so a
+//                     refresh costs nothing — which is why it isn't in `fetching` at all
+//   the size pass     same as the metadata pass, and it's the wide one — a thousand clips is a
+//                     thousand CDN round trips that a reload would pay for all over again
 //
-// A save outranks everything else. It's the job that runs for minutes, and a link or size pass can be
-// running underneath it; prompting because of the *shorter* of the two would be the opposite of what
-// the prompt is for.
+// A save outranks everything else. It's the job that runs for minutes, and a size pass can be running
+// underneath it; prompting because of the *shorter* of the two would be the opposite of what the
+// prompt is for.
 
 /**
  * @param {{ fetching?: boolean, saving?: boolean, sizing?: boolean }} [states]
- * `fetching`: a profile read, the metadata pass, or the link pass is in progress
+ * `fetching`: a profile read or the metadata pass is in progress
  * `saving`: a save batch is in flight on the server
  * `sizing`: file sizes are still being probed from the CDN
  * @returns {boolean}

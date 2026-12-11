@@ -50,6 +50,9 @@ export function createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
+  handleLinks,
+  handleLinksStatus,
+  handleLinksCancel,
   handleCollection,
   serveStatic,
 }) {
@@ -71,6 +74,11 @@ export function createRoutes({
   add("DELETE", "/profile", { handler: handleProfileCancel });
   add("POST", "/sizes", { handler: handleSizes });
   add("POST", "/resolve", { handler: handleResolve });
+  // Filling in disguised clips is a job the server owns, so it's addressed three ways too: the urls
+  // it earns are written into the stored grid as they land, which is what makes them outlive the tab.
+  add("POST", "/links", { handler: handleLinks });
+  add("GET", "/links", { handler: handleLinksStatus });
+  add("DELETE", "/links", { handler: handleLinksCancel });
   // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });

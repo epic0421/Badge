@@ -151,7 +151,7 @@ test("merging lays a card over the one it matches, in the same slot", () => {
 });
 
 test("merging adds a card the grid doesn't have yet, at the end", () => {
-  // A link pass that resolved a new clip's size between pushes is exactly this: the card is new to
+  // A link walk that resolved a new clip's size between pushes is exactly this: the card is new to
   // the server but the grid around it is unchanged, so only the new card needs sending.
   const store = createCollectionStore();
   store.set([card("https://medal.tv/c/1")]);

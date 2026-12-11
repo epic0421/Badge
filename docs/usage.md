@@ -47,16 +47,20 @@ link plays it fine. Badge fetches the real file the way the clip page does — s
 [Disguised clips](how-it-works.md#disguised-clips).
 
 Those clips are *not* resolved during the profile read — each one costs a whole clip page.
-Instead the read hands every clip over immediately (title, thumbnail, link) and the page fills
-the video links in behind the list as they arrive, counting up as it goes:
+Instead the read hands every clip over immediately (title, thumbnail, link) and a link walk chases
+the rest on the server, counting up as it goes:
 
 ```
-Getting clip links 412/932 · 3 unavailable
+Getting clip links 412/932
 ```
 
-The collection is on screen in about two seconds either way. The page is frozen while links are
-being chased, because saving a clip before its link lands is a clip that fails — **Fetch clips**
-doubles as the cancel control, and what's listed when you stop is exactly what's ready to save.
+The collection is on screen in about two seconds either way, and stays usable while the links land —
+you can tick clips, change the filename, or start a download of what's already resolved. Closing the
+tab doesn't stop the walk either: it keeps going, writes each url into the saved collection as it
+finds it, and the next page you open picks the count up where it left off.
+
+**Fetch clips** doubles as the cancel control for the walk, and what's listed when you stop is
+exactly what's ready to save.
 
 Only clips Medal won't hand over at all end up without a link, and those are reported as
 `couldn't be read`.
@@ -181,10 +185,9 @@ The phrases worth knowing:
 | `Nothing new to add — those clips are already in your collection.` | The links were fetched, but added nothing. |
 | `Paste some Medal links first.` | The box was empty. |
 | `3 links couldn't be read` | Medal wouldn't hand those pasted links over. |
-| `Getting clip links 412/932` | Video links are still arriving in the background. |
-| `Getting clip links 412/932 · 5 unavailable` | …and 5 of them Medal won't give us at all. |
-| `5 clips couldn't be read.` | The background link pass finished with 5 dead clips. |
-| `Stopped getting links — what's listed is ready to save.` | You cancelled a link pass. |
+| `Getting clip links 412/932` | The server is still chasing video links in the background. |
+| `5 clips couldn't be read, and 2 clips didn't get an answer.` | The walk finished: 5 clips Medal won't hand over, 2 it never spoke about (worth another go). |
+| `Stopped following that link fetch — it's still running on the server.` | You cancelled the page's view of a walk another tab started, or one you're rejoining. |
 | `Stopped reading @name.` | You cancelled a profile read. |
 | `@name has no public clips.` | A real answer, not a failure — the profile is empty. |
 | `@name: Medal rate limited us, so some clips are missing` | The profile is bigger than what could be read. |

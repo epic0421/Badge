@@ -330,8 +330,8 @@ async function followedCategories(userId) {
  *
  * The clips come back without their video urls: most of a profile's clips are disguised, and
  * chasing all of them costs minutes of clip pages for clips the user may never touch. The
- * browser fetches the urls it needs from POST /resolve instead, so a profile read is quick and
- * the links fill in underneath. See ../routes/resolve.js.
+ * link job fetches the urls it needs afterwards, so a profile read is quick and the links fill in
+ * underneath it. See ../jobs/link-jobs.js.
  *
  * `note` is a ready-made explanation when we couldn't read the whole profile, else "".
  */

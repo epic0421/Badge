@@ -18,7 +18,8 @@ test("a refresh during a save is free, so nothing is asked", () => {
 });
 
 test("a refresh mid-fetch is asked about", () => {
-  // The metadata pass and the link pass live in this page's fetch() and die with the tab.
+  // The metadata pass lives in this page's fetch() and dies with the tab. A link walk doesn't — it
+  // runs on the server's clock — which is why the walk isn't folded into `fetching` at all.
   assert.equal(needsLeaveWarning({ fetching: true }), true);
   assert.equal(needsLeaveWarning({ fetching: true, sizing: true }), true);
 });

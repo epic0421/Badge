@@ -38,7 +38,7 @@ textarea {
 }
 textarea::placeholder { color: var(--text-faint); }
 textarea:focus { outline: none; border-color: var(--accent); }
-/* Frozen while a fetch, link pass or save runs. Kept legible (not washed out) so the links
+/* Frozen while a fetch or a save runs. Kept legible (not washed out) so the links
    stay readable mid-job, but dimmed and non-interactive like the other disabled controls. */
 textarea:disabled {
   cursor: not-allowed;

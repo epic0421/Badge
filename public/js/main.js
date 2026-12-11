@@ -10,8 +10,8 @@
 // instead of duplicated across both flows.
 //
 // What they are *not* handed is a callback per control. The handful of page-wide flags everything
-// keys off — a fetch running, a save running, sizes still probing, a link pass holding the grid
-// frozen — live in one observable (`lib/store.js`) that each flow writes and this file watches. The
+// keys off — a fetch running, a save running, sizes still probing — live in one observable
+// (`lib/store.js`) that each flow writes and this file watches. The
 // subscriber below is the only thing that turns those flags into buttons, so a flow never has to know
 // what a control is, and the two flows no longer need to reach each other at all.
 
@@ -60,15 +60,19 @@ const selectedClips = () => downloadable(state.clips.filter((clip) => clip.selec
 // scheduler, the leave prompt) — and the alternative was a getter and a re-sync callback threaded
 // through both factories, which is how the two flows ended up needing each other at construction.
 //
-// `busy` is deliberately *not* stored. It's the same question as "is anything holding the grid
-// frozen", which is `linksFrozen || saving`, and a flag that's always derivable from two others is a
-// flag that eventually disagrees with them.
+// `busy` is deliberately *not* stored. It's the same question as "is a save holding the grid
+// frozen", and a flag that's always derivable from another is a flag that eventually disagrees with
+// it. It used to be `linksFrozen || saving`, which was two flags for one fact: the link pass froze the
+// grid only because it died with the tab, and now that the walk runs on the server's clock the cards
+// stay live under it.
+//
+// There's no flag for the walk either. Nothing decides anything on it: the leave prompt stays quiet
+// about work that outlives the tab, the clear buttons ignore a walk that writes nothing the grid
+// doesn't already hold, and the size pump reads the flow's own count rather than a flag.
 const store = createStore({
   fetching: false,
   saving: false,
   sizing: false,
-  linksFrozen: false,
-  linkPassRunning: false,
 });
 
 // ---- The collection, as the server holds it ----
@@ -151,8 +155,8 @@ function adoptStoredCards(cards) {
 
 // ---- The two flows ----
 //
-// Everything "Fetch clips" starts (the metadata pass, the size pump, the link pass, and following a
-// profile scrape) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
+// Everything "Fetch clips" starts (the metadata pass, the size pump, and following a profile scrape
+// and a link walk) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
 // the Retry offer, and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
 // They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`,
@@ -199,26 +203,29 @@ const save = createSaveFlow({
  *
  * Every control that depends on what's running is re-synced here, from the snapshot the store just
  * handed over — so a flow finishing a step ends by publishing its flags and gets all of this for
- * free, in one place, in the same order. `setBusy` is derived rather than stored: the grid is frozen
- * by a link pass or a save, and whichever ends first hands the page back to the other.
+ * free, in one place, in the same order. `setBusy` is derived rather than stored: only a save freezes
+ * the grid, because only a save is writing into clips the user is looking at.
  */
-store.subscribe(({ saving, linksFrozen, linkPassRunning }) => {
-  setBusy(linksFrozen || saving);
+store.subscribe(({ saving }) => {
+  setBusy(saving);
   syncClearButton();
-  // The filename panel belongs to whichever long job needs it: a link pass, or a save.
-  setFilenameLock(linkPassRunning || saving);
+  // Only a save locks the filename panel, because only a save reads the name while it runs: a batch
+  // builds every file name up front, so changing it mid-download would leave the files on disk with
+  // names the panel no longer shows. A link walk doesn't read the name at all.
+  setFilenameLock(saving);
   syncFetchButton();
 });
 
 /**
  * Clearing is dead weight while anything is in flight, and so is the links box: pasting or
- * editing links during a fetch, a link pass or a save only invites a mismatch between what
- * the box says and what's actually running. Both clear buttons and the box share the same
+ * editing links during a fetch or a save only invites a mismatch between what the box says and
+ * what's actually running. Both clear buttons and the box share the same
  * "anything in flight" test, so they're kept in step here and every caller gets all three free.
  *
- * "In flight" means a profile read, the metadata pass, the link pass or a save — the link pass
- * outlives the fetch that started it, so anything narrower lets the buttons unlock while work is
- * still writing into clips that are about to be thrown away.
+ * "In flight" means a profile read, the metadata pass, or a save — the first two outlive the click
+ * that started them, so anything narrower lets the buttons unlock while work is still writing into
+ * clips that are about to be thrown away. A link walk is not in the list: it runs on the server's
+ * clock, writes nothing the grid doesn't already hold, and clearing the collection stops it.
  */
 function syncClearButton() {
   const running = store.get("fetching") || store.get("saving");
@@ -234,7 +241,7 @@ function syncClearButton() {
  */
 function syncFetchButton() {
   // A save owns the page's Cancel button, so while one runs this button is never the cancel control —
-  // even when a link pass or a scrape is still in flight behind it. Showing "Cancel" here and then
+  // even when a link walk or a scrape is still in flight behind it. Showing "Cancel" here and then
   // disabling it (below) gave the page two red Cancel buttons, one of which did nothing.
   const saving = store.get("saving");
   const running = !saving && store.get("fetching");
@@ -332,11 +339,11 @@ linksBox.addEventListener("input", () => {
 
 // ---- Leaving the page ----
 //
-// A save and a profile scrape both run on the server's clock, so leaving the page doesn't stop them
-// — it only detaches this page, and the next load picks them up again (see `resumeRunningJobs`
-// below). Cancelling them here would undo the whole point of that: a tab that merely joined another
-// tab's batch must not stop it by closing. What genuinely dies with the page is the in-page work —
-// the metadata pass, the link pass and the size pump — so that's all this stops.
+// A save, a profile scrape and a link walk all run on the server's clock, so leaving the page doesn't
+// stop them — it only detaches this page, and the next load picks them up again (see
+// `resumeRunningJobs` below). Cancelling them here would undo the whole point of that: a tab that
+// merely joined another tab's batch must not stop it by closing. What genuinely dies with the page is
+// the in-page work — the metadata pass and the size pump — so that's all this stops.
 //
 // The prompt follows the same split, and it matters more than it looks: a save is the job that runs
 // for minutes, so "refreshing kills your download" is the impression a blanket prompt would leave,
@@ -446,6 +453,10 @@ async function resumeRunningJobs() {
   save.startJobWatch();
   save.resumeSave();
   fetchFlow.resumeScrape();
+  // Last, and only after the adoption above has settled: a walk paints urls onto the cards the
+  // adoption just drew, so following it first would have it answering about clips that aren't on the
+  // page yet.
+  fetchFlow.resumeLinks();
 }
 
 // A tab that has been in the background has been throttled, so its bar is showing whatever it read

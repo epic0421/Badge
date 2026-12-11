@@ -4,7 +4,7 @@
 // record shape, so the field rename into our clip shape lives here — a clip looks the same
 // whichever way it arrived. The awkward case is a clip Medal is pretending is private: its real
 // file costs a whole page to obtain (see ./clip-url.js for why), so it's marked `needsUrl` and
-// left for `resolveLinks` below rather than paid for during the read.
+// left for `resolveLinks` below, or for the link job, rather than paid for during the read.
 
 import { clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
 import { realVideoUrl } from "./clip-url.js";
@@ -14,7 +14,10 @@ import { runPool } from "../utils/concurrency.js";
 // and Medal rate-limits that page hard, so this is deliberately lower than the parallelism the
 // clip-list walks use. Past ~12 the extra workers mostly earn 429s and sit out the 10s window
 // they were told to wait for, which is slower than asking fewer at a time.
-const MAX_PARALLEL_URL_LOOKUPS = 12;
+//
+// Exported because the link job (../jobs/link-jobs.js) walks the same pages and has to share the
+// one number: two walkers each at twelve would be twenty-four against a limit that allows seven.
+export const MAX_PARALLEL_URL_LOOKUPS = 12;
 
 /**
  * True for a clip Medal is pretending is private: it flags the record `requireLogin` and puts
@@ -30,7 +33,7 @@ function isDisguised(item) {
  *
  * A disguised clip comes back with an empty `url` and `needsUrl: true`: its real file costs a
  * whole clip page to obtain, so it isn't worth paying for up front — the browser asks for it
- * lazily (see ../routes/resolve.js) and only for the clips it's actually going to show or save.
+ * lazily (see ../jobs/link-jobs.js) and only for the clips it's actually going to show or save.
  */
 export function toClip(item) {
   const disguised = isDisguised(item);

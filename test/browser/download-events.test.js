@@ -457,7 +457,7 @@ test("a snapshot card becomes a clip record the page can render", () => {
   assert.equal(clip.sizeProbed, true);
 
   // The fields that describe work *this page* is doing must not come back: they'd claim a size probe
-  // or a link pass that no longer exists.
+  // or a link walk that no longer exists.
   assert.equal(clip.sizeQueued, undefined);
   assert.equal(clip.linkWaiting, undefined);
   assert.equal(clip.linkFailed, false);

@@ -17,8 +17,7 @@ import { createStore } from "../../public/js/lib/store.js";
 // them to the shared store it's handed. So a fresh flow must leave every flag it owns false, and the
 // store is the only channel through which the page learns what's running.
 
-const freshStore = () =>
-  createStore({ fetching: false, saving: false, sizing: false, linksFrozen: false, linkPassRunning: false });
+const freshStore = () => createStore({ fetching: false, saving: false, sizing: false });
 
 test("the fetch flow loads with no DOM and exposes the page's controls", () => {
   const store = freshStore();
@@ -28,6 +27,7 @@ test("the fetch flow loads with no DOM and exposes the page's controls", () => {
     "onFetchClicked",
     "resumeScrape",
     "releaseScrape",
+    "resumeLinks",
     "probeClipSizes",
     "resolveMissingLinks",
     "missingLinks",
@@ -37,13 +37,7 @@ test("the fetch flow loads with no DOM and exposes the page's controls", () => {
     assert.equal(typeof fetch[fn], "function", `${fn} must be callable`);
   }
   // With nothing running, nothing is busy and no links are missing.
-  assert.deepEqual(store.all(), {
-    fetching: false,
-    saving: false,
-    sizing: false,
-    linksFrozen: false,
-    linkPassRunning: false,
-  });
+  assert.deepEqual(store.all(), { fetching: false, saving: false, sizing: false });
   assert.deepEqual(fetch.missingLinks(), []);
 });
 
