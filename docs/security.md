@@ -73,6 +73,39 @@ browser, and the API is documented for `curl`. This is a browser defence, not au
 
 ---
 
+## The collection cookie
+
+The clip grid the page shows is held on the server, keyed to *this browser*, so a reload keeps it and
+a second tab opens onto the same list. The key is a random 16-byte id in a `badge_client` cookie that
+the server mints on its first reply — no login, nothing for the user to do.
+
+The flags are load-bearing rather than hygiene:
+
+| Flag | What it buys |
+| --- | --- |
+| `HttpOnly` | the page never needs to read the id, only carry it — so a cross-site script can't exfiltrate it |
+| `SameSite=Strict` | the browser withholds it from **every** cross-site request |
+| `Path=/` | the download and status routes can tell who they're talking to too |
+
+`SameSite=Strict` is the one that matters. It makes the collection unreachable from another website
+outright: a hostile page posting at this server isn't even telling the server *which* collection to
+overwrite, because it isn't sending the id that would answer that. It's a second lock on the same door
+as the cross-site gate above — that one refuses the request, this one means the request has no target.
+
+An id that arrives in a shape this module didn't issue is ignored and a fresh one minted, so a stale or
+hand-made value is never treated as an identity. There's no `Secure` flag because the default install is
+plain `http://localhost` and a `Secure` cookie would simply never be stored; behind a TLS-terminating
+proxy, add it.
+
+It's a **session** cookie — no `Expires`, no `Max-Age` — so it dies when the browser closes. That
+matches what a collection is: a working list for this sitting-down, not a permanent record, and a
+shared machine doesn't keep somebody's clip list after them.
+
+What it is *not* is authentication. It's unguessable, so a page can't aim at someone else's collection,
+but anyone who can reach the port can mint their own id and have their own. See below.
+
+---
+
 ## Responses carry a locked-down CSP
 
 Plus the usual `nosniff`, `X-Frame-Options`, `referrer-policy` and `permissions-policy` headers,
@@ -144,6 +177,11 @@ Worth stating plainly, so nobody is surprised:
   correct the moment it sits behind a TLS-terminating proxy.
 - **No rate limiting of its own clients.** The server polices its own concurrency toward Medal, not
   requests arriving at it.
+- **The collection store is small and unauthenticated.** It holds at most 8 browsers' grids, and anyone
+  who can reach the port can mint an identity and fill a slot — evicting the least recently written
+  collection when it does. That's a nuisance on a shared machine, not a leak: a newcomer gets an empty
+  grid, never somebody else's. It's another reason the published port is the thing to keep at
+  `127.0.0.1`.
 - **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
   addressable by id, and `GET /download` or `GET /profile` *without* an id attaches to whichever job
   is running — that's how a reloaded page finds its own work. So a client on the same network can

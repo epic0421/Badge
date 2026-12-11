@@ -18,6 +18,7 @@ flowchart LR
 
     UI -->|"POST /metadata,<br/>/sizes, /resolve"| R
     UI -->|"POST / GET / DELETE<br/>/profile, /download"| R
+    UI -->|"GET / PUT / PATCH / DELETE<br/>/collection"| R
     R -.->|"GET /status — held open,<br/>pushed when a save opens or closes"| UI
     R --> J
     R --> M
@@ -165,6 +166,41 @@ the query string. A content list's `contentUrl` is good for about an hour; a thu
 clip's `contentUrl`, and any url obtained from a clip page are good for about six. Either way a
 collection left open long enough stops downloading. A failed fetch is re-resolved from the clip's
 page link and retried once before being skipped.
+
+---
+
+## The grid, and one connection per browser
+
+The clip grid the page shows is held **on the server**, keyed to the browser by a cookie
+(`src/collection/`, `src/routes/collection.js`). That's the difference between a page that remembers
+and a page that imitates one: the browser is a renderer of server state, so a reload, a duplicated
+tab, or a tab opened an hour later all ask `GET /collection` and get the same answer. Nothing is
+mirrored between tabs, because there's nothing to mirror — they're all looking at the same thing.
+
+The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
+Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
+with its own store and its own rules, and the collection knows nothing about either.
+
+The one thing the browser still has to negotiate is **who holds the `GET /status` connection**. Each
+tab used to hold its own long-lived doorbell, and Firefox caps one origin at six persistent
+connections (`network.http.max-persistent-connections-per-server`) — so six tabs spent the entire
+budget on doorbells and every ordinary request the page made, including the HTML of a newly
+duplicated tab, queued behind them. Chromium's cap is higher, which is why it mostly doesn't show up
+there.
+
+So the tabs elect a leader (`public/js/lib/tab-bridge.js`) and only it opens the socket, relaying each
+frame to its siblings over `BroadcastChannel`, which is in-process and costs no connection at all.
+The rule is *earliest boot time wins*, which is stable without negotiation: a tab that starts later
+always has a later boot time, so a newcomer can never steal the role and a leader never has to defend
+it. What's left is detecting a leader that vanished, which is what the heartbeat and the watchdog are
+for — and the reason the peer list is rebuilt per election rather than accumulated: a tab that has
+since died must not keep winning the election it's no longer part of.
+
+`BroadcastChannel` is also the right *reach* for the collection. It's scoped to one browser, which is
+exactly the scope the server's collection is keyed to, so a tab that changes the grid tells its
+siblings to re-read it instantly — while a second **browser** never hears it and finds the same grid
+by asking the server instead. Both halves are needed: the channel makes a change instant, the server
+makes it survive a restart and reach a tab that opens later.
 
 ---
 

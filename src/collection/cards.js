@@ -1,0 +1,63 @@
+// The card: the one shape a clip takes when the server hands it back to a page.
+//
+// Two places produce cards. A save job echoes its work list so a tab that joined mid-batch can draw
+// the tiles the progress bar is counting (`cardFor` in ../jobs/download-jobs.js); a saved collection
+// stores the cards a page sent it (`./store.js`). Both are the same thing — enough of a clip to
+// paint a card — so the field list and its limits live here rather than being written twice.
+//
+// The fields are listed rather than spread from whatever arrived, on purpose. Everything here goes
+// back out to a page, and a page renders clip text with `textContent` and clip urls through
+// `thumbnailUrl`/`medalPageUrl` — so a hostile value can't execute, but it still shouldn't be echoed
+// back in unlimited quantity or under names the page never asked for.
+
+export const MAX_TITLE_CHARS = 500;
+export const MAX_URL_CHARS = 2_000;
+
+/** Truncates rather than rejects: a title over the cap is a long title, not an attack. */
+export function text(value, max) {
+  if (typeof value !== "string") return "";
+  return value.length > max ? value.slice(0, max) : value;
+}
+
+/**
+ * One card, sanitised: the fields a page is allowed to store, each inside its cap, plus the three
+ * booleans that describe the clip's *state* rather than its content.
+ *
+ * Returns null for anything that isn't clip-shaped. A card with neither a `link` nor a `url` is
+ * rejected here — it can't be opened, saved or sized, so storing it would only be a tile that does
+ * nothing when clicked.
+ */
+export function sanitizeCard(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const link = text(raw.link, MAX_URL_CHARS);
+  const url = text(raw.url, MAX_URL_CHARS);
+  if (!link && !url) return null;
+
+  // A date is echoed as it arrived: the page sends an ISO string and renders it through
+  // `new Date()`, so narrowing this to a number would blank every date on a restored card.
+  const date = typeof raw.date === "string" || typeof raw.date === "number" ? raw.date : null;
+
+  return {
+    title: text(raw.title, MAX_TITLE_CHARS),
+    // The page's own filename stem, so a restored card can preview the name it will be saved under.
+    name: text(raw.name, MAX_TITLE_CHARS),
+    game: text(raw.game, 100),
+    username: text(raw.username, 100),
+    thumbnail: text(raw.thumbnail, MAX_URL_CHARS),
+    link,
+    // The signed CDN link. It's the user's own clips and the user's own tabs that receive it, and
+    // without it a page that comes back can't re-probe sizes for clips it never saw.
+    url,
+    date,
+    size: Number.isFinite(raw.size) && raw.size > 0 ? Math.floor(raw.size) : 0,
+    // Whether the clip is in the next save. Absent means selected: a save job's work list is by
+    // definition the clips the user chose, and those cards carry no `selected` field at all.
+    selected: raw.selected !== false,
+    // True once the size is final — probed, or closed out as unknowable. Without it a restored grid
+    // keeps a "still counting" plus sign forever, because the page deliberately doesn't re-probe a
+    // card that already has a size.
+    probed: raw.probed === true,
+    // True when Medal refused this clip's link, so a reload doesn't chase it again.
+    linkFailed: raw.linkFailed === true,
+  };
+}

@@ -216,12 +216,18 @@ function buildDownloadEntries(clips) {
 }
 
 /**
- * Rebuilds a clip record from one entry of a snapshot's `clips`.
+ * Rebuilds a clip record from one stored card.
  *
- * The card fields come straight back; the fields that describe *work this page is doing* are left
- * out on purpose. `sizeQueued`/`sizeProbed` would claim a probe this page never started, and
- * `linkWaiting` would claim a link pass that doesn't exist — so a card whose link is still missing
- * says "getting link…" only once the new page has actually started one (see `restoreCollection`).
+ * The card fields come straight back, including the two that describe what's already been *paid for*:
+ * `probed` (this clip's size is final) and `linkFailed` (Medal refused its link). Without them a
+ * restored grid would re-probe sizes it already had — and, worse, the summary would keep a "still
+ * counting" plus sign forever, because the page deliberately skips probing a card that arrives with a
+ * size and so never marks it final.
+ *
+ * The fields that describe *work this page is doing* are still left out on purpose. `sizeQueued` would
+ * claim a probe this page never started, and `linkWaiting` would claim a link pass that doesn't exist —
+ * so a card whose link is still missing says "getting link…" only once the new page has actually
+ * started one (see `restoreCollection`).
  */
 export function clipFromCard(card) {
   return {
@@ -234,9 +240,14 @@ export function clipFromCard(card) {
     url: card.url ?? "",
     date: card.date ?? null,
     sizeBytes: card.size ?? 0,
-    // A batch is a list of clips the user chose, so every card in it is selected. Selection is
-    // frozen while a save runs, so there's nothing here for a second tab to disagree about.
-    selected: true,
+    // A card that came back with a size has already been asked; a card with none is still open, which
+    // is what keeps the summary's "+" meaning something real rather than being permanently on.
+    sizeProbed: card.probed === true || (card.size ?? 0) > 0,
+    linkFailed: card.linkFailed === true,
+    // A save job's work list is by definition the clips the user chose, so a card from one is always
+    // selected — those cards carry no `selected` field. A stored collection card does, and it's the
+    // user's own ticking that has to come back.
+    selected: card.selected !== false,
   };
 }
 

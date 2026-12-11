@@ -19,6 +19,10 @@ as `{"error":"…"}`.
 | `GET` | `/download` | Attach to a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
 | `GET` | `/status` | Long-lived stream announcing which save job to attach to |
+| `GET` | `/collection` | The clip grid this browser is showing |
+| `PUT` | `/collection` | Replace it |
+| `PATCH` | `/collection` | Tick or untick clips, without a full rewrite |
+| `DELETE` | `/collection` | Empty it |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
@@ -371,9 +375,61 @@ about that page rather than about the job.
 A comment line (`: keepalive`) is written every 25 s so a proxy can't decide an idle connection is
 dead. `EventSource` reconnects on its own if the connection drops.
 
+The page holds **one connection per browser, not per tab**: the tabs elect a leader, and it relays
+each frame to its siblings over `BroadcastChannel`. That's not an optimisation — Firefox caps a single
+origin at six persistent connections, so a browser with one doorbell per tab spends its whole budget
+on doorbells and every ordinary request queues behind them.
+
 | Limit | Value |
 | --- | --- |
-| Concurrent listeners | 64 — past that, `503` (a browser holds exactly one per tab) |
+| Concurrent listeners | 64 — past that, `503` (a browser holds one, however many tabs it has open) |
+
+---
+
+## `/collection`
+
+The clip grid the page is showing, held on the server. It's what makes a reload keep the tiles, and
+what lets a second tab — or a third, or a tenth — open onto the same list instead of an empty one.
+
+```bash
+curl -c jar -b jar http://localhost:21475/collection
+{"clips":[]}                                  # nothing stored yet
+
+curl -c jar -b jar -X PUT --data-binary @clips.json http://localhost:21475/collection   # replace the grid
+{"clips":[{"link":"https://medal.tv/games/x/clips/abc","title":"…","selected":true}]}
+```
+
+The browser is identified by a `badge_client` cookie the server mints on its first reply, so there's
+nothing to log in to. It's `HttpOnly; SameSite=Strict; Path=/` and a session cookie: every tab and
+window of one browser shares a collection, another browser on the same machine never sees it, and
+closing the browser discards it. See [security.md](security.md#the-collection-cookie).
+
+`PUT` (which `curl` sends as `-X PUT`) replaces the grid wholesale; there is no merge, because a merge
+would have to guess whether a card missing from a write meant "removed" or "not sent yet", and guessing
+wrong is how a clip silently disappears from somebody's list. `PATCH` only touches `selected`, which is
+the most common write there is — ticking "select all" on a thousand clips is one request, not a thousand.
+
+```bash
+curl -b jar -X PATCH --data '{"updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
+  http://localhost:21475/collection
+```
+
+Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
+intent. A card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's
+dropped. `selected` is `true` unless sent as `false`, which is what lets a save job's work list (which
+carries no `selected` field at all) round-trip as "these are the clips the user chose".
+
+| Status | When |
+| --- | --- |
+| `400` | the body isn't `{"clips": […]}` or `{"updates": […]}` |
+| `404` | `PATCH` for a browser with nothing stored — send the whole grid instead |
+| `413` | body over 4 MB, or more than 5 000 selection updates at once |
+
+| Limit | Value |
+| --- | --- |
+| Cards per collection | 5 000 — past that, the tail is dropped rather than the write refused |
+| Collections held | 8 browsers — the least recently written is evicted |
+| Idle collection | reaped after 7 days |
 
 ---
 

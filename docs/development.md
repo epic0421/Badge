@@ -29,12 +29,16 @@ total — it's grown since this doc was written, and a number here only goes sta
 | Download jobs | job attach and snapshot, the snapshot carrying the batch's cards, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
 | Status channel | a client told the current state on connect, every client hearing a batch open and close, a hung-up socket dropped, the doorbell never carrying a job id |
 | `/status` route | the stream opening with the current state and staying open, and a batch started after a page connects ringing that page — the only test that boots the route against the job store |
+| Collection store | replace-not-merge writes, cards that aren't clip-shaped dropped, the card and client caps, eviction never taking the newest, a read keeping a grid alive |
+| Collection identity | ids unguessable and round-tripping, a hand-made id ignored, a bogus one not hiding a good one, the cookie's flags on the wire |
+| `/collection` route | a fresh browser given an identity by its first read, one browser never seeing another's grid, a body that isn't a clip list refused rather than taken as "cleared", `PATCH` of a gone collection answering `404`, a cross-site write refused — the only test that boots the route through the router and the access gate |
 | Shutdown | a running batch cancelled and its temp file cleaned before exit, a batch asked for during shutdown refused, a profile read waited for rather than abandoned |
-| Leaving the page (browser) | a refresh during a save not prompted for, one mid-fetch and one that would empty the grid prompted for |
+| Leaving the page (browser) | a refresh during a save or a fetch not prompted for, and one that isn't |
 | Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
-| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them |
+| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them, a mirrored card that already has a size marked final |
 | Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
-| Status watch (browser) | an idle page going to look when the doorbell rings, a busy page holding the bell and retrying, a bell naming no save ignored |
+| Status watch (browser) | an idle page going to look when the doorbell rings, a busy page holding the bell and retrying, a bell naming no save ignored, a tab promoted to leader opening the connection it wasn't holding |
+| Tab bridge (browser) | exactly one leader however many tabs, a follower opening no socket at all, the leader feeding its frames to its siblings, a leader closing or dying silently handing the role over, two tabs holding an election at once agreeing on the winner |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
 | Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
@@ -64,6 +68,12 @@ src/                     the server
     resolve.js           POST /resolve (streams clip video urls)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, streams progress)
     status.js            GET /status (the doorbell telling open pages a save started or stopped)
+    collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held per browser)
+
+  collection/            the grid the page shows, held on the server
+    cards.js             the one shape a clip takes when handed back to a page, and its limits
+    identity.js          the cookie that says "this browser", and the flags that make it load-bearing
+    store.js             one collection per browser: replace, tick, empty, and the caps on both
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry, viewer handshake and finished-job sweep both jobs share
@@ -111,6 +121,7 @@ public/                  what the browser loads
       state.js           the list of clips
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
+      collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection)
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       resolve.js         asks for clip video urls as they arrive (POST /resolve)
 
@@ -126,6 +137,7 @@ public/                  what the browser loads
       ndjson.js          reads a streamed ndjson response one record at a time
       job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
       scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
+      tab-bridge.js      elects one leader tab to hold the server connection, and fans its frames out
       status-watch.js    listens for the server's "a save started" bell, and looks when it's safe to
       leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 

@@ -5,9 +5,18 @@ import { parseLinks } from "./lib/links.js";
 import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { startDownload, watchRunningDownload, probeSizes, clipFromCard } from "./app/download.js";
+import {
+  loadCollection,
+  saveCollection,
+  patchSelection,
+  selectionUpdate,
+  clearStoredCollection,
+} from "./app/collection.js";
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
+import { createProbeGate } from "./lib/probe-gate.js";
+import { createTabBridge } from "./lib/tab-bridge.js";
 import { watchServerStatus } from "./lib/status-watch.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
@@ -25,6 +34,7 @@ import {
   setFetchButtonMode,
   resetPage,
   resetFilter,
+  onCollectionChange,
 } from "./ui/render.js";
 import { setFilenameLock } from "./ui/filename-panel.js";
 
@@ -32,6 +42,194 @@ const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, s
 
 /** Clips the user hasn't unticked. Unticking is the only way to leave a clip out of a save. */
 const selectedClips = () => state.clips.filter((clip) => clip.selected !== false);
+
+// ---- The collection, as the server holds it ----
+//
+// The grid lives on the server, keyed by a cookie that names this browser (see
+// ../../../src/collection/store.js). That's what makes a reload, a duplicated tab, and a tab opened on
+// a different machine all draw the same clips without anything being copied between them — and it's
+// what lets the page be a renderer of server state rather than the one place a clip list can be lost.
+//
+// Two writes, matching the two things a person actually does: "this is the grid" (a debounced `PUT`)
+// and "this clip is ticked" (a `PATCH` carrying only the changed clips). Ticking a box on a
+// thousand-clip profile must not cost a thousand-card upload.
+//
+// `BroadcastChannel` carries the announcement to this browser's other tabs, so a change lands
+// instantly rather than on their next load. The server is still the source of truth — the channel only
+// says "come and look" — so a tab that missed the message (or a second browser, which never hears it)
+// converges by asking.
+
+const tabBridge = createTabBridge({
+  // A sibling changed the grid. Re-read it rather than trying to apply their change here: two tabs
+  // inventing the same merge is how the two of them drift apart.
+  onCollection: () => adoptStoredCollection(),
+});
+
+// How long a structural change waits before going to the server. A profile scrape adds a page of clips
+// at a time, and pushing each page would be a full-grid upload every few seconds; one push per quiet
+// gap says the same thing.
+const PUSH_DEBOUNCE_MS = 400;
+// …but never longer than this. A link pass on a big profile streams for minutes, and a debounce alone
+// would sit out the whole thing and persist nothing until it ended — so a reload mid-pass would lose
+// every link paid for so far. This puts a floor under how much work a reload can cost.
+const PUSH_MAX_WAIT_MS = 5_000;
+
+/** When the current run of changes started being deferred. 0 means nothing is waiting. */
+let pendingSince = 0;
+
+/** True while a stored grid is being painted, so painting it can't trigger a write of its own. */
+let adopting = false;
+let pushTimer = null;
+
+/**
+ * Whether this load's two job probes have answered yet.
+ *
+ * `adoptStoredCollection` waits on it rather than racing them: both probes claim their handle before
+ * the server has replied (a job's stream needs routing the moment its first line lands), so a
+ * collection read fired at the same instant sees a page that looks busy and declines. Every load
+ * looked busy, so the grid never came back — which was the whole point of holding it on the server.
+ */
+const bootProbes = createProbeGate();
+
+function stopPush() {
+  if (pushTimer === null) return;
+  clearTimeout(pushTimer);
+  pushTimer = null;
+  pendingSince = 0;
+}
+
+/**
+ * Queues a full-grid write.
+ *
+ * Refused while a save owns the grid: the tiles under a progress bar are the *batch's* work list, not
+ * the user's working list, and writing that over their collection would quietly mark every clip in the
+ * batch selected (a job's cards carry no selection — the batch *is* what they chose). The batch is
+ * already durable as a job, so nothing is lost by leaving the stored collection alone until it ends.
+ */
+function schedulePush() {
+  if (adopting || saveController) return;
+  const now = Date.now();
+  pendingSince ||= now;
+
+  clearTimeout(pushTimer);
+  // A change that arrives while an old one is still waiting normally just resets the clock. Once the
+  // wait has outlived PUSH_MAX_WAIT_MS it doesn't: it goes now, so a long stream of changes is written
+  // as a stream of snapshots rather than one at the very end.
+  const overdue = now - pendingSince >= PUSH_MAX_WAIT_MS;
+  pushTimer = setTimeout(
+    () => {
+      pushTimer = null;
+      pendingSince = 0;
+      pushCollectionNow();
+    },
+    overdue ? 0 : PUSH_DEBOUNCE_MS,
+  );
+}
+
+async function pushCollectionNow() {
+  if (saveController) return;
+  // The reply is deliberately not adopted: the page is the only writer for its own browser, and
+  // replacing `state.clips` would swap every clip object out from under the size pump and the link
+  // pass, both of which hold references to the ones currently in flight.
+  if (await saveCollection(state.clips)) tabBridge.announceCollection();
+}
+
+/**
+ * Persists a selection change on its own, without re-sending the grid.
+ *
+ * A `null` from the server means the collection isn't there any more (a restart, or the entry aged
+ * out), so the whole grid goes back up rather than the tick silently vanishing.
+ *
+ * A tick is a change to the browser's grid like any other, so siblings hear about it too. They can't
+ * be told by the patch itself: `PATCH` reaches the server, and the server has no way to speak back to
+ * the other tabs. Without the announcement a tick lands everywhere instantly except in the tabs that
+ * were already open, which only catch up when they next load.
+ */
+async function persistSelection(clips) {
+  if (adopting || saveController) return;
+  const cards = await patchSelection(clips.map(selectionUpdate));
+  if (cards === null) schedulePush();
+  else tabBridge.announceCollection();
+}
+
+onCollectionChange((kind, changed) => {
+  if (kind === "selection") persistSelection(changed ?? []);
+  else schedulePush();
+});
+
+/**
+ * Draws the server's collection over the page.
+ *
+ * Skipped while this tab is mid-fetch or mid-save: those own the grid, and replacing it underneath
+ * them would throw away work in progress. The check is repeated after the request for the same
+ * reason — a fetch can start while we're waiting for the answer.
+ *
+ * Sizes and links are filled in behind the list exactly as after a fetch this page started, because
+ * they're the same situation: cards that may still be missing a size or a disguised clip's link.
+ */
+async function adoptStoredCollection() {
+  // Wait for the boot probes to answer before deciding this page is idle. Both claim their handle
+  // before the server has replied, so `isFetching()` is true from the first instant of every load —
+  // guarded by that alone, adoption declined on every load and the grid never came back.
+  await bootProbes.settled();
+  if (saveController || isFetching()) return;
+  const cards = await loadCollection();
+  if (!cards || saveController || isFetching()) return;
+
+  adopting = true;
+  mergeStoredCards(cards);
+  resetPage();
+  render();
+  adopting = false;
+
+  probeClipSizes(state.clips);
+  resolveMissingLinks();
+}
+
+/**
+ * Lays the server's cards over the grid, keeping the clip objects the page already has.
+ *
+ * Membership and order follow the server exactly — a clip it doesn't list was removed, by this tab or
+ * another — but a clip both sides have keeps *its own object*, with its identity intact. That matters
+ * because the size pump and the link pass hold references to the clip objects they're working on, and
+ * swapping those out for look-alikes would leave a probe writing its answer into an object nothing is
+ * displaying any more.
+ *
+ * Fields are copied rather than the object replaced, with one exception: a video link this page has and
+ * the server's copy doesn't is kept. That happens when a link was resolved a moment before a sibling's
+ * write landed, and re-paying a whole clip page for it would be the worse outcome.
+ */
+function mergeStoredCards(cards) {
+  const known = new Map();
+  for (const clip of state.clips) {
+    const key = clipKey(clip.link);
+    if (key && !known.has(key)) known.set(key, clip);
+  }
+
+  const merged = [];
+  for (const card of cards) {
+    const fresh = clipFromCard(card);
+    const clip = known.get(clipKey(fresh.link));
+    if (!clip) {
+      merged.push(fresh);
+      continue;
+    }
+    if (fresh.url || !clip.url) clip.url = fresh.url;
+    clip.title = fresh.title;
+    clip.name = fresh.name;
+    clip.game = fresh.game;
+    clip.username = fresh.username;
+    clip.thumbnail = fresh.thumbnail;
+    clip.date = fresh.date;
+    clip.sizeBytes = fresh.sizeBytes;
+    clip.sizeProbed = fresh.sizeProbed;
+    clip.linkFailed = fresh.linkFailed;
+    clip.selected = fresh.selected;
+    merged.push(clip);
+  }
+
+  state.clips = merged;
+}
 
 // ---- Fetching ----
 
@@ -148,7 +346,7 @@ async function fetchProfile(url, at = 0) {
  * `name` is only a hint: a page that joined a scrape it didn't start learns whose profile it is from
  * the snapshot's own `url`.
  */
-async function watchScrape(makeHandle, name = "", at = 0) {
+async function watchScrape(makeHandle, name = "", at = 0, onReady = () => {}) {
   // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
   // the slots they occupy without disturbing anything else that's in the collection.
   const keys = new Set();
@@ -182,6 +380,12 @@ async function watchScrape(makeHandle, name = "", at = 0) {
   profileHandle = scrape;
 
   const ready = await scrape.ready;
+  // A probe that found nothing running must not leave its handle behind. `isFetching()` reads the
+  // handle, and a page that looks busy while nothing is running declines to adopt its own collection
+  // — which is exactly how a refresh came back empty.
+  if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
+  // Whoever opened this probe is told at the first moment the verdict exists.
+  onReady();
   profileOwned = ownsScrape(ready, scrapeClaim.claimed());
   if (ready.status === "attached") {
     // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
@@ -282,6 +486,9 @@ async function drainSizeQueue(signal, generation) {
       }
       if (!sizeQueue.length || signal.aborted) break;
       await probeSizes(sizeQueue.splice(0, SIZE_BATCH), setClipSize, signal);
+      // Sizes are the grid's data too, so the server gets them. Debounced, so a thousand clips
+      // arriving over a minute is a handful of writes rather than a thousand.
+      schedulePush();
     }
   } finally {
     // Only the current pump may hand the slot back — a cleared-and-restarted queue means an
@@ -384,6 +591,9 @@ function cancelLinkPass() {
   thawLinks();
   linkProgress(null, "");
   setStatus("Stopped getting links — what's listed is ready to save.");
+  // The links that did land, and the clips now marked "no link yet", are all grid state worth
+  // keeping: a reload would otherwise chase the same links all over again.
+  schedulePush();
 }
 
 /**
@@ -428,6 +638,10 @@ async function resolveMissingLinks() {
         done++;
         if (!url) failed++;
         linkProgress(done / total, `Getting clip links ${done}/${total}${failed ? ` · ${failed} unavailable` : ""}`);
+        // Debounced, so a pass that resolves a thousand links is a handful of writes, not a
+        // thousand. A disguised clip's link costs a whole clip page to obtain; losing one to a
+        // reload means paying for it again.
+        schedulePush();
       },
       { signal }
     );
@@ -469,6 +683,10 @@ function addClips(clips, at = 0) {
   // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
   for (const clip of fresh) clip.selected = clip.selected !== false;
   state.clips = [...state.clips.slice(0, at), ...fresh, ...state.clips.slice(at)];
+  // Every path that puts clips on the page comes through here — a paste, a profile scrape's live
+  // pages, and a page that re-attached to a scrape mid-flight — so this is the one place that has to
+  // remember them. Debounced, so a scrape that streams a thousand clips writes a handful of times.
+  schedulePush();
   return fresh;
 }
 
@@ -630,6 +848,9 @@ async function onFetchClicked() {
     // through one queue because two overlapping size probes would cancel each other out.
     probeClipSizes(state.clips);
     resolveMissingLinks();
+    // The new clips are the grid now, so the grid goes to the server. Debounced, so a multi-profile
+    // fetch that added four pages writes once rather than four times.
+    schedulePush();
   } catch (error) {
     if (error?.name === "AbortError") setStatus("Fetch cancelled.");
     else setStatus(`Fetch failed: ${error?.message || error}`);
@@ -731,6 +952,11 @@ async function drainSave(download, progress, { locked }) {
 
   if (locked) leaveSavingState();
 
+  // The grid is the user's again. A save replaced it with the batch's own work list, and while that
+  // was up nothing was written to the stored collection (see `schedulePush`) — so the working list is
+  // restored from the server rather than left showing a finished batch's tiles.
+  if (locked) adoptStoredCollection();
+
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");
     return;
@@ -761,6 +987,13 @@ async function startSave() {
   if (!clips.length) {
     setStatus("Tick at least one clip to download.");
     return;
+  }
+
+  // Whatever was waiting to be written goes now: `saveController` blocks pushes from here on, so a
+  // tick made seconds before pressing Download would otherwise never reach the server.
+  if (pushTimer !== null) {
+    stopPush();
+    pushCollectionNow();
   }
 
   const progress = createProgress(clips.length, setProgress);
@@ -812,10 +1045,12 @@ function onClearCollectionClicked() {
   linksFrozen = false;
   setBusy(false);
   state.clips = [];
-  // Nothing to un-remember: while a save runs, the grid is the batch's own clip list and the server
-  // is where it comes from (see `restoreCollection`), so a tab that re-attaches simply draws it
-  // again. Clearing here is a local act, which is what it should be — one tab emptying its own
-  // view rather than one tab emptying everybody's.
+  // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
+  // is what the button says it does. The announcement is what makes the others empty themselves
+  // immediately rather than on their next load.
+  stopPush();
+  clearStoredCollection();
+  tabBridge.announceCollection();
   resetFilter();
   resetPage();
   render();
@@ -871,22 +1106,31 @@ linksBox.addEventListener("input", () => {
 // — it only detaches this page, and the next load picks them up again (see `resumeRunningJobs`
 // below). Cancelling them here would undo the whole point of that: closing a second tab used to stop
 // a batch that tab had merely looked at. What genuinely dies with the page is the in-page work — the
-// metadata pass and the link pass — so that's all this stops.
+// metadata pass, the link pass and the size pump — so that's all this stops.
 //
 // The prompt follows the same split, and it matters more than it looks: a save is the job that runs
 // for minutes, so "refreshing kills your download" is the impression a blanket prompt would leave,
-// and it would be wrong. While a save is in flight a refresh is free, and the page says nothing.
+// and it would be wrong. While a save is in flight a refresh is free, and the page says nothing. The
+// collection used to be a reason to prompt too; now that the server holds it, a refresh brings it
+// back and the prompt would be a click for a loss that doesn't happen.
 
 installLeaveWarning({
   fetching: isFetching,
   saving: () => !!saveController,
-  hasCollection: () => state.clips.length > 0,
+  sizing: () => !!sizePump,
 });
 
 window.addEventListener("pagehide", (event) => {
   // Only when the page is really going away (a refresh, a close, a navigation) — not when it's
   // merely frozen for the back/forward cache, where it may come straight back with its jobs intact.
   if (event.persisted) return;
+  // A change that hasn't reached the server yet is a change that's about to be lost. This is the one
+  // moment where waiting is worth less than the round trip it costs, so the pending write goes out
+  // now rather than being cancelled with the page.
+  if (pushTimer !== null) {
+    stopPush();
+    pushCollectionNow();
+  }
   // The in-page work dies with the page anyway; aborting it here is what stops a half-finished pass
   // trying to paint into a DOM that's already gone.
   fetchController?.abort();
@@ -897,8 +1141,9 @@ window.addEventListener("pagehide", (event) => {
 // ---- Boot ----
 
 // The links box is cleared explicitly in case the browser re-populates the form field on reload — a
-// refresh is meant to drop those links too. The grid is the one thing that can come back, and only
-// when a save is in flight: `resumeSave` below gets it from the batch itself.
+// refresh is meant to drop those links too. The grid is the one thing that comes back, and it comes
+// back from the server: `resumeRunningJobs` below draws a batch's own clip list when a save is in
+// flight, and the stored collection otherwise.
 linksBox.value = "";
 autoGrowLinks();
 
@@ -908,7 +1153,7 @@ render();
 resumeRunningJobs();
 
 /**
- * Picks up whatever the server is still doing.
+ * Picks up whatever the server is still doing, and what it was asked to remember.
  *
  * A save and a profile scrape both run on the server's clock (see src/jobs/job-store.js), so a
  * reload doesn't stop them — it only detaches this page. Without this, refreshing mid-save left the
@@ -920,10 +1165,20 @@ resumeRunningJobs();
  * When nothing is, the server replies `404` and the watch settles "idle" — the normal case, and not
  * an error. The two are independent: a scrape can be running while a save is, and neither is the
  * other's business.
+ *
+ * The stored collection is asked for alongside them rather than instead of them, and the two can't
+ * fight over the grid: `adoptStoredCollection` declines once a save or a fetch has claimed the page,
+ * and a job that attaches later replaces the grid with its own clip list anyway. Whichever order the
+ * answers arrive in, the job wins — which is right, because the progress bar is counting its clips.
  */
 function resumeRunningJobs() {
+  // Opened before the scrape probe, which claims its handle the instant it starts and so makes the
+  // page look busy from then on. `adoptStoredCollection` waits for the gate to close rather than
+  // reading that handle. The save probe needs no gate: it claims nothing until a batch is confirmed.
+  bootProbes.open();
   resumeSave();
   resumeScrape();
+  adoptStoredCollection();
 }
 
 // The resume above runs once, at load, so a tab that was already open when another tab started a
@@ -931,7 +1186,12 @@ function resumeRunningJobs() {
 // opens or closes, and an idle tab that hears it goes and looks. See lib/status-watch.js for why the
 // page asks rather than being told the batch's contents, and why a page already running something of
 // its own stays out of it.
+//
+// The connection comes from the tab bridge, not from this page directly: only one tab in the browser
+// holds the socket, and the rest are fed the bell over BroadcastChannel. That's what keeps a browser
+// with many tabs inside Firefox's six-connections-per-server budget.
 watchServerStatus({
+  transport: tabBridge.statusTransport(),
   isIdle: () => !saveController && !isFetching(),
   onLook: () => resumeSave(),
 });
@@ -1046,9 +1306,29 @@ function restoreCollection(cards) {
  * browse whatever is running — and `ownsScrape` then declines to let it be cancelled.
  */
 async function resumeScrape() {
-  const { outcome, keys, name, ready } = await watchScrape((onEvent) =>
-    watchRunningProfile({ onEvent, job: scrapeClaim.claimed() }),
-  );
+  let answered = false;
+  const answer = () => {
+    if (answered) return;
+    answered = true;
+    bootProbes.close();
+  };
+  let watched;
+  try {
+    watched = await watchScrape(
+      (onEvent) => watchRunningProfile({ onEvent, job: scrapeClaim.claimed() }),
+      "",
+      0,
+      // The verdict has landed, so the page can answer "is anything running?" truthfully. Closing
+      // here rather than after the whole scrape is the point: a read runs for minutes, and the grid
+      // shouldn't wait that long to appear.
+      answer,
+    );
+  } finally {
+    // A probe that threw before its first line would otherwise leave the gate shut forever, and with
+    // it the collection.
+    answer();
+  }
+  const { outcome, keys, name, ready } = watched;
   // Nothing was running (or it ended before we got here): an ordinary load, and not worth a word.
   if (ready.status !== "attached") return;
 
