@@ -190,18 +190,22 @@ const scrapeClaim = createScrapeClaim(sessionStorage);
  */
 function releaseScrape() {
   const handle = profileHandle;
-  const owned = profileOwned;
   profileHandle = null;
   profileOwned = false;
   if (!handle) return;
-  // The claim is dropped here rather than in `watchScrape`'s tail, because this page stopped
-  // watching first and that tail only runs for the handle it still holds. `ready` has already
-  // settled by the time a claim can exist, so this resolves immediately.
+  // Ownership — "is this scrape mine to stop?" — is only knowable once `ready` has answered, because
+  // that's when `watchScrape` learns whether this page started the scrape or merely joined another
+  // tab's. A release that races the start request therefore can't decide synchronously: `profileOwned`
+  // is still `false`, and a scrape this page *did* start looks identical to one it only joined.
+  // Deciding on that guess would either strand an owned scrape (abandon it) or stop a read the other
+  // tab is waiting on (cancel it). So wait for the answer and act on the real ownership.
   Promise.resolve(handle.ready).then((ready) => {
+    // Read ownership before dropping the claim, since a reconnecting owner is recognised by it.
+    const mine = ownsScrape(ready, scrapeClaim.claimed());
     if (ready.status === "attached") scrapeClaim.release(ready.job);
+    if (mine) handle.cancel();
+    else handle.abandon();
   });
-  if (owned) handle.cancel();
-  else handle.abandon();
 }
 // Size probing and link resolution both run on after a fetch finishes, so each needs its own
 // handle: clearing the list, or starting another fetch, has to stop the old one from writing

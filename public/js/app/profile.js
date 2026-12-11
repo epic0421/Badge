@@ -113,6 +113,12 @@ function createScrapeView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs,
   let count = 0;
   /** True once the caller has walked away, so a stopped watch isn't read as a lost server. */
   let abandoned = false;
+  /**
+   * True when the user hit Cancel before the scrape had an id to stop — see the same field in
+   * ./download.js. The button is live during the start request, but the id only exists once the
+   * server answers, so a fast click is remembered and sent from `follow`.
+   */
+  let cancelRequested = false;
 
   let settlePromise;
   const promise = new Promise((resolve) => (settlePromise = resolve));
@@ -168,7 +174,18 @@ function createScrapeView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs,
         },
         onEnd: (end) => resolve(end.status === "gone" ? { status: "gone" } : end.status === "lost" ? { status: "lost", count } : outcome(last)),
       });
+      // A Cancel that arrived during the start request is honoured now that there's an id to stop.
+      if (cancelRequested) void sendCancel();
+      return undefined;
     });
+
+  /** Sends the stop for the running scrape, then nudges the watch so the page learns it stopped. */
+  const sendCancel = async () => {
+    const id = poll?.jobId() ?? "";
+    if (!id) return;
+    await requestJson(fetchImpl, `/profile?job=${encodeURIComponent(id)}`, { method: "delete" });
+    poll?.refresh();
+  };
 
   return {
     follow,
@@ -182,13 +199,15 @@ function createScrapeView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs,
       ready,
       /**
        * Asks the server to stop the scrape, then keeps watching until it says it has — see the same
-       * method in ./download.js for why the watch has to outlive the request.
+       * method in ./download.js for why the watch has to outlive the request, and for the deferred
+       * case: a Cancel during the start request is remembered and sent from `follow`.
        */
       cancel: async () => {
-        const id = poll?.jobId() ?? "";
-        if (!id) return;
-        await requestJson(fetchImpl, `/profile?job=${encodeURIComponent(id)}`, { method: "delete" });
-        poll?.refresh();
+        if (!poll) {
+          cancelRequested = true;
+          return;
+        }
+        await sendCancel();
       },
       /** Asks about the scrape now rather than on the next tick — see createJobPoll's `refresh`. */
       refresh: () => poll?.refresh(),

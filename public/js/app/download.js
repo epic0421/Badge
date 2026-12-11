@@ -115,6 +115,15 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
   let last = null;
   /** True once the caller has walked away, so a stopped watch isn't read as a lost server. */
   let abandoned = false;
+  /**
+   * True when the user hit Cancel before the batch had an id to stop.
+   *
+   * The Cancel button is live the instant the start request goes out, but the id only exists once the
+   * server answers — so a fast click arrives with nothing to name. Rather than dropping it, remember
+   * it and send the stop the moment `follow` learns the id. Without this, a Cancel pressed during the
+   * round trip did nothing at all and the batch ran on.
+   */
+  let cancelRequested = false;
 
   let settlePromise;
   const promise = new Promise((resolve) => (settlePromise = resolve));
@@ -182,7 +191,21 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
             end.status === "gone" ? { status: "gone" } : end.status === "lost" ? end : counts(last),
           ),
       });
+      // A Cancel that arrived during the start request is honoured now that there's an id to stop.
+      if (cancelRequested) void sendCancel();
+      return undefined;
     });
+
+  /** Sends the stop for the running batch, then nudges the watch so the page learns it stopped. */
+  const sendCancel = async () => {
+    const id = poll?.jobId() ?? "";
+    if (!id) return;
+    await requestJson(fetchImpl, `/download?job=${encodeURIComponent(id)}`, { method: "delete" });
+    // The batch may have finished between the last poll and this request, in which case the next
+    // answer is a 404 and the watch settles just the same. Asking now only means the page learns
+    // it in a moment rather than on the next tick.
+    poll?.refresh();
+  };
 
   return {
     follow,
@@ -202,15 +225,16 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
        * the only thing that settles the promise the caller is awaiting. Stopping the poll here instead
        * leaves the page locked around a bar that will never move, because under polling nothing else
        * ever tells it the batch ended.
+       *
+       * Called before the batch has an id (a Cancel during the start request), it records the intent
+       * and lets `follow` send the stop the moment the id exists, rather than doing nothing.
        */
       cancel: async () => {
-        const id = poll?.jobId() ?? "";
-        if (!id) return;
-        await requestJson(fetchImpl, `/download?job=${encodeURIComponent(id)}`, { method: "delete" });
-        // The batch may have finished between the last poll and this request, in which case the next
-        // answer is a 404 and the watch settles just the same. Asking now only means the page learns
-        // it in a moment rather than on the next tick.
-        poll?.refresh();
+        if (!poll) {
+          cancelRequested = true;
+          return;
+        }
+        await sendCancel();
       },
       /** Asks about the batch now rather than on the next tick — see createJobPoll's `refresh`. */
       refresh: () => poll?.refresh(),
