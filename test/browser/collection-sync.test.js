@@ -323,6 +323,21 @@ test("a size that lands during a write is still sent afterwards", async (t) => {
   assert.equal(owed[0].body.cards[0].size, 9_000_000, "and it goes up with the new value");
 });
 
+test("a write the server capped warns the user how many clips were lost", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: true, json: async () => ({ clips: [], dropped: 42 }) }) });
+  t.after(http.restore);
+  const { sync, statuses } = harness([clip()]);
+
+  sync.schedulePush();
+  t.mock.timers.tick(400);
+  await settle();
+
+  const warning = statuses.find((text) => text.includes("42"));
+  assert.ok(warning, `expected a warning naming the dropped count, got: ${JSON.stringify(statuses)}`);
+  assert.match(warning, /weren't saved/);
+});
+
 test("a change during a full-grid write is still owed afterwards", async (t) => {
   // Same discipline on the PUT path. A fresh grid (nothing recorded yet) makes the first write a
   // full-grid PUT; a size that lands during it must not be credited to that PUT.

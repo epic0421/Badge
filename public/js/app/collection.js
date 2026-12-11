@@ -29,6 +29,7 @@ import { state } from "./state.js";
 import { makeFilename } from "../lib/filename.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey } from "../../../shared/medal-links.js";
+import { MAX_CARDS } from "../../../shared/collection-limit.js";
 
 /**
  * The card form of a clip: what the server stores, and what `clipFromCard` in ../app/download.js
@@ -96,7 +97,13 @@ export async function saveCollection(clips, { signal, keepalive = false } = {}) 
   }
   if (!response.ok) return { ok: false, reason: response.status };
   const parsed = await response.json().catch(() => null);
-  return { ok: true, clips: Array.isArray(parsed?.clips) ? parsed.clips : null };
+  // `dropped` is how many clips the server's card cap cut off the end of the grid. It's absent when
+  // nothing was dropped, so the common case carries no extra field.
+  return {
+    ok: true,
+    clips: Array.isArray(parsed?.clips) ? parsed.clips : null,
+    dropped: Number(parsed?.dropped) || 0,
+  };
 }
 
 // The browser's shared keepalive budget per origin is 64 KiB; the margin is for the headers and for
@@ -367,6 +374,13 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
       // would wrongly keep as "still on the server".
       markPushed(sent);
       announce();
+      // The server kept only the first MAX_CARDS clips and cut the rest off the end. Say so — a
+      // collection that quietly stops growing looks like the app is dropping clips at random.
+      if (answer.dropped) {
+        setStatus(
+          `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${answer.dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`,
+        );
+      }
       return;
     }
 

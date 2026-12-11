@@ -127,6 +127,36 @@ test("a write echoes what the server kept, not what the page meant to send", asy
   }
 });
 
+test("a write that hit the card cap tells the page how many clips didn't fit", async () => {
+  // A stub store, so the test is about the route surfacing `dropped` — not about pushing five
+  // thousand cards through HTTP. The real cap and its counting are covered in collection-store.test.js.
+  const stub = {
+    get: () => [],
+    set: () => ({ cards: [{ link: "https://medal.tv/c/1" }], dropped: 3 }),
+    mergeCards: () => null,
+    patchSelection: () => null,
+    clear: () => {},
+  };
+  const server = await startServer(stub);
+  try {
+    const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.dropped, 3, "the page is told, so it can warn the user");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a write within the cap carries no `dropped` field", async () => {
+  const server = await startServer();
+  try {
+    const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    assert.equal(response.json.dropped, undefined, "the common case sends nothing extra");
+  } finally {
+    await server.close();
+  }
+});
+
 test("a body that isn't a clip list is refused rather than taken as an empty grid", async () => {
   // A page with a bug could send `{}`; treating that as "the user cleared everything" would quietly
   // empty somebody's collection, so it's a 400 instead.

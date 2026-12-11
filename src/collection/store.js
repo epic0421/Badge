@@ -22,15 +22,14 @@ import path from "node:path";
 import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
+import { MAX_CARDS } from "../../shared/collection-limit.js";
 import { sanitizeCard } from "./cards.js";
 
 const log = createLogger("collection");
 
-// A profile can be a thousand clips, and each card is a few hundred bytes once truncated, so the
-// cap is generous. It exists because the body limit alone doesn't bound the *total*: a scripted
-// client could keep appending. Past the cap, the oldest entries are dropped rather than the whole
-// write refused — losing the tail of a list beats losing the list.
-export const MAX_CARDS = 5_000;
+// The cap lives in shared/ so the page that explains a dropped tail can quote the same number the
+// server enforces. Re-exported here for importers that already read it off the store.
+export { MAX_CARDS };
 
 /** Where the singleton persists. The Compose files bind-mount this folder read-write. */
 export const COLLECTION_FILE = path.join(DATA_DIR, "collection.json");
@@ -75,7 +74,7 @@ export function createCollectionStore({ file = null } = {}) {
     // Valid JSON but the wrong shape (an object, say) isn't a grid we wrote, but it *was* readable —
     // only an unparseable file is treated as data worth rescuing. Start empty and let the next write
     // replace it.
-    cards = cap(Array.isArray(parsed) ? parsed : []);
+    cards = cap(Array.isArray(parsed) ? parsed : []).cards;
   }
 
   /**
@@ -94,15 +93,26 @@ export function createCollectionStore({ file = null } = {}) {
     }
   }
 
-  /** Sanitises and caps a list the way every write must. */
+  /**
+   * Sanitises and caps a list the way every write must.
+   *
+   * Returns the kept cards and how many *valid* cards the cap cut off the end. A card that failed
+   * sanitisation isn't counted as dropped — it was never a clip — so `dropped` is specifically "clips
+   * you had that didn't fit", which is the only kind worth telling a user about.
+   */
   function cap(input) {
     const stored = [];
+    let dropped = 0;
     for (const card of input) {
-      if (stored.length >= MAX_CARDS) break;
       const clean = sanitizeCard(card);
-      if (clean) stored.push(clean);
+      if (!clean) continue;
+      if (stored.length >= MAX_CARDS) {
+        dropped++;
+        continue;
+      }
+      stored.push(clean);
     }
-    return stored;
+    return { cards: stored, dropped };
   }
 
   /** Serialises the grid to disk atomically: write a temp file, then rename over the target. */
@@ -169,12 +179,15 @@ export function createCollectionStore({ file = null } = {}) {
    * The one thing carried across is a download mark the incoming card doesn't have (see `marksById`):
    * a stale tab's write must not un-download a clip the server already recorded as saved.
    *
-   * Returns the stored cards (sanitised, capped) so the caller can echo them back and the page can
-   * adopt exactly what the server kept rather than what it meant to send.
+   * Returns `{ cards, dropped }`: the stored cards (sanitised, capped) so the caller can echo them
+   * back and the page can adopt exactly what the server kept rather than what it meant to send, and
+   * the count of valid clips the cap cut off — which the page should tell the user about, because
+   * silently losing the tail of a big list is exactly the thing that looks like a bug.
    */
   function set(next) {
     const marks = marksById();
-    cards = cap(Array.isArray(next) ? next : []);
+    const capped = cap(Array.isArray(next) ? next : []);
+    cards = capped.cards;
     if (marks.size) {
       for (const card of cards) {
         if (card.savedAs) continue;
@@ -183,7 +196,7 @@ export function createCollectionStore({ file = null } = {}) {
       }
     }
     scheduleWrite();
-    return cards;
+    return { cards, dropped: capped.dropped };
   }
 
   /**
