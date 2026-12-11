@@ -1,3 +1,4 @@
+// @ts-check
 // Asks the server, on a timer, whether there's a save this page should start watching.
 //
 // A page can find out about a save on its own — `GET /download` answers "what's running?" — but only
@@ -23,6 +24,12 @@ import { requestJson } from "./http.js";
 export const WATCH_INTERVAL_MS = 5_000;
 
 /**
+ * The timer pair, injectable so a test can drive the loop from a fake clock.
+ *
+ * @typedef {{ set: (fn: () => void, ms: number) => number, clear: (handle: number | null) => void }} Timer
+ */
+
+/**
  * Starts watching, and calls `onLook()` whenever the server says a save is running.
  *
  * `isIdle` is asked at the moment an answer arrives, not at construction: whether the page may go
@@ -31,17 +38,26 @@ export const WATCH_INTERVAL_MS = 5_000;
  * tick that arrives while the page is busy doesn't need to be remembered — the next tick asks again,
  * so there's no retry budget to get wrong.
  *
- * Returns a function that stops watching.
+ * @param {{
+ *   path?: string,
+ *   isIdle?: () => boolean,
+ *   onLook?: () => void | Promise<void>,
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ *   timer?: Timer,
+ *   intervalMs?: number,
+ * }} [options]
+ * @returns {{ stop: () => void, refresh: () => void }}
  */
 export function watchServerJobs({
   path = "/download",
   isIdle = () => true,
-  onLook,
-  fetchImpl = (url, init) => fetch(url, init),
-  timer = { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle) },
+  onLook = () => {},
+  fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
+  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => setTimeout(fn, ms), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = WATCH_INTERVAL_MS,
 } = {}) {
   let stopped = false;
+  /** @type {number | null} */
   let handle = null;
   let busy = false;
 

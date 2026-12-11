@@ -1,3 +1,4 @@
+// @ts-check
 // Asking the server how one of its jobs is going, on a timer, until it says the job is over.
 //
 // Both long-running jobs — a save and a profile read — run on the server's clock (see
@@ -60,15 +61,34 @@ export const MAX_FAILURES = 8;
  * times running, after which the watch ends `lost`. Bounded, because a page locked around a job it
  * can no longer ask about is a page whose Cancel button has stopped working, and the server being
  * down for good is the one case where "keep trying" is the wrong answer.
+ *
+ * @typedef {{ set: (fn: () => void, ms: number) => number, clear: (handle: number | null) => void }} Timer
+ */
+
+/**
+ * Starts polling `path` and calls `onSnapshot(snapshot)` for every answer.
+ *
+ * @param {{
+ *   path?: string,
+ *   job?: string,
+ *   seen?: () => number,
+ *   onSnapshot?: (snapshot: any) => void,
+ *   onEnd?: (outcome: { status: string, snapshot?: any }) => void,
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ *   timer?: Timer,
+ *   intervalMs?: number,
+ *   maxFailures?: number,
+ *   startNow?: boolean,
+ * }} [options]
  */
 export function createJobPoll({
-  path,
+  path = "/download",
   job = "",
   seen,
   onSnapshot = () => {},
   onEnd = () => {},
-  fetchImpl = (url, init) => fetch(url, init),
-  timer = { set: (fn, ms) => setTimeout(fn, ms), clear: (handle) => clearTimeout(handle) },
+  fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
+  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => setTimeout(fn, ms), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = POLL_INTERVAL_MS,
   maxFailures = MAX_FAILURES,
   /**
@@ -82,6 +102,7 @@ export function createJobPoll({
   let id = job;
   let stopped = false;
   let ended = false;
+  /** @type {number | null} */
   let handle = null;
   /** True while a request is in flight, so a slow answer can't overlap with the next one. */
   let busy = false;
@@ -92,12 +113,13 @@ export function createJobPoll({
     const params = new URLSearchParams();
     if (id) params.set("job", id);
     // `seen` is a hint, not a contract: a poll that omits it gets the whole list back.
-    const already = seen?.();
+    const already = seen?.() ?? 0;
     if (Number.isInteger(already) && already > 0) params.set("seen", String(already));
     const query = params.toString();
     return `${path}${query ? `?${query}` : ""}`;
   };
 
+  /** @param {{ status: string, snapshot?: any }} outcome */
   const finish = (outcome) => {
     if (ended) return;
     ended = true;

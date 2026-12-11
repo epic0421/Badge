@@ -1,3 +1,4 @@
+// @ts-check
 // Tells this browser's other tabs that the grid changed, so they re-read it.
 //
 // The grid lives on the server (see ../../../src/collection/store.js), which is what makes a reload
@@ -20,11 +21,14 @@ export const TAB_CHANNEL = "badge.tabs";
 /**
  * The bridge for this tab.
  *
- * @param channel      name of the BroadcastChannel
- * @param broadcast    BroadcastChannel constructor (injectable; absent means "no siblings")
- * @param onCollection called when a sibling says the collection changed
+ * @param {{
+ *   channel?: string,
+ *   broadcast?: (new (name: string) => BroadcastChannel) | undefined,
+ *   onCollection?: () => void,
+ * }} [options]
  */
 export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {} } = {}) {
+  /** @type {BroadcastChannel | null} */
   let bus = null;
   if (broadcast) {
     try {

@@ -1,3 +1,4 @@
+// @ts-check
 // Reading a `application/x-ndjson` response one record at a time.
 //
 // Both /sizes and /resolve stream: one JSON object per line, flushed as soon as it's ready, so
@@ -14,6 +15,10 @@
  * stops early is how these endpoints behave when a tab goes away. The resolved answer says which
  * of those it was: `true` only when the body reached its end, so a caller can tell "the server
  * ran out of things to say" from "the server stopped talking".
+ *
+ * @param {Response} response
+ * @param {(record: any) => void} onRecord
+ * @returns {Promise<boolean>}
  */
 export async function readNdjson(response, onRecord) {
   if (!response.body) return true;
@@ -22,6 +27,7 @@ export async function readNdjson(response, onRecord) {
   const decoder = new TextDecoder();
   let pending = "";
 
+  /** @param {string} line */
   const consume = (line) => {
     if (!line.trim()) return;
     let record;
@@ -40,7 +46,9 @@ export async function readNdjson(response, onRecord) {
 
       pending += decoder.decode(value, { stream: true });
       const lines = pending.split("\n");
-      pending = lines.pop(); // keep the trailing partial line for the next chunk
+      // `pop` on a `split` result is always defined, but TS doesn't know a split never yields an
+      // empty array — and keeping the fragment is the whole point, so default it rather than assert.
+      pending = lines.pop() ?? "";
       for (const line of lines) consume(line);
     }
     consume(pending);

@@ -24,6 +24,18 @@ behaviours around them rather than directly.
 
 Everything is pure Node — no external tools needed to run the suite.
 
+### Type checking
+
+`jsconfig.json` configures the editor: strict, `noEmit`, and `checkJs` off, so a file is only
+checked once it opts in with `// @ts-check` at the top. The `@shared/*` path mapping mirrors the
+import map in `index.html`, which is the one thing TypeScript can't see on its own.
+
+Opting a file in is a deliberate act: the annotation is a second place to keep a thing true, so it
+pays for itself in the DOM-free modules with real logic (`lib/`, `shared/`, `app/state.js`) and not
+in the ones that are mostly DOM. There is no `typecheck` script and no CI step, because running
+`tsc` means installing TypeScript — see the no-dependencies convention below. Checking happens where
+it's useful, in the editor.
+
 ---
 
 ## Where to start reading
@@ -32,6 +44,7 @@ The tree is grouped by *what a file is for*, not by which runtime it runs in.
 
 ```
 server.js                HTTP server: timeouts, security headers, Host allow-list, shutdown
+jsconfig.json            editor type-checking: strict, and opt-in per file (see below)
 
 shared/
   medal-links.js         link parsing — imported by BOTH the server and the browser

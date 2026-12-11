@@ -1,3 +1,4 @@
+// @ts-check
 // Tiny display helpers with no DOM dependency, so both the UI and the tests can use them.
 
 /**
@@ -5,6 +6,9 @@
  *
  * Anything under one byte is reported as "0 B". That guard matters: without it a smoothed
  * download rate of 0.4 B/s picks units[-1] and prints "410 undefined" in the progress line.
+ *
+ * @param {number} bytes
+ * @returns {string}
  */
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 1) return "0 B";
@@ -26,6 +30,9 @@ const shortDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "
  * closest a web page can get to the OS date format — browsers deliberately don't expose the
  * user's custom "short date" pattern. The stored date is a UTC ISO string, but it's shown in
  * local calendar parts, matching how a saved file's modified date is stamped in the user's zone.
+ *
+ * @param {string | number | Date | null | undefined} value
+ * @returns {string}
  */
 export function formatDate(value) {
   if (!value) return "";
