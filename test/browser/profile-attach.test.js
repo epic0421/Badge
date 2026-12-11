@@ -152,18 +152,17 @@ test("cancel leaves the watch running so the page learns the scrape stopped", as
 
 // ---- releaseScrape: don't cancel a scrape this page only joined ----
 //
-// main.js can't be imported by node --test (import map + real DOM), so the wiring is checked against
-// the source, as ./tab-bridge.test.js does. The bug: a Cancel pressed before the start request
-// answered ran `releaseScrape` while `profileOwned` was still `false` — and a scrape this page *did*
-// start is indistinguishable from one it merely joined until `ready` answers. Cancelling on that
-// guess would stop a read the other tab is waiting on.
+// The wiring is checked against the source, as ./tab-bridge.test.js does. The bug: a Cancel pressed
+// before the start request answered ran `releaseScrape` while `profileOwned` was still `false` — and a
+// scrape this page *did* start is indistinguishable from one it merely joined until `ready` answers.
+// Cancelling on that guess would stop a read the other tab is waiting on.
 
-const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+const FETCH = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
 
 test("releaseScrape decides ownership from the settled answer, not the pre-ready flag", () => {
-  const start = MAIN.indexOf("function releaseScrape(");
+  const start = FETCH.indexOf("function releaseScrape(");
   assert.notEqual(start, -1);
-  const body = MAIN.slice(start, MAIN.indexOf("\n}", start) + 2);
+  const body = FETCH.slice(start, FETCH.indexOf("\n}", start) + 2);
   // It must not cancel synchronously on the possibly-stale `profileOwned` flag.
   assert.doesNotMatch(body, /if\s*\(\s*owned\s*\)\s*handle\.cancel\(\);/);
   // It must wait for `ready` and use ownsScrape (the same rule watchScrape uses) before cancelling.
