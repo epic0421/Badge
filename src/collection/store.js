@@ -170,6 +170,26 @@ export function createCollectionStore({ file = null } = {}) {
   }
 
   /**
+   * The video urls the grid currently holds, as `clip id -> url`.
+   *
+   * A url is the other field the server can write itself: a link job resolves a disguised clip's
+   * url and stamps it (`stampUrl`), so a tab that closed before the job reached that clip — and a
+   * tab that never learned about it — must not erase it by pushing a card that simply has no url
+   * yet. A blank url never means "this clip should have none"; it means "this writer doesn't know
+   * it yet", so carrying the stored one across is always the right merge. Matched by clip id for
+   * the same reason `marksById` is: the two ends spell a clip link differently.
+   */
+  function urlsById() {
+    const urls = new Map();
+    for (const card of cards) {
+      if (!card.url) continue;
+      const id = clipIdFrom(card.link);
+      if (id) urls.set(id, card.url);
+    }
+    return urls;
+  }
+
+  /**
    * Replaces the grid wholesale.
    *
    * Wholesale rather than merged, because the page is the only writer and it always sends the whole
@@ -186,6 +206,7 @@ export function createCollectionStore({ file = null } = {}) {
    */
   function set(next) {
     const marks = marksById();
+    const urls = urlsById();
     const capped = cap(Array.isArray(next) ? next : []);
     cards = capped.cards;
     if (marks.size) {
@@ -193,6 +214,16 @@ export function createCollectionStore({ file = null } = {}) {
         if (card.savedAs) continue;
         const mark = marks.get(clipIdFrom(card.link));
         if (mark) Object.assign(card, mark);
+      }
+    }
+    // A url the incoming card doesn't have is carried across, exactly as a download mark is: a
+    // link job may have stamped one the pushing tab never learned about, and a blank url is
+    // "doesn't know yet", never "should be empty".
+    if (urls.size) {
+      for (const card of cards) {
+        if (card.url) continue;
+        const url = urls.get(clipIdFrom(card.link));
+        if (url) card.url = url;
       }
     }
     scheduleWrite();
@@ -247,6 +278,7 @@ export function createCollectionStore({ file = null } = {}) {
     if (cards.length === 0) return null;
 
     const marks = marksById();
+    const urls = urlsById();
     const slotOf = new Map();
     cards.forEach((card, index) => {
       if (card.link) slotOf.set(card.link, index);
@@ -258,6 +290,13 @@ export function createCollectionStore({ file = null } = {}) {
       if (!clean.savedAs) {
         const mark = marks.get(clipIdFrom(clean.link));
         if (mark) Object.assign(clean, mark);
+      }
+      // A url the patch doesn't carry is kept from the grid, exactly as a download mark is: a link
+      // job may have stamped one this patch's tab never learned about, and a blank url is
+      // "doesn't know yet", never "should be empty".
+      if (!clean.url) {
+        const url = urls.get(clipIdFrom(clean.link));
+        if (url) clean.url = url;
       }
       const slot = slotOf.get(clean.link);
       if (slot !== undefined) cards[slot] = clean;
@@ -301,6 +340,36 @@ export function createCollectionStore({ file = null } = {}) {
     return stamped;
   }
 
+  /**
+   * Records the video url the server just resolved for one clip, by clip id.
+   *
+   * This is the link job's counterpart to `stampSaved`: a disguised clip's url costs a whole clip
+   * page to obtain, so a job that has paid for it writes it straight into the grid rather than
+   * waiting for a page to report it — which is what lets the url survive the tab that started the
+   * job closing. Only a card that doesn't already have a url is filled: a page that has since
+   * learned a fresher one wins, and a clip Medal refused outright is marked `linkFailed`, not
+   * stamped with a blank.
+   *
+   * A clip that isn't on the grid is ignored, exactly as in `stampSaved`.
+   *
+   * Returns the number of cards stamped, so a caller can tell a hit from a miss.
+   */
+  function stampUrl(link, url) {
+    const id = clipIdFrom(link);
+    if (!id || !url) return 0;
+
+    let stamped = 0;
+    for (const card of cards) {
+      if (clipIdFrom(card.link) !== id) continue;
+      if (card.url) continue;
+      card.url = url;
+      stamped++;
+    }
+
+    if (stamped) scheduleWrite();
+    return stamped;
+  }
+
   function clear() {
     const had = cards.length > 0;
     cards = [];
@@ -314,6 +383,7 @@ export function createCollectionStore({ file = null } = {}) {
     patchSelection,
     mergeCards,
     stampSaved,
+    stampUrl,
     clear,
     /** Writes the grid to disk now, bypassing the debounce. Called on shutdown. */
     flush: writeSync,
