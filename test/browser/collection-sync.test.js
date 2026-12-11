@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createCollectionSync, cardForClip, markSaved } from "../../public/js/app/collection.js";
+import { createCollectionSync, cardForClip, markSaved, mergeStoredCards } from "../../public/js/app/collection.js";
 import { state } from "../../public/js/app/state.js";
 
 // The write scheduler is the part of the collection code that can actually be wrong in a way you'd
@@ -440,4 +440,94 @@ test("a saved clip's card carries savedAs and savedAt back to the server", () =>
   // And an unsaved clip carries neither, so the two are distinguishable on the wire.
   const plain = cardForClip(clip());
   assert.equal("savedAs" in plain, false);
+});
+
+// ---- mergeStoredCards: painting the server's grid over the page's ----
+//
+// Adoption is what a reload, a second tab, and a tab that was open while a batch finished all go
+// through, and the download mark is the field it gets wrong most easily. A batch that ends with every
+// tab closed writes `savedAs` into the stored grid itself (see `stampSaved` in
+// ../../../src/collection/store.js); the page only ever sees that mark by re-reading. So if the merge
+// drops the mark, the clip the user just saved comes back looking unsaved — and the next "Download"
+// offers it again.
+
+const stored = (over = {}) => ({
+  link: "https://medal.tv/clips/aaa",
+  url: "https://cdn/aaa.mp4",
+  title: "Clip",
+  game: "Game",
+  username: "someone",
+  thumbnail: "",
+  date: null,
+  size: 1000,
+  selected: true,
+  ...over,
+});
+
+test("adopting the stored grid copies a download mark the page never had", () => {
+  // The batch finished with this tab closed, so the server holds the mark and the page's clip doesn't.
+  const page = [clip({ link: "https://medal.tv/clips/aaa" })];
+  const merged = mergeStoredCards(page, [stored({ savedAs: "A.mp4", savedAt: "2026-12-11T01:00:00.000Z" })]);
+
+  assert.equal(merged[0].savedAs, "A.mp4", "the clip shows as downloaded after the re-read");
+  assert.equal(merged[0].savedAt, "2026-12-11T01:00:00.000Z");
+});
+
+test("a mark the server's card doesn't carry is kept from the page", () => {
+  // The mirror image: a clip this page stamped from a batch it watched, against a stored card that
+  // hasn't caught up yet. Re-adopting must not un-download it in front of the user.
+  const page = [clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "x" })];
+  const merged = mergeStoredCards(page, [stored()]);
+
+  assert.equal(merged[0].savedAs, "A.mp4");
+  assert.equal(merged[0].savedAt, "x");
+});
+
+test("the server's mark wins over the page's, because the save is the authority", () => {
+  // The server's name is the one that was actually written, `_2` de-dup suffix and all; the page's is
+  // whatever an earlier batch saw. When the two disagree, the file on disk is the truth.
+  const page = [clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "old" })];
+  const merged = mergeStoredCards(page, [stored({ savedAs: "A_2.mp4", savedAt: "new" })]);
+
+  assert.equal(merged[0].savedAs, "A_2.mp4");
+  assert.equal(merged[0].savedAt, "new");
+});
+
+test("a mark survives the merge across the two spellings of a clip link", () => {
+  // The page holds the /games/… spelling; the stored card is the bare /clips/… one the save wrote.
+  // Matching by clip id is what lets the mark land at all.
+  const page = [clip({ link: "https://medal.tv/games/rl/clips/aaa" })];
+  const merged = mergeStoredCards(page, [stored({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t" })]);
+
+  assert.equal(merged[0].savedAs, "A.mp4");
+  assert.equal(merged[0].link, "https://medal.tv/games/rl/clips/aaa", "and the clip keeps its own link");
+});
+
+test("adoption keeps the page's clip objects, so an in-flight probe still lands", () => {
+  // The size pump and the link pass hold references to the clips they're working on. Replacing them
+  // with look-alikes would leave a probe writing into an object nothing is rendering.
+  const a = clip({ link: "https://medal.tv/clips/aaa" });
+  const merged = mergeStoredCards([a], [stored({ size: 4000 })]);
+
+  assert.equal(merged[0], a, "the same object, not a copy");
+  assert.equal(a.sizeBytes, 4000, "and the server's fields were copied onto it");
+});
+
+test("membership and order follow the server, so a clip another tab removed stays gone", () => {
+  const page = [
+    clip({ link: "https://medal.tv/clips/aaa" }),
+    clip({ link: "https://medal.tv/clips/removed" }),
+  ];
+  const merged = mergeStoredCards(page, [stored({ link: "https://medal.tv/clips/zzz" }), stored({ link: "https://medal.tv/clips/aaa" })]);
+
+  assert.deepEqual(merged.map((c) => c.link), ["https://medal.tv/clips/zzz", "https://medal.tv/clips/aaa"]);
+});
+
+test("a link this page resolved and the server hasn't heard of is kept", () => {
+  // A disguised clip's link costs a whole clip page to unlock. Re-paying for it because a sibling's
+  // write landed a moment ago is the worse outcome.
+  const page = [clip({ link: "https://medal.tv/clips/aaa", url: "https://cdn/resolved.mp4" })];
+  const merged = mergeStoredCards(page, [stored({ url: "" })]);
+
+  assert.equal(merged[0].url, "https://cdn/resolved.mp4");
 });

@@ -6,7 +6,7 @@ import { loadLinksDraft, saveLinksDraft } from "./lib/links-draft.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { fetchClipInfo } from "./app/metadata.js";
 import { startDownload, watchRunningDownload, probeSizes, clipFromCard, partitionFailed } from "./app/download.js";
-import { loadCollection, clearStoredCollection, createCollectionSync, markSaved } from "./app/collection.js";
+import { loadCollection, clearStoredCollection, createCollectionSync, markSaved, mergeStoredCards } from "./app/collection.js";
 import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
@@ -100,7 +100,7 @@ async function adoptStoredCollection() {
 
   // Painting the server's grid over the page is not a change to send back to the server.
   grid.setAdopting(true);
-  mergeStoredCards(cards);
+  adoptStoredCards(cards);
   resetPage();
   render();
   grid.setAdopting(false);
@@ -115,54 +115,11 @@ async function adoptStoredCollection() {
 /**
  * Lays the server's cards over the grid, keeping the clip objects the page already has.
  *
- * Membership and order follow the server exactly — a clip it doesn't list was removed, by this tab or
- * another — but a clip both sides have keeps *its own object*, with its identity intact. That matters
- * because the size pump and the link pass hold references to the clip objects they're working on, and
- * swapping those out for look-alikes would leave a probe writing its answer into an object nothing is
- * displaying any more.
- *
- * Fields are copied rather than the object replaced, with one exception: a video link this page has and
- * the server's copy doesn't is kept. That happens when a link was resolved a moment before a sibling's
- * write landed, and re-paying a whole clip page for it would be the worse outcome.
+ * The merge itself lives in app/collection.js beside the grid's other rules; this is the page's half,
+ * which is only about deciding *when* the grid may be replaced.
  */
-function mergeStoredCards(cards) {
-  const known = new Map();
-  for (const clip of state.clips) {
-    const key = clipKey(clip.link);
-    if (key && !known.has(key)) known.set(key, clip);
-  }
-
-  const merged = [];
-  for (const card of cards) {
-    const fresh = clipFromCard(card);
-    const clip = known.get(clipKey(fresh.link));
-    if (!clip) {
-      merged.push(fresh);
-      continue;
-    }
-    if (fresh.url || !clip.url) clip.url = fresh.url;
-    clip.title = fresh.title;
-    clip.name = fresh.name;
-    clip.game = fresh.game;
-    clip.username = fresh.username;
-    clip.thumbnail = fresh.thumbnail;
-    clip.date = fresh.date;
-    clip.sizeBytes = fresh.sizeBytes;
-    clip.sizeProbed = fresh.sizeProbed;
-    clip.linkFailed = fresh.linkFailed;
-    clip.selected = fresh.selected;
-    // The download mark follows the url's rule: a value this page has and the server's copy doesn't
-    // is kept, so re-adopting can't drop a "Downloaded" badge the user is already looking at. When
-    // the server's card does carry one, it wins — it's the authoritative record (a save writes it
-    // there itself, see `stampSaved`).
-    if (fresh.savedAs) {
-      clip.savedAs = fresh.savedAs;
-      clip.savedAt = fresh.savedAt;
-    }
-    merged.push(clip);
-  }
-
-  state.clips = merged;
+function adoptStoredCards(cards) {
+  state.clips = mergeStoredCards(state.clips, cards);
 }
 
 // ---- Fetching ----
