@@ -5,7 +5,8 @@ import { parseLinks } from "./lib/links.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { fetchClipInfo } from "./app/metadata.js";
 import { startDownload, watchRunningDownload, probeSizes, clipFromCard } from "./app/download.js";
-import { loadCollection, clearStoredCollection, createCollectionSync } from "./app/collection.js";
+import { loadCollection, clearStoredCollection, createCollectionSync, markSaved } from "./app/collection.js";
+import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
@@ -25,16 +26,21 @@ import {
   setAllSelected,
   setSaveButtonMode,
   setFetchButtonMode,
+  refreshDownloadedState,
   resetPage,
   resetFilter,
   onCollectionChange,
 } from "./ui/render.js";
 import { setFilenameLock } from "./ui/filename-panel.js";
 
-const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll } = elements;
+const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll, skipDownloadedBox } = elements;
 
-/** Clips the user hasn't unticked. Unticking is the only way to leave a clip out of a save. */
-const selectedClips = () => state.clips.filter((clip) => clip.selected !== false);
+/**
+ * The clips a save would take: what the user has ticked, minus the ones already on disk while
+ * "Skip downloaded" is on. This is the list `startSave` sends, and the count the summary and the
+ * button show, so all three agree on what "Download" means.
+ */
+const selectedClips = () => downloadable(state.clips.filter((clip) => clip.selected !== false), skipDownloaded());
 
 // ---- The collection, as the server holds it ----
 //
@@ -889,7 +895,19 @@ async function drainSave(download, progress, { locked }) {
   // The grid is the user's again. A save replaced it with the batch's own work list, and while that
   // was up nothing was written to the stored collection (see `schedulePush`) — so the working list is
   // restored from the server rather than left showing a finished batch's tiles.
-  if (locked) adoptStoredCollection();
+  if (locked) await adoptStoredCollection();
+
+  // Whatever the batch wrote is now marked on the grid, so a reload — or a second tab reading the
+  // same grid — shows those clips as downloaded and leaves them out of the next batch. Stamped after
+  // the adopt above, because that replaces the grid; stamping before it would be thrown away. The
+  // repaint is what turns the marks into a badge and takes the saved clips out of the count.
+  if (outcome.saved?.length) {
+    const changed = markSaved(state.clips, outcome.saved);
+    if (changed.length) {
+      render();
+      grid.schedulePush();
+    }
+  }
 
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");
@@ -1008,6 +1026,14 @@ saveButton.onclick = onSaveClicked;
 clearButton.onclick = onClearTextClicked;
 clearCollectionButton.onclick = onClearCollectionClicked;
 selectAll.onchange = () => setAllSelected(selectAll.checked);
+
+// Flipping the skip box changes which clips are selectable, so the whole grid is repainted with the
+// new value handed in (one read, not one per card). It's a preference, so it's remembered.
+skipDownloadedBox.onchange = () => {
+  const value = skipDownloadedBox.checked;
+  setSkipDownloaded(value);
+  refreshDownloadedState(value);
+};
 
 /** The links box grows and shrinks to fit exactly what's typed or pasted — it never scrolls. */
 function autoGrowLinks() {

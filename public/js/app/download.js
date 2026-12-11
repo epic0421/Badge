@@ -253,11 +253,24 @@ function counts(snapshot) {
     status: snapshot.cancelled ? "cancelled" : "done",
     ok,
     failed,
+    // The clips this batch wrote, as { link, savedAs, savedAt }. The page keeps these on its cards so
+    // a reload — or a second tab — can show them as downloaded and leave them out of the next batch.
+    // They come from the snapshot's own cards, the one place the server's chosen filename (with its
+    // `_2` de-dup suffixes) is visible to the page.
+    saved: savedMarks(snapshot),
     // Only a batch that never ran carries this — the output folder couldn't be created. The counts
     // alone would read as "every clip failed for its own reason", which is a much less useful thing
     // to tell someone than the one thing they can go and fix.
     ...(snapshot.error ? { message: String(snapshot.error) } : {}),
   };
+}
+
+/** The clips a snapshot reports as written, keyed by link for the page to stamp its own cards with. */
+function savedMarks(snapshot) {
+  if (!Array.isArray(snapshot.clips)) return [];
+  return snapshot.clips
+    .filter((card) => card.savedAs && card.link)
+    .map((card) => ({ link: card.link, savedAs: card.savedAs, savedAt: card.savedAt ?? "" }));
 }
 
 /**
@@ -328,6 +341,10 @@ export function clipFromCard(card) {
     // is what keeps the summary's "+" meaning something real rather than being permanently on.
     sizeProbed: card.probed === true || (card.size ?? 0) > 0,
     linkFailed: card.linkFailed === true,
+    // The file this clip was saved as, and when — present only on a clip a save has written. They
+    // come back because "already downloaded" is a fact about the past that nothing on the page can
+    // re-derive: the name depends on the template the save used, not the one showing now.
+    ...(card.savedAs ? { savedAs: card.savedAs, savedAt: card.savedAt ?? "" } : {}),
     // A save job's work list is by definition the clips the user chose, so a card from one is always
     // selected — those cards carry no `selected` field. A stored collection card does, and it's the
     // user's own ticking that has to come back.

@@ -381,9 +381,11 @@ the user the other ninety-nine.
 that never saw the save begin can draw the cards the progress bar is counting instead of a bar with
 nothing under it. Each entry echoes back the fields the caller sent (`title`, `name`, `game`,
 `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index` and the `file` the clip is
-being saved as. It is the work list rather than a record of what happened, so it's fixed when the
-batch is created and never grows — which is what keeps the answer small no matter how long the batch
-has been running.
+being saved as. Once a clip has landed on disk, its entry also carries `savedAs` (the name the server
+actually wrote, which may differ from `file` where a collision was de-duplicated) and `savedAt`. The
+list itself is fixed when the batch is created and never grows — those two fields only fill in on
+entries that already exist — which is what keeps the answer small no matter how long the batch has
+been running.
 
 If the batch can't create its dated subfolder — `OUTPUT_DIR` isn't writable, or something already
 sits where it should go — nothing is fetched. Every clip is counted as failed, `running` goes

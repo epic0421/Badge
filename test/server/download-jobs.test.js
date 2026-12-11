@@ -414,3 +414,30 @@ test("a title too long for the filesystem still saves", async () => {
     assert.match(saved[0], /^あ+\.mp4$/);
   });
 });
+
+test("a finished clip's card names the file it was saved as, so a page can mark it downloaded", async () => {
+  await withCdn(videoCdn(), async (server) => {
+    const { job } = await start(server, [clip({ name: "keep-me", link: "https://medal.tv/clips/aaa" })]);
+    const final = await finish(server, job);
+
+    // The card carries the name the writer actually used, not one re-derived from the page's
+    // template — a batch de-dups collisions with `_2`, so only the writer knows the real name.
+    const card = final.clips.find((c) => c.index === 0);
+    assert.equal(card.savedAs, "keep-me.mp4");
+    assert.ok(Number.isFinite(Date.parse(card.savedAt)), `savedAt should be an ISO timestamp, saw ${card.savedAt}`);
+    // And it matches a file that really exists in the batch folder.
+    assert.ok(fs.existsSync(batchFile(card.savedAs)), "savedAs must name a file that was written");
+  });
+});
+
+test("a clip that never finished has no savedAs, so it isn't marked downloaded", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    const { started, job } = await start(server, [clip({ name: "in-flight" })]);
+    // Mid-batch, before the rename lands, the card must not claim the clip is saved — otherwise a
+    // reload would mark an unsaved clip downloaded and skip it forever.
+    assert.equal(started.clips[0].savedAs, undefined);
+    gate.release();
+    await finish(server, job);
+  });
+});

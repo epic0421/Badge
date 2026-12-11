@@ -27,6 +27,8 @@
 
 import { state } from "./state.js";
 import { makeFilename } from "../lib/filename.js";
+// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
+import { clipKey } from "../../../shared/medal-links.js";
 
 /**
  * The card form of a clip: what the server stores, and what `clipFromCard` in ../app/download.js
@@ -35,7 +37,8 @@ import { makeFilename } from "../lib/filename.js";
  * `sizeProbed` and `linkFailed` are sent because they're the two facts a page can't cheaply rediscover.
  * Sizes cost a CDN round trip each, and a disguised clip's link costs a whole clip page — so a reload
  * that lost them would re-pay for both, and would show a "still counting" plus sign over sizes it
- * already had.
+ * already had. `savedAs`/`savedAt` are sent for the same reason: they record something that already
+ * happened, and nothing on the page can work out afterwards whether a clip was saved.
  */
 export function cardForClip(clip) {
   return {
@@ -52,6 +55,9 @@ export function cardForClip(clip) {
     selected: clip.selected !== false,
     probed: clip.sizeProbed === true,
     linkFailed: clip.linkFailed === true,
+    // The file this clip was saved as, and when — absent until a save has written it.
+    ...(clip.savedAs ? { savedAs: clip.savedAs } : {}),
+    ...(clip.savedAt ? { savedAt: clip.savedAt } : {}),
   };
 }
 
@@ -159,6 +165,36 @@ export async function patchSelection(updates, { signal } = {}) {
 /** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
 export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
+/**
+ * Stamps the clips a finished batch wrote onto the grid, and returns the ones it changed.
+ *
+ * `marks` is the batch's saved list (`{ link, savedAs, savedAt }`, from the download outcome); `clips`
+ * is the grid to stamp. Matching is by clip id rather than whole link, because the page and the batch
+ * can hold different spellings of the same clip's page — a locale prefix, a `/games/…` path — and a
+ * clip that was saved must be recognised as saved whichever spelling arrived.
+ *
+ * A mark whose clip isn't on the grid is ignored: the grid is whatever the user is looking at, and a
+ * clip they've since removed isn't this page's to re-add.
+ */
+export function markSaved(clips, marks) {
+  if (!marks?.length) return [];
+  const byKey = new Map();
+  for (const mark of marks) {
+    const key = clipKey(mark.link);
+    if (key && !byKey.has(key)) byKey.set(key, mark);
+  }
+
+  const changed = [];
+  for (const clip of clips) {
+    const mark = byKey.get(clipKey(clip.link));
+    if (!mark || clip.savedAs === mark.savedAs) continue;
+    clip.savedAs = mark.savedAs;
+    clip.savedAt = mark.savedAt;
+    changed.push(clip);
+  }
+  return changed;
+}
+
 /** The stored grid, or null when the grid is empty or the server couldn't be reached. */
 export async function loadCollection({ signal } = {}) {
   try {
@@ -196,7 +232,8 @@ const PUSH_MAX_WAIT_MS = 5_000;
 const PUSH_MAX_ATTEMPTS = 3;
 
 /** The facts about a clip the server stores, squashed to something comparable. */
-const signatureOf = (card) => `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.selected !== false}|${card.name ?? ""}`;
+const signatureOf = (card) =>
+  `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.selected !== false}|${card.name ?? ""}|${card.savedAs ?? ""}`;
 
 /**
  * The write scheduler for the grid the page is showing.

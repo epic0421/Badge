@@ -15,6 +15,9 @@ export const MAX_URL_CHARS = 2_000;
 // A date is echoed as it arrived, so it needs a cap of its own or it's the one field a client can
 // grow without limit. Any real value is a 24-character ISO string.
 export const MAX_DATE_CHARS = 64;
+// A saved file's name. The writer bounds it well under this (a path component is at most 255 bytes),
+// so this is the cap that stops a scripted client stuffing the field, not a real limit.
+export const MAX_FILENAME_CHARS = 300;
 
 /**
  * The ceiling a card carrying real Medal data occupies once serialised.
@@ -23,9 +26,10 @@ export const MAX_DATE_CHARS = 64;
  * and the cap on *bytes* can't drift apart — and if they drift the wrong way, the store is accepting
  * cards the route refuses to receive, which is a collection the page loses with nothing to show for
  * it. Measured: a card from a real profile is 761 bytes, and the widest one a genuine clip can
- * produce — a 500-character CJK title (three bytes a character on the wire) beside a signed CDN url —
- * is 2 149. A scripted client can push a card past 9 KB by filling every url field, but that isn't
- * what a page sends, and the routes are entitled to refuse it.
+ * produce — a 500-character CJK title (three bytes a character on the wire) beside a signed CDN url,
+ * a saved file name at the 255-byte path-component limit, and a saved-at stamp — is under 2 560. A
+ * scripted client can push a card past 9 KB by filling every url field, but that isn't what a page
+ * sends, and the routes are entitled to refuse it.
  */
 export const MAX_CARD_BYTES = 2_560;
 
@@ -77,5 +81,11 @@ export function sanitizeCard(raw) {
     probed: raw.probed === true,
     // True when Medal refused this clip's link, so a reload doesn't chase it again.
     linkFailed: raw.linkFailed === true,
+    // The file this clip was last saved as, and when. Both are only present once a save has written
+    // it, and they're stored so a reload — or a second tab — can show the clip as downloaded and
+    // leave it out of the next batch. `savedAs` is the name the server actually wrote (it de-dups
+    // collisions with `_2`), so it can't be re-derived from the page's template.
+    savedAs: text(raw.savedAs, MAX_FILENAME_CHARS),
+    savedAt: text(raw.savedAt, MAX_DATE_CHARS),
   };
 }
