@@ -36,3 +36,8 @@ public-secret
 # Saved clips land in ./downloads (bind-mounted into the container as /data/downloads). Never bake
 # them into an image.
 downloads/
+
+# The clip grid lives in ./data (or ./docker/state, bind-mounted to /data/state). Runtime state,
+# never part of the image.
+data/
+docker/state/

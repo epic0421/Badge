@@ -177,9 +177,9 @@ The same goes for a profile read. Reloading never stops either one; they run on 
 and leaving the page only stops *asking* about them.
 
 So **you can refresh at any time** — the browser won't ask, and the next load finds the same grid
-waiting. The grid lives on the server, keyed to your browser by a cookie, so a reload keeps it, a
-second tab opens onto it, and a tab you open an hour later still has it. Closing the browser is what
-empties it. The page only asks before leaving while something is genuinely in progress in *this* tab:
+waiting. The grid lives on the server, so a reload keeps it, a second tab opens onto it, and a tab you
+open an hour later still has it — even across a server restart, since it's saved to disk. The page only
+asks before leaving while something is genuinely in progress in *this* tab:
 a fetch of clip metadata and links, which runs in the page rather than on the server and so can't be
 resumed, or a save this tab started.
 

@@ -9,6 +9,11 @@ npm-debug.log*
 # container as /data/downloads.
 downloads/
 
+# The server's own state — the clip grid (see src/collection/store.js). Defaults to ./data outside
+# Docker and ./docker/state (bind-mounted to /data/state) inside it. Runtime data, not source.
+data/
+docker/state/
+
 # Logs
 *.log
 

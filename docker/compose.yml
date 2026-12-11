@@ -32,11 +32,12 @@ services:
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-21475}:${PORT:-21475}"
 
-    # The only writable place besides /tmp. Relative to this file, so clips land in `docker/downloads`.
-    # Created if missing; must stay owned by the uid the image was built for (1000 unless you passed
-    # PUID/PGID), or writes fail under the read-only root.
+    # The only writable places besides /tmp. Relative to this file, so clips land in `docker/downloads`
+    # and the grid in `docker/state`. Created if missing; must stay owned by the uid the image was built
+    # for (1000 unless you passed PUID/PGID), or writes fail under the read-only root.
     volumes:
       - ./downloads:/data/downloads
+      - ./state:/data/state
 
     # No `user:` line: the identity is baked into the image (PUID/PGID build args renumber the `node`
     # user), so a plain `docker run` gets it too. PUID/PGID are build settings, so setting them here

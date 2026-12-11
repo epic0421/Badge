@@ -1,39 +1,49 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-import { MAX_CARDS, MAX_CLIENTS, createCollectionStore } from "../../src/collection/store.js";
+import { MAX_CARDS, createCollectionStore } from "../../src/collection/store.js";
 
-// The store is the grid, held per browser. What's pinned down here is the shape of the three writes
-// (replace, tick, empty) and the two limits that stop a scripted client growing it without bound.
+// The store is the one grid. What's pinned down here is the shape of the writes (replace, tick,
+// merge, empty), the card cap that stops a scripted client growing it without bound, and the file
+// that makes it survive a restart.
 
 const card = (link, extra = {}) => ({ link, title: link.split("/").pop(), ...extra });
 
-test("a browser with nothing stored has no collection", () => {
+/** A store backed by a throwaway file, so persistence is exercised for real. */
+function fileStore(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-collection-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "collection.json");
+  return { file, store: createCollectionStore({ file }) };
+}
+
+test("a fresh store has an empty grid", () => {
   const store = createCollectionStore();
-  assert.equal(store.get("a".repeat(32)), null);
-  assert.equal(store.has("a".repeat(32)), false);
+  assert.deepEqual(store.get(), []);
 });
 
 test("a write replaces the whole grid, and echoes what it kept", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
 
-  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
+  store.set([card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
   assert.deepEqual(
-    store.get(id).map((c) => c.link),
+    store.get().map((c) => c.link),
     ["https://medal.tv/c/1", "https://medal.tv/c/2"],
   );
 
   // Wholesale, not merged: a card missing from the second write is gone, because the page always
   // sends the whole grid it's showing and a merge would have to guess what "absent" meant.
-  const kept = store.set(id, [card("https://medal.tv/c/3")]);
+  const kept = store.set([card("https://medal.tv/c/3")]);
   assert.deepEqual(kept.map((c) => c.link), ["https://medal.tv/c/3"]);
-  assert.deepEqual(store.get(id).map((c) => c.link), ["https://medal.tv/c/3"]);
+  assert.deepEqual(store.get().map((c) => c.link), ["https://medal.tv/c/3"]);
 });
 
 test("a card that isn't clip-shaped is dropped rather than stored", () => {
   const store = createCollectionStore();
-  const kept = store.set("a".repeat(32), [
+  const kept = store.set([
     null,
     "not an object",
     {}, // no link and no url: a tile that does nothing when clicked
@@ -47,23 +57,22 @@ test("a card that isn't clip-shaped is dropped rather than stored", () => {
 test("a write past the card cap keeps the head of the list, not the tail", () => {
   const store = createCollectionStore();
   const cards = Array.from({ length: MAX_CARDS + 50 }, (_, i) => card(`https://medal.tv/c/${i}`));
-  const kept = store.set("a".repeat(32), cards);
+  const kept = store.set(cards);
   assert.equal(kept.length, MAX_CARDS);
   assert.equal(kept[0].link, "https://medal.tv/c/0", "losing the tail of a list beats losing the list");
 });
 
 test("a non-array write stores nothing rather than throwing", () => {
   const store = createCollectionStore();
-  assert.deepEqual(store.set("a".repeat(32), undefined), []);
-  assert.deepEqual(store.set("a".repeat(32), "clips"), []);
+  assert.deepEqual(store.set(undefined), []);
+  assert.deepEqual(store.set("clips"), []);
 });
 
 test("ticking a clip is one write, and doesn't rewrite the grid", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
+  store.set([card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
 
-  const cards = store.patchSelection(id, [
+  const cards = store.patchSelection([
     { link: "https://medal.tv/c/1", selected: false },
     { link: "https://medal.tv/c/2", selected: true },
   ]);
@@ -74,73 +83,44 @@ test("ticking a clip is one write, and doesn't rewrite the grid", () => {
       ["https://medal.tv/c/2", true],
     ],
   );
-  assert.equal(store.get(id).length, 2, "the grid is still the grid");
+  assert.equal(store.get().length, 2, "the grid is still the grid");
 });
 
 test("ticking a clip that isn't on screen is ignored, not added", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
-  const cards = store.patchSelection(id, [{ link: "https://medal.tv/c/ghost", selected: true }]);
+  store.set([card("https://medal.tv/c/1")]);
+  const cards = store.patchSelection([{ link: "https://medal.tv/c/ghost", selected: true }]);
   assert.equal(cards.length, 1, "selection is a property of a clip that's already there");
 });
 
 test("ticking nothing at all still leaves the grid alone", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
-  assert.equal(store.patchSelection(id, undefined).length, 1);
-  assert.equal(store.patchSelection(id, [{ selected: false }]).length, 1, "an update with no link is skipped");
+  store.set([card("https://medal.tv/c/1")]);
+  assert.equal(store.patchSelection(undefined).length, 1);
+  assert.equal(store.patchSelection([{ selected: false }]).length, 1, "an update with no link is skipped");
 });
 
-test("patching a browser with no collection says so instead of quietly doing nothing", () => {
+test("patching an empty grid says so instead of quietly doing nothing", () => {
   // The page needs the difference: "gone" means push the whole grid, "applied" means the tick landed.
   const store = createCollectionStore();
-  assert.equal(store.patchSelection("b".repeat(32), [{ link: "https://medal.tv/c/1", selected: true }]), null);
+  assert.equal(store.patchSelection([{ link: "https://medal.tv/c/1", selected: true }]), null);
 });
 
-test("clearing empties one browser's grid and leaves the others", () => {
+test("clearing empties the grid, and clearing twice is not an error", () => {
   const store = createCollectionStore();
-  store.set("a".repeat(32), [card("https://medal.tv/c/1")]);
-  store.set("b".repeat(32), [card("https://medal.tv/c/2")]);
-
-  assert.equal(store.clear("a".repeat(32)), true);
-  assert.equal(store.get("a".repeat(32)), null);
-  assert.equal(store.clear("a".repeat(32)), false, "clearing twice is not an error");
-  assert.equal(store.get("b".repeat(32)).length, 1);
-});
-
-test("browsers past the client cap evict the oldest collection, never the newest", () => {
-  const store = createCollectionStore();
-  const newest = "f".repeat(32);
-  for (let i = 0; i < MAX_CLIENTS; i += 1) store.set(`${i.toString(16)}`.repeat(32), [card(`https://medal.tv/c/${i}`)]);
-  assert.equal(store.clientCount(), MAX_CLIENTS);
-
-  store.set(newest, [card("https://medal.tv/c/new")]);
-  assert.equal(store.clientCount(), MAX_CLIENTS, "the cap holds");
-  assert.notEqual(store.get(newest), null, "the client that filled the store isn't the one evicted");
-  assert.equal(store.get("0".repeat(32)), null, "the least recently written one is");
-});
-
-test("a read keeps a collection alive", () => {
-  // A tab left open only ever reads while another tab writes; reaping on write-time alone would drop
-  // the grid out from under it.
-  const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
-  const before = store.get(id);
-  assert.notEqual(before, null);
-  assert.equal(store.get(id), before, "the same cards, not a copy that lost a write");
+  store.set([card("https://medal.tv/c/1")]);
+  assert.equal(store.clear(), true);
+  assert.deepEqual(store.get(), []);
+  assert.equal(store.clear(), false);
 });
 
 // ---- mergeCards: the write a page makes as it's being torn down ----
 
 test("merging lays a card over the one it matches, in the same slot", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2"), card("https://medal.tv/c/3")]);
+  store.set([card("https://medal.tv/c/1"), card("https://medal.tv/c/2"), card("https://medal.tv/c/3")]);
 
-  const merged = store.mergeCards(id, [card("https://medal.tv/c/2", { size: 4096, probed: true })]);
+  const merged = store.mergeCards([card("https://medal.tv/c/2", { size: 4096, probed: true })]);
   assert.deepEqual(
     merged.map((c) => c.link),
     ["https://medal.tv/c/1", "https://medal.tv/c/2", "https://medal.tv/c/3"],
@@ -155,10 +135,9 @@ test("merging adds a card the grid doesn't have yet, at the end", () => {
   // A link pass that resolved a new clip's size between pushes is exactly this: the card is new to
   // the server but the grid around it is unchanged, so only the new card needs sending.
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
+  store.set([card("https://medal.tv/c/1")]);
 
-  const merged = store.mergeCards(id, [card("https://medal.tv/c/2", { size: 10 })]);
+  const merged = store.mergeCards([card("https://medal.tv/c/2", { size: 10 })]);
   assert.deepEqual(merged.map((c) => c.link), ["https://medal.tv/c/1", "https://medal.tv/c/2"]);
 });
 
@@ -166,20 +145,18 @@ test("merging can never remove a card", () => {
   // The reason the page falls back to a full PUT when its grid shrank. A patch that could delete
   // would have to enumerate what it left out, which is the whole grid again.
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
+  store.set([card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
 
-  const merged = store.mergeCards(id, [card("https://medal.tv/c/1")]);
+  const merged = store.mergeCards([card("https://medal.tv/c/1")]);
   assert.equal(merged.length, 2);
 });
 
 test("a merge past the card cap keeps what fits and drops the rest", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
   const existing = Array.from({ length: MAX_CARDS }, (_, i) => card(`https://medal.tv/c/${i}`));
-  store.set(id, existing);
+  store.set(existing);
 
-  const merged = store.mergeCards(id, [
+  const merged = store.mergeCards([
     card("https://medal.tv/c/0", { size: 7 }),
     card("https://medal.tv/c/new-1"),
     card("https://medal.tv/c/new-2"),
@@ -193,26 +170,86 @@ test("a card with no link can't be merged, so it's skipped rather than appended"
   // Without a link there's nothing to match it against, and appending it would grow the grid with a
   // card no later write could ever update or remove.
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
+  store.set([card("https://medal.tv/c/1")]);
 
-  const merged = store.mergeCards(id, [{ title: "orphan" }, null, "nonsense"]);
+  const merged = store.mergeCards([{ title: "orphan" }, null, "nonsense"]);
   assert.equal(merged.length, 1);
 });
 
-test("merging into a browser with nothing stored says so", () => {
-  // Same signal the selection patch gives: the collection aged out or the server restarted, and the
+test("merging into an empty grid says so", () => {
+  // Same signal the selection patch gives: the grid was cleared or the server restarted, and the
   // page's only correct move is to push the whole grid.
   const store = createCollectionStore();
-  assert.equal(store.mergeCards("b".repeat(32), [card("https://medal.tv/c/1")]), null);
+  assert.equal(store.mergeCards([card("https://medal.tv/c/1")]), null);
 });
 
 test("a merge sanitises the cards it's given, exactly as a write does", () => {
   const store = createCollectionStore();
-  const id = "a".repeat(32);
-  store.set(id, [card("https://medal.tv/c/1")]);
+  store.set([card("https://medal.tv/c/1")]);
 
   const oversized = { link: "https://medal.tv/c/1", title: "x".repeat(10_000) };
-  const merged = store.mergeCards(id, [oversized]);
+  const merged = store.mergeCards([oversized]);
   assert.ok(merged[0].title.length < 10_000, "a patch is not a way around the card limits");
+});
+
+// ---- persistence: the grid survives a restart ----
+
+test("a flush writes the grid, and a new store reads it back", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/c/1", { size: 500 }), card("https://medal.tv/c/2", { selected: false })]);
+  store.flush();
+
+  assert.ok(fs.existsSync(file), "the file is created on the first write");
+  const reopened = createCollectionStore({ file });
+  assert.deepEqual(
+    reopened.get().map((c) => [c.link, c.size, c.selected]),
+    [
+      ["https://medal.tv/c/1", 500, true],
+      ["https://medal.tv/c/2", 0, false],
+    ],
+    "display state round-trips through the file",
+  );
+});
+
+test("a clear is persisted, so a restart doesn't resurrect a cleared grid", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/c/1")]);
+  store.flush();
+  store.clear();
+  store.flush();
+
+  assert.deepEqual(createCollectionStore({ file }).get(), []);
+});
+
+test("a corrupt file starts empty rather than throwing", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/c/1")]);
+  store.flush();
+  fs.writeFileSync(file, "{ this is not json");
+
+  assert.deepEqual(createCollectionStore({ file }).get(), [], "a half-written file is treated as empty");
+});
+
+test("a file that isn't a JSON array starts empty", (t) => {
+  const { file } = fileStore(t);
+  fs.writeFileSync(file, JSON.stringify({ clips: [] })); // an object, not the array we write
+  assert.deepEqual(createCollectionStore({ file }).get(), []);
+});
+
+test("a write failure is swallowed, not thrown, so the grid keeps serving", (t) => {
+  // Point the store at a path whose parent can't be made a directory: a file where a folder must be.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-collection-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "blocker"), "not a directory");
+  const store = createCollectionStore({ file: path.join(dir, "blocker", "collection.json") });
+
+  store.set([card("https://medal.tv/c/1")]);
+  assert.doesNotThrow(() => store.flush(), "a failed disk write must not take the request down with it");
+  assert.equal(store.get().length, 1, "the in-memory grid is still authoritative");
+});
+
+test("an in-memory store never touches the disk", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/c/1")]);
+  assert.doesNotThrow(() => store.flush(), "flush with no file is a no-op");
 });

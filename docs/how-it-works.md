@@ -233,28 +233,26 @@ collection is meant to read.
 
 ## The grid
 
-The clip grid the page shows is held **on the server**, keyed to the browser by a cookie
-(`src/collection/`, `src/routes/collection.js`). That's the difference between a page that remembers
-and a page that imitates one: the browser is a renderer of server state, so a reload, a duplicated
-tab, or a tab opened an hour later all ask `GET /collection` and get the same answer. Nothing is
-mirrored between tabs, because there's nothing to mirror — they're all looking at the same thing.
+The clip grid the page shows is held **on the server**, in one JSON file (`src/collection/`,
+`src/routes/collection.js`). That's the difference between a page that remembers and a page that
+imitates one: the browser is a renderer of server state, so a reload, a duplicated tab, or a tab
+opened an hour later all ask `GET /collection` and get the same answer. Nothing is mirrored between
+tabs, because there's nothing to mirror — they're all looking at the same thing.
 
-"Keyed to the browser" is the whole of the access model. The cookie is `HttpOnly; SameSite=Strict` and
-a session cookie, so every tab and window of one browser shares a grid, another browser pointed at the
-same server gets an empty one of its own, and closing the browser discards it. The store is in memory,
-so a server restart empties every grid — which is the right trade for a list of clips the page can
-rebuild by fetching the profile again, and the reason a *running job* has its own store.
+There is one grid per server instance, and it lives in `data/collection.json` (under `DATA_DIR`), so
+a restart comes back to the same list rather than an empty one. It used to be keyed to a per-browser
+cookie, which only separated two browsers on one machine; with no login anywhere and the port
+loopback-only by default, whoever can reach the port is already the same person.
 
 The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the collection knows nothing about either.
 
 Tabs still tell each other when the grid changes, over `BroadcastChannel`, so a change is instant in
-every open tab rather than waiting for one of them to reload. The channel is the right *reach* for
-this: it's scoped to one browser, which is exactly the scope the server's collection is keyed to, so a
-second **browser** never hears it — and has a grid of its own, which is the point. Both halves are
-needed — the channel makes a change instant, the server makes it survive a reload and reach a tab that
-opens later.
+every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so
+it reaches the tabs sharing this page's grid right now; the server is what makes a change survive a
+reload, reach a tab that opens later, or reach a tab in another browser pointed at the same server.
+Both halves are needed — the channel makes a change instant, the server makes it durable.
 
 What the channel no longer does is carry job progress. Since every tab asks the server for that
 itself, there is nothing for one tab to relay to another, and no tab has to be elected to ask on the

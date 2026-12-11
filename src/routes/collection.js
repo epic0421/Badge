@@ -1,4 +1,4 @@
-// GET    /collection                       -> the cards this browser is looking at
+// GET    /collection                       -> the cards on screen
 // PUT    /collection  { clips: [...] }     -> replace them
 // PATCH  /collection  { updates: [...] }   -> tick/untick, without a full rewrite
 // PATCH  /collection  { cards: [...] }     -> update those cards, without a full rewrite
@@ -9,21 +9,22 @@
 // ../collection/store.js for why that was the wrong place for it.
 //
 //   {"clips":[…]}   the stored cards, in the order the page sent them
-//   {"clips":[]}    this browser has nothing stored (the normal answer on a fresh browser)
+//   {"clips":[]}    the grid is empty (a fresh instance, or right after a clear)
 //
-// Every reply mints the identity cookie when the request didn't carry a usable one, which is what
-// makes the whole thing work without a login: the first `GET` of a new browser is what gives it a
-// collection to have.
+// There is one grid and no identity: the app has no login and binds to loopback by default, so the
+// reach of the port is already the reach of the grid. It used to be keyed to a per-browser cookie;
+// that only separated two browsers on one machine, and cost a cookie, a per-client cap and an idle
+// sweep to keep.
 //
-// `PUT` replaces wholesale and `PATCH` only touches `selected`, because those are the two writes the
-// page actually makes — "this is the grid" and "this clip is ticked". There is no merge, and that's
-// deliberate: a merge would have to guess whether a card missing from a write meant "removed" or
-// "not sent yet", and guessing wrong is how a clip silently disappears from somebody's list.
+// `PUT` replaces wholesale and `PATCH` only touches `selected` or whole cards, because those are the
+// writes the page actually makes — "this is the grid", "this clip is ticked", "these few clips
+// learned their size". There is no general merge, and that's deliberate: a merge would have to guess
+// whether a card missing from a write meant "removed" or "not sent yet", and guessing wrong is how a
+// clip silently disappears from somebody's list.
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { collectionStore, MAX_CARDS } from "../collection/store.js";
 import { MAX_CARD_BYTES } from "../collection/cards.js";
-import { clientCookie, newClientId, readClientId } from "../collection/identity.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a collection it was told it could have: a 5 000-card grid measured
@@ -37,24 +38,13 @@ const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
 const MAX_UPDATES = MAX_CARDS;
 
 /**
- * Answers one collection request, and sets the identity cookie when this browser doesn't have one.
- *
- * The cookie is written on *every* reply rather than only on `GET`, because the page's first contact
- * with the collection isn't necessarily a read — a page that reloaded into a running save pushes its
- * grid with a `PUT` before it ever asks. A `Set-Cookie` on a write is as good as on a read, and
- * doing it in one place is what stops the two paths disagreeing about who they're talking to.
+ * Answers one collection request against the single grid.
  */
 export function createCollectionHandler({ store = collectionStore } = {}) {
   return async function handleCollection(request, response) {
-    let id = readClientId(request);
-    if (!id) {
-      id = newClientId();
-      response.setHeader("set-cookie", clientCookie(id));
-    }
-
     switch (request.method) {
       case "GET":
-        return sendJson(response, { clips: store.get(id) ?? [] });
+        return sendJson(response, { clips: store.get() });
 
       case "PUT": {
         const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });
@@ -63,7 +53,7 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         }
         // Echo what was kept, not what was sent: cards that failed sanitisation were dropped, and a
         // page that adopted the server's answer rather than its own intent can't drift from it.
-        return sendJson(response, { clips: store.set(id, body.clips) });
+        return sendJson(response, { clips: store.set(body.clips) });
       }
 
       case "PATCH": {
@@ -75,7 +65,9 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
           if (body.cards.length > MAX_UPDATES) {
             return sendError(response, 413, "Too many cards at once.");
           }
-          const merged = store.mergeCards(id, body.cards);
+          const merged = store.mergeCards(body.cards);
+          // An empty grid has nothing to merge into, which means the page's view and the server's
+          // have diverged. 404 rather than a silent no-op, so the page pushes its whole grid.
           if (!merged) return sendError(response, 404, "That collection is gone. Send it again.");
           return sendJson(response, { clips: merged });
         }
@@ -85,15 +77,13 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         if (body.updates.length > MAX_UPDATES) {
           return sendError(response, 413, "Too many selection updates at once.");
         }
-        const cards = store.patchSelection(id, body.updates);
-        // Nothing stored means nothing to patch. 404 rather than a silent no-op, so the page can
-        // push its whole grid instead of wondering why its tick went nowhere.
+        const cards = store.patchSelection(body.updates);
         if (!cards) return sendError(response, 404, "That collection is gone. Send it again.");
         return sendJson(response, { clips: cards });
       }
 
       case "DELETE":
-        store.clear(id);
+        store.clear();
         return sendJson(response, { clips: [] });
 
       default:

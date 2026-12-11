@@ -5,15 +5,14 @@ import http from "node:http";
 import { createRoutes } from "../../src/router.js";
 import { createCollectionHandler } from "../../src/routes/collection.js";
 import { createCollectionStore } from "../../src/collection/store.js";
-import { CLIENT_COOKIE } from "../../src/collection/identity.js";
 import { checkAccess } from "../../src/http/access.js";
 import { sendError } from "../../src/http/helpers.js";
 
-// Two things are covered here. The route's own contract (the cookie is minted on every reply, a bad
-// body is refused, a patch of a gone collection is a 404 the page can act on), and the wiring: this
-// file imports router.js and server.js's handler by name, so a typo in either leaves the suite red
-// rather than green-with-a-server-that-won't-boot — an ESM named import of a missing export is a
-// link-time error that otherwise only shows at startup.
+// Two things are covered here. The route's own contract (a bad body is refused, a patch of an empty
+// grid is a 404 the page can act on, the reply is always the server's grid rather than the page's
+// intent), and the wiring: this file imports router.js and server.js's handler by name, so a typo in
+// either leaves the suite red rather than green-with-a-server-that-won't-boot — an ESM named import
+// of a missing export is a link-time error that otherwise only shows at startup.
 
 const card = (link, extra = {}) => ({ link, title: link.split("/").pop(), ...extra });
 
@@ -33,7 +32,6 @@ async function startServer(store = createCollectionStore()) {
     handleDownload: notReached,
     handleDownloadStatus: notReached,
     handleDownloadCancel: notReached,
-    handleStatus: notReached,
     handleCollection: createCollectionHandler({ store }),
     serveStatic: notReached,
   });
@@ -47,8 +45,8 @@ async function startServer(store = createCollectionStore()) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const port = server.address().port;
-  /** One request, same-origin, with the cookies the previous one set. */
-  const call = async (method, path, body, cookie = "") => {
+  /** One same-origin request. */
+  const call = async (method, path, body) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const response = await new Promise((resolve, reject) => {
       const req = http.request(
@@ -61,7 +59,6 @@ async function startServer(store = createCollectionStore()) {
             host: `127.0.0.1:${port}`,
             origin: `http://127.0.0.1:${port}`,
             ...(payload === undefined ? {} : { "content-type": "application/json" }),
-            ...(cookie ? { cookie } : {}),
           },
         },
         resolve,
@@ -76,13 +73,7 @@ async function startServer(store = createCollectionStore()) {
       response.on("data", (chunk) => (acc += chunk));
       response.on("end", () => resolve(acc));
     });
-    return {
-      status: response.statusCode,
-      headers: response.headers,
-      json: text.startsWith("{") ? JSON.parse(text) : null,
-      text,
-      cookie: readCookie(response.headers["set-cookie"], CLIENT_COOKIE),
-    };
+    return { status: response.statusCode, headers: response.headers, json: text.startsWith("{") ? JSON.parse(text) : null, text };
   };
 
   return { store, port, call, close: () => new Promise((resolve) => server.close(resolve)) };
@@ -92,32 +83,20 @@ function notReached() {
   throw new Error("route reached that this test didn't wire up");
 }
 
-function readCookie(setCookie, name) {
-  for (const value of setCookie ?? []) if (value.startsWith(`${name}=`)) return value.split(";")[0].split("=")[1];
-  return "";
-}
-
-test("a fresh browser is given an identity by its first read", async () => {
+test("a fresh instance reads as an empty grid, not an error", async () => {
   const server = await startServer();
   try {
     const first = await server.call("GET", "/collection");
     assert.equal(first.status, 200);
     assert.deepEqual(first.json, { clips: [] }, "nothing stored yet is not an error");
-    assert.match(first.cookie, /^[0-9a-f]{32}$/, "the id is the shape the store will accept back");
-    assert.match(first.headers["set-cookie"][0], /SameSite=Strict/);
     assert.equal(first.headers["cache-control"], "no-store", "a grid is never a cacheable thing");
-
-    // The same cookie reads back the same collection; a different one gets its own.
-    const second = await server.call("GET", "/collection", undefined, `${CLIENT_COOKIE}=${first.cookie}`);
-    assert.equal(second.cookie, "", "an established browser isn't re-identified");
-    const other = await server.call("GET", "/collection");
-    assert.notEqual(other.cookie, first.cookie);
+    assert.equal(first.headers["set-cookie"], undefined, "there is no identity to mint any more");
   } finally {
     await server.close();
   }
 });
 
-test("a write is seen by the next read from the same browser, and by no other", async () => {
+test("a write is seen by the next read", async () => {
   const server = await startServer();
   try {
     const mine = await server.call("PUT", "/collection", {
@@ -126,14 +105,11 @@ test("a write is seen by the next read from the same browser, and by no other", 
     assert.equal(mine.status, 200);
     assert.deepEqual(mine.json.clips.map((c) => c.link), ["https://medal.tv/c/1", "https://medal.tv/c/2"]);
 
-    const back = await server.call("GET", "/collection", undefined, `${CLIENT_COOKIE}=${mine.cookie}`);
+    const back = await server.call("GET", "/collection");
     assert.deepEqual(back.json.clips.map((c) => [c.link, c.selected]), [
       ["https://medal.tv/c/1", true],
       ["https://medal.tv/c/2", false],
     ]);
-
-    const stranger = await server.call("GET", "/collection", undefined, `${CLIENT_COOKIE}=${"9".repeat(32)}`);
-    assert.deepEqual(stranger.json, { clips: [] }, "one browser never sees another's grid");
   } finally {
     await server.close();
   }
@@ -165,58 +141,52 @@ test("a body that isn't a clip list is refused rather than taken as an empty gri
   }
 });
 
-test("ticking a clip patches it, and a gone collection says so", async () => {
+test("ticking a clip patches it, and an empty grid says so", async () => {
   const server = await startServer();
   try {
-    const written = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
+    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
 
-    const patched = await server.call(
-      "PATCH",
-      "/collection",
-      { updates: [{ link: "https://medal.tv/c/1", selected: false }] },
-      cookie,
-    );
+    const patched = await server.call("PATCH", "/collection", {
+      updates: [{ link: "https://medal.tv/c/1", selected: false }],
+    });
     assert.equal(patched.status, 200);
     assert.equal(patched.json.clips[0].selected, false);
 
-    // 404 rather than a silent no-op: the page's fallback is to push its whole grid, and it can only
-    // choose that if it learns the collection isn't there.
-    const missing = await server.call(
-      "PATCH",
-      "/collection",
-      { updates: [{ link: "https://medal.tv/c/1", selected: true }] },
-      `${CLIENT_COOKIE}=${"8".repeat(32)}`,
-    );
+    // Clear, so the next patch lands on an empty grid. 404 rather than a silent no-op: the page's
+    // fallback is to push its whole grid, and it can only choose that if it learns the grid isn't there.
+    await server.call("DELETE", "/collection");
+    const missing = await server.call("PATCH", "/collection", {
+      updates: [{ link: "https://medal.tv/c/1", selected: true }],
+    });
     assert.equal(missing.status, 404);
 
-    const malformed = await server.call("PATCH", "/collection", { updates: "nope" }, cookie);
+    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    const malformed = await server.call("PATCH", "/collection", { updates: "nope" });
     assert.equal(malformed.status, 400);
   } finally {
     await server.close();
   }
 });
 
-test("clearing empties the grid and leaves the identity in place", async () => {
+test("clearing empties the grid", async () => {
   const server = await startServer();
   try {
-    const written = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
+    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
 
-    const cleared = await server.call("DELETE", "/collection", undefined, cookie);
+    const cleared = await server.call("DELETE", "/collection");
     assert.equal(cleared.status, 200);
     assert.deepEqual(cleared.json, { clips: [] });
 
-    const back = await server.call("GET", "/collection", undefined, cookie);
+    const back = await server.call("GET", "/collection");
     assert.deepEqual(back.json, { clips: [] });
   } finally {
     await server.close();
   }
 });
 
-test("a cross-site page cannot write a collection", async () => {
-  // The gate server.js runs in front of the router is what makes the cookie's reach real: a hostile
-  // page can't even name a collection to overwrite, and can't get a JSON body through either.
+test("a cross-site page cannot write the grid", async () => {
+  // The gate server.js runs in front of the router is the whole defence now that there's no identity
+  // cookie: a hostile page can't get a JSON body through, so it can't overwrite what's on screen.
   const server = await startServer();
   try {
     const response = await new Promise((resolve, reject) => {
@@ -233,12 +203,12 @@ test("a cross-site page cannot write a collection", async () => {
       req.on("error", reject);
       req.end(JSON.stringify({ clips: [card("https://medal.tv/c/pwned")] }));
     });
-    const body = await new Promise((resolve) => {
-      response.resume();
-      response.on("end", resolve);
-    });
-    void body;
+    response.resume();
+    await new Promise((resolve) => response.on("end", resolve));
     assert.ok(response.statusCode >= 400 && response.statusCode < 500, "refused, not applied");
+
+    const back = await server.call("GET", "/collection");
+    assert.deepEqual(back.json, { clips: [] }, "the refused write left nothing behind");
   } finally {
     await server.close();
   }
@@ -261,17 +231,11 @@ test("patching whole cards merges them into the grid", async () => {
   // to be willing to lay it over the grid instead of replacing it.
   const server = await startServer();
   try {
-    const written = await server.call("PUT", "/collection", {
-      clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")],
-    });
-    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
+    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")] });
 
-    const patched = await server.call(
-      "PATCH",
-      "/collection",
-      { cards: [card("https://medal.tv/c/2", { size: 4096, probed: true, url: "https://cdn.example/2.mp4" })] },
-      cookie,
-    );
+    const patched = await server.call("PATCH", "/collection", {
+      cards: [card("https://medal.tv/c/2", { size: 4096, probed: true, url: "https://cdn.example/2.mp4" })],
+    });
     assert.equal(patched.status, 200);
     assert.deepEqual(
       patched.json.clips.map((c) => c.link),
@@ -282,24 +246,19 @@ test("patching whole cards merges them into the grid", async () => {
     assert.equal(patched.json.clips[1].probed, true);
     assert.equal(patched.json.clips[0].url, "", "the untouched card is untouched");
 
-    const back = await server.call("GET", "/collection", undefined, cookie);
+    const back = await server.call("GET", "/collection");
     assert.equal(back.json.clips[1].size, 4096, "the merge was stored, not just echoed");
   } finally {
     await server.close();
   }
 });
 
-test("patching whole cards into a gone collection is the same 404 the tick gives", async () => {
+test("patching whole cards into an empty grid is the same 404 the tick gives", async () => {
   // One fallback for both patches: the page pushes its whole grid. It can only take it if the two
   // shapes answer alike.
   const server = await startServer();
   try {
-    const missing = await server.call(
-      "PATCH",
-      "/collection",
-      { cards: [card("https://medal.tv/c/1")] },
-      `${CLIENT_COOKIE}=${"7".repeat(32)}`,
-    );
+    const missing = await server.call("PATCH", "/collection", { cards: [card("https://medal.tv/c/1")] });
     assert.equal(missing.status, 404);
   } finally {
     await server.close();
@@ -310,10 +269,7 @@ test("a body that is neither cards nor updates is still refused", async () => {
   const server = await startServer();
   try {
     await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const written = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
-    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
-
-    const malformed = await server.call("PATCH", "/collection", { cards: "nope", updates: "nope" }, cookie);
+    const malformed = await server.call("PATCH", "/collection", { cards: "nope", updates: "nope" });
     assert.equal(malformed.status, 400);
   } finally {
     await server.close();
