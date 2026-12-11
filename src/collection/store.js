@@ -65,10 +65,33 @@ export function createCollectionStore({ file = null } = {}) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      log.warn("collection file is not valid JSON, starting empty", { file });
+      // A half-written or truncated file (a crash mid-write, a disk that filled) is the one case
+      // where the file holds a grid we simply can't read. Starting empty is right, but the first
+      // write would then overwrite it and destroy that data — so move it aside first, both to keep
+      // it for a human to look at and to make clear the grid didn't just vanish.
+      preserveUnreadable("not valid JSON");
       return;
     }
+    // Valid JSON but the wrong shape (an object, say) isn't a grid we wrote, but it *was* readable —
+    // only an unparseable file is treated as data worth rescuing. Start empty and let the next write
+    // replace it.
     cards = cap(Array.isArray(parsed) ? parsed : []);
+  }
+
+  /**
+   * Moves an unreadable collection file to a timestamped sibling, so the next write doesn't clobber
+   * data we couldn't read. If the move itself fails (permissions, a vanished file), that's logged and
+   * we still start empty — the grid is a convenience, and a failed rescue must not stop the server.
+   */
+  function preserveUnreadable(reason) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const aside = `${file}.corrupt-${process.pid}-${stamp}`;
+    try {
+      fs.renameSync(file, aside);
+      log.warn("collection file was unreadable, moved aside", { file, aside, reason });
+    } catch (error) {
+      log.warn("could not move the unreadable collection file aside", { file, reason, error });
+    }
   }
 
   /** Sanitises and caps a list the way every write must. */
