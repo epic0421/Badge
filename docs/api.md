@@ -1,7 +1,7 @@
 # API reference
 
 The server exposes a small HTTP API. The browser page is its only client today, but every
-endpoint is plain JSON/ndjson and easy to drive with `curl`.
+endpoint is plain JSON or ndjson and easy to drive with `curl`.
 
 All endpoints are same-origin. Errors are **plain text**, not JSON — the page reads the body of
 any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
@@ -10,15 +10,14 @@ as `{"error":"…"}`.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/metadata` | Many clip links → clip records (streamed) |
-| `POST` | `/profile` | One profile link → every clip on it (job, streamed) |
-| `GET` | `/profile` | Attach to a running or finished profile job |
+| `POST` | `/profile` | One profile link → starts a scrape (job), answers its snapshot |
+| `GET` | `/profile` | One JSON snapshot of a running or finished profile job |
 | `DELETE` | `/profile` | Stop a profile job by id |
 | `POST` | `/sizes` | Many CDN urls → file sizes (streamed) |
 | `POST` | `/resolve` | Many clip links → video urls (streamed) |
-| `POST` | `/download` | Selected clips → written to the output folder (job, progress streamed) |
-| `GET` | `/download` | Attach to a running or finished save job |
+| `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
+| `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
-| `GET` | `/status` | Long-lived stream announcing which save job to attach to |
 | `GET` | `/collection` | The clip grid this browser is showing |
 | `PUT` | `/collection` | Replace it |
 | `PATCH` | `/collection` | Tick or untick clips, without a full rewrite |
@@ -56,29 +55,42 @@ separately from `/resolve` and paints them in as they land. See
 ## Jobs
 
 `/profile` and `/download` both run as **jobs**: the work happens on the server's clock, not on the
-connection that started it. Closing the response — a reload, a navigation, a phone locking — only
-detaches a *viewer*; the scrape or save carries on, and any viewer can come back to it. That's why
-both are `ndjson` streams with a `snapshot` first line: a page that returns halfway through is
-redrawn from the snapshot rather than by replaying the lines it missed.
+connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
+`GET` answers that same snapshot again, on demand, as often as you like. Nothing is pushed and no
+connection is held open, so a reload, a navigation or a phone locking simply means the next question
+went unanswered for a while — the scrape or save carries on regardless, and any page can ask it how
+it's going.
 
 Each job has an id — a UUID for a profile read, 24 hex digits for a save. The two verbs that go
 with `POST` are the same on both endpoints:
 
 ```bash
-curl -N "http://localhost:21475/download?job=<id>"   # attach to that job
+curl "http://localhost:21475/download?job=<id>"   # ask that job how it's going
 curl -X DELETE "http://localhost:21475/download?job=<id>"   # stop it
 ```
 
-`GET` with no `?job=` attaches to whichever job is currently running — that's how a reloaded page
-finds its work again. A save is one at a time, so there is never any ambiguity there; up to four
-profile reads can run at once, and a bare `GET` then attaches to an arbitrary one of them.
+**A snapshot is complete on its own.** That single property is what the design rests on: a poll that
+is delayed, dropped or never sent costs nothing, because the next one draws the same bar. There is no
+state in the pipe, so there is nothing to reconnect, replay, resume, or hand over between tabs. See
+[How a page learns what's happening](how-it-works.md#how-a-page-learns-whats-happening) for why this
+replaced a server-pushed stream.
+
+`GET` with no `?job=` answers whichever job is currently running — that's how a reloaded page
+finds its work again — and `{ "idle": true, "running": false }` when there isn't one. A save is one
+at a time, so there is never any ambiguity there; up to four profile reads can run at once, and a
+bare `GET` then names an arbitrary one of them, so a page that started a read asks for it by id.
+
+The empty answer is a `200` rather than a `404` on purpose: a page asks "is anything running?" on a
+timer, and a 404 on every tick is a console error in every open tab. A `GET` that *named* a job still
+404s, because that request really did fail.
 `DELETE` *requires* the id: falling back to "whichever is running" would let a stale page stop a
 job a different tab started a moment ago.
 
 | Reply | When |
 | --- | --- |
+| `200` | `GET` with no `?job=` when nothing is running — the body is `{ "idle": true, "running": false }` |
 | `400` | the id isn't a valid job id, or a `DELETE` omitted `?job=` |
-| `404` | nothing is running (`GET` with no id), or the job is finished and forgotten |
+| `404` | the job named by `?job=` is finished and forgotten |
 | `409` | `POST /download` while a batch is already running |
 | `503` | a `POST` while the server is shutting down — a batch started now would be cancelled before it could finish |
 
@@ -94,11 +106,13 @@ per-connection speed, so two batches at once don't finish any sooner — they on
 slower while doubling what's in flight.
 
 A finished job stays addressable for an hour, so a page that reloads late is still told how its
-work ended rather than handed a `404`; past that (or past the most recent 20) it's forgotten.
+work ended rather than handed a `404`; past that (or past the most recent 20) it's forgotten. A `404`
+is a specific answer, not a generic failure: it means *finished and forgotten*, and a page draws it
+differently from "the server isn't answering".
 
 `DELETE` replies with JSON rather than the usual plain text, because the caller needs the counts —
-a batch stopped with 12 clips saved and 1 failed has to be reported accurately, and the page may
-not be attached any more to hear it from the stream. `/download` reports the batch's counters:
+a batch stopped with 12 clips saved and 1 failed has to be reported accurately. `/download` reports
+the batch's counters:
 
 ```json
 { "job": "…", "cancelled": true, "total": 23, "done": 12, "failed": 1 }
@@ -109,6 +123,10 @@ not be attached any more to hear it from the stream. `/download` reports the bat
 ```json
 { "job": "…", "cancelled": true, "clips": 180 }
 ```
+
+Either way the reply is only the *request* to stop. The batch closes out on its own tick, so a page
+that wants to report the outcome keeps polling until a snapshot arrives with `running: false` — that
+snapshot, not this reply, carries the counts it should show.
 
 ---
 
@@ -172,31 +190,50 @@ API doesn't know the clip.
 ## `POST /profile`
 
 ```bash
-curl -N -X POST http://localhost:21475/profile \
+curl -X POST http://localhost:21475/profile \
      -H 'content-type: application/json' \
      -d '{"url": "https://medal.tv/u/username"}'
 ```
 
-Responds `application/x-ndjson`. The scrape runs as a **job** on the server's clock (see
-[Jobs](#jobs)), so closing the connection only detaches a viewer — the read carries on and can be
-re-attached to. Each line reports where the scrape has got to:
+Answers `202` with the scrape's snapshot (see [Jobs](#jobs)); the read carries on whether or not
+anything asks about it again:
 
 ```json
-{"status":"snapshot","job":"…","url":"…","state":"running","count":120,"clips":[…]}
-{"status":"progress","job":"…","count":180,"newClips":[…]}
-{"status":"result","job":"…","username":"…","clips":[…],"note":"","error":""}
-{"status":"cancelled","job":"…","count":180}
+{
+  "job": "…", "url": "https://medal.tv/u/username", "state": "running", "running": true,
+  "count": 120,
+  "clips": [],
+  "newClips": [ { "username": "…", "title": "…", "link": "…" } ],
+  "joined": false
+}
 ```
 
-The first line is always a `snapshot`: everything read so far, so a page that reloaded halfway is
-redrawn from it rather than by replaying the lines it missed. `joined` appears on that line only for
-a `POST` that attached to a scrape already running rather than starting one — it's what lets a page
-tell its own scrape from another tab's. A `GET` re-attach carries no `joined` key at all.
-`progress` lines carry only what the latest page added. On a scrape that has already finished,
-`clips` is empty — its clips arrive on the
-`result` line that follows in the same tick, so there's no point serialising a thousand of them
-twice. The closing `result` line is the same shape the old blocking reply had —
-`{ username, clips, note, error }` — so nothing downstream changed.
+Once the scrape is over, the same shape carries the outcome — the same fields the old blocking reply
+had, `{ username, clips, note, error }`, so nothing downstream changed — and `clips` holds the whole
+list:
+
+```json
+{ "job": "…", "state": "finished", "running": false, "count": 180, "clips": [ … ], "newClips": [],
+  "username": "username", "note": "", "error": "" }
+```
+
+| Field | |
+| --- | --- |
+| `state` | `running`, `finished` or `cancelled` |
+| `running` | whether there's anything left to ask about — the page stops polling on `false` |
+| `count` | how many clips the scrape has, which is what `?seen=` is compared against |
+| `newClips` | while running: the clips this caller hasn't been sent yet |
+| `clips` | while finished: the whole list, newest-first. Empty while running, so a thousand-clip profile isn't serialised twice per poll |
+
+`joined` appears only on a `POST`'s answer, and only says whether that request started the scrape or
+joined one already running — it's what lets a page tell its own scrape from another tab's. A `GET`
+carries no `joined` key at all, because the server can't tell a reload from a second tab; the page
+settles that from its own claim instead.
+
+`note` carries a ready-made explanation when the profile couldn't be read in full ("Medal rate
+limited us, so some clips are missing"), or when the profile is simply empty. `error` is reserved
+for what's worth retrying — without that split, a quiet profile and a broken fetch look
+identical.
 
 `note` carries a ready-made explanation when the profile couldn't be read in full ("Medal rate
 limited us, so some clips are missing"), or when the profile is simply empty. `error` is reserved
@@ -214,6 +251,25 @@ fills those in from `POST /resolve`.
 
 Asking for a profile that's already being scraped **joins** that job rather than starting a second
 one, so two tabs reading the same profile cost Medal one walk.
+
+---
+
+## `GET /profile`
+
+```bash
+curl "http://localhost:21475/profile"                 # whichever scrape is running
+curl "http://localhost:21475/profile?job=<id>&seen=120"
+```
+
+One JSON snapshot, in the shape `POST /profile` answered with. This is the question a page asks on a
+timer, and the way back to a scrape it started and lost by reloading, or one running in another tab.
+
+`?seen=N` says how many clips the caller already holds, and only the rest come back in `newClips`.
+It's an optimisation and nothing else: leave it off and the reply is the same list from the beginning,
+which is what a page that has lost its grid has to be sent. Once the scrape is over, the whole list
+goes out regardless of `seen` — finishing is the moment the order becomes the one the collection is
+meant to read, so a page holding 120 clips in arrival order has to be handed the sorted list rather
+than told to keep what it guessed.
 
 ---
 
@@ -279,11 +335,11 @@ the 10-second window they were told to wait for.
 
 Downloads the selected clips into the server's output folder (`OUTPUT_DIR`) — into a dated subfolder
 named for the fetch time in the browser's timezone (see the `x-badge-tz` header below), each clip as
-its own `.mp4` — and streams progress back as `application/x-ndjson`. The batch runs as a **job**
-(see [Jobs](#jobs)), so the save survives a reload. The body is a JSON array of clip records:
+its own `.mp4`. The batch runs as a **job** (see [Jobs](#jobs)), so the save survives a reload. The
+body is a JSON array of clip records:
 
 ```bash
-curl -N -X POST http://localhost:21475/download \
+curl -X POST http://localhost:21475/download \
      -H 'content-type: application/json' \
      -H 'x-badge-tz: 480' \
      -d '[{"url":"https://cdn.medal.tv/…","name":"Minecraft_title","date":"2022-01-17T14:05:33.000Z","size":43637588,"link":"https://medal.tv/clips/abc"}]'
@@ -295,37 +351,46 @@ the fetch time shifted into that zone, so whatever zone the server itself runs i
 default `America/Los_Angeles`) the folder is still named with the user's wall-clock time. Omit the
 header and the server's own local time is used.
 
-The first line is a `snapshot` of where the batch stands, then one line per clip as it moves, then a
-closing `batch` line:
+Answers `202` with the batch's snapshot, and `GET /download` answers it again from then on:
 
 ```json
-{"status":"snapshot","job":"…","total":2,"done":1,"failed":0,"cancelled":false,"running":true,"active":[…],"clips":[…]}
-{"index":0,"name":"Minecraft_title","file":"Minecraft_title.mp4","status":"start"}
-{"index":0,"file":"Minecraft_title.mp4","status":"progress","bytes":1048576,"total":43637588}
-{"index":0,"file":"Minecraft_title.mp4","status":"done","bytes":43637588}
-{"index":1,"name":"Other","file":"Other.mp4","status":"error","error":"CDN responded 403"}
-{"status":"batch","job":"…","ok":1,"failed":1,"cancelled":false}
+{
+  "job": "…", "total": 2, "done": 1, "failed": 0, "cancelled": false, "running": true,
+  "active": [ { "index": 1, "name": "Other", "file": "Other.mp4", "bytes": 1048576, "total": 43637588 } ],
+  "clips": [ { "index": 0, "file": "Minecraft_title.mp4", "title": "…", "name": "…", "game": "…",
+               "username": "…", "thumbnail": "…", "link": "…", "url": "…", "date": "…", "size": 43637588 } ]
+}
 ```
 
-`index` is the position in the array that was sent, so the caller can match a line to its clip
-without the two ends agreeing on order. `progress` lines are throttled to at most one per clip per
-300 ms. A clip that fails is reported and skipped — the batch continues — and the stream ends when
-every clip has been attempted.
+| Field | |
+| --- | --- |
+| `total` / `done` / `failed` | the counters the progress bar is drawn from |
+| `cancelled` | whether the batch was stopped rather than completed |
+| `running` | whether there's anything left to ask about — the page stops polling on `false` |
+| `active` | the clips being fetched right now, with their byte counts, which is what the caption under the bar is built from. Recomputed at most every 300 ms per clip |
+| `clips` | the batch's work list — see below |
+| `error` | only on a batch that never got to fetch anything — see below |
 
-The snapshot's `clips` array is the batch's own work list — one entry per clip, in the order they
-were sent — so a viewer that attached halfway through can draw the cards the progress bar is
-counting instead of a bar with nothing under it. Each entry echoes back the fields the caller sent
-(`title`, `name`, `game`, `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index`
-and the `file` the clip is being saved as. It is the work list rather than a record of what
-happened, so it's fixed when the batch is created and never grows.
+A clip that fails is counted and skipped rather than ending the batch, so one dead link doesn't cost
+the user the other ninety-nine.
+
+`clips` is the batch's own work list — one entry per clip, in the order they were sent — so a page
+that never saw the save begin can draw the cards the progress bar is counting instead of a bar with
+nothing under it. Each entry echoes back the fields the caller sent (`title`, `name`, `game`,
+`username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index` and the `file` the clip is
+being saved as. It is the work list rather than a record of what happened, so it's fixed when the
+batch is created and never grows — which is what keeps the answer small no matter how long the batch
+has been running.
 
 If the batch can't create its dated subfolder — `OUTPUT_DIR` isn't writable, or something already
-sits where it should go — nothing is fetched. Every clip is counted as failed and the closing line
-carries an `error` naming the folder, so the caller can report the one fixable thing rather than a
-batch of clips that each apparently failed for their own reasons:
+sits where it should go — nothing is fetched. Every clip is counted as failed, `running` goes
+straight to `false`, and the snapshot carries an `error` naming the folder, so the caller can report
+the one fixable thing rather than a batch of clips that each apparently failed for their own reasons:
 
 ```json
-{"status":"batch","job":"…","ok":0,"failed":2,"cancelled":false,"error":"Could not create the output folder: EACCES: permission denied, mkdir '/data/downloads/2026-12-07_02.55.13'"}
+{ "job": "…", "total": 2, "done": 0, "failed": 2, "cancelled": false, "running": false,
+  "error": "Could not create the output folder: EACCES: permission denied, mkdir '/data/downloads/2026-12-07_02.55.13'",
+  "active": [], "clips": [ … ] }
 ```
 
 The server writes each clip to a temporary file, then renames it into place and stamps its modified
@@ -352,37 +417,17 @@ content-type check (see [Cross-site requests](#cross-site-requests)) makes it un
 
 ---
 
-## `GET /status`
-
-A long-lived `text/event-stream` that tells an open page when there's a save worth attaching to.
-The page holds one open for as long as it's showing; the server sends a frame when a batch opens or
-closes.
+## `GET /download`
 
 ```bash
-curl -N http://localhost:21475/status
-data: {"running":false}     # nothing is running — sent the moment you connect
-data: {"running":true}      # a save started; attach with GET /download
-data: {"running":false}     # and it's over
+curl "http://localhost:21475/download"                 # whichever save is running
+curl "http://localhost:21475/download?job=<id>"        # that one, running or finished
 ```
 
-It's a doorbell, not a job endpoint: it never carries clip data or a job id, and a page that hears
-it goes and asks `GET /download` — a bare one, which attaches to whichever save is running — which
-is where the snapshot and the live events are defined. The id is deliberately left out: it's what
-`DELETE` requires, so publishing it would let anyone who can reach the port stop a save. Only saves
-are announced — several profile reads can run at once, and which one a page may cancel is a fact
-about that page rather than about the job.
-
-A comment line (`: keepalive`) is written every 25 s so a proxy can't decide an idle connection is
-dead. `EventSource` reconnects on its own if the connection drops.
-
-The page holds **one connection per browser, not per tab**: the tabs elect a leader, and it relays
-each frame to its siblings over `BroadcastChannel`. That's not an optimisation — Firefox caps a single
-origin at six persistent connections, so a browser with one doorbell per tab spends its whole budget
-on doorbells and every ordinary request queues behind them.
-
-| Limit | Value |
-| --- | --- |
-| Concurrent listeners | 64 — past that, `503` (a browser holds one, however many tabs it has open) |
+One JSON snapshot, in the shape `POST /download` answered with. This is the question a page asks on a
+timer while a save runs, and the way back to a save it started and lost by reloading — or one another
+tab started. Unlike `DELETE`, a `GET` without `?job=` is allowed to answer "whichever is running",
+because there's only ever one batch and reading about the wrong one costs nothing.
 
 ---
 

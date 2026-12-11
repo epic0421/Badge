@@ -10,9 +10,9 @@ import http from "node:http";
 //
 // What's being pinned: a scrape belongs to the server, not to the tab that started it, so nothing
 // about an HTTP connection ending says the scrape is finished. Exiting while one is between pages
-// is harmless to disk, but a viewer left attached to a process that vanished mid-read gets a stream
-// that simply stops, and a scrape accepted after the shutdown signal is one that gets killed before
-// it can report anything.
+// is harmless to disk, but a page that polls a process that vanished mid-read would otherwise be
+// told the scrape is still running forever, and a scrape accepted after the shutdown signal is one
+// that gets killed before it can report anything.
 
 const { handleProfile, handleProfileStatus } = await import("../../src/routes/profile.js");
 const {
@@ -81,7 +81,9 @@ function fakeMedal() {
 async function startServer() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    const work = request.method === "POST" ? handleProfile(request, response) : handleProfileStatus(request, response, url);
+    const work = Promise.resolve(
+      request.method === "POST" ? handleProfile(request, response) : handleProfileStatus(request, response, url),
+    );
     work.catch((error) => {
       if (!response.headersSent) response.writeHead(500).end(String(error));
     });
@@ -104,59 +106,14 @@ async function startServer() {
       } else req.end();
     });
 
-  const open = (method, path, body) =>
-    new Promise((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port, method, path }, resolve);
-      req.on("error", reject);
-      if (body !== undefined) {
-        req.setHeader("content-type", "application/json");
-        req.end(body);
-      } else req.end();
-    });
-
   return {
     post: (url = PROFILE) => send("POST", "/profile", JSON.stringify({ url })),
-    getStream: (job) => open("GET", `/profile${job ? `?job=${job}` : ""}`),
-    postStream: (url = PROFILE) => open("POST", "/profile", JSON.stringify({ url })),
+    get: (job) => send("GET", `/profile${job ? `?job=${job}` : ""}`),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
 
-function watch(response) {
-  const lines = [];
-  const waiters = [];
-  let ended = false;
-  response.setEncoding("utf8");
-  let pending = "";
-  response.on("data", (chunk) => {
-    pending += chunk;
-    const parts = pending.split("\n");
-    pending = parts.pop();
-    for (const line of parts) {
-      if (!line.trim()) continue;
-      lines.push(JSON.parse(line));
-      for (const wake of waiters.splice(0)) wake();
-    }
-  });
-  response.on("end", () => {
-    ended = true;
-    for (const wake of waiters.splice(0)) wake();
-  });
-  return {
-    lines,
-    until(predicate, label = "matching line") {
-      return new Promise((resolve, reject) => {
-        const check = () => {
-          const found = lines.find(predicate);
-          if (found) return resolve(found);
-          if (ended) return reject(new Error(`stream ended after ${lines.length} line(s), wanted ${label}`));
-          waiters.push(check);
-        };
-        check();
-      });
-    },
-  };
-}
+const body = (text) => JSON.parse(text);
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 async function until(condition, label) {
@@ -167,34 +124,32 @@ async function until(condition, label) {
   throw new Error(`never got ${label}`);
 }
 
-test("shutdown stops a running scrape, tells its viewer, and refuses new ones", async () => {
+test("shutdown stops a running scrape, reports it as cancelled, and refuses new ones", async () => {
   const medal = fakeMedal();
   const original = globalThis.fetch;
   globalThis.fetch = medal.handler;
 
   const server = await startServer();
   try {
-    // No viewer on the starting stream: this is the case the old shutdown got wrong. With nobody
-    // attached there was nothing to wait for, so the process could exit mid-scrape.
-    const starter = watch(await server.postStream());
-    const snapshot = await starter.until((line) => line.status === "snapshot", "a snapshot");
-    await until(() => findJob(snapshot.job)?.collected.length >= PAGE_SIZE, "the first page to land");
+    // Nothing is attached to the scrape — under polling nothing ever is — and that's the case the
+    // old shutdown got wrong. With no connection to wait for, the process could exit mid-scrape.
+    const started = body((await server.post()).text);
+    await until(() => findJob(started.job)?.collected.length >= PAGE_SIZE, "the first page to land");
 
-    // A viewer that attaches before shutdown must still get a terminal line rather than a stream
-    // that stops — otherwise the page sits on a spinner for a scrape that no longer exists.
-    const viewer = watch(await server.getStream(snapshot.job));
-
-    // Deliberately not awaited yet: cancellation is cooperative, so shutdown can only be finished
-    // once the parked page comes back. That's the part worth pinning.
+    // Deliberately not awaited yet: cancellation is cooperative, so shutdown can only finish once
+    // the parked page comes back. That's the part worth pinning.
     let settled = false;
     const stopping = shutdownJobs().then(() => {
       settled = true;
     });
 
-    // The flag flip is immediate, so the viewer is told straight away...
-    const closing = await viewer.until((line) => line.status === "cancelled", "the cancelled line");
-    assert.equal(closing.job, snapshot.job);
-    assert.equal(closing.count, PAGE_SIZE, "where it stopped is worth reporting");
+    // The flag flip is immediate, so the next poll is already told the truth: this scrape is over,
+    // and it was stopped rather than completed.
+    const during = body((await server.get(started.job)).text);
+    assert.equal(during.job, started.job);
+    assert.equal(during.state, "cancelled");
+    assert.equal(during.running, false, "a stopped scrape must not look like it's still going");
+    assert.equal(during.count, PAGE_SIZE, "where it stopped is worth reporting");
     await until(() => activeProfileJobCount() === 0, "the scrape to be marked stopped");
 
     // ...and a scrape asked for now is refused rather than started and killed.
@@ -211,7 +166,12 @@ test("shutdown stops a running scrape, tells its viewer, and refuses new ones", 
     medal.release();
     await stopping;
     assert.equal(settled, true);
-    assert.equal(findJob(snapshot.job).state, "cancelled");
+    assert.equal(findJob(started.job).state, "cancelled");
+
+    // After the process has finished unwinding, a page still polling gets the same answer rather
+    // than a 404 it would have to guess about.
+    const after = body((await server.get(started.job)).text);
+    assert.equal(after.state, "cancelled");
   } finally {
     medal.release();
     globalThis.fetch = original;

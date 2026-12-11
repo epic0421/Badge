@@ -1,24 +1,23 @@
 // Getting videos from the server and saving them to disk.
 //
 // The server downloads each selected clip straight into its output folder (see POST /download),
-// streaming to disk so neither the page nor the server ever holds a whole clip in memory. The
-// response is a stream of NDJSON progress events — one per clip as it starts, advances, finishes,
-// or fails — which the page renders as live per-clip progress. Because the response is a normal
-// fetch we can read, a clip that fails is reported and skipped rather than killing the batch, and
-// a server-side refusal is shown as a message instead of a half-started browser download.
+// streaming to disk so neither the page nor the server ever holds a whole clip in memory. The POST
+// answers `202` with the batch's snapshot — its id, its totals and its work list — and the page then
+// asks how it's going by polling `GET /download` (see ../lib/job-poll.js for why that's a poll
+// rather than a stream the page holds open).
 //
-// The batch itself belongs to the server, not to this fetch: closing the connection only detaches
-// the viewer. Only one batch runs at a time, so a second tab that asks to save is refused — its
-// clips are not added to the batch in flight, and the page says so rather than reporting that
-// tab's clips were saved.
+// The batch itself belongs to the server, not to this fetch: closing the connection only stops this
+// page asking. Only one batch runs at a time, so a second tab that asks to save is refused — its
+// clips are not added to the batch in flight, and the page says so rather than reporting that tab's
+// clips were saved.
 
 import { makeFilename } from "../lib/filename.js";
-import { createJobStream } from "../lib/job-stream.js";
+import { createJobPoll } from "../lib/job-poll.js";
+import { requestJson } from "../lib/http.js";
 import { readNdjson } from "../lib/ndjson.js";
 
 /**
- * Asks the server to download the given clips into its output folder, reporting progress as it
- * streams back.
+ * Asks the server to download the given clips into its output folder, reporting progress as it goes.
  *
  * Returns a handle:
  *   `promise` resolves once the whole batch is over:
@@ -27,126 +26,249 @@ import { readNdjson } from "../lib/ndjson.js";
  *     { status: "busy" }                    — another batch is already running; these clips were
  *                                             not saved, so say so rather than reporting counts.
  *     { status: "cancelled", ok, failed }   — the user hit Cancel part way through.
- *   `ready` resolves as soon as the server answers, with { status, job, total, running } — the job
- *     id is what lets the page stop this exact batch on the server, so it has to be captured the
- *     moment it's known rather than when the batch ends.
+ *     { status: "lost" }                    — the page stopped being able to reach the server. The
+ *                                             batch is probably still running; it isn't this page's
+ *                                             to report.
+ *   `ready` resolves as soon as the server answers, with { status, job, total, running, clips } —
+ *     the job id is what lets the page stop this exact batch on the server, so it has to be captured
+ *     the moment it's known rather than when the batch ends.
  *   `cancel` stops the batch on the server — not just this view of it — so a clip that was
  *     mid-write is discarded rather than left to finish for nobody.
  *
- * `onEvent(event)` is called for each stream line (`status` of "snapshot" | "start" | "progress" |
- * "done" | "error" | "batch"), so the caller can drive a progress bar.
+ * `onSnapshot(snapshot)` is called for every answer, so the caller can drive a progress bar.
  */
-export function startDownload(clips, { onEvent } = {}) {
-  const view = createJobStream({ path: "/download", onEvent });
-  const counts = { ok: 0, failed: 0, total: 0, running: true, cancelled: false };
-
-  // The opening snapshot seeds the totals, so a viewer that joined halfway through still reports
-  // the whole batch.
-  const record = (event) => {
-    applyEvent(event, counts);
-    // The first line is the snapshot, and it's the earliest point at which the job's id and total
-    // are known — which is when a caller can start drawing and store the id. `running` tells a
-    // caller that came back to a finished job to skip the progress UI: the stream ends a line
-    // later, so drawing a bar for it would only be a flash.
-    view.attached({ total: counts.total, running: counts.running, clips: counts.clips });
-  };
-
-  /** Folds the stream to the end and reports the batch's outcome. */
-  const follow = async (response) => {
-    await view.read(response, record);
-
-    // The server's own summary line is the last word: it counts what the job did, not what this
-    // viewer happened to see. Only when it never arrives (a dropped connection, an abort) does
-    // this view fall back to its own tally.
-    if (counts.batch) return counts.batch;
-    if (view.controller.signal.aborted) return view.cancelled({ ok: counts.ok, failed: counts.failed });
-    return { status: "done", ok: counts.ok, failed: counts.failed };
-  };
+export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fetch(url, init), timer, intervalMs, maxFailures } = {}) {
+  const view = createSaveView({ onSnapshot, fetchImpl, timer, intervalMs, maxFailures });
 
   view.run(async () => {
-    let response;
-    try {
-      response = await fetch("/download", {
-        method: "post",
-        headers: {
-          "content-type": "application/json",
-          // Tell the server our UTC offset (minutes, getTimezoneOffset's sign) so it stamps the
-          // batch folder with our wall-clock time even when the server itself runs in UTC.
-          "x-badge-tz": String(new Date().getTimezoneOffset()),
-        },
-        body: JSON.stringify(buildDownloadEntries(clips)),
-        signal: view.controller.signal,
-      });
-    } catch (error) {
-      if (error.name === "AbortError") return view.cancelled({ ok: counts.ok, failed: counts.failed });
-      return view.fail(error?.message || "Couldn't reach the server.");
-    }
+    const answer = await requestJson(fetchImpl, "/download", {
+      method: "post",
+      headers: {
+        "content-type": "application/json",
+        // Tell the server our UTC offset (minutes, getTimezoneOffset's sign) so it stamps the
+        // batch folder with our wall-clock time even when the server itself runs in UTC.
+        "x-badge-tz": String(new Date().getTimezoneOffset()),
+      },
+      body: JSON.stringify(buildDownloadEntries(clips)),
+    });
 
+    if (!answer) return view.fail("Couldn't reach the server.");
     // A batch is already running — another tab's, or one this page lost by reloading. Its clips are
     // not ours, and only one save runs at a time (they share the one CDN socket pool), so this
     // request is refused rather than started.
     //
     // Watching the other batch from here would be a lie: the page would report "Saved N clips" from
-    // a stream that counts *that* batch, while the clips the user actually ticked were never
-    // fetched. Report it as busy and let the user wait for the first one to finish.
-    if (response.status === 409) return view.busy();
-
-    if (!response.ok || !response.body) {
-      const message = await response.text().catch(() => "");
-      return view.fail(message || "The server refused the download.");
-    }
-    return follow(response);
+    // a batch that counts *that* one, while the clips the user actually ticked were never fetched.
+    // Report it as busy and let the user wait for the first one to finish.
+    if (answer.status === 409) return view.busy();
+    if (answer.message) return view.fail(answer.message);
+    return view.follow(answer.value);
   });
 
   return view.handle;
 }
 
 /**
- * Attaches to whichever batch the server is running, without starting one.
+ * Watches whichever batch the server is running, without starting one.
  *
- * This is how a page comes back to a save it lost by reloading: the batch has been running on the
- * server's clock the whole time, so the page re-attaches, is redrawn from the snapshot, and carries
- * on reporting progress. The page is a *viewer* of that batch, not its owner — it must not cancel
- * it when it goes away again (see the departure handlers in main.js).
+ * This is how a page comes back to a save it lost by reloading, and how a tab that opened while a
+ * save was already running draws it: the batch has been running on the server's clock the whole
+ * time, so the page asks, is drawn from the answer, and keeps asking. The page is a *viewer* of that
+ * batch, not its owner — it must not cancel it when it goes away again (see the departure handlers
+ * in main.js).
  *
  * Same handle shape as `startDownload`, with one extra `ready` status:
  *   `{ status: "idle" }` — nothing is running, which is the normal case and not an error.
- *   `{ status: "attached", job, total, running }` — there's a batch, and `promise` follows it.
+ *   `{ status: "attached", job, total, running, clips }` — there's a batch, and `promise` follows it.
  */
-export function watchRunningDownload({ onEvent } = {}) {
-  const view = createJobStream({ path: "/download", onEvent });
-  const counts = { ok: 0, failed: 0, total: 0, running: true, cancelled: false };
+export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fetch(url, init), timer, intervalMs, maxFailures } = {}) {
+  const view = createSaveView({ onSnapshot, fetchImpl, timer, intervalMs, maxFailures });
 
   view.run(async () => {
-    let response;
-    try {
-      response = await view.open();
-    } catch {
-      return view.idle();
-    }
-    // 404 is the documented answer to "is anything running?" when nothing is, and a stream we can't
-    // read is treated the same way: the page falls back to an idle load rather than an error.
-    if (response.status === 404 || !response.ok || !response.body) return view.idle();
-
-    await view.read(response, (event) => {
-      applyEvent(event, counts);
-      view.attached({ total: counts.total, running: counts.running, clips: counts.clips });
-    });
-
-    return counts.batch ?? { status: "done", ok: counts.ok, failed: counts.failed };
+    const answer = await requestJson(fetchImpl, "/download");
+    // 404 is the documented answer to "is anything running?" when nothing is, and a page that can't
+    // reach the server at all falls back to an idle load rather than an error — the batch, if there
+    // is one, is still running and the next load will find it again.
+    // `idle` is the server's ordinary "nothing is running" answer to a question that named no job.
+    // A `404` here is a page that named a job which has been forgotten — also idle, since those
+    // clips aren't the ones this tab asked for.
+    if (!answer || answer.notFound || answer.value?.idle) return view.idle();
+    if (answer.message) return view.fail(answer.message);
+    return view.follow(answer.value);
   });
 
   return view.handle;
+}
+
+/**
+ * The half both entry points share: settle `ready` from the first snapshot, then poll until the
+ * batch says it's finished, and report the outcome from the last answer.
+ *
+ * `follow` is called with the first snapshot whether that came from the POST that started the batch
+ * or from a `GET` that found it, which is the point: the two are the same job and are drawn the same
+ * way from here on.
+ */
+function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, maxFailures }) {
+  let poll = null;
+  let last = null;
+  /** True once the caller has walked away, so a stopped watch isn't read as a lost server. */
+  let abandoned = false;
+
+  let settlePromise;
+  const promise = new Promise((resolve) => (settlePromise = resolve));
+  let settleReady;
+  const ready = new Promise((resolve) => (settleReady = resolve));
+
+  const settle = (outcome) => {
+    settleReady(outcome);
+    settlePromise(outcome);
+  };
+
+  const fail = (message) => {
+    const outcome = { status: "error", message };
+    settle(outcome);
+    return outcome;
+  };
+  const busy = () => {
+    const outcome = { status: "busy" };
+    settle(outcome);
+    return outcome;
+  };
+  const idle = () => {
+    const outcome = { status: "idle" };
+    settle(outcome);
+    return outcome;
+  };
+
+  /** Starts the polling watch and resolves the promise with whatever the batch ends up reporting. */
+  const follow = (snapshot) =>
+    new Promise((resolve) => {
+      last = snapshot;
+      // Everything the caller needs to draw the bar and the batch's cards, from the one answer that
+      // arrived. `running: false` is passed through rather than filtered out: a page that found a
+      // batch that had already finished must not lock itself around a bar that will never move.
+      settleReady({ status: "attached", ...attachInfo(snapshot) });
+      // The answer that got us here is also the first thing the caller draws. The poller's own first
+      // request is a second, later answer, so a bar that waited for it would sit blank for a whole
+      // poll interval on a page that already knows exactly where the batch is.
+      onSnapshot(snapshot);
+      // A batch that's already over has nothing left to ask about. Settling from this answer is what
+      // a page that reloaded onto a finished save gets, and polling one would be a request per
+      // interval for a job that can never change.
+      if (snapshot.running === false) {
+        settlePromise(counts(snapshot));
+        return undefined;
+      }
+      poll = createJobPoll({
+        path: "/download",
+        job: snapshot.job,
+        fetchImpl,
+        timer,
+        intervalMs,
+        maxFailures,
+        // This answer *is* the first one; asking again straight away would be the same request twice.
+        startNow: false,
+        onSnapshot: (next) => {
+          last = next;
+          onSnapshot(next);
+        },
+        onEnd: (end) =>
+          resolve(
+            // The last snapshot the page saw is the server's own tally, so it's the report even for
+            // a batch this page only watched the tail of. "lost" has no tally to speak of: the
+            // server stopped answering, and the batch may still be running behind it.
+            end.status === "gone" ? { status: "gone" } : end.status === "lost" ? end : counts(last),
+          ),
+      });
+    });
+
+  return {
+    follow,
+    fail,
+    busy,
+    idle,
+    run: (work) => {
+      work().then(settlePromise, (error) => fail(error?.message || String(error)));
+    },
+    handle: {
+      promise,
+      ready,
+      /**
+       * Asks the server to stop the batch, then keeps watching until it says it has.
+       *
+       * The watch must outlive the request: the terminal snapshot is the server's own tally, and it's
+       * the only thing that settles the promise the caller is awaiting. Stopping the poll here — which
+       * is what this used to do, back when the server pushed a closing line down a stream — leaves the
+       * page locked around a bar that will never move, because under polling nothing else ever tells it
+       * the batch ended.
+       */
+      cancel: async () => {
+        const id = poll?.jobId() ?? "";
+        if (!id) return;
+        await requestJson(fetchImpl, `/download?job=${encodeURIComponent(id)}`, { method: "delete" });
+        // The batch may have finished between the last poll and this request, in which case the next
+        // answer is a 404 and the watch settles just the same. Asking now only means the page learns
+        // it in a moment rather than on the next tick.
+        poll?.refresh();
+      },
+      /** Asks about the batch now rather than on the next tick — see createJobPoll's `refresh`. */
+      refresh: () => poll?.refresh(),
+      /**
+       * Stops asking about the batch, leaving it running. A viewer that didn't start it has no right
+       * to stop it — and its watch has to settle all the same, because the caller is awaiting it.
+       */
+      abandon: () => {
+        abandoned = true;
+        poll?.stop();
+        settle({ status: "detached" });
+      },
+      isAbandoned: () => abandoned,
+    },
+  };
+}
+
+/**
+ * What a page needs in order to start drawing: the batch's id, its total, whether it's still going,
+ * and the cards it's counting.
+ */
+function attachInfo(snapshot) {
+  return {
+    job: snapshot.job ?? "",
+    total: Number(snapshot.total) || 0,
+    running: snapshot.running !== false,
+    clips: Array.isArray(snapshot.clips) ? snapshot.clips : [],
+  };
+}
+
+/**
+ * Turns a snapshot into the counts the page reports.
+ *
+ * The snapshot is the server's own tally, so a page that joined halfway through — or one that
+ * reloaded and missed most of the batch — reports the whole batch rather than the clips it happened
+ * to be watching for.
+ */
+function counts(snapshot) {
+  const ok = Number(snapshot.done) || 0;
+  const failed = Number(snapshot.failed) || 0;
+  return {
+    status: snapshot.cancelled ? "cancelled" : "done",
+    ok,
+    failed,
+    // Only a batch that never ran carries this — the output folder couldn't be created. The counts
+    // alone would read as "every clip failed for its own reason", which is a much less useful thing
+    // to tell someone than the one thing they can go and fix.
+    ...(snapshot.error ? { message: String(snapshot.error) } : {}),
+  };
 }
 
 /**
  * The caption under the progress bar. `active` is the clips in flight right now; naming the first
  * keeps the line from flickering as clips start and stop.
  *
- * `file`, not `name`: a `start` line carries both the raw title (`name`) and the saved filename
- * (`file`, always ending `.mp4`), but the `progress` lines that follow carry only `file`. Preferring
- * the title therefore makes the caption change the moment bytes start flowing — the filename is
- * what the clip is actually saved as, and it's the one field present on every line.
+ * `file`, not `name`: a clip that has just started carries both the raw title (`name`) and the saved
+ * filename (`file`, always ending `.mp4`), but one that's reporting bytes carries only `file`.
+ * Preferring the title therefore makes the caption change the moment bytes start flowing — the
+ * filename is what the clip is actually saved as, and it's the one field present on every entry.
  */
 export function progressLabel(finished, total, active) {
   return active.length
@@ -155,50 +277,13 @@ export function progressLabel(finished, total, active) {
 }
 
 /**
- * Folds one stream line into `counts`. The opening snapshot seeds the totals, so a viewer that
- * joined halfway through still reports the whole batch.
- */
-export function applyEvent(event, counts) {
-  switch (event.status) {
-    case "snapshot":
-      counts.total = Number(event.total) || 0;
-      counts.ok = Number(event.done) || 0;
-      counts.failed = Number(event.failed) || 0;
-      counts.cancelled = Boolean(event.cancelled);
-      // The job may already be over — a page that comes back to a finished batch must not lock
-      // itself around a stream that ends one line later.
-      counts.running = event.running !== false;
-      // The batch's own cards, so a viewer that joined late can draw what the bar is counting.
-      counts.clips = Array.isArray(event.clips) ? event.clips : [];
-      break;
-    case "done":
-      counts.ok += 1;
-      break;
-    case "error":
-      counts.failed += 1;
-      break;
-    case "batch":
-      counts.batch = {
-        status: event.cancelled ? "cancelled" : "done",
-        ok: Number(event.ok) || 0,
-        failed: Number(event.failed) || 0,
-        // Only a batch that never ran carries this — the output folder couldn't be created. The
-        // counts alone would read as "every clip failed for its own reason", which is a much less
-        // useful thing to tell someone than the one thing they can go and fix.
-        ...(event.error ? { message: String(event.error) } : {}),
-      };
-      break;
-  }
-}
-
-/**
  * Turns the selected clips into the compact per-clip records the /download route expects.
  *
  * `title`, `game`, `username` and `thumbnail` are not used by the download itself — the server only
  * needs the link and a filename. They're sent because the job echoes them back in its snapshot (see
  * `cardFor` in src/jobs/download-jobs.js), which is what lets a tab that joined mid-batch draw the
- * cards the progress bar is counting instead of a bar with nothing under it. Without them a
- * mirrored grid would be a list of blank tiles.
+ * cards the progress bar is counting instead of a bar with nothing under it. Without them a mirrored
+ * grid would be a list of blank tiles.
  */
 function buildDownloadEntries(clips) {
   return clips.map((clip) => ({
@@ -257,8 +342,8 @@ export function clipFromCard(card) {
  *
  * The browser will only hold a few HTTP/1.1 connections to us, so probing the CDN one clip at a
  * time from here crawls — and each probe pays for a browser→server→CDN round trip on top of that.
- * The server fans the probes out many-wide straight to the CDN and streams the answers back, which
- * is roughly ten times faster on a full profile.
+ * The server fans the probes out many-wide straight to the CDN and streams the answers back, which is
+ * roughly ten times faster on a full profile.
  *
  * Resolves when every clip has been answered (0 = unknown), or early if `signal` aborts.
  */

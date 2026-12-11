@@ -50,7 +50,6 @@ export function createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
-  handleStatus,
   handleCollection,
   serveStatic,
 }) {
@@ -76,8 +75,6 @@ export function createRoutes({
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
-  // The doorbell every open page listens on, so a save started in one tab reaches the others.
-  add("GET", "/status", { handler: handleStatus });
   // The grid, held per browser: read it, replace it, tick a clip, or empty it.
   add("GET", "/collection", { handler: handleCollection });
   add("PUT", "/collection", { handler: handleCollection });

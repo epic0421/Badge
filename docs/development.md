@@ -24,21 +24,19 @@ total — it's grown since this doc was written, and a number here only goes sta
 | Retry policy | `retry-after` honoured and capped, sockets released between attempts |
 | Worker pool | input order preserved, limit honoured, first error propagated |
 | `/metadata`, `/resolve` | ndjson streaming, out-of-order records, fast clips flushed before slow ones finish |
-| Profile jobs | snapshot/progress/result lines, re-attaching mid-scrape, joining a scrape already running, cancel-by-id |
+| Profile jobs | the `202` snapshot, `?seen=` sending only what a poller hasn't been told, the finished list sent whole regardless of `seen`, arriving mid-scrape, joining a scrape already running, cancel-by-id |
 | `/download` | files written to disk, stale-url retry, per-file modified date set to the clip's date, name sanitising and de-duplication, per-clip failure skipped |
-| Download jobs | job attach and snapshot, the snapshot carrying the batch's cards, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
-| Status channel | a client told the current state on connect, every client hearing a batch open and close, a hung-up socket dropped, the doorbell never carrying a job id |
-| `/status` route | the stream opening with the current state and staying open, and a batch started after a page connects ringing that page — the only test that boots the route against the job store |
+| Download jobs | the `202` snapshot, a poll naming no job answering the running batch, the snapshot carrying the batch's cards, cancel reporting its counters, job-id validation on both verbs, a second batch refused with 409 |
 | Collection store | replace-not-merge writes, cards that aren't clip-shaped dropped, the card and client caps, eviction never taking the newest, a read keeping a grid alive |
 | Collection identity | ids unguessable and round-tripping, a hand-made id ignored, a bogus one not hiding a good one, the cookie's flags on the wire |
 | `/collection` route | a fresh browser given an identity by its first read, one browser never seeing another's grid, a body that isn't a clip list refused rather than taken as "cleared", `PATCH` of a gone collection answering `404`, a cross-site write refused — the only test that boots the route through the router and the access gate |
 | Shutdown | a running batch cancelled and its temp file cleaned before exit, a batch asked for during shutdown refused, a profile read waited for rather than abandoned |
 | Leaving the page (browser) | a refresh during a save or a fetch not prompted for, and one that isn't |
-| Job viewer (browser) | the `ready`/`promise` handshake settling on every path, cancel-by-id, a job that vanished |
-| Save handling (browser) | a second tab reported as busy, a reload re-attaching to the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them, a mirrored card that already has a size marked final |
+| Job poll (browser) | the loop that asks: the first answer delivered and the next scheduled, `seen` sent back, a failed poll retried rather than fatal, a server that stops answering ending as lost, `404` and `running: false` ending it cleanly, `stop()` and `refresh()` |
+| Job watch (browser) | an idle page asking whether another tab started a save, and a busy page not asking at all |
+| Save handling (browser) | a second tab reported as busy, a reload finding the running batch, nothing running reported idle, the snapshot's cards reaching the caller that draws them, a mirrored card that already has a size marked final |
 | Save progress bar (browser) | counts kept while the bar is held back, and drawn the moment it's released rather than on the next event |
-| Status watch (browser) | an idle page going to look when the doorbell rings, a busy page holding the bell and retrying, a bell naming no save ignored, a tab promoted to leader opening the connection it wasn't holding |
-| Tab bridge (browser) | exactly one leader however many tabs, a follower opening no socket at all, the leader feeding its frames to its siblings, a leader closing or dying silently handing the role over, two tabs holding an election at once agreeing on the winner |
+| Tab bridge (browser) | a tab that changes the grid telling its siblings to re-read it, and a browser that isn't listening to the channel still finding the same grid on the server |
 | Filename boot script | the inline copy in `index.html` still agrees with `lib/filename.js` |
 | Filenames, filtering, formatting | part ordering and toggling, date formats, AND-matching, byte formatting, names trimmed by byte and never mid-character |
 
@@ -66,8 +64,7 @@ src/                     the server
     profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
     sizes.js             POST /sizes (bulk file-size probe, streamed)
     resolve.js           POST /resolve (streams clip video urls)
-    download.js          POST/GET/DELETE /download (writes each clip to the output folder, streams progress)
-    status.js            GET /status (the doorbell telling open pages a save started or stopped)
+    download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
     collection.js        GET/PUT/PATCH/DELETE /collection (the grid, held per browser)
 
   collection/            the grid the page shows, held on the server
@@ -76,10 +73,9 @@ src/                     the server
     store.js             one collection per browser: replace, tick, empty, and the caps on both
 
   jobs/                  work that runs on the server's clock, not the request's
-    job-store.js         the registry, viewer handshake and finished-job sweep both jobs share
+    job-store.js         the registry and finished-job sweep both jobs share
     profile-jobs.js      a profile scrape as a resumable job
     download-jobs.js     a save batch as a resumable job
-    status.js            the server-sent-events channel a save batch rings when it opens or closes
 
   medal/                 everything that reads Medal itself (API + HTML)
     clip.js              reads one clip's info (API first, then page fallback)
@@ -97,7 +93,7 @@ src/                     the server
 
   http/                  the HTTP plumbing under the routes
     access.js            the cross-site gate: Origin, Sec-Fetch-Site and JSON-only bodies
-    helpers.js           request-body / JSON-response helpers, plus the ndjson stream and
+    helpers.js           request-body / JSON-response helpers, plus the ndjson stream and the
                          job-id lookup both job endpoints share
     static.js            serves public/ and shared/ (path-traversal defence)
 
@@ -135,10 +131,11 @@ public/                  what the browser loads
       filter.js          title matching for the collection filter box
       format.js          formatBytes, formatDate
       ndjson.js          reads a streamed ndjson response one record at a time
-      job-stream.js      the shared reader for a server-side job (profile scrape or save batch)
+      http.js            one JSON request, and the three ways it can fail
+      job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
+      job-watch.js        the idle page's slower ask: did another tab start a save?
       scrape-ownership.js which tab may cancel a profile read, and the claim it reuses on reload
-      tab-bridge.js      elects one leader tab to hold the server connection, and fans its frames out
-      status-watch.js    listens for the server's "a save started" bell, and looks when it's safe to
+      tab-bridge.js      tells sibling tabs the grid changed, so they re-read it from the server
       leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 
 test/                    node --test suite, mirroring the source layout
@@ -156,8 +153,10 @@ test/                    node --test suite, mirroring the source layout
 - **Endpoints never throw at the caller.** Handlers return an error shape (`{ clips, error }`) or a
   plain-text response; the router catches anything that escapes, logs the detail, and answers with
   a fixed sentence. A detail from Medal is never shown to a user verbatim.
-- **A stream that stops early is normal.** A closed response means the tab went away — the handler
-  stops fetching and says nothing.
+- **A job's answer is complete on its own.** A job endpoint never pushes and never holds a
+  connection open, so a request that is delayed, dropped or never made costs nothing — the next one
+  draws the same bar. Keep that property when changing a snapshot: the moment an answer depends on
+  the one before it, the page needs a reconnect path again.
 - **`shared/` must stay runtime-agnostic.** No Node APIs, no DOM: it is imported by both ends.
 - **No dependencies.** Adding one means a lockfile, an install step, and an audit surface. The
   absence of both is the feature; the tests use Node's runner and everything the app needs comes

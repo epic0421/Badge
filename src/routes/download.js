@@ -1,49 +1,57 @@
-// POST /download  [ { url, name, date, size, link }, ... ]  ->  a stream of per-clip progress.
-// GET  /download[?job=…]                                    ->  attach to a running (or finished) job.
+// POST /download  [ { url, name, date, size, link }, ... ]  ->  202 with the job's id.
+// GET  /download[?job=…]                                    ->  one JSON snapshot of the batch.
 // DELETE /download?job=…                                    ->  stop a save the page can no longer reach.
 //
-// The browser POSTs the clips it selected and the server downloads each one straight into the
+// The browser POSTs the clips it selected and the server downloads each one straight into its
 // output folder (OUTPUT_DIR) as its own .mp4, streaming to disk so memory stays flat no matter how
-// big the batch is. The response is newline-delimited JSON — one line per clip as it starts,
-// advances, finishes, or fails — so the page can show live per-clip progress instead of a browser
-// download bar. A clip that fails mid-batch is reported and skipped rather than aborting the
-// whole request, so one dead link doesn't cost the user the other ninety-nine.
+// big the batch is. The POST does not wait for the batch and does not stream it: it answers `202`
+// with the job's id, and the page asks how it's going by polling `GET /download`.
 //
-// What the route owns is the *conversation*, not the work: the batch itself lives in
-// `src/jobs/download-jobs.js`, on the server's clock. Closing this response — a reload, a
-// navigation, a phone locking — only detaches a viewer. That's what lets a page come back to a
-// save that's still running and pick the progress up where it left off.
+//   GET /download -> { job, total, done, failed, cancelled, running, active: [ … ], clips: [ … ] }
 //
-//   {"status":"snapshot","job":"…","total":2,"done":1,"failed":0,"cancelled":false,"running":true,"active":[…]}
-//   {"index":0,"name":"My clip","file":"My clip.mp4","status":"start"}
-//   {"index":0,"file":"My clip.mp4","status":"progress","bytes":1048576,"total":43637588}
-//   {"index":0,"file":"My clip.mp4","status":"done","bytes":43637588}
-//   {"index":1,"file":"Other.mp4","status":"error","error":"CDN responded 403"}
-//   {"status":"batch","job":"…","ok":1,"failed":1,"cancelled":false}
+// `active` names the clips being fetched right now (with their byte counts) and `clips` is the
+// batch's work list, so a page that never saw the save begin can draw the cards the progress bar is
+// counting. A clip that fails is counted and skipped rather than ending the batch, so one dead link
+// doesn't cost the user the other ninety-nine.
+//
+// What the route owns is the *answer*, not the work: the batch itself lives in
+// `src/jobs/download-jobs.js`, on the server's clock. Nothing is watching the page — a reload, a
+// navigation, a phone locking simply means the next question goes unanswered for a while. That's
+// what lets a page come back to a save that's still running and pick the progress up where it left
+// off.
 //
 // Each saved file's modified time is set to the clip's original date, so the file on disk reflects
 // when the clip was recorded rather than when it was downloaded.
 
-import { readJsonBody, sendError, sendJson, openNdjsonStream, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
+import { readJsonBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
-import { attach, cancelJob, findJob, runningJob, startJob } from "../jobs/download-jobs.js";
+import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 // A signed CDN url runs ~250 characters, so a few thousand clip records is comfortably under 4MB.
 const MAX_BODY_BYTES = 4_000_000;
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
 const JOB_ID = /^[0-9a-f]{24}$/;
 // Wording for the shared job-id resolver; the profile route uses the same shape with its own noun.
-const JOB_PARAM = { find: findJob, running: runningJob, pattern: JOB_ID, noun: "download" };
+const JOB_PARAM = {
+  find: findJob,
+  running: runningJob,
+  pattern: JOB_ID,
+  noun: "download",
+  // "Is anything running?" answered by a page that asks on a timer. It's a `200` carrying `idle`,
+  // not a `404`: nothing has gone missing, and a 404 on every tick is a console error in every open
+  // tab. A `GET` that *named* a job still 404s, because that one really has failed.
+  idle: () => ({ idle: true, running: false }),
+};
 
 /**
  * Handles `POST /download`. The body is the JSON array of clips. Each clip is written to
  * `OUTPUT_DIR` under a unique, traversal-safe filename and its modified time is set to the clip's
  * original date.
  *
- * The reply is the job's event stream, opening with a snapshot of anything already fetched — the
- * same reply `GET /download` gives, so a page that started the batch and a page that came back to
- * it are drawn the same way. If a batch is already running, the caller is pointed at that one with
- * `GET /download` rather than being handed a second job.
+ * The reply is `202` with the job's id, not the batch: the save outlives this request, and the page
+ * follows it with `GET /download` — the same reply a page that came back to the batch gets, so the
+ * one that started it and one that finds it later are drawn the same way. If a batch is already
+ * running, the caller is refused rather than handed a second job.
  */
 export async function handleDownload(request, response) {
   let clips;
@@ -83,22 +91,27 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  openNdjsonStream(response);
-  attach(job, response);
+  // 202 rather than 200 because the work is only queued at this point — nothing has been fetched.
+  // The body is the job's own snapshot, in the shape `GET /download` answers with, so the page that
+  // started a batch and a page that comes back to it are drawn from the same thing and the page
+  // doesn't have to make a second request before it can show a progress bar.
+  sendJson(response, snapshotPayload(job), 202);
 }
 
 /**
  * Handles `GET /download` — the way back to a batch the page didn't start, or started and lost by
  * reloading. With `?job=`, it's that batch (running or finished, while it's still remembered);
- * without, it's whichever batch is running right now. Either way the reply is the same snapshot +
- * live stream `POST /download` gave, so a page can redraw a save it never saw begin.
+ * without, it's whichever batch is running right now. Either way the reply is the same snapshot
+ * `POST /download` gave, so a page can redraw a save it never saw begin.
  */
 export async function handleDownloadStatus(request, response, url) {
   const job = resolveJobParam(url, response, JOB_PARAM);
   if (!job) return;
 
-  openNdjsonStream(response);
-  attach(job, response);
+  // 200, not the POST's 202: this request asks a question and gets the whole answer back, so there
+  // is nothing "accepted, work still pending" about it. The body is the same snapshot the POST gave,
+  // which is what lets a page that started a batch and one that came back to it be drawn the same.
+  sendJson(response, snapshotPayload(job));
 }
 
 /**

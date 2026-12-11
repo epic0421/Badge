@@ -13,6 +13,10 @@ import http from "node:http";
 // to the request that started it, so closing the HTTP server says nothing about it — and exiting
 // while a clip is between its last byte and its rename leaves a hidden `.badge-*.part` behind and a
 // clip nobody was told about.
+//
+// Under polling, "told about" means the snapshot a page gets afterwards: a batch the server killed
+// has to answer `cancelled: true, running: false` rather than looking like it's still going, or the
+// page sits on a frozen progress bar for a batch that no longer exists.
 
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-shutdown-"));
 process.env.OUTPUT_DIR = OUT_DIR;
@@ -24,7 +28,7 @@ const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
 const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
 
-const events = (text) => text.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const body = (text) => JSON.parse(text);
 
 /**
  * A CDN stub that answers the size probe but never delivers the clip, so a batch stays mid-write
@@ -53,7 +57,9 @@ function stuckCdn() {
 async function startServer() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    const work = request.method === "POST" ? handleDownload(request, response) : handleDownloadStatus(request, response, url);
+    const work = Promise.resolve(
+      request.method === "POST" ? handleDownload(request, response) : handleDownloadStatus(request, response, url),
+    );
     work.catch((error) => {
       if (!response.headersSent) response.writeHead(500).end(String(error));
     });
@@ -61,9 +67,14 @@ async function startServer() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
 
-  const open = (method, path, body) =>
+  const send = (method, path, body) =>
     new Promise((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port, method, path }, resolve);
+      const req = http.request({ host: "127.0.0.1", port, method, path }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => (text += chunk));
+        response.on("end", () => resolve({ statusCode: response.statusCode, text }));
+      });
       req.on("error", reject);
       if (body !== undefined) {
         req.setHeader("content-type", "application/json");
@@ -72,49 +83,21 @@ async function startServer() {
     });
 
   return {
-    postStream: (payload) => open("POST", "/download", JSON.stringify(payload)),
-    getStream: (job) => open("GET", `/download${job ? `?job=${job}` : ""}`),
+    post: (payload) => send("POST", "/download", JSON.stringify(payload)),
+    get: (job) => send("GET", `/download${job ? `?job=${job}` : ""}`),
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
 
-function watch(response) {
-  const lines = [];
-  const waiters = [];
-  let ended = false;
-  response.setEncoding("utf8");
-  let pending = "";
-  response.on("data", (chunk) => {
-    pending += chunk;
-    const parts = pending.split("\n");
-    pending = parts.pop();
-    for (const line of parts) {
-      if (!line.trim()) continue;
-      lines.push(JSON.parse(line));
-      for (const wake of waiters.splice(0)) wake();
-    }
-  });
-  response.on("end", () => {
-    ended = true;
-    for (const wake of waiters.splice(0)) wake();
-  });
-  return {
-    lines,
-    until(predicate, label = "matching line") {
-      return new Promise((resolve, reject) => {
-        const check = () => {
-          const found = lines.find(predicate);
-          if (found) return resolve(found);
-          if (ended) return reject(new Error(`stream ended after ${lines.length} line(s), wanted ${label}`));
-          waiters.push(check);
-        };
-        check();
-      });
-    },
-  };
+const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+async function until(condition, label) {
+  for (let attempt = 0; attempt < 600; attempt++) {
+    if (condition()) return;
+    await tick();
+  }
+  throw new Error(`never got ${label}`);
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 const partFiles = () =>
   fs
     .readdirSync(OUT_DIR)
@@ -131,25 +114,22 @@ test("shutdown cancels a running batch, cleans up after it, and refuses new ones
 
   const server = await startServer();
   try {
-    // No viewer: this is the case the old shutdown got wrong. With nobody attached there was
-    // nothing to wait for, so the process could exit while a clip was mid-write.
-    const running = watch(await server.postStream([clip({ name: "mid-write" })]));
-    await running.until((line) => line.status === "start", "the clip to start");
-    assert.equal(cdn.fetches(), 1, "the clip should be genuinely in flight");
-
-    // A viewer that attaches before shutdown must still see a terminal line, not a stream that
-    // simply stops — otherwise the page hangs on a progress bar for a batch that no longer exists.
-    const viewer = watch(await server.getStream(running.lines[0].job));
+    // Nothing is attached to the batch — under polling nothing ever is — and that's exactly the
+    // case the old shutdown got wrong. With no connection to wait for, the process could exit while
+    // a clip was mid-write.
+    const started = body((await server.post([clip({ name: "mid-write" })])).text);
+    assert.equal(started.running, true);
+    await until(() => cdn.fetches() === 1, "the clip to be in flight");
 
     await shutdownJobs();
 
-    const summary = await viewer.until((line) => line.status === "batch", "the summary line");
-    assert.equal(summary.cancelled, true);
-    assert.equal(summary.job, running.lines[0].job);
-
-    // The batch's own stream ends too, and says the same thing.
-    const own = await running.until((line) => line.status === "batch", "its own summary line");
-    assert.equal(own.cancelled, true);
+    // A page that asks afterwards is told the truth rather than being left on a bar that never
+    // moves: the batch is over, and it was cancelled rather than completed.
+    const after = body((await server.get(started.job)).text);
+    assert.deepEqual(
+      { job: after.job, cancelled: after.cancelled, running: after.running, done: after.done },
+      { job: started.job, cancelled: true, running: false, done: 0 },
+    );
 
     // The temp file is gone: the abort has to be followed by the batch unwinding, not just by
     // asking it to stop.
@@ -165,7 +145,17 @@ test("shutdown cancels a running batch, cleans up after it, and refuses new ones
   }
 });
 
-test("a batch asked for during shutdown is refused rather than started and killed", () => {
+test("a batch asked for during shutdown is refused rather than started and killed", async () => {
   // `shutdownJobs` above has already run, which is the whole point of this file's ordering.
   assert.deepEqual(startJob([clip({ name: "too late" })], null), { ok: false, reason: "stopping" });
+
+  // And the route says so in a way the page can show, rather than starting a batch that dies.
+  const refusedServer = await startServer();
+  try {
+    const refused = await refusedServer.post([clip({ name: "too late" })]);
+    assert.equal(refused.statusCode, 503);
+    assert.match(refused.text, /stopping/);
+  } finally {
+    await refusedServer.close();
+  }
 });

@@ -19,7 +19,7 @@ flowchart LR
     UI -->|"POST /metadata,<br/>/sizes, /resolve"| R
     UI -->|"POST / GET / DELETE<br/>/profile, /download"| R
     UI -->|"GET / PUT / PATCH / DELETE<br/>/collection"| R
-    R -.->|"GET /status — held open,<br/>pushed when a save opens or closes"| UI
+    UI -.->|"every 1.5s: GET /download, /profile<br/>for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
@@ -152,9 +152,9 @@ bottleneck, not what makes a large batch faster than a small one.
 **Writing straight to disk.** Each clip is streamed to its own `.mp4` in a dated subfolder of the
 output folder in bounded pieces, so peak memory is a fixed slice per clip no matter how big the
 batch is. Several
-clips download at once (up to the CDN socket cap), and the page gets a live progress line per clip
-as it starts, advances, finishes, or fails — a clip that fails is skipped rather than aborting the
-batch. Each file's modified date is stamped with the date the clip was recorded.
+clips download at once (up to the CDN socket cap), and the page is told which clips are in flight and
+how far each has got every time it asks — a clip that fails is counted and skipped rather than
+aborting the batch. Each file's modified date is stamped with the date the clip was recorded.
 
 The subfolder's name is the moment the batch started, but in the *browser's* timezone rather than
 the server's: the page sends its UTC offset with the request, and the server shifts the stamp by it.
@@ -169,7 +169,69 @@ page link and retried once before being skipped.
 
 ---
 
-## The grid, and one connection per browser
+## How a page learns what's happening
+
+Both long jobs answer one question the same way: **a page asks, and the answer is complete on its
+own.** `POST /profile` and `POST /download` start the work and reply `202` with a JSON snapshot;
+`GET /profile` and `GET /download` reply with that same snapshot again, as often as the page likes.
+Nothing is pushed, and no connection is held open.
+
+```mermaid
+sequenceDiagram
+    participant P as Page
+    participant S as Server
+    P->>S: POST /download (the clips)
+    S-->>P: 202 { job, total, done: 0, running: true, clips }
+    loop every 1.5s while running
+        P->>S: GET /download?job=…
+        S-->>P: { job, total, done: 7, active: […], running: true }
+    end
+    P->>S: GET /download?job=…
+    S-->>P: { job, total, done: 23, running: false }
+```
+
+That property — *complete on its own* — is the whole design. A poll that is delayed, dropped, or
+never sent costs nothing, because the next one draws the same bar. So there is no state in the pipe,
+and therefore nothing to reconnect, replay, resume, or hand over between tabs. A reload, a
+navigation, a phone locking its screen, and a tab Firefox has put in the background are all the same
+thing: a question that went unanswered for a while.
+
+The alternative was tried first and removed. Each page held a long-lived response that the server
+wrote progress lines to as they happened. It works, but every line is a piece of state that exists
+only in that pipe, so the design grows a machine around it: a doorbell endpoint announcing that a job
+exists, a per-job stream that has to seed a late viewer, a reconnect-and-resume path, and — because
+Firefox caps one origin at six persistent connections — a leader election so only one tab of six
+holds the socket and relays frames to its siblings over `BroadcastChannel`. Roughly 700 lines of
+client code existed to move bytes that a `GET` could have fetched.
+
+The measured reason for the rewrite: Firefox delays a *backgrounded* tab's request for a long-lived
+stream by 3–20 seconds, while short requests from the same tab go out in 1–2 ms. So a save looked
+frozen in every tab except the one in front. Polling is immune to that, and it also means a tab that
+opens mid-save needs no special path at all — it asks, and draws.
+
+Two intervals, deliberately different: **1.5 s** while watching a job, because progress has to look
+live, and **5 s** for the idle question "did another tab start a save?", which nobody is waiting on.
+A poll that fails is retried; eight in a row (~12 s) gives up, which is longer than a container takes
+to restart and short enough that a server that's gone for good frees the page in well under a minute.
+A `404` means the job finished and has been forgotten, which is a different answer from "the server
+isn't answering" and is drawn differently.
+
+One consequence worth naming: **Cancel does not stop the asking.** Pressing it sends the `DELETE` and
+then polls *sooner*, because the terminal snapshot — the one with `running: false` and the final
+counts — is the only thing that tells the page the job is over. Stopping the poll alongside the
+`DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
+stream; under polling it leaves the page locked around a bar that can never move.
+
+`GET /profile` also takes `?seen=N`: the page passes back the `count` it was last given and only the
+rest comes back in `newClips`, so a thousand-clip profile isn't re-serialised to every open tab on
+every poll. It's an optimisation and nothing else — leave it off and the reply is the same list from
+the beginning, which is what a page that has lost its grid has to be sent. Once the scrape is over the
+whole list goes out regardless, because finishing is the moment the order becomes the one the
+collection is meant to read.
+
+---
+
+## The grid
 
 The clip grid the page shows is held **on the server**, keyed to the browser by a cookie
 (`src/collection/`, `src/routes/collection.js`). That's the difference between a page that remembers
@@ -181,26 +243,16 @@ The store keeps *display* state (title, thumbnail, size, whether it's ticked) an
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the collection knows nothing about either.
 
-The one thing the browser still has to negotiate is **who holds the `GET /status` connection**. Each
-tab used to hold its own long-lived doorbell, and Firefox caps one origin at six persistent
-connections (`network.http.max-persistent-connections-per-server`) — so six tabs spent the entire
-budget on doorbells and every ordinary request the page made, including the HTML of a newly
-duplicated tab, queued behind them. Chromium's cap is higher, which is why it mostly doesn't show up
-there.
+Tabs still tell each other when the grid changes, over `BroadcastChannel`, so a change is instant in
+every open tab rather than waiting for one of them to reload. The channel is the right *reach* for
+this: it's scoped to one browser, which is exactly the scope the server's collection is keyed to, so a
+second **browser** never hears it and finds the same grid by asking the server instead. Both halves
+are needed — the channel makes a change instant, the server makes it survive a restart and reach a tab
+that opens later.
 
-So the tabs elect a leader (`public/js/lib/tab-bridge.js`) and only it opens the socket, relaying each
-frame to its siblings over `BroadcastChannel`, which is in-process and costs no connection at all.
-The rule is *earliest boot time wins*, which is stable without negotiation: a tab that starts later
-always has a later boot time, so a newcomer can never steal the role and a leader never has to defend
-it. What's left is detecting a leader that vanished, which is what the heartbeat and the watchdog are
-for — and the reason the peer list is rebuilt per election rather than accumulated: a tab that has
-since died must not keep winning the election it's no longer part of.
-
-`BroadcastChannel` is also the right *reach* for the collection. It's scoped to one browser, which is
-exactly the scope the server's collection is keyed to, so a tab that changes the grid tells its
-siblings to re-read it instantly — while a second **browser** never hears it and finds the same grid
-by asking the server instead. Both halves are needed: the channel makes a change instant, the server
-makes it survive a restart and reach a tab that opens later.
+What the channel no longer does is carry job progress. Since every tab asks the server for that
+itself, there is nothing for one tab to relay to another, and no tab has to be elected to ask on the
+others' behalf.
 
 ---
 

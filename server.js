@@ -1,7 +1,8 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
 // Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve,
-// POST /download, GET /status, and GET /* for the static files.
+// POST /download, the GET and DELETE halves of the two job endpoints and of /collection, and
+// GET /* for the static files.
 // This file only owns the socket-level concerns — timeouts, headers, shutdown — so the routing
 // table stays readable.
 
@@ -12,7 +13,6 @@ import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/r
 import { handleSizes } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
-import { handleStatus } from "./src/routes/status.js";
 import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
 import { checkAccess } from "./src/http/access.js";
@@ -137,7 +137,6 @@ const routes = createRoutes({
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
-  handleStatus,
   handleCollection,
   serveStatic,
 });
@@ -145,15 +144,16 @@ const routes = createRoutes({
 // The API paths, so the access log can log a request at info but a page's file lookups at debug.
 const API_PATHS = routes.apiPaths();
 
-// The doorbell. It's an API path, but it's held open for as long as the tab is, so the line the
-// access log would write when it finally closes describes a connection that did nothing — and every
-// tab writes one. Only a non-2xx answer there (the listener cap) is worth a line.
-const SILENT_PATHS = new Set(["/status"]);
-
-// The two job-status endpoints. A `GET` here with no `?job=` is the page's routine "is anything
-// still running?" probe (see resumeRunningJobs in public/js/main.js), and `404` is its documented
-// answer when nothing is — so it's not a warning. A `404` that *does* name a job means that job was
-// finished and forgotten, which is worth the warn.
+// The two job endpoints, which a page asks two different questions of.
+//
+// A `GET` with no `?job=` is asked once per page load: "is anything running?" (see `resumeRunningJobs`
+// in public/js/main.js). `404` is that question's documented answer when nothing is, so it's not a
+// warning — and logging it as one made every ordinary refresh print two lines of nothing-wrong.
+//
+// A `GET` that *does* name a job is the poll: every open tab repeats it on a timer for as long as
+// that job runs, so a ten-minute batch would write several hundred identical lines per tab. It's
+// debug either way. A `404` naming a job still means that job was finished and forgotten, which is
+// why the level is chosen from the status too rather than from the path alone.
 const JOB_STATUS_PATHS = new Set(["/download", "/profile"]);
 
 const server = http.createServer(
@@ -224,9 +224,7 @@ const server = http.createServer(
  */
 function logAccess(request, response, url) {
   const isStatic = !API_PATHS.has(url.pathname);
-  // A page load asks both job endpoints whether anything is running, and takes the 404 as "no".
-  // Logging that as a warning made every ordinary refresh print two lines of nothing-wrong.
-  const idleProbe = request.method === "GET" && JOB_STATUS_PATHS.has(url.pathname) && !url.searchParams.has("job");
+  const isJobPoll = request.method === "GET" && JOB_STATUS_PATHS.has(url.pathname);
   const started = process.hrtime.bigint();
 
   response.once("finish", () => {
@@ -235,10 +233,10 @@ function logAccess(request, response, url) {
       status >= 500
         ? "error"
         : status >= 400
-          ? idleProbe && status === 404
+          ? isJobPoll && status === 404 && !url.searchParams.has("job")
             ? "debug"
             : "warn"
-          : isStatic || SILENT_PATHS.has(url.pathname)
+          : isStatic || isJobPoll
             ? "debug"
             : "info";
     httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {

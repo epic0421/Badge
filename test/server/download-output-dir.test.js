@@ -22,58 +22,68 @@ const BLOCKER = path.join(ROOT, "not-a-folder");
 fs.writeFileSync(BLOCKER, "a file where a folder needs to be");
 process.env.OUTPUT_DIR = path.join(BLOCKER, "downloads");
 
-const { handleDownload } = await import("../../src/routes/download.js");
+const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
 
 const clipUrl = "https://cdn.medal.tv/mediac/aaa.mp4?auth=exp=1~hmac=abc";
 const clip = (over = {}) => ({ url: clipUrl, name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
 
 async function startServer() {
   const server = http.createServer((request, response) => {
-    handleDownload(request, response).catch((error) => {
+    const url = new URL(request.url, "http://localhost");
+    const work = request.method === "POST" ? handleDownload(request, response) : handleDownloadStatus(request, response, url);
+    work.catch((error) => {
       if (!response.headersSent) response.writeHead(500).end(String(error));
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
 
+  const send = (method, path, body) =>
+    new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => (text += chunk));
+        response.on("end", () => resolve({ statusCode: response.statusCode, text }));
+      });
+      req.on("error", reject);
+      if (body !== undefined) {
+        req.setHeader("content-type", "application/json");
+        req.end(body);
+      } else req.end();
+    });
+
   return {
     close: () => new Promise((resolve) => server.close(resolve)),
-    post: (payload) =>
-      new Promise((resolve, reject) => {
-        const req = http.request({ host: "127.0.0.1", port, method: "POST", path: "/download" }, (response) => {
-          let text = "";
-          response.setEncoding("utf8");
-          response.on("data", (chunk) => (text += chunk));
-          response.on("end", () => resolve({ statusCode: response.statusCode, text }));
-        });
-        req.on("error", reject);
-        req.setHeader("content-type", "application/json");
-        req.end(JSON.stringify(payload));
-      }),
+    post: (payload) => send("POST", "/download", JSON.stringify(payload)),
+    get: (job) => send("GET", `/download?job=${job}`),
   };
 }
 
-const events = (text) => text.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+const body = (text) => JSON.parse(text);
 
 test("a batch whose output folder can't be made fails the batch and says why", async () => {
   const server = await startServer();
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 });
   try {
-    const result = await server.post([clip({ name: "one" }), clip({ name: "two" })]);
-    assert.equal(result.statusCode, 200, "the stream opens normally; the failure is reported inside it");
+    const started = await server.post([clip({ name: "one" }), clip({ name: "two" })]);
+    assert.equal(started.statusCode, 202, "the batch is accepted; the failure is reported in its snapshot");
+    const job = body(started.text).job;
 
-    const lines = events(result.text);
-    const summary = lines.at(-1);
-    assert.equal(summary.status, "batch");
-    assert.equal(summary.ok, 0);
-    assert.equal(summary.failed, 2, "no clip was saved, so none of them succeeded");
-    assert.equal(summary.cancelled, false);
-    assert.match(String(summary.error), /Could not create the output folder/, "the summary must name the reason");
-    assert.ok(
-      lines.every((line) => line.status === "snapshot" || line.status === "batch"),
-      "a batch that never ran must not pretend to have started a clip",
-    );
+    // The batch fails on its first `mkdir`, which happens on its own tick, so ask the way a page
+    // does until the answer carries the verdict.
+    let snapshot;
+    for (let i = 0; i < 100 && !(snapshot && !snapshot.running); i += 1) {
+      snapshot = body((await server.get(job)).text);
+      if (snapshot.running) await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(snapshot.running, false, "a batch that can't file itself is over, not stuck");
+    assert.equal(snapshot.done, 0);
+    assert.equal(snapshot.failed, 2, "no clip was saved, so none of them succeeded");
+    assert.equal(snapshot.cancelled, false);
+    assert.match(String(snapshot.error), /Could not create the output folder/, "the snapshot must name the reason");
+    assert.deepEqual(snapshot.active, [], "a batch that never ran must not pretend to have started a clip");
   } finally {
     globalThis.fetch = original;
     await server.close();

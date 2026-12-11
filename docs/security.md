@@ -183,13 +183,12 @@ Worth stating plainly, so nobody is surprised:
   grid, never somebody else's. It's another reason the published port is the thing to keep at
   `127.0.0.1`.
 - **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
-  addressable by id, and `GET /download` or `GET /profile` *without* an id attaches to whichever job
-  is running — that's how a reloaded page finds its own work. So a client on the same network can
-  watch the progress of a job in flight, and `GET /status` will even tell it that a save is running
-  before it asks. Stopping one still requires its id, which is random and not guessable (a UUID for
-  a profile read, 24 hex digits for a save), and the ids are never published anywhere — which is why
-  the status stream says *that* a save is running and never *which* one. If you expose the port, the
-  reverse proxy in front of it is what keeps this private.
+  addressable by id, and `GET /download` or `GET /profile` *without* an id names whichever job is
+  running — that's how a reloaded page finds its own work. So a client on the same network can ask
+  what's in flight and watch its progress. Stopping one still requires its id, which is random and
+  not guessable (a UUID for a profile read, 24 hex digits for a save) and is never published
+  anywhere — a `GET` that names no job answers the running one but never says what its id is. If you
+  expose the port, the reverse proxy in front of it is what keeps this private.
 
 ---
 
