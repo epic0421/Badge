@@ -115,11 +115,25 @@ export function startJob(clips, tzOffset) {
  * stands. This is the only way a page learns how a save is going, so everything the progress bar,
  * the caption and the batch's own cards are drawn from has to be here.
  *
- * `clips` is the batch's work list rather than a record of what happened, which is what lets the
- * answer stay small no matter how long the batch has been running: the list is fixed the moment the
- * batch is created and never grows.
+ * `clips` is the batch's work list rather than a record of what happened. Unlike a profile scrape,
+ * that list is fixed the moment the batch is created and never grows — so a page that has already
+ * been handed it needs nothing more from it, and `seen` lets it say so.
+ *
+ * `seen` is how many cards the caller says it already holds (it passes back the `count` from its
+ * last answer). While the batch runs, only the cards past that point come back — which, for a page
+ * that attached and got the whole list, is none of them, so a long batch stops re-serialising its
+ * full work list to every open tab on every poll. A page that reloads sends no `seen` and is handed
+ * the whole list, exactly what one that lost its grid needs.
+ *
+ * Once the batch is over the whole list goes out regardless of `seen`: the final answer is where a
+ * page reads which clips were saved (`savedAs`) and which failed, and it can only do that from the
+ * complete set.
  */
-export function snapshotPayload(job) {
+export function snapshotPayload(job, seen = 0) {
+  const running = job.status === "running";
+  // Only a running batch is trimmed; a finished one always sends the whole list so the saved and
+  // failed cards are all present. `seen` past the end just means "I have everything" — an empty tail.
+  const from = running && Number.isInteger(seen) && seen > 0 ? Math.min(seen, job.tasks.length) : 0;
   return {
     job: job.id,
     total: job.total,
@@ -128,12 +142,16 @@ export function snapshotPayload(job) {
     cancelled: job.status === "cancelled",
     // Whether there's still work to do. A page that comes back to a batch that finished while it
     // was away reports the outcome rather than showing a progress bar that never moves.
-    running: job.status === "running",
+    running,
+    // How many cards the batch has in total, so a page can pass it back as `seen` and be sent only
+    // what it's missing. It never changes mid-batch (the list is fixed), but sending it every time
+    // keeps the answer self-describing for a page that joined part way through.
+    count: job.tasks.length,
     // Only a batch that never got to fetch anything carries one, and it's the one thing the user
     // can act on — see `failBatch`.
     ...(job.error ? { error: job.error } : {}),
     active: [...job.active.values()],
-    clips: job.tasks.map(cardFor),
+    clips: job.tasks.slice(from).map(cardFor),
   };
 }
 

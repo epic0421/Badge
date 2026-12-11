@@ -327,6 +327,26 @@ test("cancel stops the batch on the server by its id", async () => {
   }
 });
 
+test("a watching page asks the server to stop re-sending the cards it already holds", async () => {
+  // The attach answer carries the whole work list, so every later poll only needs the counts. The
+  // page reports how many it holds as `?seen=`, and the running batch then sends an empty `clips`.
+  const api = stubFetch({
+    "GET /download": [json(running({ job: "j1", count: 4 })), json(running({ job: "j1", count: 4, running: false, done: 4 }))],
+  });
+  try {
+    const download = watchRunningDownload({ timer: steppingTimer() });
+    await download.ready;
+    await download.promise;
+    const first = api.seen[0];
+    const poll = api.seen.find((call) => call.method === "GET" && call.url.includes("seen="));
+    assert.ok(!first.url.includes("seen="), "the request that attaches sends no seen, so it gets the whole list");
+    assert.ok(poll, "a later poll reports how many cards the page already holds");
+    assert.match(poll.url, /seen=4/);
+  } finally {
+    api.restore();
+  }
+});
+
 test("cancel leaves the watch running so the page learns the batch stopped", async () => {
   // The terminal snapshot is the only thing that settles `promise`, and the caller is awaiting it
   // before it hands the page back. Cancelling used to stop the poll outright — which was fine when

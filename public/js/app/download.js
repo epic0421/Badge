@@ -113,6 +113,16 @@ export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fe
 function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, maxFailures }) {
   let poll = null;
   let last = null;
+  /**
+   * How many of the batch's cards this page already holds, reported back as `?seen=` so a running
+   * batch stops re-sending its whole work list on every poll.
+   *
+   * The batch's list is fixed the moment it starts, so the answer that attached us carried all of it
+   * and this is simply that length from then on — a poll then comes back with an empty `clips`, which
+   * is all the progress bar needs alongside its counts. A finished batch ignores `seen` and sends the
+   * full list, which is where the saved and failed cards are read from.
+   */
+  let seenCount = 0;
   /** True once the caller has walked away, so a stopped watch isn't read as a lost server. */
   let abandoned = false;
   /**
@@ -159,6 +169,11 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
       // arrived. `running: false` is passed through rather than filtered out: a page that found a
       // batch that had already finished must not lock itself around a bar that will never move.
       settleReady({ status: "attached", ...attachInfo(snapshot) });
+      // The answer that got us here carried the whole work list (a page never sends `seen` on the
+      // request that attaches it), so from here on we hold all of it and can ask the server to stop
+      // re-sending it. `count` is the batch's own total; fall back to the list's length for a server
+      // that predates the field.
+      seenCount = Number(snapshot.count) || (Array.isArray(snapshot.clips) ? snapshot.clips.length : 0);
       // The answer that got us here is also the first thing the caller draws. The poller's own first
       // request is a second, later answer, so a bar that waited for it would sit blank for a whole
       // poll interval on a page that already knows exactly where the batch is.
@@ -173,6 +188,7 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
       poll = createJobPoll({
         path: "/download",
         job: snapshot.job,
+        seen: () => seenCount,
         fetchImpl,
         timer,
         intervalMs,
