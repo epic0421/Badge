@@ -197,10 +197,9 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
        * Asks the server to stop the batch, then keeps watching until it says it has.
        *
        * The watch must outlive the request: the terminal snapshot is the server's own tally, and it's
-       * the only thing that settles the promise the caller is awaiting. Stopping the poll here — which
-       * is what this used to do, back when the server pushed a closing line down a stream — leaves the
-       * page locked around a bar that will never move, because under polling nothing else ever tells it
-       * the batch ended.
+       * the only thing that settles the promise the caller is awaiting. Stopping the poll here instead
+       * leaves the page locked around a bar that will never move, because under polling nothing else
+       * ever tells it the batch ended.
        */
       cancel: async () => {
         const id = poll?.jobId() ?? "";

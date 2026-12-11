@@ -10,17 +10,9 @@
 // channel makes a change land immediately, the server makes it survive a reload and reach a tab that
 // opens later, or a tab in another browser pointed at the same server.
 //
-// It carries an announcement rather than the grid itself, for the same reason the old doorbell did:
-// two tabs inventing the same merge is how the two of them drift apart, so a tab that hears about a
-// change goes and reads the one place that defines it.
-//
-// This used to be a much larger module. It also elected a leader tab to hold the browser's one
-// long-lived `GET /status` connection and relay the server's doorbell to its siblings, because
-// Firefox caps a page at six connections per origin and every tab holding one spent the whole
-// budget. Pages poll now (see ./job-poll.js), so there is no permanent connection to share and no
-// role to elect — which is the point: the election was only ever a workaround for holding a socket
-// open, and it came with a heartbeat, a watchdog and an election that had to agree with itself about
-// who had won.
+// It carries an announcement rather than the grid itself: two tabs inventing the same merge is how
+// the two of them drift apart, so a tab that hears about a change goes and reads the one place that
+// defines it.
 
 /** Channel name. Same-origin only, so no other site can post into it. */
 export const TAB_CHANNEL = "badge.tabs";

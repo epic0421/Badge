@@ -31,7 +31,8 @@ import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jo
 
 // A save is a subset of the grid, so the largest batch the page can build is the largest grid it
 // can hold — and that pairing is stated rather than coincidental. Two numbers picked by feel drift:
-// a 5 000-clip batch measured 761 bytes a clip, which sat within 5% of the flat 4 MB this replaces.
+// a 5 000-clip batch measures 761 bytes a clip, so a flat 4 MB body limit sat within 5% of the
+// largest batch the store would accept.
 const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
 const JOB_ID = /^[0-9a-f]{24}$/;
@@ -153,10 +154,10 @@ function readTzOffset(request) {
 /**
  * Reads the selected-clip array from the request body.
  *
- * A raw JSON body only: the `application/x-www-form-urlencoded` `data=<json>` encoding this route
- * used to accept is gone, because a form post is the one cross-site request a page on another
- * website can send without a CORS preflight. The gate in ../http/access.js now requires
- * `content-type: application/json`, so the fallback was unreachable from a browser anyway.
+ * A raw JSON body only. A `application/x-www-form-urlencoded` `data=<json>` encoding must not be
+ * added back: a form post is the one cross-site request a page on another website can send without a
+ * CORS preflight, and the gate in ../http/access.js requires `content-type: application/json` anyway,
+ * so such a fallback would be unreachable from a browser and reachable only from an attacker.
  */
 async function readClipPayload(request) {
   const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });

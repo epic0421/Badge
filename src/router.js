@@ -1,9 +1,9 @@
 // The request table: one place that says which method+path runs which handler.
 //
-// server.js used to chain `if` statements, which meant every route had to remember to check
-// the method itself, and a typo in one path silently fell through to the static handler. A
-// table makes the server's surface explicit — and lets the router enforce the things every
-// route needs (method checks, oversized bodies, error shapes) in one place.
+// A chain of `if` statements in the request handler would mean every route had to remember to check
+// its own method, and a typo in one path would silently fall through to the static handler. A table
+// makes the server's surface explicit — and lets the router enforce the things every route needs
+// (method checks, oversized bodies, error shapes) in one place.
 
 import { sendError, BodyTooLargeError } from "./http/helpers.js";
 import { createLogger } from "./log.js";

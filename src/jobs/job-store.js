@@ -8,10 +8,9 @@
 //
 // What lives here is the part that was written twice: the id→job map and the sweep that bounds it.
 //
-// There used to be a third part: the set of responses attached to each job, and the fan-out that
-// wrote every event to each of them. Pages no longer hold a stream open — they ask for a snapshot on
-// a timer (see docs/how-it-works.md, "How a page learns what's happening") — so a job has nothing to
-// push to. It only has to keep its counters honest for whoever asks next.
+// A job has nothing to push to — pages ask for a snapshot on a timer (see docs/how-it-works.md,
+// "How a page learns what's happening") — so it only has to keep its counters honest for whoever
+// asks next.
 
 // A finished job is kept around so a page that reloads an hour later can still be told how its
 // work ended rather than being handed a 404 and having to guess. Beyond that it's forgotten.

@@ -27,11 +27,10 @@ export const titleCase = (text) => text.replace(/(?<![\p{L}\p{N}\p{M}]|\p{L}['�
 /**
  * Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.
  *
- * "Letters and numbers" means every script, not just ASCII — a Japanese title is a real title, and
- * stripping anything outside a-zA-Z used to save "João" as "Joo" and a title written entirely in
- * Japanese as nothing at all. Marks (`\p{M}`) are kept so a name written with combining accents
- * survives; a leading one is dropped, since a file that starts with an orphaned accent is unreadable
- * in every file browser.
+ * "Letters and numbers" means every script, not just ASCII: a Japanese title is a real title, and an
+ * ASCII-only whitelist would save "João" as "Joo" and a title written entirely in Japanese as nothing
+ * at all. Marks (`\p{M}`) are kept so a name written with combining accents survives; a leading one is
+ * dropped, since a file that starts with an orphaned accent is unreadable in every file browser.
  */
 const clean = (text) =>
   text
@@ -179,8 +178,8 @@ export function resetParts() {
  * finished downloading.
  *
  * When the parts don't fit, the long text gives way and the date and time don't. Slicing the joined
- * name instead was the old behaviour, and with the default order it cut the timestamp off the end, so
- * a long title cost the user the part of the name that actually distinguishes two clips.
+ * name instead would cut the timestamp off the end, so a long title would cost the user the part of
+ * the name that actually distinguishes two clips.
  */
 export function makeFilename(clip) {
   const pieces = order

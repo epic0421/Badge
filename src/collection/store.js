@@ -1,18 +1,15 @@
 // The collection store: the grid, held on the server, one per instance.
 //
-// The page used to keep its clip list in web storage and copy it between tabs, which meant the
-// browser was the source of truth for something the server had to be told about anyway — a save
-// carries its own clip list, and a tab that joined mid-batch needed it. Holding the collection here
-// instead makes the page a renderer of server state: `GET /collection` answers "what's on screen",
-// and a tab that opens, reloads, or was never there at all gets the same answer.
+// Holding the grid here rather than in the page makes the page a renderer of server state:
+// `GET /collection` answers "what's on screen", and a tab that opens, reloads, or was never there at
+// all gets the same answer. That matters because a save carries its own clip list — the server needs
+// to know it anyway, so it might as well be the place a clip list can't be lost.
 //
-// There is exactly one grid. It used to be keyed by a cookie so each browser had its own, which
-// bought one thing — Chrome and Firefox on the same machine didn't share a list — at the cost of an
-// identity cookie, a per-client cap, an idle sweep, and a set of tests whose only job was to prove
-// one browser couldn't see another's grid. The app has no login and binds to loopback by default, so
-// "whoever can reach the port" is already the reach; a second browser on the same machine is the
-// same person. The grid now lives in one JSON file and survives a restart, which the per-browser
-// version could not.
+// There is exactly one grid. Keying it per browser would buy one thing — Chrome and Firefox on the
+// same machine wouldn't share a list — at the cost of an identity cookie, a per-client cap, an idle
+// sweep, and a set of tests whose only job is to prove one browser can't see another's grid. The app
+// has no login and binds to loopback by default, so "whoever can reach the port" is already the
+// reach; a second browser on the same machine is the same person.
 //
 // What's stored is deliberately the *display* state (title, thumbnail, size, whether it's ticked)
 // and not the *work* state. Sizes and links are expensive to obtain, so they're worth keeping; a

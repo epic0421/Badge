@@ -1,13 +1,11 @@
 // The grid, as the server holds it.
 //
-// The page used to keep its clip list in web storage and copy it between tabs. It now asks the server
-// (see ../../../src/collection/store.js), which means a reload, a duplicated tab, and a tab opened
-// hours later all draw the same grid without any copying — and the page stops being the place a clip
-// list can be lost.
+// The page asks the server for its clip list (see ../../../src/collection/store.js), which means a
+// reload, a duplicated tab, and a tab opened hours later all draw the same grid without anything
+// being copied between them — and the page stops being the place a clip list can be lost.
 //
-// There is one grid per server instance, not one per browser: the app has no login and binds to
-// loopback by default, so whoever can reach the port is the same person. It used to be keyed to a
-// per-browser cookie, which only separated two browsers on one machine.
+// There is one grid per server instance: the app has no login and binds to loopback by default, so
+// whoever can reach the port is the same person.
 //
 // Three writes, matching the three things the page actually does: `saveCollection` says "this is the
 // grid", `patchSelection` says "this clip is ticked", and `patchCards` says "these few cards changed" —
@@ -18,8 +16,8 @@
 //
 // Every function here is best-effort. A collection is a convenience: if the server is unreachable, the
 // page still shows whatever it's holding and the user can still start a save. So nothing throws — a
-// failed read means "nothing stored", and a failed write is reported to the caller as `false` so it can
-// decide whether to say anything.
+// failed read means "nothing stored", and a failed write comes back as `{ ok: false, reason }` so the
+// caller can decide whether to say anything.
 //
 // `createCollectionSync` at the bottom is the machinery that decides *when* those writes happen: the
 // debounced full-grid push, the diff that makes the write-on-unload small enough to survive, and the
@@ -36,8 +34,8 @@ import { makeFilename } from "../lib/filename.js";
  *
  * `sizeProbed` and `linkFailed` are sent because they're the two facts a page can't cheaply rediscover.
  * Sizes cost a CDN round trip each, and a disguised clip's link costs a whole clip page — so a reload
- * that lost them would re-pay for both, and (before this) showed a "still counting" plus sign over
- * sizes it already had.
+ * that lost them would re-pay for both, and would show a "still counting" plus sign over sizes it
+ * already had.
  */
 export function cardForClip(clip) {
   return {
@@ -310,8 +308,8 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
     }
 
     // A collection is a convenience, so a failed write is a message rather than an error state — but
-    // it has to be a message. Before this, a grid the server refused (a five-thousand-clip list that
-    // outgrew the body cap, say) was lost on the next reload with nothing on screen to explain it.
+    // it has to be a message. A grid the server refuses (a five-thousand-clip list that outgrew the
+    // body cap, say) is otherwise lost on the next reload with nothing on screen to explain it.
     setStatus(
       answer.reason === "unreachable"
         ? "Can't reach the server — your collection isn't saved yet."

@@ -95,8 +95,8 @@ export async function scrapeClip(link) {
     const clip = await extractClip(html);
     if (clip) return { ...clip, link: pageUrl };
 
-    // Three facts that used to be three lines. They stay one record each because the page
-    // description is long and the dump path is the one you actually copy out of the log.
+    // Three separate records rather than one: the page description is long, and the dump path is
+    // the line you actually copy out of the log.
     log.error("no clip data in page", { link });
     log.error("page was", { describe: describePage(response, html) });
     log.error("saved page dump", { file: saveFailedPage(html) });

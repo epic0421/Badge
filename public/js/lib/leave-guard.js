@@ -9,9 +9,7 @@
 //   a save            runs on the server's clock and the next load re-attaches to it (main.js's
 //                     `resumeSave`), so a refresh costs nothing — no prompt
 //   the collection    is held on the server (see ../../../src/collection/store.js), so a refresh
-//                     brings the grid back — no prompt. It used to prompt, because the grid really
-//                     did die with the tab; that's no longer true, and prompting for it now would be
-//                     a click for a loss that doesn't happen
+//                     brings the grid back — no prompt
 //   a profile read    survives as a job, but the size and link passes running behind it do not — so
 //                     it still asks, for their sake rather than its own
 //   the metadata pass lives in this page's `fetch()`; it dies with the tab and can't be resumed

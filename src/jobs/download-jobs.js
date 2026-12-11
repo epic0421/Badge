@@ -1,11 +1,10 @@
 // The download job store: a save runs on the server's own clock, not on the page's connection.
 //
-// A save used to live and die with the HTTP request that started it — `response.on("close")`
-// aborted the whole batch, so reloading the tab (or a phone locking its screen) killed every clip
-// that was mid-write. This moves that work off the request: `POST /download` creates a job that
-// keeps running whether or not anyone is watching, and a page finds out how it's going by asking.
-// A viewer can detach (reload, navigate away) and come back to `GET /download?job=…`, which answers
-// with where the job has got to.
+// A save tied to the HTTP request that started it dies with it — `response.on("close")` aborts the
+// whole batch, so reloading the tab (or a phone locking its screen) kills every clip that's
+// mid-write. So `POST /download` creates a job that keeps running whether or not anyone is watching,
+// and a page finds out how it's going by asking. A viewer can detach (reload, navigate away) and come
+// back to `GET /download?job=…`, which answers with where the job has got to.
 //
 // That answer is one JSON object rather than a stream the page holds open:
 //
@@ -235,10 +234,10 @@ async function batchOutputDir(tzOffset) {
     } catch (error) {
       if (error.code === "EEXIST") continue; // a batch already claimed this second
       // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
-      // There used to be a fallback that saved into OUTPUT_DIR itself, but it could never rescue
-      // anything: the same permissions that blocked the `mkdir` block the flat write too, so all
-      // it did was trade a clear failure for a silent one — `fs.rename` overwrites, so a batch
-      // landing here quietly replaced the previous batch's identically-named clips.
+      // There is deliberately no fallback that saves into OUTPUT_DIR itself: it could never rescue
+      // anything, since the same permissions that blocked the `mkdir` block the flat write too, so
+      // all it would do is trade a clear failure for a silent one — `fs.rename` overwrites, so a
+      // batch landing there quietly replaces the previous batch's identically-named clips.
       // The OS message already names the path, so it isn't repeated here.
       throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
     }
@@ -417,10 +416,9 @@ function finish(job, status, error) {
 /**
  * Records what one clip is doing, so the next snapshot can name it.
  *
- * This is the whole remains of what used to be a fan-out to every attached viewer. The job keeps
- * the in-flight set because the progress caption is built from it — "Downloading 4/23 —
- * My clip.mp4" needs the clip's name and byte count, not just the totals — but there is nobody to
- * hand it to until someone asks.
+ * The job keeps the in-flight set because the progress caption is built from it — "Downloading 4/23 —
+ * My clip.mp4" needs the clip's name and byte count, not just the totals. Nothing is pushed to
+ * anybody: whoever polls gets the set in their snapshot.
  */
 function track(job, event) {
   if (job.status !== "running") return;

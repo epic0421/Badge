@@ -5,15 +5,12 @@
 // open and idle: nothing about its own state changes when another tab starts a batch, so it has no
 // moment to choose. So it asks on a timer.
 //
-// It used to be pushed instead: the server held a `GET /status` doorbell open per tab and rang it
-// when a batch opened or closed. That was instant, and it cost a permanent connection per tab —
-// which spent Firefox's six-connections-per-server budget on doorbells, which in turn needed a
-// leader tab elected to hold the one connection and relay the bell to its siblings over
-// `BroadcastChannel`. Behind that sat a second problem the relay couldn't fix: Firefox delays a
-// *backgrounded* tab's request for a long-lived stream by seconds (measured 3s, 6.6s, 20s, against
-// 1–2ms in the foreground), so with eight tabs open only the foregrounded ones drew the download at
-// all. A short poll from a background tab is served in a couple of milliseconds, and a poll that's
-// delayed costs nothing because the next answer is complete on its own. See ../lib/job-poll.js.
+// Polling rather than being told is a deliberate choice, and the reason is Firefox. A long-lived
+// request from a *backgrounded* tab is delayed by seconds there (measured 3s, 6.6s, 20s, against
+// 1–2ms in the foreground), so a push channel that several tabs share only ever reaches the
+// foregrounded ones. A short poll from a background tab is served in a couple of milliseconds, and a
+// poll that happens to be delayed costs nothing because the next answer is complete on its own. See
+// ../lib/job-poll.js.
 //
 // The interval is deliberately slow. This is the question a page asks while it has nothing else to
 // do, and a save that started in another tab becoming visible a couple of seconds late is not worth
@@ -30,9 +27,9 @@ export const WATCH_INTERVAL_MS = 5_000;
  *
  * `isIdle` is asked at the moment an answer arrives, not at construction: whether the page may go
  * looking is a question about what it's doing right then. A page mid-save or mid-fetch owns the
- * progress bar and the page lock, and attaching a second batch would have them fight over both.
- * Unlike the doorbell this replaces, a bell that arrives while the page is busy doesn't need to be
- * remembered — the next tick asks again, so there's no retry budget to get wrong.
+ * progress bar and the page lock, and attaching a second batch would have them fight over both. A
+ * tick that arrives while the page is busy doesn't need to be remembered — the next tick asks again,
+ * so there's no retry budget to get wrong.
  *
  * Returns a function that stops watching.
  */
