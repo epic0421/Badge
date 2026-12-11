@@ -1,32 +1,34 @@
 // The wiring: three buttons, and the two long-running jobs they start.
+//
+// The two jobs themselves live in app/fetch-flow.js and app/save-flow.js. What's left here is the
+// page: the controls both flows share, the collection's link to the server, and the moment-to-moment
+// question of who currently owns the grid.
+//
+// Both flows are built by a factory and handed the page's controls as collaborators, the same way
+// app/collection.js's write scheduler does. That's what lets either half be driven from a test with
+// no DOM, and it keeps the page's own state (the tab bridge, the buttons, the links box) in one place
+// instead of duplicated across both flows.
 
 import { state } from "./app/state.js";
-import { parseLinks } from "./lib/links.js";
 import { loadLinksDraft, saveLinksDraft } from "./lib/links-draft.js";
-import { clipKey, profileNameFrom } from "@shared/medal-links.js";
-import { fetchClipInfo } from "./app/metadata.js";
-import { startDownload, watchRunningDownload, probeSizes, clipFromCard, partitionFailed } from "./app/download.js";
-import { loadCollection, clearStoredCollection, createCollectionSync, markSaved, mergeStoredCards } from "./app/collection.js";
+import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredCards } from "./app/collection.js";
 import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
-import { createProgress } from "./app/save-progress.js";
-import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
-import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
+import { createFetchFlow } from "./app/fetch-flow.js";
+import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
-import { watchServerJobs } from "./lib/job-watch.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
-import { resolveClipUrls } from "./app/resolve.js";
 import {
   elements,
   render,
   setStatus,
-  setRetryButton,
   setProgress,
   setBusy,
   setClipSize,
   setClipUrl,
   setLinksWaiting,
-  setAllSelected,
+  setRetryButton,
   setSaveButtonMode,
+  setAllSelected,
   setFetchButtonMode,
   refreshDownloadedState,
   resetPage,
@@ -75,7 +77,7 @@ const tabBridge = createTabBridge({
 const grid = createCollectionSync({
   announce: () => tabBridge.announceCollection(),
   setStatus,
-  isLocked: () => !!saveController,
+  isLocked: () => save.isSaving(),
 });
 
 onCollectionChange((kind, changed) => {
@@ -94,9 +96,9 @@ onCollectionChange((kind, changed) => {
  * they're the same situation: cards that may still be missing a size or a disguised clip's link.
  */
 async function adoptStoredCollection() {
-  if (saveController || isFetching()) return;
+  if (save.isSaving() || fetchFlow.isFetching()) return;
   const cards = await loadCollection();
-  if (!cards || saveController || isFetching()) return;
+  if (!cards || save.isSaving() || fetchFlow.isFetching()) return;
 
   // Painting the server's grid over the page is not a change to send back to the server.
   grid.setAdopting(true);
@@ -108,8 +110,8 @@ async function adoptStoredCollection() {
   // heard of, and the diff that drives the leave-flush has to know that clip still needs sending.
   grid.markPushed(cards);
 
-  probeClipSizes(state.clips);
-  resolveMissingLinks();
+  fetchFlow.probeClipSizes(state.clips);
+  fetchFlow.resolveMissingLinks();
 }
 
 /**
@@ -122,289 +124,69 @@ function adoptStoredCards(cards) {
   state.clips = mergeStoredCards(state.clips, cards);
 }
 
-// ---- Fetching ----
-
-// The clip-metadata pass (for pasted links) needs its own handle: it's an ordinary request this
-// page either finishes or abandons. A profile scrape does not — it runs as a server job, so a
-// refresh leaves it running and the next load re-attaches (see `resumeRunningJobs` at the foot of
-// this file).
-let fetchController = null;
-let profileHandle = null;
-// Whether the scrape behind `profileHandle` is this page's to stop. A scrape runs on the server's
-// clock, so several pages can watch one at a time: a second tab, or this tab after a reload. Only
-// the one that asked for it may cancel it — the others are viewers, and stopping the read would
-// take it away from whoever is actually waiting on it.
-let profileOwned = false;
-
-// Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
-// lib/scrape-ownership.js for why the server can't answer that question for a bare `GET`.
-const scrapeClaim = createScrapeClaim(sessionStorage);
-
-/**
- * Lets go of the scrape this page is watching — and stops it on the server only when this page
- * started it. A page that merely joined another tab's read stops following it instead, because the
- * other tab is the one waiting on the result.
- */
-function releaseScrape() {
-  const handle = profileHandle;
-  profileHandle = null;
-  profileOwned = false;
-  if (!handle) return;
-  // Ownership — "is this scrape mine to stop?" — is only knowable once `ready` has answered, because
-  // that's when `watchScrape` learns whether this page started the scrape or merely joined another
-  // tab's. A release that races the start request therefore can't decide synchronously: `profileOwned`
-  // is still `false`, and a scrape this page *did* start looks identical to one it only joined.
-  // Deciding on that guess would either strand an owned scrape (abandon it) or stop a read the other
-  // tab is waiting on (cancel it). So wait for the answer and act on the real ownership.
-  Promise.resolve(handle.ready).then((ready) => {
-    // Read ownership before dropping the claim, since a reconnecting owner is recognised by it.
-    const mine = ownsScrape(ready, scrapeClaim.claimed());
-    if (ready.status === "attached") scrapeClaim.release(ready.job);
-    if (mine) handle.cancel();
-    else handle.abandon();
-  });
-}
-// Size probing and link resolution both run on after a fetch finishes, so each needs its own
-// handle: clearing the list, or starting another fetch, has to stop the old one from writing
-// into clips that are no longer displayed.
-let sizeController = null;
-let linkController = null;
-
-/**
- * Keeps the status line honest while a scrape is being read.
- *
- * Every answer carries the running total, so the count the user reads climbs with the grid instead
- * of freezing on whatever it was when the fetch began. A scrape that's already over is left to the
- * caller, which has the fuller sentence ("Added N…", "Stopped reading…").
- */
-function reportScrapeProgress(snapshot, prefix) {
-  // A finished scrape's answer is the last one the poller sends, and the caller reports the real
-  // outcome a moment later — flashing "…so far" over it would only be a step backwards.
-  if (snapshot.running === false) return;
-  const count = typeof snapshot.count === "number" ? snapshot.count : 0;
-  const caption = `${prefix} ${count} clip${count === 1 ? "" : "s"} so far`;
-  setStatus(caption);
-  // The bar runs for the whole fetch, not just the link pass: while we're still scraping we don't
-  // know the total, so it slides on its own (indeterminate) under the live count.
-  // A save owns the bar while it's running, and a link pass (which knows its total) owns it once
-  // one is going, so the scrape only paints the bar when neither of those has claimed it.
-  if (!saveController && !linkController) setProgress("indeterminate", caption);
-}
-
-/**
- * Scrapes one profile as a server-side job, dropping each page of clips into the collection the
- * moment it lands.
- *
- * It runs as a job so the clips stream in and the collection fills up live, rather than appearing
- * all at once at the end. Leaving the page mid-scrape doesn't stop it: the scrape carries on on the
- * server's clock and the next load re-attaches to it (see `resumeRunningJobs` at the foot of this
- * file), so the clips read so far are not thrown away.
- *
- * Resolves with the scrape's outcome plus how many clips this profile contributed.
- */
-async function fetchProfile(url, at = 0) {
-  return watchScrape((onSnapshot) => startProfileFetch(url, { onSnapshot }), profileNameFrom(url) || url, at);
-}
-
-/**
- * Reads one scrape to the end, from whichever side of it this page is on: `makeHandle` starts one
- * (`startProfileFetch`) or joins the one already running (`watchRunningProfile`).
- *
- * Everything after that is the same job, so it's the same code — collect the clips as they land,
- * keep the count in the status line climbing, and remember which clips this scrape contributed so
- * the finished (sorted) list can be laid back over the slots they occupy.
- *
- * `name` is only a hint: a page that joined a scrape it didn't start learns whose profile it is from
- * the snapshot's own `url`.
- */
-async function watchScrape(makeHandle, name = "", at = 0) {
-  // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
-  // the slots they occupy without disturbing anything else that's in the collection.
-  const keys = new Set();
-  // A page that joined a scrape it didn't start has no url of its own, but the snapshot carries the
-  // one the scrape is reading — and it arrives before the `ready` continuation below runs.
-  const label = () => (name ? `@${name}` : "that profile");
-
-  const record = (snapshot) => {
-    if (!name && snapshot.url) name = profileNameFrom(snapshot.url) || name || snapshot.url;
-    // A running answer carries only the clips this page hasn't been sent yet; a finished one carries
-    // the whole sorted list. Either way the collection grows in front of the user, and `addClips`
-    // dedupes away anything already on the grid — which matters, because the answer that started the
-    // watch and the poller's first answer can overlap.
-    const incoming = snapshot.running === false ? snapshot.clips : snapshot.newClips;
-    if (Array.isArray(incoming) && incoming.length) {
-      for (const clip of addClips(incoming, at)) keys.add(clipKey(clip.link));
-      // The collection is growing in front of the user, so the grid has to follow it.
-      render();
-    }
-    // And the status line has to keep pace with the grid. Without this the count sat on "0 clips
-    // so far" for the whole scrape while a thousand cards quietly appeared, which read as a fetch
-    // that had stalled.
-    reportScrapeProgress(snapshot, `Reading ${label()}…`);
-  };
-
-  const scrape = makeHandle(record);
-  profileHandle = scrape;
-
-  const ready = await scrape.ready;
-  // A probe that found nothing running must not leave its handle behind. `isFetching()` reads the
-  // handle, and a page that looks busy while nothing is running declines to adopt its own collection
-  // — which is exactly how a refresh came back empty.
-  if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
-  profileOwned = ownsScrape(ready, scrapeClaim.claimed());
-  if (ready.status === "attached") {
-    // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
-    // tell a reload from a second tab — both arrive as a bare `GET` — so this is the only evidence.
-    if (profileOwned) scrapeClaim.claim(ready.job);
-    if (!name && ready.url) name = profileNameFrom(ready.url) || ready.url;
-    setStatus(`Reading ${label()}… ${ready.count || 0} clips so far`);
-    // The page is watching a job now, and the controls have to say so. A page that came back to a
-    // read on reload set `profileHandle` but never re-synced, so the button stayed on "Fetch clips"
-    // and "Clear collection" stayed live while a scrape was quietly filling the grid.
-    syncFetchButton();
-    syncClearButton();
-  }
-
-  const outcome = await scrape.promise;
-  if (profileHandle === scrape) {
-    profileHandle = null;
-    profileOwned = false;
-    // Back out of the claim: the scrape is over, and a stale id would only be a line of junk in
-    // storage (job ids are UUIDs, so it could never be mistaken for a later one).
-    if (ready.status === "attached") scrapeClaim.release(ready.job);
-    syncFetchButton();
-    syncClearButton();
-  }
-  // Walking away from a read this page didn't start isn't a failure — the other page is still
-  // waiting on it. Say so rather than reporting a dropped connection.
-  if (outcome.status === "lost" && scrape.isAbandoned() && !profileOwned) {
-    return { outcome: { status: "detached" }, keys, name, ready };
-  }
-  return { outcome, keys, name, ready };
-}
-
-// ---- Sizes ----
+// ---- The two flows ----
 //
-// A clip's file size isn't in Medal's API at all — it has to be asked of the CDN — so it's a
-// second job that runs after the clips themselves are known. Clips are queued as their links
-// land and drained a batch at a time, so the totals start climbing within seconds of a profile
-// appearing rather than after every one of a thousand links has resolved.
+// Everything "Fetch clips" starts (the metadata pass, the size pump, the link pass, and following a
+// profile scrape) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
+// the Retry offer, and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
-// The pump stays open while links are still arriving and waits on the queue instead of exiting
-// the moment it runs dry: links land several a second, so a pump that quit between them would
-// end up asking for one size per HTTP request.
-const SIZE_BATCH = 150;
+// They are built in dependency order and handed each other lazily: a fetch needs to know whether a
+// save owns the grid, and a save needs to know whether a fetch is busy, so neither can read the
+// other's name at construction time. Every cross-reference below is an arrow called later, which is
+// what lets the two be built one after the other without a setter.
+const fetchFlow = createFetchFlow({
+  grid,
+  saveOwnsGrid: () => save.isSaving(),
+  resetRetry: () => save.resetRetry(),
+  syncClearButton,
+  syncFilenameLock,
+  syncFetchButton,
+  setStatus,
+  setProgress,
+  setBusy,
+  setClipSize,
+  setClipUrl,
+  setLinksWaiting,
+  render,
+  resetPage,
+  linksBox,
+  storage: sessionStorage,
+});
 
-let sizeQueue = [];
-let sizePump = null;
-let sizeWake = null;
-let sizeGeneration = 0;
-// How many link-resolution passes are running. The size pump holds its batch open while this is
-// non-zero, because more clips are on their way.
-let activeLinkPasses = 0;
-
-/** Queue a size probe for every clip in `clips` that has a link and doesn't have a size yet. */
-function probeClipSizes(clips) {
-  const fresh = clips.filter((clip) => clip.url && !clip.sizeBytes && !clip.sizeQueued);
-  if (!fresh.length) return;
-  // Claimed up front so a clip queued twice can't be probed twice; `sizeProbed` stays the
-  // summary's signal for "this clip's size is final", which a queued clip's isn't yet.
-  for (const clip of fresh) clip.sizeQueued = true;
-  sizeQueue.push(...fresh);
-
-  sizeController ??= new AbortController();
-  sizePump ??= drainSizeQueue(sizeController.signal, sizeGeneration);
-  // Only a full batch is worth a wake-up. Waking on every arrival would defeat the point: the
-  // pump would send one request per clip as they trickle in. The remainder is flushed when the
-  // last link pass finishes.
-  if (sizeQueue.length >= SIZE_BATCH) wakeSizePump();
-}
-
-function wakeSizePump() {
-  const wake = sizeWake;
-  sizeWake = null;
-  wake?.();
-}
-
-/** Sleep until there's something to probe, or nothing left to wait for. */
-function waitForSizes(signal) {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      signal.removeEventListener("abort", done);
-      sizeWake = null;
-      resolve();
-    };
-    sizeWake = done;
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
-
-async function drainSizeQueue(signal, generation) {
-  try {
-    while (!signal.aborted && generation === sizeGeneration) {
-      // While links are still landing, hold out for a full batch: a request for a handful of
-      // sizes costs the same round trip as one for the whole batch. Once the last link pass has
-      // finished, whatever is left is everything there is, so send it.
-      while (activeLinkPasses && sizeQueue.length < SIZE_BATCH && !signal.aborted) {
-        await waitForSizes(signal);
-      }
-      if (!sizeQueue.length || signal.aborted) break;
-      await probeSizes(sizeQueue.splice(0, SIZE_BATCH), setClipSize, signal);
-      // Sizes are the grid's data too, so the server gets them. Debounced, so a thousand clips
-      // arriving over a minute is a handful of writes rather than a thousand.
-      grid.schedulePush();
-    }
-  } finally {
-    // Only the current pump may hand the slot back — a cleared-and-restarted queue means an
-    // older, aborted pump is unwinding and must not clobber the one that replaced it.
-    if (generation === sizeGeneration) {
-      sizePump = null;
-      sizeWake = null;
-    }
-  }
-}
-
-// ---- Clip links ----
-//
-// A profile read returns titles, thumbnails and clip links immediately, but most of a profile's
-// clips are ones Medal disguises, and each of those costs a whole clip page to unlock. So the
-// server hands those clips over without a video link and the page fills them in here, in the
-// background, while you're already looking at the list.
-const linkProgress = (fraction, text) => {
-  // A save owns the bar while it's running; the link count would just fight it.
-  if (saveController) return;
-  // The pass opens at 0 resolved, but a 0% determinate bar is an empty track that reads as "gone"
-  // (it replaces the sliding bar the scrape was showing). Keep the sliding "working" style until
-  // the first link actually lands, then fill by fraction. null still hides the bar outright.
-  setProgress(fraction === 0 ? "indeterminate" : fraction, text);
-};
-
-/**
- * Retires the fetch bar once a phase ends, but only if nothing still needs it. The bar runs for
- * the whole fetch, so a link pass finishing while a scrape is still adding clips (or the reverse)
- * must not blank it — the surviving phase repaints it on its next event. A save owns the bar
- * outright, so it's left alone too.
- */
-function retireFetchBar() {
-  if (!saveController && !linkController && !profileHandle) setProgress(null);
-}
-
-/** Clips we have no video link for and haven't already been told are unavailable. */
-const missingLinks = () => state.clips.filter((clip) => !clip.url && !clip.linkFailed);
-
-// Chasing a thousand links takes minutes, and a clip you save before its link lands is a clip
-// that fails. So the collection is frozen for the duration, exactly as it is during a save.
-let linksFrozen = false;
+const save = createSaveFlow({
+  grid,
+  selectedClips,
+  adoptStoredCollection,
+  isFetching: fetchFlow.isFetching,
+  isLinksFrozen: fetchFlow.isLinksFrozen,
+  missingLinks: fetchFlow.missingLinks,
+  probeClipSizes: fetchFlow.probeClipSizes,
+  syncClearButton,
+  syncFilenameLock,
+  syncFetchButton,
+  setStatus,
+  setProgress,
+  setBusy,
+  setClipSize,
+  setLinksWaiting,
+  setRetryButton,
+  setSaveButtonMode,
+  render,
+  resetPage,
+});
 
 /**
  * Clearing is dead weight while anything is in flight, and so is the links box: pasting or
  * editing links during a fetch, a link pass or a save only invites a mismatch between what
  * the box says and what's actually running. Both clear buttons and the box share the same
  * "anything in flight" test, so they're kept in step here and every caller gets all three free.
+ *
+ * "In flight" means a profile read, the metadata pass, the link pass or a save — the link pass
+ * outlives the fetch that started it, so anything narrower lets the buttons unlock while work is
+ * still writing into clips that are about to be thrown away.
  */
 function syncClearButton() {
-  const running = isFetching() || !!saveController;
+  const running = fetchFlow.isFetching() || save.isSaving();
   clearButton.disabled = running;
   clearCollectionButton.disabled = running;
   linksBox.disabled = running;
@@ -412,593 +194,23 @@ function syncClearButton() {
 
 /** The filename panel belongs to whichever long job needs it, if any. */
 function syncFilenameLock() {
-  setFilenameLock(!!linkController || !!saveController);
-}
-
-function freezeForLinks() {
-  if (linksFrozen) return;
-  linksFrozen = true;
-  setBusy(true); // cards, their checkboxes and ×, and select-all
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
+  setFilenameLock(fetchFlow.isLinkPassRunning() || save.isSaving());
 }
 
 /**
- * Hands the page back. Callers clear `linkController` first: the sync helpers below read it to
- * decide whether anything is still running, and a superseded pass never calls this at all.
+ * Disabled while a download is running (so you can't start a fetch mid-save) or when there's
+ * nothing to fetch. While a fetch is in flight *and* no save owns the page, it's the "Cancel"
+ * control instead.
  */
-function thawLinks() {
-  if (!linksFrozen) return;
-  linksFrozen = false;
-  // A save can overlap the pass and still be running, and it owns the freeze from then on.
-  setBusy(!!saveController);
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
-}
-
-/**
- * Stops the link pass early. The links that have already arrived stay, so what's on screen is
- * exactly what can be saved — which is the reason stopping early is worth offering.
- */
-function cancelLinkPass() {
-  const controller = linkController;
-  linkController = null;
-  controller?.abort();
-  // Clips still without a link at this point aren't going to get one from this pass. Say so on
-  // the card and close their size out, otherwise they read "getting link…" forever and the
-  // summary keeps a "+" for totals that will never arrive. They stay savable: a save does its
-  // own lookup for a clip that has no url.
-  const stranded = missingLinks();
-  setLinksWaiting(stranded, false);
-  for (const clip of stranded) setClipSize(clip, 0);
-  thawLinks();
-  linkProgress(null, "");
-  setStatus("Stopped getting links — what's listed is ready to save.");
-  // The links that did land, and the clips now marked "no link yet", are all grid state worth
-  // keeping: a reload would otherwise chase the same links all over again.
-  grid.schedulePush();
-}
-
-/**
- * Fills in the video links of every clip still missing one, updating the cards and the progress
- * bar as they arrive. Runs detached from the fetch that produced the clips.
- */
-async function resolveMissingLinks() {
-  const targets = missingLinks();
-  if (!targets.length) {
-    // Nothing to chase: if a scrape had left the bar up, this is the phase that would have taken
-    // it over, so retire it here rather than stranding an indeterminate bar with no owner.
-    retireFetchBar();
-    return;
-  }
-
-  // Only one pass at a time: a second fetch supersedes the first, and the old pass must not
-  // clear the new pass's controller when it unwinds.
-  linkController?.abort();
-  const controller = new AbortController();
-  linkController = controller;
-  const { signal } = controller;
-
-  const total = targets.length;
-  let done = 0;
-  let failed = 0;
-  let unanswered = 0;
-  linkProgress(0, `Getting clip links 0/${total}`);
-  // Tell the size pump to keep its batch open: links are landing, so a size request that went
-  // out now would be asking about one clip instead of the hundred that follow it.
-  activeLinkPasses++;
-  freezeForLinks();
-
-  try {
-    await resolveClipUrls(
-      targets,
-      (clip, url) => {
-        // `undefined` means nobody answered for this clip — the server was unreachable or the
-        // stream broke. It is not a verdict on the clip, so the card must not read "unavailable"
-        // and the clip must stay in `missingLinks()` for the next pass to try again. Its size
-        // stays open too: a clip we may yet link has a size we may yet learn.
-        if (url === undefined) {
-          setLinksWaiting([clip], false);
-          done++;
-          unanswered++;
-          linkProgress(done / total, `Getting clip links ${done}/${total}`);
-          return;
-        }
-
-        setClipUrl(clip, url);
-        // A clip we're never going to link also has a size we're never going to learn, so close
-        // it out — otherwise the summary keeps its "still counting" plus sign forever.
-        if (url) probeClipSizes([clip]);
-        else setClipSize(clip, 0);
-
-        done++;
-        if (!url) failed++;
-        linkProgress(done / total, `Getting clip links ${done}/${total}${failed ? ` · ${failed} unavailable` : ""}`);
-        // Debounced, so a pass that resolves a thousand links is a handful of writes, not a
-        // thousand. A disguised clip's link costs a whole clip page to obtain; losing one to a
-        // reload means paying for it again.
-        grid.schedulePush();
-      },
-      { signal }
-    );
-  } finally {
-    activeLinkPasses--;
-    wakeSizePump();
-    // Only the pass still holding `linkController` may hand the page back — a superseded pass
-    // leaves it frozen for the pass that replaced it, and a cancelled pass has thawed already.
-    // Clearing it first matters: the sync helpers below read `linkController` to decide whether
-    // anything is still running, so thawing while it's set would just re-lock everything.
-    const current = linkController === controller;
-    if (current) linkController = null;
-    if (current && !signal.aborted) thawLinks();
-  }
-
-  if (signal.aborted) return;
-
-  retireFetchBar();
-  // Two different endings: clips Medal said no to, and clips the server never spoke about. The
-  // second group is still on the page and still savable, so it must not read as a loss.
-  const notes = [];
-  if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn't be read`);
-  if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn't get an answer`);
-  if (notes.length) setStatus(`${notes.join(", and ")}.`);
-}
-
-/**
- * Insert `clips` into the list at `at`, skipping anything already there, and return the ones that
- * were genuinely new.
- *
- * Fetching a profile puts its clips at the front, so a profile read after a paste lands above
- * what was already showing; pasted clips go at the end. The returned clips are the caller's hook
- * for later finding exactly what it contributed — a profile scrape needs it to re-order its own
- * clips once the finished list arrives.
- *
- * A clip with no video link is still accepted when the server says it can fetch one later
- * (`needsUrl`); a clip that came back blank is a link we couldn't read, and stays out.
- */
-function addClips(clips, at = 0) {
-  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
-  const fresh = clips.filter((clip) => (clip.url || clip.needsUrl) && !known.has(clipKey(clip.link)));
-  if (!fresh.length) return [];
-
-  // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
-  for (const clip of fresh) clip.selected = clip.selected !== false;
-  state.clips = [...state.clips.slice(0, at), ...fresh, ...state.clips.slice(at)];
-  // Every path that puts clips on the page comes through here — a paste, a profile scrape's live
-  // pages, and a page that re-attached to a scrape mid-flight — so this is the one place that has to
-  // remember them. Debounced, so a scrape that streams a thousand clips writes a handful of times.
-  grid.schedulePush();
-  return fresh;
-}
-
-/**
- * Puts the clips one profile contributed back into the order its finished scrape reports.
- *
- * A big profile is read from both ends and then game by game, so its pages arrive out of order
- * and the live list is only roughly sorted while it fills. The finished list is the sorted one, so
- * the slots those clips occupy are refilled from it. The clip objects themselves are untouched, so
- * anything the user ticked and any link or size that landed meanwhile is kept.
- */
-function applyProfileOrder(keys, sorted) {
-  if (keys.size < 2 || !Array.isArray(sorted) || sorted.length < 2) return;
-
-  const rank = new Map();
-  sorted.forEach((clip, index) => {
-    const key = clipKey(clip.link);
-    if (!rank.has(key)) rank.set(key, index);
-  });
-
-  const slots = [];
-  state.clips.forEach((clip, index) => {
-    if (keys.has(clipKey(clip.link))) slots.push(index);
-  });
-  if (slots.length < 2) return;
-
-  const ordered = slots
-    .map((index) => state.clips[index])
-    .sort((a, b) => (rank.get(clipKey(a.link)) ?? 0) - (rank.get(clipKey(b.link)) ?? 0));
-  slots.forEach((slot, index) => {
-    state.clips[slot] = ordered[index];
-  });
-}
-
-/**
- * Reads profiles one at a time: each one can take a while, and doing them together just makes
- * all of them slow at once with no visible progress.
- *
- * `notes` are the phrases worth showing once the fetch is over — a per-profile breakdown only
- * when there's more than one profile to break down, then anything that came up short. The
- * handle comes from the link rather than the API's displayName because it's always present (a
- * profile with no clips has no clip to read a displayName off) and it's what the user typed.
- */
-async function fetchProfiles(profiles, at = 0) {
-  const counts = [];
-  const problems = [];
-  let added = 0;
-
-  for (const url of profiles) {
-    const { outcome, keys, name } = await fetchProfile(url, at);
-    if (outcome.status === "cancelled" || outcome.status === "detached") {
-      problems.push(`Stopped reading @${name}.`);
-      break;
-    }
-    if (outcome.status !== "result") {
-      problems.push(`Couldn't read @${name} — ${outcome.message || "the connection dropped."}`);
-      continue;
-    }
-
-    // The clips have been landing page by page all along; what's left is to lay them out in the
-    // order the finished scrape reports, since a big profile is read from both ends.
-    added += keys.size;
-    applyProfileOrder(keys, outcome.clips);
-
-    // A profile that failed has to say so. Dropping `error` makes every failure — rate limit, dead
-    // profile, Medal being down — look like "@: 0", indistinguishable from a profile that simply has
-    // nothing on it.
-    if (outcome.error) {
-      problems.push(`Couldn't read @${name} — ${outcome.error}`);
-      continue;
-    }
-
-    // A profile that came back empty is worth its own sentence rather than a "0 from @name"
-    // count, which reads like a bug when it's just a quiet profile.
-    if (!outcome.clips.length) {
-      problems.push(`@${name} has no public clips.`);
-      continue;
-    }
-
-    counts.push(`${outcome.clips.length} from @${name}`);
-    if (outcome.note) problems.push(`@${name}: ${outcome.note}`);
-  }
-
-  // With one profile, its count *is* the headline total, so spelling it out again just repeats
-  // the number already in front of the user.
-  const breakdown = profiles.length > 1 ? [counts.join(", ")] : [];
-  return { notes: [...breakdown, ...problems], added };
-}
-
-async function onFetchClicked() {
-  // The button doubles as the cancel control while a fetch is running.
-  if (profileHandle || fetchController || linkController) {
-    // Only a scrape this page started can actually be stopped; on one it merely joined, the button
-    // detaches and the other page keeps its read.
-    const joinedOnly = !!profileHandle && !profileOwned;
-    const hadOwnWork = !!fetchController || !!linkController;
-    releaseScrape();
-    fetchController?.abort();
-    if (linkController) cancelLinkPass();
-    syncFetchButton();
-    syncClearButton();
-    // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
-    // really is still going and this page was never in a position to stop it.
-    if (joinedOnly && !hadOwnWork) {
-      setStatus("Stopped following that profile read — it's still running in the tab that started it.");
-    }
-    return;
-  }
-
-  const parsed = parseLinks(linksBox.value);
-  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
-  const newClips = parsed.clips.filter((url) => !known.has(clipKey(url)));
-
-  // The box is left exactly as the user typed it: Fetch never edits it. Rewriting it to drop
-  // already-known clips looks like the button cleared their input, and re-fetching is already
-  // prevented by the `known` filter above, so the rewrite only ever costs them their text.
-  if (!parsed.profiles.length && !newClips.length) {
-    setStatus(known.size ? "Nothing new to fetch." : "Paste some Medal links first.");
-    return;
-  }
-
-  // A new fetch changes the grid, so the last batch's failures are no longer a meaningful set to
-  // offer back.
-  retryableFailed = [];
-  setRetryButton(0);
-
-  fetchController = new AbortController();
-  const { signal } = fetchController;
-  syncFetchButton();
-  syncClearButton();
-
-  try {
-    const notes = [];
-    let added = 0;
-    // Profiles first: they know where their clips belong, and clips they return are then
-    // recognised as duplicates by the clip pass below.
-    const profileResult = await fetchProfiles(parsed.profiles, 0);
-    notes.push(...profileResult.notes);
-    added += profileResult.added;
-
-    // Cancelled means cancelled — including a profile-only paste, where nothing downstream would
-    // otherwise notice. Without this the tail below runs anyway: it starts a fresh link pass, which
-    // refreezes the page the user just unfroze and replaces "Stopped reading @name." with "Getting
-    // clip links…", so the cancel looks like it did nothing. The report still goes out, because
-    // what the user did was stop something and they're owed to know it stopped.
-    if (signal.aborted) {
-      resetPage();
-      render();
-      setStatus(notes.join(" ") || "Fetch cancelled.");
-      grid.schedulePush();
-      return;
-    }
-
-    if (newClips.length) {
-      setStatus(`Fetching ${newClips.length} clip${newClips.length === 1 ? "" : "s"}…`);
-      const results = await fetchClipInfo(newClips, { signal });
-      added += addClips(results).length;
-      const notFound = results.filter((result) => !result.url).length;
-      if (notFound) notes.push(`${notFound} link${notFound === 1 ? "" : "s"} couldn't be read`);
-    }
-
-    resetPage();
-    render();
-    // "Added N" leads, because that's the thing the user did. Anything else goes after it as a
-    // separate sentence rather than being crammed in with "·" separators, which read like one
-    // run-on figure ("Added 167 clips · @Minism: 167") and repeated the total back.
-    const summary = added
-      ? `Added ${added} clip${added === 1 ? "" : "s"} to your collection.`
-      : notes.length
-        ? ""
-        : "Nothing new to add — those clips are already in your collection.";
-    setStatus([summary, notes.join(" ")].filter(Boolean).join(" "));
-    // Sizes and links fill in behind the list rather than before it, which is the whole point:
-    // the collection is visible straight away instead of after the slowest lookup. Pasted clip
-    // links arrive with their url already in hand, so they can be sized immediately; the links
-    // we're missing are chased in the background and sized as each one lands. Everything goes
-    // through one queue because two overlapping size probes would cancel each other out.
-    probeClipSizes(state.clips);
-    resolveMissingLinks();
-    // The new clips are the grid now, so the grid goes to the server. Debounced, so a multi-profile
-    // fetch that added four pages writes once rather than four times.
-    grid.schedulePush();
-  } catch (error) {
-    if (error?.name === "AbortError") setStatus("Fetch cancelled.");
-    else setStatus(`Fetch failed: ${error?.message || error}`);
-  } finally {
-    fetchController = null;
-    syncFilenameLock();
-    syncClearButton();
-    syncFetchButton();
-  }
-}
-
-// ---- Saving ----
-
-// While a save is running, this holds the current download's `cancel` so the Save button (and
-// Clear) can abort it. It's null once the batch is over. The freeze helpers read it to decide
-// whether anything is in flight, so it must be truthy for the whole download.
-let saveController = null;
-
-// The handle of the batch this page is watching, whether it started it or found it. Held so the
-// page can ask it for an immediate answer when the tab comes back to the foreground, and so the
-// idle watch can stand down while a faster one is already running.
-let saveHandle = null;
-
-// True while a resume probe is in flight. The probe runs at load *and* every time the idle watch
-// finds a save, and until the first one comes back the page genuinely looks idle to `isIdle` — so
-// without this a page that reloaded into a running batch would start watching it twice and drive
-// one progress bar from two polls. Declared here rather than beside `resumeSave` because the boot
-// sequence at the foot of this file runs before that function is reached.
-let saveResumeInFlight = false;
-
-// The clips from the last finished batch that are worth trying again — it failed to write them, and
-// their failure wasn't the permanent kind (Medal refusing the link). Empty unless a batch just ended
-// with retryable failures. The "Retry N failed" button saves exactly these, and it's cleared the
-// moment any new save or fetch starts, so it never offers a stale set.
-let retryableFailed = [];
-
-/**
- * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
- * on the server, not merely this page's view of it.
- */
-function enterSavingState(cancel) {
-  saveController = { cancel };
-  // A save is running, so its own poll is asking about it every second and a half; the idle watch
-  // would only be asking the same question slower, on top.
-  stopJobWatch();
-  setBusy(true);
-  syncFilenameLock();
-  setSaveButtonMode("cancel");
-  syncClearButton();
-  syncFetchButton();
-}
-
-/** Hands the page back once a batch is over. */
-function leaveSavingState() {
-  saveController = null;
-  saveHandle = null;
-  // The save's own poll was the only thing asking about this batch; now that it's over, the slow
-  // idle watch is what notices the next one.
-  startJobWatch();
-  setSaveButtonMode("save");
-  setBusy(linksFrozen);
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
-  setProgress(null);
-}
-
-/**
- * Follows a batch this page started to the end: keeps the page in its "saving" state while there's
- * work to do, then reports how it ended.
- *
- * The caller has already locked the page before the request went out (so the button is "Cancel"
- * immediately); this hands the state back on the way out.
- */
-async function followSave(download, progress) {
-  saveHandle = download;
-  const ready = await download.ready;
-  // Anything that doesn't end up locking the page has no watch left to refresh.
-  if (ready.status !== "attached" && saveHandle === download) saveHandle = null;
-
-  // The server took this batch, so it supersedes the last one's failures and the Retry button stops
-  // offering a set that's no longer current. Only now — a "busy" or an error below leaves the set (and
-  // the button) untouched, because those clips were never saved and are still worth another go.
-  if (ready.status === "attached") {
-    retryableFailed = [];
-    setRetryButton(0);
-  }
-
-  if (ready.status === "gone") {
-    // The batch is finished and the server has forgotten it. Nothing to report — the files are
-    // already in the downloads folder — but the page has to come back out of its saving state.
-    leaveSavingState();
-    return;
-  }
-  if (ready.status === "error") {
-    leaveSavingState();
-    setStatus(ready.message || "Couldn't reach the server.");
-    return;
-  }
-  if (ready.status === "busy") {
-    // Another batch is already running — a second tab's, or one this page lost. The clips the user
-    // just ticked were *not* fetched, so the only honest thing is to say so and hand the page back;
-    // following the other batch would report its counts as if they were this one's.
-    leaveSavingState();
-    setStatus("A download is already running. Wait for it to finish, then save again.");
-    return;
-  }
-
-  await drainSave(download, progress, { locked: true });
-}
-
-/**
- * Waits for a batch to finish and reports the result. Shared by a save this page started and one it
- * found already running on reload, because from here on the two are the same job.
- *
- * `locked` is false when the page never took the "saving" state — a job that had already finished by
- * the time the reload attached — in which case there's no state to hand back and no counts to claim
- * as this page's.
- */
-async function drainSave(download, progress, { locked }) {
-  let outcome;
-  try {
-    outcome = await download.promise;
-  } catch (error) {
-    // A bug in the download plumbing must not leave the page locked with a stuck "Cancel".
-    outcome = { status: "error", message: `Download failed: ${error?.message || error}` };
-  }
-
-  if (locked) leaveSavingState();
-
-  // The grid is the user's again. A save replaced it with the batch's own work list, and while that
-  // was up nothing was written to the stored collection (see `schedulePush`) — so the working list is
-  // restored from the server rather than left showing a finished batch's tiles.
-  if (locked) await adoptStoredCollection();
-
-  // Whatever the batch wrote is now marked on the grid, so a reload — or a second tab reading the
-  // same grid — shows those clips as downloaded and leaves them out of the next batch. Stamped after
-  // the adopt above, because that replaces the grid; stamping before it would be thrown away. The
-  // repaint is what turns the marks into a badge and takes the saved clips out of the count.
-  if (outcome.saved?.length) {
-    const changed = markSaved(state.clips, outcome.saved);
-    if (changed.length) {
-      render();
-      grid.schedulePush();
-    }
-  }
-
-  if (outcome.status === "error") {
-    setStatus(outcome.message || "Couldn't start the download.");
-    return;
-  }
-  if (outcome.status === "gone") return;
-  // The server stopped answering. The batch is probably still running behind it — saying "Saved 0
-  // clips" would be a lie either way, so the page says what it actually knows.
-  if (outcome.status === "lost") {
-    setStatus("Lost touch with the server. The download may still be running — reload to check.");
-    return;
-  }
-
-  const ok = Number(outcome.ok ?? progress.done());
-  const bad = Number(outcome.failed ?? progress.failed());
-  // A batch that never ran reports the reason rather than a count of failures: "Saved 0 clips — 12
-  // failed" hides that the output folder couldn't be written to, which is the fixable part.
-  if (outcome.message && ok === 0) {
-    setStatus(outcome.message);
-    return;
-  }
-  if (outcome.status === "cancelled") {
-    // A cancelled batch stopped early, so its un-saved clips may never have been reached — offering
-    // them as "failed" would be wrong, so nothing is offered and the button stays hidden.
-    retryableFailed = [];
-    setRetryButton(0);
-    setStatus(`Stopped — ${ok} saved, ${bad} failed before you cancelled.`);
-    return;
-  }
-
-  // A finished batch attempted every clip, so its failures can be offered back. Split them against the
-  // grid: a clip Medal refused outright is a guaranteed second failure and is named separately rather
-  // than offered; everything else (a dropped connection, a CDN hiccup) is worth another go.
-  const { retryable, permanent } = partitionFailed(state.clips, outcome.failedCards ?? []);
-  retryableFailed = retryable;
-  setRetryButton(retryable.length);
-
-  const saved = `Saved ${ok} clip${ok === 1 ? "" : "s"} to the downloads folder`;
-  if (!bad) {
-    setStatus(`${saved}.`);
-  } else if (permanent) {
-    setStatus(`${saved} — ${bad} failed, ${permanent} of ${permanent === 1 ? "which has" : "which have"} no downloadable link.`);
-  } else {
-    setStatus(`${saved} — ${bad} failed.`);
-  }
-}
-
-async function startSave(clips = selectedClips()) {
-  if (!clips.length) {
-    setStatus("Tick at least one clip to download.");
-    return;
-  }
-
-  // The last batch's failures are *not* discarded here. A save can be refused — the server answers
-  // "busy" when another batch is already running, or an error when it can't be reached — and on those
-  // paths nothing was saved, so the clips the Retry button offers are still exactly the ones worth
-  // trying again. Clearing the set before the request would drop them on a refusal that changed
-  // nothing. It's cleared in `followSave`, once the server has actually accepted this batch.
-
-  // Whatever was waiting to be written goes now: `saveController` blocks pushes from here on, so a
-  // tick made seconds before pressing Download would otherwise never reach the server.
-  grid.flushPending();
-
-  const progress = createProgress(clips.length, setProgress);
-  const download = startDownload(clips, { onSnapshot: progress.onSnapshot });
-  // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
-  // can start.
-  enterSavingState(download.cancel);
-  setProgress(0, `Starting ${clips.length} download${clips.length === 1 ? "" : "s"}…`);
-  await followSave(download, progress);
-}
-
-async function onSaveClicked() {
-  if (saveController) {
-    saveController.cancel();
-    return;
-  }
-
-  if (!selectedClips().length) {
-    setStatus("Tick at least one clip to download.");
-    return;
-  }
-
-  startSave();
-}
-
-/**
- * Saves exactly the clips the last batch failed to write (minus the ones that can never succeed).
- *
- * It reuses the ordinary save path with an explicit clip list rather than the current selection, so a
- * retry doesn't disturb what the user has ticked. If another batch is already running, `startSave`
- * reports it and leaves the retry set in place — the button stays so the user can try again once the
- * other batch finishes.
- */
-function onRetryFailedClicked() {
-  if (saveController) return;
-  if (!retryableFailed.length) {
-    setRetryButton(0);
-    return;
-  }
-  startSave(retryableFailed);
+function syncFetchButton() {
+  // A save owns the page's Cancel button, so while one runs this button is never the cancel control —
+  // even when a link pass or a scrape is still in flight behind it. Showing "Cancel" here and then
+  // disabling it (below) gave the page two red Cancel buttons, one of which did nothing.
+  const saving = save.isSaving();
+  const running = !saving && fetchFlow.isFetching();
+  // `setFetchButtonMode` re-enables the button, so the disabled state has to be applied after it.
+  setFetchButtonMode(running ? "cancel" : "fetch");
+  fetchButton.disabled = saving || (!running && linksBox.value.trim() === "");
 }
 
 /** Empties the links box only. Disabled while anything is in flight, so it never races a job. */
@@ -1032,23 +244,13 @@ async function doClearCollection() {
   // Stop anything in flight first: a running probe would otherwise keep writing sizes into
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
   // it belongs to the tab that asked for it.
-  releaseScrape();
-  fetchController?.abort();
-  linkController?.abort();
-  linkController = null;
-  sizeController?.abort();
-  sizeController = null;
-  sizeQueue = [];
-  sizeGeneration++;
-  sizePump = null;
-  linksFrozen = false;
+  fetchFlow.stopEverything();
   setBusy(false);
   state.clips = [];
   // The last batch's failures belonged to clips that are now gone, so the Retry button has nothing
   // honest left to offer. Cleared here as well as on any new save, because a clear is the one action
   // that empties the grid without starting a save to supersede them.
-  retryableFailed = [];
-  setRetryButton(0);
+  save.resetRetry();
   // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
@@ -1073,9 +275,9 @@ async function doClearCollection() {
 
 // ---- Page setup ----
 
-fetchButton.onclick = onFetchClicked;
-saveButton.onclick = onSaveClicked;
-elements.retryFailedButton.onclick = onRetryFailedClicked;
+fetchButton.onclick = fetchFlow.onFetchClicked;
+saveButton.onclick = save.onSaveClicked;
+elements.retryFailedButton.onclick = save.onRetryFailedClicked;
 clearButton.onclick = onClearTextClicked;
 clearCollectionButton.onclick = onClearCollectionClicked;
 selectAll.onchange = () => setAllSelected(selectAll.checked);
@@ -1092,32 +294,6 @@ skipDownloadedBox.onchange = () => {
 function autoGrowLinks() {
   linksBox.style.height = "auto";
   linksBox.style.height = `${linksBox.scrollHeight}px`;
-}
-
-/**
- * Whether a profile read, the metadata pass, or the link pass is in progress. Three places ask the
- * same question — the Fetch button's label, the Clear buttons, and the leave prompt — and a link
- * pass outlives the fetch that started it, so "running" has to mean all three or the button goes
- * back to "Fetch clips" mid-pass and the only way to stop it disappears.
- */
-function isFetching() {
-  return !!profileHandle || !!fetchController || !!linkController;
-}
-
-/**
- * Disabled while a download is running (so you can't start a fetch mid-save) or when there's
- * nothing to fetch. While a fetch is in flight *and* no save owns the page, it's the "Cancel"
- * control instead.
- */
-function syncFetchButton() {
-  // A save owns the page's Cancel button, so while one runs this button is never the cancel control —
-  // even when a link pass or a scrape is still in flight behind it. Showing "Cancel" here and then
-  // disabling it (below) gave the page two red Cancel buttons, one of which did nothing.
-  const saving = !!saveController;
-  const running = !saving && isFetching();
-  // `setFetchButtonMode` re-enables the button, so the disabled state has to be applied after it.
-  setFetchButtonMode(running ? "cancel" : "fetch");
-  fetchButton.disabled = saving || (!running && linksBox.value.trim() === "");
 }
 
 linksBox.addEventListener("input", () => {
@@ -1143,9 +319,9 @@ linksBox.addEventListener("input", () => {
 // prompt would be a click for a loss that doesn't happen.
 
 installLeaveWarning({
-  fetching: isFetching,
-  saving: () => !!saveController,
-  sizing: () => !!sizePump,
+  fetching: fetchFlow.isFetching,
+  saving: save.isSaving,
+  sizing: fetchFlow.isSizing,
 });
 
 window.addEventListener("pagehide", (event) => {
@@ -1170,9 +346,7 @@ window.addEventListener("pagehide", (event) => {
   tabBridge.close();
   // The in-page work dies with the page anyway; aborting it here is what stops a half-finished pass
   // trying to paint into a DOM that's already gone.
-  fetchController?.abort();
-  linkController?.abort();
-  sizeController?.abort();
+  fetchFlow.abortInFlight();
 });
 
 /**
@@ -1192,7 +366,7 @@ window.addEventListener("pagehide", (event) => {
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   adoptStoredCollection();
-  refreshJobWatches();
+  save.refreshJobWatches();
 });
 
 // ---- Boot ----
@@ -1241,196 +415,14 @@ async function resumeRunningJobs() {
   await adoptStoredCollection();
   // Only now. The idle watch asks its first question the instant it starts, and a save it found
   // would attach mid-adoption and have the two overwrite each other's grid.
-  startJobWatch();
-  resumeSave();
-  resumeScrape();
-}
-
-// The resume above runs once, at load, so a tab that was already open when another tab started a
-// save would never hear about it. This closes that gap: an idle tab asks whether a save is running,
-// and goes and looks when the answer says it is. See lib/job-watch.js for why that's a poll rather
-// than a doorbell the server rings, and why a page already running something of its own stays out
-// of it.
-//
-// It's stopped while a save is being watched, because at that point the save's own poll (which runs
-// far faster) is already asking the same question — and it's restarted when that watch ends, so a
-// tab that was following a batch is ready for the next one.
-let jobWatch = null;
-
-function startJobWatch() {
-  if (jobWatch) return;
-  jobWatch = watchServerJobs({
-    isIdle: () => !saveController && !isFetching(),
-    onLook: () => resumeSave(),
-  });
-}
-
-function stopJobWatch() {
-  if (!jobWatch) return;
-  jobWatch.stop();
-  jobWatch = null;
-}
-
-/** Asks the idle watch and a live save watch now, rather than on their next tick. */
-function refreshJobWatches() {
-  jobWatch?.refresh();
-  saveHandle?.refresh();
+  save.startJobWatch();
+  save.resumeSave();
+  fetchFlow.resumeScrape();
 }
 
 // A tab that has been in the background has been throttled, so its bar is showing whatever it read
 // before it was hidden. Coming to the front is the moment the user wants to know where the job
 // actually got to, so it asks straight away instead of waiting for the tab's own timer.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") refreshJobWatches();
+  if (document.visibilityState === "visible") save.refreshJobWatches();
 });
-
-/**
- * Follows a batch this page found rather than started.
- *
- * A batch in flight is still a batch in flight: the page locks itself the same way a save always
- * locks, and the button becomes the control that stops it. That includes a batch another tab started
- * — only one save runs at a time (they share the one CDN socket pool, so a second buys nothing), so
- * the page can't offer another save while one is running, and the button is the only way to stop the
- * one that is.
- *
- * Called at load, and again every time the doorbell rings. Only one probe is in flight at a time:
- * the boot probe and the connection's opening frame both fire immediately, and until the probe
- * comes back the page genuinely looks idle to `isIdle`, so without the `saveResumeInFlight` guard
- * above a page that reloaded into a running batch would attach to it twice.
- */
-async function resumeSave() {
-  if (saveResumeInFlight) return;
-  saveResumeInFlight = true;
-  try {
-    await lookForRunningSave();
-  } finally {
-    saveResumeInFlight = false;
-  }
-}
-
-async function lookForRunningSave() {
-  // The first snapshot arrives before `ready` is handled, so whether the bar may be drawn has to be
-  // a question the progress tracker asks, not a decision taken once up front.
-  let painting = false;
-  const progress = createProgress(0, setProgress, () => painting);
-  const download = watchRunningDownload({ onSnapshot: progress.onSnapshot });
-  saveHandle = download;
-
-  const ready = await download.ready;
-  // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
-  // to resume, and an ordinary load is the common case — so neither is worth a status message. The
-  // handle has to go either way: `refreshJobWatches` would otherwise poke a watch that has ended.
-  if (ready.status !== "attached") {
-    if (saveHandle === download) saveHandle = null;
-    return;
-  }
-
-  // A job that finished in the moment between the request and this line has nothing left to watch:
-  // locking the page around a batch that's already over would only flash the button.
-  const locked = ready.running !== false;
-  painting = locked;
-  if (locked) {
-    // Locked first, so the size probes `restoreCollection` starts know the save owns the progress
-    // bar and keep their own count off it (see `linkProgress`).
-    enterSavingState(download.cancel);
-    // The batch's own cards. Without them the progress bar is attached to a batch whose clips nobody
-    // can see, and the counts on screen have nothing to point at. Painted before the bar so both
-    // appear together — a bar that shows up a frame ahead of the cards it's downloading reads as two
-    // separate things happening.
-    restoreCollection(ready.clips);
-    // Paint now, from the counts the first snapshot carried. It arrived while `painting` was still
-    // false, so it was folded into the counts and then dropped — without this the bar stays hidden
-    // until the *next* poll, a second and a half of a page that looks like it lost the download.
-    progress.paint();
-    setStatus("A download is already running — following it.");
-  }
-  await drainSave(download, progress, { locked });
-  // A batch that had already finished never took the saving state, so nothing handed the handle
-  // back on the way out.
-  if (saveHandle === download) saveHandle = null;
-}
-
-/**
- * Puts the batch's own cards on the page, and refills whatever they still need.
- *
- * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so
- * this is the same grid the progress bar is counting, whether this page started the save, reloaded
- * into it, or opened a fresh tab halfway through. That's why nothing is stored any more: the server
- * already had to remember what it's saving, and a second copy of that list in web storage was a
- * thing to keep in step rather than a feature.
- *
- * Only the clips come back, never the work: `clipFromCard` leaves out `sizeQueued` and `linkWaiting`,
- * so the sizes are re-probed here rather than left waiting on a probe that died with an old page.
- *
- * The link pass is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
- * and the pass is slow by design; a save is using the same CDN socket pool right now, and starting
- * the walk underneath it would slow the download the user is actually waiting on. So a card whose
- * link this page never got says "no link yet" — the same honest wording `cancelLinkPass` uses — and
- * its size is closed out so the summary stops hinting at a total that isn't coming. (The batch is
- * looking up that link itself; it just has no reason to tell the page it did.)
- *
- * The grid is replaced, not merged. A tab that already shows something — an earlier batch it
- * followed, or a collection it fetched itself — has to show *this* batch, because the progress bar
- * it's about to draw is counting this batch's clips. Leaving the old cards up means a bar reading
- * "3/167" over fifteen tiles that have nothing to do with it.
- *
- * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid
- * to show nothing would be a worse outcome than a bar with the previous tiles under it.
- */
-function restoreCollection(cards) {
-  if (!cards?.length) return;
-  state.clips = cards.map(clipFromCard);
-  resetPage();
-  render();
-  probeClipSizes(state.clips);
-
-  const stranded = missingLinks();
-  setLinksWaiting(stranded, false);
-  for (const clip of stranded) setClipSize(clip, 0);
-}
-
-/**
- * Follows a scrape this page found rather than started, dropping its clips into the collection as
- * they land — the same thing a live fetch does, from the other side.
- *
- * If this tab started the scrape before it reloaded, it asks for that one by id: up to four reads
- * run at once and a bare `GET` attaches to whichever the server lists first, so without the id a
- * reload can land on a different profile's scrape and fill the grid with clips nobody asked for.
- * With no claim (a second tab, or a plain load) it asks blind, which is the documented way to
- * browse whatever is running — and `ownsScrape` then declines to let it be cancelled.
- */
-async function resumeScrape() {
-  let watched;
-  try {
-    watched = await watchScrape(
-      (onSnapshot) => watchRunningProfile({ onSnapshot, job: scrapeClaim.claimed() }),
-      "",
-      0,
-    );
-  } catch {
-    // A probe that threw before its first answer is a load like any other: the grid the page has
-    // already drawn stays up, and the next load asks again.
-    return;
-  }
-  const { outcome, keys, name, ready } = watched;
-  // Nothing was running (or it ended before we got here): an ordinary load, and not worth a word.
-  if (ready.status !== "attached") return;
-
-  // Sizes and links are filled in behind the list, exactly as after a fetch this page started.
-  probeClipSizes(state.clips);
-  resolveMissingLinks();
-
-  if (outcome.status === "cancelled") {
-    setStatus(`Stopped reading ${name ? `@${name}` : "that profile"}.`);
-    return;
-  }
-  if (outcome.status !== "result") return;
-
-  applyProfileOrder(keys, outcome.clips);
-  resetPage();
-  render();
-  const who = name ? `@${name}` : "that profile";
-  if (outcome.error) setStatus(`Couldn't finish reading ${who} — ${outcome.error}`);
-  else setStatus(`Read ${outcome.clips.length} clip${outcome.clips.length === 1 ? "" : "s"} from ${who}.`);
-}
-

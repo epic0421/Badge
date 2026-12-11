@@ -5,7 +5,8 @@
 // which the server imports too — the browser decides which links are profiles, and the server
 // re-parses the link it's handed to find the profile name, so the two ends have to agree.
 
-import { clipKey, profileNameFrom, separateMedalLinks, stripTracking } from "@shared/medal-links.js";
+// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
+import { clipKey, profileNameFrom, separateMedalLinks, stripTracking } from "../../../shared/medal-links.js";
 
 /**
  * Split pasted text into unique medal links (and anything that isn't). Handles links run

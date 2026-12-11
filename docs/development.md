@@ -18,9 +18,13 @@ gate, oversized bodies, the error shape) only show up when something is actually
 A good test here is named for the behaviour rather than the function, and says what would go wrong
 without it — the same rule the comments follow. The browser tests import the DOM-free modules
 directly and inject their collaborators (`fetchImpl`, `timer`, `now`), so the timing failures can be
-driven from a fake clock instead of waiting on a real one. `main.js` and `ui/render.js` are the two
-files a test can't import — they need the import map and a live DOM — so they're covered through the
-behaviours around them rather than directly.
+driven from a fake clock instead of waiting on a real one. That includes the two long-running flows
+(`app/fetch-flow.js`, `app/save-flow.js`) and the grid's write scheduler (`app/collection.js`): each
+is a factory that takes the page's controls as arguments, so a test hands in fakes and drives the
+whole flow. `main.js` and `ui/render.js` are the two files a test can't import — they need the import
+map and a live DOM — so they're covered through the behaviours around them rather than directly, which
+is why a handful of tests (`retry-save`, `profile-attach`, `tab-bridge`) assert against their source
+text instead.
 
 Everything is pure Node — no external tools needed to run the suite.
 
@@ -107,10 +111,15 @@ public/                  what the browser loads
     filename.css         the Advanced filename-builder panel
     responsive.css       narrow-screen overrides
   js/
-    main.js              button handlers (start reading here)
+    main.js              the page: the controls both flows share, and who owns the grid right now
+                         (start reading here)
 
     app/                 long-running jobs and the state they share
       state.js           the list of clips
+      fetch-flow.js      everything "Fetch clips" starts: the metadata pass, the size pump, the
+                         link pass, and following a profile scrape
+      save-flow.js       everything "Download" starts: the batch, its progress bar, the Retry
+                         offer, and the idle watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
       collection.js      reads and writes the server-side grid (GET/PUT/PATCH/DELETE /collection),
