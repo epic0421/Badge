@@ -57,6 +57,9 @@ export function cardForClip(clip) {
     selected: clip.selected !== false,
     probed: clip.sizeProbed === true,
     linkFailed: clip.linkFailed === true,
+    // When Medal refused, so a reload knows whether the refusal is still inside the wait (see
+    // ../../../shared/link-retry.js). Absent on a clip that was never refused.
+    ...(clip.linkFailed && clip.linkFailedAt ? { linkFailedAt: clip.linkFailedAt } : {}),
     // The file this clip was saved as, and when — absent until a save has written it.
     ...(clip.savedAs ? { savedAs: clip.savedAs } : {}),
     ...(clip.savedAt ? { savedAt: clip.savedAt } : {}),
@@ -245,6 +248,7 @@ export function mergeStoredCards(clips, cards) {
     clip.sizeBytes = fresh.sizeBytes;
     clip.sizeProbed = fresh.sizeProbed;
     clip.linkFailed = fresh.linkFailed;
+    clip.linkFailedAt = fresh.linkFailedAt ?? "";
     clip.selected = fresh.selected;
     if (fresh.savedAs) {
       clip.savedAs = fresh.savedAs;
@@ -294,7 +298,7 @@ const PUSH_MAX_ATTEMPTS = 3;
 
 /** The facts about a clip the server stores, squashed to something comparable. */
 const signatureOf = (card) =>
-  `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.selected !== false}|${card.name ?? ""}|${card.savedAs ?? ""}`;
+  `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.linkFailedAt ?? ""}|${card.selected !== false}|${card.name ?? ""}|${card.savedAs ?? ""}`;
 
 /**
  * The write scheduler for the grid the page is showing.

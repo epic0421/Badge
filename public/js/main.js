@@ -50,6 +50,7 @@ const {
   resetPage,
   resetFilter,
   onCollectionChange,
+  onLinkAskAgain,
 } = renderer;
 
 const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll, skipDownloadedBox } = elements;
@@ -195,6 +196,10 @@ const fetchFlow = createFetchFlow({
   linksBox,
   storage: sessionStorage,
 });
+
+// A refused clip is left alone for a day, so the card's "ask again" is the only way to say "now".
+// Registered after the flow exists because the renderer owns the button and the flow owns the walk.
+onLinkAskAgain((clip) => fetchFlow.askAgainLink(clip));
 
 const save = createSaveFlow({
   store,

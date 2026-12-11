@@ -347,8 +347,11 @@ export function createCollectionStore({ file = null } = {}) {
    * page to obtain, so a job that has paid for it writes it straight into the grid rather than
    * waiting for a page to report it — which is what lets the url survive the tab that started the
    * job closing. Only a card that doesn't already have a url is filled: a page that has since
-   * learned a fresher one wins, and a clip Medal refused outright is marked `linkFailed`, not
-   * stamped with a blank.
+   * learned a fresher one wins.
+   *
+   * A url also clears a standing refusal. "Medal wouldn't give me this" and "here it is" can't both
+   * be true, and a card left holding `linkFailed` beside a real url would still read as permanently
+   * unsavable when a finished batch is partitioned for retry.
    *
    * A clip that isn't on the grid is ignored, exactly as in `stampSaved`.
    *
@@ -363,11 +366,92 @@ export function createCollectionStore({ file = null } = {}) {
       if (clipIdFrom(card.link) !== id) continue;
       if (card.url) continue;
       card.url = url;
+      card.linkFailed = false;
+      card.linkFailedAt = "";
       stamped++;
     }
 
     if (stamped) scheduleWrite();
     return stamped;
+  }
+
+  /**
+   * Records that Medal refused a clip's link, by clip id, together with the moment it was refused.
+   *
+   * The time is the point of the write. A refusal costs a whole clip page to rediscover, so it's
+   * worth remembering — but it isn't always permanent, so remembering it *without* its age would turn
+   * a temporary "no" into a permanent one. The walk and the page both read the pair back through
+   * `linkIsChasable` in shared/link-retry.js, which is what decides whether a clip is owed a page yet.
+   *
+   * A clip that isn't on the grid is ignored, as everywhere else here: a refusal about a clip the
+   * user has already removed is nobody's business to re-add.
+   */
+  function stampLinkFailed(link, when) {
+    const id = clipIdFrom(link);
+    if (!id) return 0;
+
+    let stamped = 0;
+    for (const card of cards) {
+      if (clipIdFrom(card.link) !== id) continue;
+      // A card that has a url was never refused; a refusal arriving after one is a stale answer from
+      // a walk that started before the url landed.
+      if (card.url) continue;
+      card.linkFailed = true;
+      card.linkFailedAt = when;
+      stamped++;
+    }
+
+    if (stamped) scheduleWrite();
+    return stamped;
+  }
+
+  /**
+   * Forgets that Medal refused each of `links`, so they're owed a lookup again.
+   *
+   * The counterpart to `stampLinkFailed`, and the only way a refusal is cleared before its wait has
+   * run out. It exists because "Medal wouldn't give me this one" is sometimes wrong *for a while*
+   * rather than forever — a re-encode, a lifted rate limit — and a user who knows better shouldn't
+   * have to wait out the day (see shared/link-retry.js).
+   *
+   * A card that has a url is left alone: it was never refused, and clearing a mark beside a real url
+   * would be writing a fact that isn't true.
+   */
+  function clearLinkFailed(links) {
+    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    if (!wanted.size) return 0;
+
+    let cleared = 0;
+    for (const card of cards) {
+      if (card.url || !card.linkFailed) continue;
+      if (!wanted.has(clipIdFrom(card.link))) continue;
+      card.linkFailed = false;
+      card.linkFailedAt = "";
+      cleared++;
+    }
+
+    if (cleared) scheduleWrite();
+    return cleared;
+  }
+
+  /**
+   * What the grid already knows about each of `links`, as `clip id -> card`.
+   *
+   * The walk asks this before spending a clip page on a link: a card that already holds a url needs
+   * nothing, and a card refused inside the wait isn't worth paying for yet. Answering from the grid
+   * rather than from the caller's own list is what makes the rule hold for a tab that has never seen
+   * the clip — a second tab, or this one after a reload.
+   */
+  function linkStateById(links) {
+    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    const found = new Map();
+    if (!wanted.size) return found;
+    for (const card of cards) {
+      const id = clipIdFrom(card.link);
+      // A copy, not the card itself: a caller that kept a live reference could write through it and
+      // bypass everything else in this file that keeps the grid and the disk in step.
+      if (id && wanted.has(id)) found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt });
+    }
+    return found;
   }
 
   function clear() {
@@ -384,6 +468,9 @@ export function createCollectionStore({ file = null } = {}) {
     mergeCards,
     stampSaved,
     stampUrl,
+    stampLinkFailed,
+    clearLinkFailed,
+    linkStateById,
     clear,
     /** Writes the grid to disk now, bypassing the debounce. Called on shutdown. */
     flush: writeSync,

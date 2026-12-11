@@ -109,7 +109,7 @@ test("a walk that's already over is reported once and settles without polling", 
     const handle = watchRunningLinks({ job: "j1", timer: frozenTimer() });
     const ready = await handle.ready;
     assert.equal(ready.running, false, "the page is told there's nothing left to watch");
-    assert.deepEqual(await handle.promise, { status: "finished", total: 3, done: 3, failed: 0, unanswered: 0 });
+    assert.deepEqual(await handle.promise, { status: "finished", total: 3, done: 3, failed: 0, unanswered: 0, stopped: "" });
     assert.deepEqual(asked, ["GET /links?job=j1"], "a finished walk is answered once, not polled");
   } finally {
     restore();
@@ -125,7 +125,7 @@ test("a page naming a walk the server has forgotten goes idle rather than adopti
   try {
     const handle = watchRunningLinks({ job: "j9", timer: frozenTimer() });
     assert.deepEqual(await handle.ready, { status: "attached", running: false });
-    assert.deepEqual(await handle.promise, { status: "attached", total: 0, done: 0, failed: 0, unanswered: 0 });
+    assert.deepEqual(await handle.promise, { status: "attached", total: 0, done: 0, failed: 0, unanswered: 0, stopped: "" });
     assert.deepEqual(asked, ["GET /links?job=j9"], "it asks only for the walk it named");
   } finally {
     restore();
@@ -263,7 +263,7 @@ test("the walk's end is reported with the counts the page tells the user", async
   );
   try {
     const outcome = await startLinkFetch(["a", "b", "c"], { timer: frozenTimer() }).promise;
-    assert.deepEqual(outcome, { status: "finished", total: 3, done: 3, failed: 1, unanswered: 1 });
+    assert.deepEqual(outcome, { status: "finished", total: 3, done: 3, failed: 1, unanswered: 1, stopped: "" });
   } finally {
     restore();
   }

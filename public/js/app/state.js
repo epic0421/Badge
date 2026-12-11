@@ -21,6 +21,8 @@
  * @property {boolean} [sizeProbed] True once the size is final (probed, or given up on).
  * @property {boolean} [sizeQueued] Internal: already handed to the size pump.
  * @property {boolean} [linkFailed] True when the link was looked for and isn't there.
+ * @property {string} [linkFailedAt] When it was refused, as a UTC ISO string — the age is what
+ *   decides whether the clip is owed another lookup (see ../../../shared/link-retry.js).
  * @property {boolean} [linkWaiting] Internal: shown as "getting link…".
  * @property {boolean} [needsUrl] Internal: a disguised clip whose link is still owed.
  * @property {boolean} [selected] False means the user unticked it; anything else is selected.

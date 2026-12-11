@@ -319,7 +319,8 @@ Answers `202` with the walk's snapshot, and `GET /links` answers it again from t
 ```json
 {
   "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
-  "failed": 0, "unanswered": 0, "urls": [ { "link": "…", "url": "https://cdn.medal.tv/…" } ],
+  "failed": 0, "unanswered": 0, "skipped": 0,
+  "urls": [ { "link": "…", "url": "https://cdn.medal.tv/…" } ],
   "joined": false, "added": 2
 }
 ```
@@ -337,23 +338,49 @@ Each url is one of three things, because the three mean different things to the 
 | Answer | Meaning |
 | --- | --- |
 | a url | here it is; it goes into the stored card |
-| `""` (`failed`) | Medal was asked and refused. Permanent; the card says "unavailable" and stops asking |
+| `""` (`failed`) | Medal was asked and refused. The card says so and stops asking — for a while |
 | nothing (`unanswered`) | nobody answered — Medal unreachable, the server restarting. Says nothing about the clip, so it stays chaseable |
 
-A refusal is deliberately *not* written into the stored card: a blank there reads as "no url yet" and
-would be chased again. Recording it as a verdict is the page's job, because verdicts live on the cards
-the page pushes.
+**A refusal is remembered, with the moment it was paid for.** A clip page costs ~285 KB, so "Medal
+wouldn't give me this one" is an expensive verdict, and the walk writes it into the stored card as
+`linkFailed` plus `linkFailedAt` rather than rediscovering it on every reload. It isn't treated as
+permanent: a clip can be re-encoded, a rate limit can lift, Medal can have been briefly broken. So the
+walk leaves a refused clip alone for a day and asks again afterwards — the same rule the page applies
+before it hands the walk a list, in `shared/link-retry.js`. A card that gets a url has its refusal
+withdrawn.
+
+A refusal with no time on it is chased once, because the alternative is that a card written before the
+time was recorded is refused forever with nothing the user can do.
+
+`skipped` counts the clips the walk declined to re-ask because the grid already held a recent refusal
+for them. It's reported apart from `failed` on purpose: "Medal said no" and "we already knew Medal had
+said no" are different sentences.
+
+**`force` asks again now.** `{"links": […], "force": true}` clears the stored refusal on those clips
+before the walk consults it, which is what the card's **ask again** button does. It has to be a flag on
+the request rather than something the page does to its own copy: the walk decides whether a clip is
+worth a page by reading the *server's* grid, so a page that only cleared its own mark would watch the
+walk skip the clip anyway. Only the clips named are cleared — clearing them all would re-pay for every
+refusal the grid holds, which is the cost the wait exists to avoid.
 
 Asking while a walk is running **joins** it rather than starting a second one, and only the links it
 hasn't already queued are added — so a reload, a second tab, and the tail of a profile read all cost
 Medal one walk over the same clip pages. `joined` says which of the two happened, and `added` how many
-links the walk didn't already have.
+links the walk didn't already have. A clip the walk has already resolved is answered from the stored
+grid without buying a page, which is what makes joining free rather than merely deduped.
 
 | Limit | Value |
 | --- | --- |
 | Links per request | 5,000 (the size of the whole collection) |
 | Parallel lookups | 12 |
 | Concurrent walks | 1 |
+| Clip pages per walk | 2,000 |
+| Time per walk | 30 minutes |
+
+Either walk limit ends the walk *cleanly* and puts the reason in its snapshot as `stopped`
+(`"count"` or `"time"`) rather than leaving it running. It isn't a limit on the collection: a page that
+still has clips missing a link simply asks again and gets a fresh walk for the rest, which is what
+pressing **Fetch** does.
 
 The parallelism matches `POST /resolve`'s: both walk the same rate-limited clip page, and two walkers
 each at the limit would be double the traffic Medal allows.
@@ -368,7 +395,10 @@ curl "http://localhost:21475/links?job=<id>&seen=40"
 ```
 
 One JSON snapshot, in the shape `POST /links` answered with. This is the question a page asks on a
-timer, and the way back to a walk it started and lost by reloading, or one running in another tab.
+timer, and the way back to a walk it started and lost by reloading, or one running in another tab. A
+page that reopens onto a walk it didn't start says so — "link lookup already running" — because the
+progress bar only appears once the first answer lands, which on a big profile is a minute of an
+apparently idle page.
 
 `?job=` must name a walk the server still remembers; a malformed id is a `400` and an unknown one a
 `404`, which is an ordinary answer rather than a failure — those clips are already resolved or already
@@ -554,6 +584,17 @@ A card patch is upsert only — it updates a card in place, appends one the grid
 never remove one. So it is never the right write after a clip was added or removed from the grid; a
 caller whose grid changed shape sends the whole `PUT`. A card with no `link` can't be matched to
 anything, so it's skipped rather than appended.
+
+`DELETE` empties the grid — and stops any link walk that's running. A walk spends a clip page per clip
+and writes the answers into the stored grid, so once the grid is empty every page still to be fetched
+is spent on a card that no longer exists. It can't be left to the tab that started the walk, because a
+page only ever cancels a walk it *owns*: the tab that started one may be closed, or may be a second tab
+that never sees this clear at all. The server is the only place that knows the grid is gone.
+
+Every card carries the refusal mark too — `linkFailed` and `linkFailedAt` — so a verdict the page
+learned from a walk survives the reload that would otherwise re-pay for the clip page. Unlike a
+resolved url or a download mark, a refusal is a verdict the page is allowed to *withdraw*, so a write
+that says `linkFailed: false` is honoured rather than merged away.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
 intent. A card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's

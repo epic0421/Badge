@@ -130,6 +130,29 @@ so a hit would hand back the exact dead url.
 Measured on a real profile, 1323 of 1440 clips are disguised, so this is the hot path. Asking for
 the same six clips twice costs six page fetches without the cache and none with it.
 
+**Remembering the refusals too.** The cache only helps a clip that *has* a url. A clip Medal refused
+has nothing to cache, and the url cache is in-memory anyway, so it dies with the process — which meant
+every reload of a big profile paid for the same refusals all over again. A refusal therefore goes into
+the stored card as `linkFailed` plus `linkFailedAt`, and the walk asks the grid before it asks Medal:
+a clip already resolved is answered for free, and one refused inside the last day is left alone.
+
+A day, not forever. A refusal is sometimes wrong *for a while* rather than permanently — a re-encode,
+a lifted rate limit, Medal briefly broken — so a verdict that never expires is a clip that can never be
+recovered. The wait is short enough that a temporarily-broken clip is picked up the next day with
+nothing asked of the user, and the card says when the last attempt was ("refused, last tried Mar 4,
+09:30") with an **ask again** button for the user who knows better. That button is a `force` flag on the
+walk request rather than a local edit, because the server is the one that reads the stored refusal
+before it spends a page.
+
+The rule lives in `shared/link-retry.js` because both ends ask the question — the walk before it buys a
+page, the page before it hands the walk a list it would only filter back out. Two copies of the number
+is how one end starts chasing what the other is deliberately leaving alone.
+
+**Bounded walks.** One walk covers at most 2,000 clip pages or 30 minutes, whichever comes first, and
+says which in its snapshot. A job that never ends is a job a page can never stop waiting on. It isn't a
+cap on the collection: a page still missing links simply asks again, which is what pressing **Fetch**
+does.
+
 ---
 
 ## Downloading
@@ -259,6 +282,12 @@ The store keeps *display* state (title, thumbnail, size, whether it's ticked) an
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the collection knows nothing about either.
 
+Two of those fields record something that has already been *paid for* and can't be re-derived:
+`savedAs`/`savedAt`, which is what makes a card say "Downloaded", and `linkFailed`/`linkFailedAt`,
+which is what stops a walk re-buying a clip page for a clip Medal already refused. Both are written by
+the server as the work happens rather than by a page reporting it afterwards, because the work outlives
+the page — a batch can finish with every tab closed, and so can a link walk.
+
 Tabs still tell each other when the grid changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so
 it reaches the tabs sharing this page's grid right now; the server is what makes a change survive a
@@ -278,6 +307,15 @@ Node (`import`) and by the page (`/shared/medal-links.js`, via the import map in
 This matters because the two ends have to agree: the browser decides which links are profiles,
 and the server re-parses the link it is handed to find the profile name. Any drift between them
 would show up as a profile being fetched as a clip.
+
+Three more files are shared for the same reason — each holds one number or one rule that one end
+enforces and the other has to describe:
+
+| File | Who asks |
+| --- | --- |
+| `link-retry.js` | the walk, before it buys a clip page for a refused clip; the page, before it hands the walk a list |
+| `link-walk-limits.js` | the walk enforces its page and time bounds; the status line quotes them |
+| `collection-limit.js` | the store cuts the grid off at 5,000; the page explains the dropped tail |
 
 ---
 

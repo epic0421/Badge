@@ -495,3 +495,146 @@ test("an in-memory store never touches the disk", () => {
   store.set([card("https://medal.tv/c/1")]);
   assert.doesNotThrow(() => store.flush(), "flush with no file is a no-op");
 });
+
+// ---- The refusal mark ----
+//
+// A refusal costs a whole clip page to rediscover, so it's written into the card with the moment it
+// was refused. The time is the point: without it a temporary "no" becomes a permanent one, and the
+// walk has no way to tell that the wait in shared/link-retry.js has run out.
+
+test("stamping a refusal records the verdict and its time", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+
+  assert.equal(store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z"), 1);
+  const [saved] = store.get();
+  assert.equal(saved.linkFailed, true);
+  assert.equal(saved.linkFailedAt, "2026-03-01T12:00:00.000Z");
+  assert.equal(saved.url, "", "a refusal is a verdict, not a blank url to be mistaken for one");
+});
+
+test("a refusal matches by clip id, so the two spellings of a link agree", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/games/rl/clips/abc")]);
+
+  assert.equal(store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z"), 1);
+  assert.equal(store.get()[0].linkFailed, true);
+});
+
+test("a refusal never overwrites a url the card already has", () => {
+  // A refusal arriving after a url is a stale answer from a walk that started before the url landed.
+  // Writing it would mark a perfectly downloadable clip "unavailable".
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]);
+
+  assert.equal(store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z"), 0);
+  assert.equal(store.get()[0].linkFailed, false);
+});
+
+test("stamping a refusal on a clip that isn't on the grid is ignored", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/keep")]);
+  assert.equal(store.stampLinkFailed("https://medal.tv/clips/gone", "2026-03-01T12:00:00.000Z"), 0);
+  assert.equal(store.get()[0].linkFailed, false);
+});
+
+test("a url clears a standing refusal", () => {
+  // The pair has to move together: a card holding a real url *and* `linkFailed` reads as permanently
+  // unavailable to the page, and the clip would never be sized or saved.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z");
+
+  assert.equal(store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4"), 1);
+  const [saved] = store.get();
+  assert.equal(saved.url, "https://cdn.medal.tv/abc.mp4");
+  assert.equal(saved.linkFailed, false, "the verdict is withdrawn the moment the file is known");
+  assert.equal(saved.linkFailedAt, "");
+});
+
+test("clearing a refusal is what the user's \"ask again\" does", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/def")]);
+  store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z");
+  store.stampLinkFailed("https://medal.tv/clips/def", "2026-03-01T12:00:00.000Z");
+
+  // Only the clip the user asked about. Clearing them all would re-pay for every refusal the grid has
+  // ever been given, which is the exact cost the wait exists to avoid.
+  assert.equal(store.clearLinkFailed(["https://medal.tv/clips/abc"]), 1);
+  const [one, other] = store.get();
+  assert.equal(one.linkFailed, false);
+  assert.equal(one.linkFailedAt, "");
+  assert.equal(other.linkFailed, true, "the rest are still inside the wait");
+});
+
+test("clearing leaves a card that has a url alone", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]);
+  assert.equal(store.clearLinkFailed(["https://medal.tv/clips/abc"]), 0);
+});
+
+test("a refusal mark survives a restart", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z");
+  store.flush();
+
+  const reopened = createCollectionStore({ file });
+  assert.equal(reopened.get()[0].linkFailed, true);
+  assert.equal(reopened.get()[0].linkFailedAt, "2026-03-01T12:00:00.000Z", "the age is the useful half");
+});
+
+test("a write carries the refusal the page sent it", () => {
+  // The page learns a refusal from the walk's answer and pushes it back, so the verdict round-trips
+  // through the grid rather than living only in the store.
+  const store = createCollectionStore();
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc", { linkFailed: true, linkFailedAt: "2026-03-01T12:00:00.000Z" })]);
+  assert.equal(kept[0].linkFailed, true);
+  assert.equal(kept[0].linkFailedAt, "2026-03-01T12:00:00.000Z");
+});
+
+test("a write can clear a refusal, which is how \"ask again\" survives a reload", () => {
+  // Unlike a url or a download mark, a refusal is a verdict the page is allowed to withdraw, so the
+  // store must not carry it across a write that says otherwise. Filling the blank here would put the
+  // mark straight back after the user has asked for the clip to be chased again.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z");
+
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc", { linkFailed: false, linkFailedAt: "" })]);
+  assert.equal(kept[0].linkFailed, false);
+  assert.equal(kept[0].linkFailedAt, "");
+});
+
+test("the walk is told what the grid already knows about its links", () => {
+  const store = createCollectionStore();
+  store.set([
+    card("https://medal.tv/clips/resolved", { url: "https://cdn.medal.tv/a.mp4" }),
+    card("https://medal.tv/clips/refused", { linkFailed: true, linkFailedAt: "2026-03-01T12:00:00.000Z" }),
+    card("https://medal.tv/clips/unknown"),
+  ]);
+
+  const known = store.linkStateById([
+    "https://medal.tv/clips/resolved",
+    "https://medal.tv/games/rl/clips/refused",
+    "https://medal.tv/clips/unknown",
+    "https://medal.tv/clips/not-on-the-grid",
+  ]);
+
+  assert.deepEqual([...known.keys()].sort(), ["refused", "resolved", "unknown"], "only clips on the grid are reported");
+  assert.equal(known.get("resolved").url, "https://cdn.medal.tv/a.mp4");
+  assert.equal(known.get("refused").linkFailed, true);
+  assert.equal(known.get("refused").linkFailedAt, "2026-03-01T12:00:00.000Z");
+  assert.equal(known.get("unknown").linkFailed, false);
+});
+
+test("what the walk is handed is a copy, not the card itself", () => {
+  // A caller that kept a live reference could write through it and bypass everything in this file that
+  // keeps the grid and the disk in step.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+
+  const known = store.linkStateById(["https://medal.tv/clips/abc"]);
+  known.get("abc").url = "https://cdn.medal.tv/injected.mp4";
+  assert.equal(store.get()[0].url, "", "the grid never saw the write");
+});

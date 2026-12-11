@@ -40,3 +40,26 @@ export function formatDate(value) {
   if (Number.isNaN(date.getTime())) return "";
   return shortDate.format(date);
 }
+
+// Same reasoning as `shortDate`, and the same reason it's not just `shortDate` with a time added: a
+// card foot is narrow, and "in 11 months" is more useful than "on 12 March".
+const shortDateTime = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/**
+ * A date with the time of day, for marks that age on the scale of hours rather than years — "refused,
+ * last tried Mar 4, 09:30". "" when missing or unparseable, like `formatDate`.
+ *
+ * @param {string | number | Date | null | undefined} value
+ * @returns {string}
+ */
+export function formatDateTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return shortDateTime.format(date);
+}

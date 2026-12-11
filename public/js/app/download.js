@@ -433,6 +433,7 @@ export function clipFromCard(card) {
     // is what keeps the summary's "+" meaning something real rather than being permanently on.
     sizeProbed: card.probed === true || (card.size ?? 0) > 0,
     linkFailed: card.linkFailed === true,
+    ...(card.linkFailed && card.linkFailedAt ? { linkFailedAt: card.linkFailedAt } : {}),
     // The file this clip was saved as, and when — present only on a clip a save has written. They
     // come back because "already downloaded" is a fact about the past that nothing on the page can
     // re-derive: the name depends on the template the save used, not the one showing now.

@@ -32,6 +32,8 @@ import { createStore } from "../lib/store.js";
 import { parseLinks } from "../lib/links.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey, profileNameFrom } from "../../../shared/medal-links.js";
+import { linkIsChasable } from "../../../shared/link-retry.js";
+import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
 import { fetchClipInfo } from "./metadata.js";
 import { probeSizes } from "./download.js";
 import { startProfileFetch, watchRunningProfile } from "./profile.js";
@@ -372,8 +374,16 @@ function retireFetchBar() {
   if (!saveOwnsGrid() && !linkHandle && !profileHandle) setProgress(null);
 }
 
-/** Clips we have no video link for and haven't already been told are unavailable. */
-const missingLinks = () => state.clips.filter((clip) => !clip.url && !clip.linkFailed);
+/**
+ * Clips whose link is still owed a lookup.
+ *
+ * Not simply "no url and no refusal flag": a refusal is remembered with the time it was paid for, and
+ * asking for a clip inside the wait costs a clip page the server would only refuse to spend (see
+ * ../../../shared/link-retry.js). Filtering here rather than leaving it to the walk keeps the page's
+ * own count honest — a clip the walk is going to skip is not a clip this page is waiting on, and
+ * handing it over anyway would leave its card saying "getting link…" about an answer that never comes.
+ */
+const missingLinks = () => state.clips.filter((clip) => linkIsChasable(clip));
 
 /**
  * The walk this page is watching, and whether it's this page's to stop.
@@ -408,18 +418,19 @@ function clipForLink(link) {
  * Three answers, three different things to do, and collapsing them is the bug this guards against:
  *
  *   a url  — the card's link goes quiet and the clip becomes worth sizing.
- *   `""`   — Medal was asked and refused. Permanent: the card says "unavailable", the size is closed
- *            out, and the clip leaves `missingLinks()` so no later walk chases it again.
+ *   `""`   — Medal was asked and refused. The card says so and names the time, the size is closed out,
+ *            and the clip leaves `missingLinks()` until the wait in ../../../shared/link-retry.js runs
+ *            out.
  *   `null` — nobody answered (the server was unreachable, or the walk was cancelled mid-clip). That
  *            says nothing about the clip, so it must stay savable and stay chaseable. The card drops
  *            its "getting link…" because no walk is on its way, but nothing else is concluded.
  */
-function applyLinkAnswer(clip, url) {
+function applyLinkAnswer(clip, url, at) {
   if (url === null) {
     setLinksWaiting([clip], false);
     return;
   }
-  setClipUrl(clip, url);
+  setClipUrl(clip, url, at);
   // A clip we're never going to link also has a size we're never going to learn, so close it out —
   // otherwise the summary keeps its "still counting" plus sign forever.
   if (url) probeClipSizes([clip]);
@@ -440,9 +451,13 @@ function reportLinks(snapshot) {
   let applied = 0;
   for (const answer of answers) {
     if (!answer || typeof answer.link !== "string") continue;
+    // A clip the walk left alone because the grid already holds a recent refusal says nothing new:
+    // the page either already shows it as refused or isn't showing it at all, and drawing an "answer"
+    // over it would be the page concluding something it wasn't told.
+    if (answer.skipped) continue;
     const clip = clipForLink(answer.link);
     if (!clip) continue;
-    applyLinkAnswer(clip, answer.url ?? null);
+    applyLinkAnswer(clip, answer.url ?? null, answer.at);
     applied++;
   }
 
@@ -497,14 +512,74 @@ function releaseLinkWatch(message) {
 }
 
 /**
+ * Clears one clip's refusal so the next walk asks Medal for it again.
+ *
+ * A refusal is remembered for a day (see ../../../shared/link-retry.js) because a clip page costs
+ * real bytes, but "Medal wouldn't give me this one" is sometimes wrong *for a while* rather than
+ * forever — a re-encode, a lifted rate limit, a clip that was briefly broken. Waiting out the day is
+ * the automatic answer; this is the manual one, and it's per clip rather than a global switch
+ * because the alternative is a page that re-pays for every refusal it has ever been given.
+ *
+ * Only the mark goes. The clip itself is untouched, so its card, its tick and its place in the grid
+ * all survive.
+ *
+ * `force` is what makes this more than a local edit. The walk decides whether a clip is worth a clip
+ * page by reading the *stored* refusal, so a page that only cleared its own copy would watch the
+ * server skip the clip anyway; the flag tells the server to clear its marks before that read.
+ */
+function askAgainLink(clip) {
+  if (!clip || !clip.linkFailed) return;
+  clip.linkFailed = false;
+  clip.linkFailedAt = "";
+  clip.linkWaiting = true;
+  render();
+  // The cleared mark is grid state, and pushing it is what stops a reload from putting the refusal
+  // straight back before the new answer lands.
+  grid.schedulePush();
+  void resolveMissingLinks({ force: true });
+}
+
+/**
+ * The sentence a finished walk owes the user, or "" when it owes none.
+ *
+ * Three endings have to be told apart, and the page used to only know about two of them:
+ *
+ *   clips Medal said no to, clips the walk never spoke about, and a walk that stopped because it ran
+ *   into one of its own limits. The last is the one that matters most and is the easiest to lose: a
+ *   walk that gave up at its cap has clips still missing a link, and reporting only the failures reads
+ *   as "these are the bad ones" when the truth is "there are more, and I stopped looking".
+ *
+ * `skipped` is deliberately left out of the sentence. It counts clips the walk declined to re-ask
+ * because the grid already holds a recent refusal, and the cards already say so — a status line
+ * repeating "10 clips were already known to be unavailable" over ten cards that each read "refused,
+ * last tried this morning" is noise.
+ */
+function linkWalkNotes(outcome) {
+  const notes = [];
+  const failed = Number(outcome?.failed) || 0;
+  const unanswered = Number(outcome?.unanswered) || 0;
+  if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn\u2019t be read`);
+  if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn\u2019t get an answer`);
+  if (outcome?.stopped === "count") {
+    notes.push(`the lookup stopped at its ${MAX_LINKS_PER_JOB.toLocaleString("en-US")}-clip limit`);
+  } else if (outcome?.stopped === "time") {
+    notes.push(`the lookup stopped after its ${MAX_JOB_MS / 60_000}-minute limit`);
+  }
+  return notes.length ? `${notes.join(", and ")}.` : "";
+}
+
+/**
  * Asks the server to walk the links this page is missing, and follows the walk.
  *
  * Fired and forgotten: the fetch that produced the clips has already reported, and the cards fill in
  * behind it. A walk is already running more often than not — a reload, a second tab, the tail of a
  * profile fetch — and the server appends this page's clips to it rather than starting a second walk
  * over the same clip pages, so calling this twice is free.
+ *
+ * `force` says "these are clips Medal has already refused, and the user wants them asked again",
+ * which the server needs to know before it consults its own copy of the refusal (see `askAgainLink`).
  */
-function resolveMissingLinks() {
+function resolveMissingLinks({ force = false } = {}) {
   const targets = missingLinks();
   if (!targets.length) {
     // Nothing to chase: if a scrape had left the bar up, this is the phase that would have taken it
@@ -519,12 +594,16 @@ function resolveMissingLinks() {
   // appends the ones it hasn't queued and answers with the same job, so a second fetch, or an
   // adoption that brought in clips from a sibling tab, costs one small request and no extra clip
   // pages. The watch already installed reports the answers and cleans up when the walk ends.
+  //
+  // A forced re-ask goes through the same request: the server clears its marks and then appends, and
+  // a clip the walk has already queued this time round is one it is still working on, so there is
+  // nothing to re-pay for.
   if (linkHandle) {
-    void linkHandle.append(links);
+    void linkHandle.append(links, { force });
     return linkHandle.promise;
   }
 
-  const handle = startLinkFetch(links, { onSnapshot: reportLinks });
+  const handle = startLinkFetch(links, { onSnapshot: reportLinks, force });
   linkHandle = handle;
   publishFlags();
 
@@ -558,14 +637,11 @@ function resolveMissingLinks() {
     publishFlags();
     retireFetchBar();
 
-    // Two different endings: clips Medal said no to, and clips the walk never spoke about. The second
-    // group is still on the page and still savable, so it must not read as a loss.
-    const notes = [];
-    const failed = Number(outcome?.failed) || 0;
-    const unanswered = Number(outcome?.unanswered) || 0;
-    if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn\u2019t be read`);
-    if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn\u2019t get an answer`);
-    if (notes.length) setStatus(`${notes.join(", and ")}.`);
+    // Three different endings: clips Medal said no to, clips the walk never spoke about, and a walk
+    // that stopped at its own limit. The last group is still on the page and still savable, so it must
+    // not read as a loss — and it must not read as the whole job either.
+    const notes = linkWalkNotes(outcome);
+    if (notes) setStatus(notes);
     return outcome;
   });
 }
@@ -600,6 +676,18 @@ function resumeLinks() {
       return;
     }
     if (linkOwned) linkClaim.claim(ready.job);
+    // A walk this page walked into rather than started. The bar says it on its own, but only once the
+    // first answer lands — and on a big profile that can be a minute of an apparently idle page. The
+    // line is worth it here in a way it isn't for a walk this page asked for: a page that has just
+    // reopened has no idea the server is still working, and without this it looks like a grid that
+    // stopped filling in.
+    //
+    // Skipped while a profile read is also running, because that read is reporting its own count on
+    // the same line and two writers on one line is a line that flickers — the same reason the walk
+    // itself only ever draws the bar.
+    if (!profileHandle && !fetchController) {
+      setStatus(linkOwned ? "Getting clip links\u2026" : "Link lookup already running\u2026");
+    }
   });
 
   return handle.promise.then((outcome) => {
@@ -611,6 +699,10 @@ function resumeLinks() {
     linkClaim.release(handle.jobId());
     publishFlags();
     retireFetchBar();
+    // The same three endings a started walk reports. A page that reloaded mid-walk is exactly the page
+    // that would otherwise never learn what the walk found while it was away.
+    const notes = linkWalkNotes(outcome);
+    if (notes) setStatus(notes);
     return outcome;
   });
 }
@@ -882,6 +974,8 @@ async function resumeScrape() {
     probeClipSizes,
     resolveMissingLinks,
     missingLinks,
+    /** Clears one clip's refusal and asks Medal for its link again (see `askAgainLink`). */
+    askAgainLink,
     /**
      * Aborts the in-page work as the page goes away, leaving its state alone.
      *
