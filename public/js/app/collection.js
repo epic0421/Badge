@@ -283,6 +283,24 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
     pushedCards = new Map(cards.map((card) => [card.link ?? "", signatureOf(card)]));
   }
 
+  /**
+   * Records that the server now holds exactly these cards.
+   *
+   * Used after a write instead of `markPushed()`, because a write is a snapshot: the request carried
+   * the cards as they were when it left, and the reply lands a round trip later. Recording the *live*
+   * grid at that point (what `markPushed()` does) would credit the server with changes that arrived
+   * during the await and were never in the request — a size that landed mid-write would be marked
+   * saved, then never re-sent, and lost on reload. So the caller builds the cards before the request
+   * and hands them here; anything that moved during the round trip keeps its old signature and still
+   * shows as unsent.
+   *
+   * Unlike `markPushed`, this only touches the cards it's given — a patch updated a handful of clips,
+   * not the whole grid, so the rest of what the server holds stays as it was recorded.
+   */
+  function markSent(cards) {
+    for (const card of cards) pushedCards.set(card.link ?? "", signatureOf(card));
+  }
+
   function stopPush() {
     if (pushTimer === null) return;
     clearTimeout(pushTimer);
@@ -332,6 +350,10 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
 
   async function pushNow({ keepalive = false } = {}) {
     if (isLocked()) return;
+    // Snapshot the cards now, before the request. `saveCollection` serialises the same grid on the
+    // next line (no await between the two), so these are exactly the cards that go up — and they're
+    // what gets recorded as saved, not whatever the grid has become by the time the reply lands.
+    const sent = state.clips.map(cardForClip);
     // The reply is deliberately not adopted: this page is the only writer of *this* grid while it's
     // showing it (a sibling's change arrives as an announcement and is re-read whole), and replacing
     // `state.clips` here would swap every clip object out from under the size pump and the link pass,
@@ -339,7 +361,11 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
     const answer = await saveCollection(state.clips, { keepalive });
     if (answer.ok) {
       pushFailures = 0;
-      markPushed();
+      // A full-grid write replaces the server's whole grid, so the record of what it holds is replaced
+      // too — with the cards that were sent, not the live grid (see `markSent` for why the live grid is
+      // wrong). Replacing rather than merging also forgets any clip this write dropped, which a merge
+      // would wrongly keep as "still on the server".
+      markPushed(sent);
       announce();
       return;
     }
@@ -386,9 +412,12 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
     // another tab reaches this page as an announcement, and the re-read that follows both drops the
     // card and records the smaller grid, so this page's view is never behind the server's by a removal.
     if (!removed && changed.length < state.clips.length) {
+      // Same snapshot discipline as `pushNow`: build the cards that go up now, and record those, so a
+      // clip whose size lands during the round trip isn't credited to a patch that never carried it.
+      const sent = changed.map(cardForClip);
       const answer = await patchCards(changed, { keepalive: "auto" });
       if (answer.ok) {
-        markPushed();
+        markSent(sent);
         announce();
         return;
       }

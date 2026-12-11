@@ -287,6 +287,75 @@ test("nothing at all is sent on the way out when the server is already up to dat
   assert.deepEqual(http.calls, []);
 });
 
+test("a size that lands during a write is still sent afterwards", async (t) => {
+  // The write is a snapshot: the request carries the grid as it was when it left, and the reply lands
+  // a round trip later. Recording the *live* grid when the reply arrives (the old `markPushed()`)
+  // credited the server with a size that arrived mid-write and was never in the request — so it was
+  // marked saved, never re-sent, and lost on reload. Only the cards that were sent may be recorded.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    // Hold the first write open so the test can change the grid mid-flight; answer the rest normally.
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const a = clip({ link: "https://medal.tv/clip/a", sizeBytes: 0 });
+  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 0 });
+  const { sync } = harness([a, b]);
+
+  sync.schedulePush();
+  t.mock.timers.tick(400); // fires pushNow; its PUT is now in flight
+  await settle();
+  // A size lands for `a` while the PUT is still open — it was NOT in the request that's in flight.
+  a.sizeBytes = 9_000_000;
+  http.hold();
+  await settle();
+
+  const before = http.calls.length;
+  await sync.flushOnLeave();
+  const owed = http.calls.slice(before);
+  assert.equal(owed.length, 1, "the mid-write size must still be owed to the server");
+  assert.equal(owed[0].method, "PATCH");
+  assert.equal(owed[0].body.cards[0].size, 9_000_000, "and it goes up with the new value");
+});
+
+test("a change during a full-grid write is still owed afterwards", async (t) => {
+  // Same discipline on the PUT path. A fresh grid (nothing recorded yet) makes the first write a
+  // full-grid PUT; a size that lands during it must not be credited to that PUT.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const a = clip({ link: "https://medal.tv/clip/a", sizeBytes: 0 });
+  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 0 });
+  const { sync } = harness([a, b]);
+
+  sync.schedulePush();
+  t.mock.timers.tick(400); // fresh grid → full-grid PUT, now in flight
+  await settle();
+  assert.equal(http.calls[0].method, "PUT");
+  a.sizeBytes = 9_000_000; // lands during the PUT
+  http.hold();
+  await settle();
+
+  const before = http.calls.length;
+  await sync.flushOnLeave();
+  const owed = http.calls.slice(before);
+  assert.equal(owed.length, 1, "the mid-write size is still owed");
+  assert.equal(owed[0].method, "PATCH", "only one clip changed, so it goes up as a patch");
+  assert.equal(owed[0].body.cards[0].size, 9_000_000);
+});
+
 test("a pending write is forced out just before a save locks the grid", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
