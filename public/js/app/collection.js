@@ -28,6 +28,7 @@
 import { state } from "./state.js";
 import { makeFilename } from "../lib/filename.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
+import { clipFromCard } from "./download.js";
 import { clipKey } from "../../../shared/medal-links.js";
 import { MAX_CARDS } from "../../../shared/collection-limit.js";
 
@@ -200,6 +201,59 @@ export function markSaved(clips, marks) {
     changed.push(clip);
   }
   return changed;
+}
+
+/**
+ * Lays the server's cards over `clips`, and returns the grid to show.
+ *
+ * Membership and order follow `cards` exactly — a clip the server doesn't list was removed, by this
+ * tab or another — but a clip both sides have keeps *its own object*, with its identity intact. That
+ * matters because the size pump and the link pass hold references to the clip objects they're working
+ * on, and swapping those out for look-alikes would leave a probe writing its answer into an object
+ * nothing is displaying any more.
+ *
+ * Fields are copied rather than the object replaced, with two exceptions, both following the same
+ * rule: a value this page has and the server's copy doesn't is kept. That's how a video link
+ * resolved a moment before a sibling's write landed survives without re-paying a whole clip page for
+ * it, and it's how re-adopting the grid can't drop a "Downloaded" badge the user is already looking
+ * at. A download mark the server *does* carry always wins, though — it's the authoritative record,
+ * written by the save itself (see `stampSaved` in ../../../src/collection/store.js), so a stale tab
+ * re-reading the grid picks up a mark it never learned about rather than keeping its own blank.
+ */
+export function mergeStoredCards(clips, cards) {
+  const known = new Map();
+  for (const clip of clips) {
+    const key = clipKey(clip.link);
+    if (key && !known.has(key)) known.set(key, clip);
+  }
+
+  const merged = [];
+  for (const card of cards) {
+    const fresh = clipFromCard(card);
+    const clip = known.get(clipKey(fresh.link));
+    if (!clip) {
+      merged.push(fresh);
+      continue;
+    }
+    if (fresh.url || !clip.url) clip.url = fresh.url;
+    clip.title = fresh.title;
+    clip.name = fresh.name;
+    clip.game = fresh.game;
+    clip.username = fresh.username;
+    clip.thumbnail = fresh.thumbnail;
+    clip.date = fresh.date;
+    clip.sizeBytes = fresh.sizeBytes;
+    clip.sizeProbed = fresh.sizeProbed;
+    clip.linkFailed = fresh.linkFailed;
+    clip.selected = fresh.selected;
+    if (fresh.savedAs) {
+      clip.savedAs = fresh.savedAs;
+      clip.savedAt = fresh.savedAt;
+    }
+    merged.push(clip);
+  }
+
+  return merged;
 }
 
 /** The stored grid, or null when the grid is empty or the server couldn't be reached. */
