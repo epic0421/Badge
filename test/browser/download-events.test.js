@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
+import { clipFromCard, partitionFailed, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
 
 // A snapshot is the whole state of a batch, so these tests are about what a page does with one
 // answer and with the ones that follow it: what it reports when the batch belongs to another tab,
@@ -140,7 +140,7 @@ test("a reload that arrives after the batch already finished reports the outcome
     assert.equal(ready.status, "attached");
     // `running: false` is what tells the page not to lock itself around a batch that's already over.
     assert.equal(ready.running, false);
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [], failedCards: [] });
   } finally {
     api.restore();
   }
@@ -154,7 +154,7 @@ test("the batch's counts come from the server, not from what this page happened 
   });
   try {
     const download = watchRunningDownload({ timer: steppingTimer() });
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [], failedCards: [] });
   } finally {
     api.restore();
   }
@@ -184,6 +184,57 @@ test("the outcome carries the clips the batch wrote, so the page can mark them d
       { link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
       { link: "https://medal.tv/clips/bbb", savedAs: "Clip Two_2.mp4", savedAt: "2026-01-01T00:00:05.000Z" },
     ]);
+  } finally {
+    api.restore();
+  }
+});
+
+test("a finished batch carries the clips it tried and did not write, so the page can offer a retry", async () => {
+  // A done batch attempted every clip, so a card that came back without `savedAs` is a failure. The
+  // whole card is handed back (not just the link) because the page rebuilds a retryable clip from it.
+  const api = stubFetch({
+    "GET /download": json(
+      running({
+        done: 1,
+        failed: 1,
+        running: false,
+        clips: [
+          { index: 0, link: "https://medal.tv/clips/aaa", url: "cdn/a", savedAs: "Clip One.mp4" },
+          { index: 1, link: "https://medal.tv/clips/ccc", url: "cdn/c", title: "Clip Three" }, // failed
+        ],
+      }),
+    ),
+  });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const outcome = await download.promise;
+    assert.deepEqual(outcome.failedCards, [{ index: 1, link: "https://medal.tv/clips/ccc", url: "cdn/c", title: "Clip Three" }]);
+  } finally {
+    api.restore();
+  }
+});
+
+test("a cancelled batch reports no failed cards, because its un-saved clips may never have run", async () => {
+  // Only a finished batch attempted every clip. A cancelled one stopped early, so a card with no
+  // `savedAs` might simply not have been reached — calling it a failure and re-offering it would lie.
+  const api = stubFetch({
+    "GET /download": json(
+      running({
+        done: 1,
+        failed: 0,
+        running: false,
+        cancelled: true,
+        clips: [
+          { index: 0, link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4" },
+          { index: 1, link: "https://medal.tv/clips/ccc" }, // never reached
+        ],
+      }),
+    ),
+  });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const outcome = await download.promise;
+    assert.equal(outcome.failedCards, undefined);
   } finally {
     api.restore();
   }
@@ -392,4 +443,46 @@ test("a card missing fields still becomes a usable clip", () => {
     linkFailed: false,
     selected: true,
   });
+});
+
+// ---- partitionFailed ----
+
+test("failed cards whose grid clip is fine are offered back as that same clip", () => {
+  // The grid clip is returned (not a rebuild) so a successful retry is stamped onto the card the user
+  // is looking at. Matching is by clip id, so a differently-spelled link still finds its clip.
+  const grid = [{ link: "https://medal.tv/clips/aaa", url: "cdn/a", title: "A" }];
+  const cards = [{ link: "https://medal.tv/u/x/clips/aaa", url: "cdn/a" }];
+  const { retryable, permanent } = partitionFailed(grid, cards);
+  assert.equal(retryable.length, 1);
+  assert.equal(retryable[0], grid[0]);
+  assert.equal(permanent, 0);
+});
+
+test("a clip Medal refused outright is counted as permanent, not offered", () => {
+  // `linkFailed` is the one permanent failure (see app/resolve.js); re-saving it is a guaranteed
+  // second failure, so it's excluded from the retry set and reported separately.
+  const grid = [{ link: "https://medal.tv/clips/aaa", linkFailed: true }];
+  const cards = [{ link: "https://medal.tv/clips/aaa" }];
+  const { retryable, permanent } = partitionFailed(grid, cards);
+  assert.deepEqual(retryable, []);
+  assert.equal(permanent, 1);
+});
+
+test("a failed card whose clip left the grid is rebuilt from the card so it can still be retried", () => {
+  // The grid may have moved on since the batch ran. The snapshot card carries the link, url and
+  // metadata, so a retry is still possible — rebuilt via clipFromCard.
+  const cards = [{ link: "https://medal.tv/clips/zzz", url: "cdn/z", title: "Gone" }];
+  const { retryable, permanent } = partitionFailed([], cards);
+  assert.equal(retryable.length, 1);
+  assert.equal(retryable[0].link, "https://medal.tv/clips/zzz");
+  assert.equal(retryable[0].url, "cdn/z");
+  assert.equal(permanent, 0);
+});
+
+test("a transient failure (link present, not marked failed) is retryable", () => {
+  const grid = [{ link: "https://medal.tv/clips/aaa", linkFailed: false }];
+  const cards = [{ link: "https://medal.tv/clips/aaa" }];
+  const { retryable, permanent } = partitionFailed(grid, cards);
+  assert.equal(retryable.length, 1);
+  assert.equal(permanent, 0);
 });

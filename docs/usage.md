@@ -154,6 +154,17 @@ the file by hand), untick **Skip downloaded** in the header: the downloaded card
 again and the save counts them. Ticking it back on returns them to skipped. Nothing is ever refused
 server-side — the toggle only decides what the page offers up.
 
+### Retrying failed clips
+
+When a save finishes with failures, a **Retry N failed** button appears beside the status line. It
+saves exactly the clips that batch couldn't write — nothing you've since ticked or unticked is
+dragged in — so a clip that failed on a hiccup gets another go without re-running the whole batch.
+
+Clips Medal refused outright (a link it won't hand over at all) are left out of the retry and named
+in the status line instead, because trying them again is a guaranteed second failure. A cancelled
+save offers no retry: it stopped early, so its unsaved clips may never have been reached. The button
+disappears as soon as you start a new fetch or save.
+
 ---
 
 ## Status messages
@@ -179,7 +190,8 @@ The phrases worth knowing:
 | `Couldn't read @name — Couldn't reach Medal — please try again.` | Worth retrying. |
 | `Stopped — 12 saved, 1 failed before you cancelled.` | You cancelled a save; 12 files did land. |
 | `Saved 23 clips to the downloads folder.` | The save finished. |
-| `Saved 23 clips to the downloads folder — 1 failed.` | Finished, but 1 clip couldn't be fetched. |
+| `Saved 23 clips to the downloads folder — 1 failed.` | Finished, but 1 clip couldn't be fetched. A **Retry N failed** button offers the retryable ones back. |
+| `Saved 23 clips to the downloads folder — 2 failed, 1 of which has no downloadable link.` | 1 clip is worth retrying; the other Medal won't give us at all, so it's left out of the retry. |
 | `Tick at least one clip to download.` | Nothing was selected for the save. |
 | `A download is already running. Wait for it to finish, then save again.` | Another tab (or a batch this page lost) holds the one save slot, so your ticked clips were not fetched. |
 

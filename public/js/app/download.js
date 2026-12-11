@@ -15,6 +15,8 @@ import { makeFilename } from "../lib/filename.js";
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
 import { readNdjson } from "../lib/ndjson.js";
+// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
+import { clipKey } from "../../../shared/medal-links.js";
 
 /**
  * Asks the server to download the given clips into its output folder, reporting progress as it goes.
@@ -258,6 +260,12 @@ function counts(snapshot) {
     // They come from the snapshot's own cards, the one place the server's chosen filename (with its
     // `_2` de-dup suffixes) is visible to the page.
     saved: savedMarks(snapshot),
+    // The clips a *finished* batch tried and did not write, as full cards. A done batch attempted
+    // every clip it was given, so a card that came back without `savedAs` is one that failed — and
+    // the card carries the link, url and metadata the page needs to offer them again. A cancelled
+    // batch is left out: its un-saved clips may simply never have been reached, so calling them
+    // "failed" and re-offering them would be wrong.
+    ...(snapshot.cancelled ? {} : { failedCards: failedCards(snapshot) }),
     // Only a batch that never ran carries this — the output folder couldn't be created. The counts
     // alone would read as "every clip failed for its own reason", which is a much less useful thing
     // to tell someone than the one thing they can go and fix.
@@ -271,6 +279,50 @@ function savedMarks(snapshot) {
   return snapshot.clips
     .filter((card) => card.savedAs && card.link)
     .map((card) => ({ link: card.link, savedAs: card.savedAs, savedAt: card.savedAt ?? "" }));
+}
+
+/**
+ * The clips a finished batch tried and did not write, as the snapshot's own cards.
+ *
+ * Only a *finished* batch is read this way: it attempted every clip, so a card with no `savedAs` is
+ * a failure. The card is handed back whole (not just its link) because the page rebuilds a retryable
+ * clip from it — the signed `url` and the metadata are what let a retry skip re-scraping the clip page.
+ */
+function failedCards(snapshot) {
+  if (!Array.isArray(snapshot.clips)) return [];
+  return snapshot.clips.filter((card) => card.link && !card.savedAs);
+}
+
+/**
+ * Splits a finished batch's failed cards against the current grid into clips worth retrying and clips
+ * that can never succeed.
+ *
+ * A card whose grid clip is marked `linkFailed` — Medal refused its link outright, the one failure
+ * `app/resolve.js` treats as permanent — is a guaranteed second failure, so it's counted separately
+ * rather than offered again. Everything else (a dropped connection, a CDN hiccup, a clip the grid has
+ * since dropped) is retryable.
+ *
+ * The grid clip is returned where it exists, so a successful retry is stamped back onto the card the
+ * user is looking at; where the grid has moved on, the card is rebuilt from the snapshot instead.
+ */
+export function partitionFailed(clips, cards) {
+  const byKey = new Map();
+  for (const clip of clips) {
+    const key = clipKey(clip.link);
+    if (key && !byKey.has(key)) byKey.set(key, clip);
+  }
+
+  const retryable = [];
+  let permanent = 0;
+  for (const card of cards) {
+    const clip = byKey.get(clipKey(card.link));
+    if (clip?.linkFailed) {
+      permanent += 1;
+      continue;
+    }
+    retryable.push(clip ?? clipFromCard(card));
+  }
+  return { retryable, permanent };
 }
 
 /**

@@ -31,6 +31,7 @@ export const elements = {
   cancelIcon: document.getElementById("cancel-icon"),
   clearButton: document.getElementById("clear-button"),
   clearCollectionButton: document.getElementById("clear-collection-button"),
+  retryFailedButton: document.getElementById("retry-failed"),
   selectAllWrap: document.getElementById("select-all-wrap"),
   selectAll: document.getElementById("select-all"),
   skipDownloadedWrap: document.getElementById("skip-downloaded-wrap"),
@@ -48,6 +49,25 @@ export const elements = {
 
 export function setStatus(message) {
   elements.statusText.textContent = message;
+}
+
+/**
+ * Shows or hides the "Retry N failed" button.
+ *
+ * `count` is the number of clips worth trying again; anything falsy hides the button. It lives beside
+ * the status line rather than inside it because `setStatus` overwrites the status text wholesale, which
+ * would wipe out a button placed there.
+ */
+export function setRetryButton(count) {
+  const button = elements.retryFailedButton;
+  if (!button) return;
+  if (!count) {
+    button.hidden = true;
+    button.textContent = "";
+    return;
+  }
+  button.hidden = false;
+  button.textContent = `Retry ${count} failed`;
 }
 
 /**

@@ -4,7 +4,7 @@ import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
 import { fetchClipInfo } from "./app/metadata.js";
-import { startDownload, watchRunningDownload, probeSizes, clipFromCard } from "./app/download.js";
+import { startDownload, watchRunningDownload, probeSizes, clipFromCard, partitionFailed } from "./app/download.js";
 import { loadCollection, clearStoredCollection, createCollectionSync, markSaved } from "./app/collection.js";
 import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
 import { createProgress } from "./app/save-progress.js";
@@ -18,6 +18,7 @@ import {
   elements,
   render,
   setStatus,
+  setRetryButton,
   setProgress,
   setBusy,
   setClipSize,
@@ -720,6 +721,11 @@ async function onFetchClicked() {
     return;
   }
 
+  // A new fetch changes the grid, so the last batch's failures are no longer a meaningful set to
+  // offer back.
+  retryableFailed = [];
+  setRetryButton(0);
+
   fetchController = new AbortController();
   const { signal } = fetchController;
   syncFetchButton();
@@ -805,6 +811,12 @@ let saveHandle = null;
 // one progress bar from two polls. Declared here rather than beside `resumeSave` because the boot
 // sequence at the foot of this file runs before that function is reached.
 let saveResumeInFlight = false;
+
+// The clips from the last finished batch that are worth trying again — it failed to write them, and
+// their failure wasn't the permanent kind (Medal refusing the link). Empty unless a batch just ended
+// with retryable failures. The "Retry N failed" button saves exactly these, and it's cleared the
+// moment any new save or fetch starts, so it never offers a stale set.
+let retryableFailed = [];
 
 /**
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
@@ -930,22 +942,41 @@ async function drainSave(download, progress, { locked }) {
     return;
   }
   if (outcome.status === "cancelled") {
+    // A cancelled batch stopped early, so its un-saved clips may never have been reached — offering
+    // them as "failed" would be wrong, so nothing is offered and the button stays hidden.
+    retryableFailed = [];
+    setRetryButton(0);
     setStatus(`Stopped — ${ok} saved, ${bad} failed before you cancelled.`);
+    return;
+  }
+
+  // A finished batch attempted every clip, so its failures can be offered back. Split them against the
+  // grid: a clip Medal refused outright is a guaranteed second failure and is named separately rather
+  // than offered; everything else (a dropped connection, a CDN hiccup) is worth another go.
+  const { retryable, permanent } = partitionFailed(state.clips, outcome.failedCards ?? []);
+  retryableFailed = retryable;
+  setRetryButton(retryable.length);
+
+  const saved = `Saved ${ok} clip${ok === 1 ? "" : "s"} to the downloads folder`;
+  if (!bad) {
+    setStatus(`${saved}.`);
+  } else if (permanent) {
+    setStatus(`${saved} — ${bad} failed, ${permanent} of ${permanent === 1 ? "which has" : "which have"} no downloadable link.`);
   } else {
-    setStatus(
-      bad
-        ? `Saved ${ok} clip${ok === 1 ? "" : "s"} to the downloads folder — ${bad} failed.`
-        : `Saved ${ok} clip${ok === 1 ? "" : "s"} to the downloads folder.`,
-    );
+    setStatus(`${saved} — ${bad} failed.`);
   }
 }
 
-async function startSave() {
-  const clips = selectedClips();
+async function startSave(clips = selectedClips()) {
   if (!clips.length) {
     setStatus("Tick at least one clip to download.");
     return;
   }
+
+  // Any save — a fresh one or a retry — supersedes the last batch's failures, so the button stops
+  // offering a set that's no longer current.
+  retryableFailed = [];
+  setRetryButton(0);
 
   // Whatever was waiting to be written goes now: `saveController` blocks pushes from here on, so a
   // tick made seconds before pressing Download would otherwise never reach the server.
@@ -972,6 +1003,23 @@ async function onSaveClicked() {
   }
 
   startSave();
+}
+
+/**
+ * Saves exactly the clips the last batch failed to write (minus the ones that can never succeed).
+ *
+ * It reuses the ordinary save path with an explicit clip list rather than the current selection, so a
+ * retry doesn't disturb what the user has ticked. If another batch is already running, `startSave`
+ * reports it and leaves the retry set in place — the button stays so the user can try again once the
+ * other batch finishes.
+ */
+function onRetryFailedClicked() {
+  if (saveController) return;
+  if (!retryableFailed.length) {
+    setRetryButton(0);
+    return;
+  }
+  startSave(retryableFailed);
 }
 
 /** Empties the links box only. Disabled while anything is in flight, so it never races a job. */
@@ -1023,6 +1071,7 @@ function onClearCollectionClicked() {
 
 fetchButton.onclick = onFetchClicked;
 saveButton.onclick = onSaveClicked;
+elements.retryFailedButton.onclick = onRetryFailedClicked;
 clearButton.onclick = onClearTextClicked;
 clearCollectionButton.onclick = onClearCollectionClicked;
 selectAll.onchange = () => setAllSelected(selectAll.checked);
