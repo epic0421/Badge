@@ -324,6 +324,94 @@ test("a pagehide patch keeps a saved mark the patch doesn't carry", () => {
   assert.equal(kept[0].savedAs, "abc.mp4", "and doesn't erase the download mark");
 });
 
+// ---- stampUrl: a link job records a resolved url itself, as each one lands ----
+//
+// A disguised clip's url costs a whole clip page to obtain, so a job that has paid for it writes it
+// straight into the grid rather than waiting for a page to report it — the same reason `stampSaved`
+// exists. A blank url is "this writer doesn't know yet", never "this clip should have none", so a
+// stale tab's write must not erase a url the server already resolved.
+
+test("stamping a clip's url fills a card that had none", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/games/rl/clips/abc", { url: "" })]);
+
+  const stamped = store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4?auth=x");
+  assert.equal(stamped, 1);
+  assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4?auth=x");
+});
+
+test("stamping matches by clip id, so the two spellings of a link agree", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/games/rl/clips/abc")]);
+
+  assert.equal(store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4"), 1);
+  assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4");
+});
+
+test("stamping never overwrites a url the card already has", () => {
+  // A page that has since learned a fresher (or any) url wins; the job only fills blanks.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/fresh.mp4" })]);
+
+  assert.equal(store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/stale.mp4"), 0);
+  assert.equal(store.get()[0].url, "https://cdn.medal.tv/fresh.mp4");
+});
+
+test("stamping an empty url does nothing", () => {
+  // Medal refusing a clip is a `linkFailed` verdict, not a blank to stamp.
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  assert.equal(store.stampUrl("https://medal.tv/clips/abc", ""), 0);
+  assert.equal(store.get()[0].url, "");
+});
+
+test("stamping a clip that isn't on the grid is ignored", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/keep")]);
+  assert.equal(store.stampUrl("https://medal.tv/clips/gone", "https://cdn.medal.tv/gone.mp4"), 0);
+  assert.equal(store.get()[0].url, "");
+});
+
+test("a stamped url survives a restart", (t) => {
+  const { file, store } = fileStore(t);
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
+  store.flush();
+
+  const reopened = createCollectionStore({ file });
+  assert.equal(reopened.get()[0].url, "https://cdn.medal.tv/abc.mp4", "the url was written, not just held in memory");
+});
+
+test("a write keeps a url the incoming card doesn't carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc")]);
+  store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
+
+  // A stale tab pushes the same clip back with no url. The resolved url stays.
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc")]);
+  assert.equal(kept[0].url, "https://cdn.medal.tv/abc.mp4");
+});
+
+test("a write still honours a url the incoming card does carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/old.mp4" })]);
+
+  // An incoming card that carries its own url wins — the page is authoritative about its own grid.
+  const { cards: kept } = store.set([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/new.mp4" })]);
+  assert.equal(kept[0].url, "https://cdn.medal.tv/new.mp4");
+});
+
+test("a pagehide patch keeps a url the patch doesn't carry", () => {
+  const store = createCollectionStore();
+  store.set([card("https://medal.tv/clips/abc", { size: 100 })]);
+  store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
+
+  // A stale tab patches the card with a fresh size but no url. The size updates; the url stays.
+  const kept = store.mergeCards([card("https://medal.tv/clips/abc", { size: 250 })]);
+  assert.equal(kept[0].size, 250, "the patch still applies its own fields");
+  assert.equal(kept[0].url, "https://cdn.medal.tv/abc.mp4", "and doesn't erase the resolved url");
+});
+
 // ---- persistence: the grid survives a restart ----
 
 test("a flush writes the grid, and a new store reads it back", (t) => {
