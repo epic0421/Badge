@@ -51,6 +51,7 @@ export function createRoutes({
   handleDownloadStatus,
   handleDownloadCancel,
   handleStatus,
+  handleCollection,
   serveStatic,
 }) {
   const routes = new Map();
@@ -77,6 +78,11 @@ export function createRoutes({
   add("DELETE", "/download", { handler: handleDownloadCancel });
   // The doorbell every open page listens on, so a save started in one tab reaches the others.
   add("GET", "/status", { handler: handleStatus });
+  // The grid, held per browser: read it, replace it, tick a clip, or empty it.
+  add("GET", "/collection", { handler: handleCollection });
+  add("PUT", "/collection", { handler: handleCollection });
+  add("PATCH", "/collection", { handler: handleCollection });
+  add("DELETE", "/collection", { handler: handleCollection });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);

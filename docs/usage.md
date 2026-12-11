@@ -176,19 +176,22 @@ re-attaches to it, the progress line resumes where it left off, and the grid com
 same goes for a profile read. Reloading never stops either one; they run on the server's clock, and
 leaving the page only detaches it.
 
-So **you can refresh during a download** — the browser won't even ask, and the next load picks the
-batch up where it left off, clips and all. It does ask before a refresh that would cost you
-something: while a fetch is in progress (the clip-metadata and link lookups run in the page, not on
-the server, so they can't be resumed), or when the grid holds clips you'd lose. Outside a download
-the grid isn't stored anywhere, so a refresh really does empty it.
+So **you can refresh at any time** — the browser won't ask, and the next load finds the same grid
+waiting. The grid lives on the server, keyed to your browser by a cookie, so a reload keeps it, a
+second tab opens onto it, and a tab you open an hour later still has it. Closing the browser is what
+empties it. The page only asks before leaving while something is genuinely in progress in *this* tab:
+a fetch of clip metadata and links, which runs in the page rather than on the server and so can't be
+resumed, or a save this tab started.
 
 A second tab opened mid-download shows the same thing: the batch runs on the server, so the tab
 follows it and paints the clips it's saving rather than an empty page beside a moving progress bar.
 That works however many tabs you have, and **whatever order you opened them in** — a tab that was
 already sitting there when you pressed Download in another one is told by the server and joins in.
-The grid a second tab shows is the batch's own clips (the ones being saved, all ticked), not
-whatever that tab happened to have open before. **Clear collection** only empties the tab you
-pressed it in.
+While a save is running, the grid every tab shows is the batch's own clips (the ones being saved, all
+ticked); when it finishes, the grid you had before comes back.
+
+Selection is part of the grid, so ticking a few clips and opening a new tab leaves them ticked, and
+**Clear collection** empties it for the whole browser rather than for the tab you pressed it in.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder

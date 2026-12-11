@@ -260,15 +260,37 @@ test("a snapshot card becomes a clip record the page can render", () => {
   assert.equal(clip.url, "https://cdn.medal.tv/a.mp4");
   assert.equal(clip.date, "2024-05-01T12:00:00.000Z");
   assert.equal(clip.sizeBytes, 43637588);
-  // A batch is a list of clips the user chose, and selection is frozen while it runs.
+  // A batch is a list of clips the user chose, and selection is frozen while it runs — a job's cards
+  // carry no `selected` field at all, so absent means chosen.
   assert.equal(clip.selected, true);
+
+  // A card that came back *with* a size has already been asked. Marking it final is what stops the
+  // summary keeping a "still counting" plus sign over a grid whose sizes are all known — and the page
+  // deliberately doesn't re-probe a card that arrives sized, so nothing else would ever clear it.
+  assert.equal(clip.sizeProbed, true);
 
   // The fields that describe work *this page* is doing must not come back: they'd claim a size probe
   // or a link pass that no longer exists.
   assert.equal(clip.sizeQueued, undefined);
-  assert.equal(clip.sizeProbed, undefined);
   assert.equal(clip.linkWaiting, undefined);
-  assert.equal(clip.linkFailed, undefined);
+  assert.equal(clip.linkFailed, false);
+});
+
+test("a card whose size was never learned is still open", () => {
+  // The other half of the plus sign: a card with no size must *not* be marked final, or the summary
+  // would claim its totals were settled while a probe is still owed.
+  const clip = clipFromCard({ link: "https://medal.tv/clips/abc", url: "https://cdn.medal.tv/a.mp4" });
+  assert.equal(clip.sizeBytes, 0);
+  assert.equal(clip.sizeProbed, false);
+});
+
+test("a stored card carries back the selection the user left it in", () => {
+  // A saved collection is the user's working list, so unticking a clip has to survive a reload. A
+  // job's cards have no `selected` field (see the test above); a stored card does.
+  const off = clipFromCard({ link: "https://medal.tv/clips/abc", selected: false });
+  const on = clipFromCard({ link: "https://medal.tv/clips/abc", selected: true });
+  assert.equal(off.selected, false);
+  assert.equal(on.selected, true);
 });
 
 test("a card missing fields still becomes a usable clip", () => {
@@ -283,6 +305,8 @@ test("a card missing fields still becomes a usable clip", () => {
     url: "",
     date: null,
     sizeBytes: 0,
+    sizeProbed: false,
+    linkFailed: false,
     selected: true,
   });
 });

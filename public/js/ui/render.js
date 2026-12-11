@@ -125,6 +125,22 @@ function makeTitle(clip) {
 // Each entry: { cardEl, removeButton, checkbox, sizeEl, linkEl }
 const cards = new Map();
 
+/**
+ * Called whenever the *user* changes the grid — ticking a clip, removing one, or select-all.
+ *
+ * It's a listener rather than a direct call because the persistence lives in main.js (which owns the
+ * server round trip) and render.js only owns the DOM. The argument says which kind of change it was:
+ * `"selection"` can be persisted with a cheap patch, `"structure"` (a clip added or removed) needs the
+ * whole grid re-sent. Sizes and links are deliberately *not* routed through here: they arrive
+ * asynchronously in bulk, and main.js pushes them on its own schedule — repainting a card a hundred
+ * times a second must not mean a request a hundred times a second.
+ */
+let collectionChanged = () => {};
+
+export function onCollectionChange(listener) {
+  collectionChanged = listener;
+}
+
 let busy = false; // a bulk save is running: individual buttons are locked
 let saveMode = "save"; // "save" | "cancel": what the main button currently does
 
@@ -224,6 +240,7 @@ function createClipCard(clip) {
   removeButton.onclick = () => {
     state.clips = state.clips.filter((other) => other !== clip);
     render();
+    collectionChanged("structure");
   };
 
   const checkbox = document.createElement("input");
@@ -238,6 +255,7 @@ function createClipCard(clip) {
     checkbox.checked = value;
     card.classList.toggle("selected", value);
     syncSelection();
+    collectionChanged("selection", [clip]);
   };
   checkbox.onchange = () => setSelected(checkbox.checked);
 
@@ -378,12 +396,16 @@ export function setFetchButtonMode(mode) {
 
 /** Select or deselect every clip currently visible (driven by the header "Select all" box). */
 export function setAllSelected(selected) {
-  for (const clip of visibleClips()) clip.selected = selected;
+  const changed = visibleClips();
+  for (const clip of changed) clip.selected = selected;
   for (const [clip, card] of cards) {
     card.checkbox.checked = selected;
     card.cardEl.classList.toggle("selected", selected);
   }
   syncSelection();
+  // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one
+  // patch, not a thousand.
+  if (changed.length) collectionChanged("selection", changed);
 }
 
 // ---- Title filter ----

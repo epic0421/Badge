@@ -13,6 +13,7 @@ import { handleSizes } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleStatus } from "./src/routes/status.js";
+import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
@@ -137,6 +138,7 @@ const routes = createRoutes({
   handleDownloadStatus,
   handleDownloadCancel,
   handleStatus,
+  handleCollection,
   serveStatic,
 });
 

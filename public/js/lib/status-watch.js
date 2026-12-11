@@ -1,18 +1,25 @@
 // Listens for the server's doorbell, so a save started in one tab reaches the tabs already open.
 //
-// Every page holds one `GET /status` open (see ../../../src/jobs/status.js for the server half) and
-// is told which save to look at the moment one opens or closes. That replaces two things this page
-// used to do: a `localStorage` write that doubled as an announcement, and the `storage` event that
-// listened for it. Both were a way of telling a *sibling document* something the server knew and
-// couldn't say — which is a strange thing to build out of web storage once you notice it.
+// A page can find out about a save on its own — `GET /download` answers "what's running?" — but only
+// at a moment it chooses. That's fine for a page that's loading, and useless for one that's already
+// open and idle: nothing about its own state changes when another tab starts a batch, so it has no
+// moment to choose. It would have to ask again on a timer, which is either laggy or chatty.
 //
-// What the bell carries is an id, not the batch. The page goes and asks `GET /download`, so the
-// snapshot, the live events and the closing summary all still come from the one place that defines
-// them. This module never learns what the save contains.
+// So the server pushes instead (see ../../../src/jobs/status.js for the server half), and this is the
+// listener. What the bell carries is one boolean, not the batch: the page then goes and asks
+// `GET /download`, so the snapshot, the live events and the closing summary all still come from the
+// one place that defines them. This module never learns what the save contains.
 //
-// `EventSource` is here rather than a hand-rolled fetch loop for one reason: it reconnects by
-// itself. This is the channel that tells a page about work it would otherwise never notice, so a
-// connection dropped by a proxy restart has to come back without the page doing anything.
+// The connection itself is not this module's business — it arrives as a `transport`, because whether
+// *this* page should hold a socket at all is a question about the other tabs in the browser
+// (./tab-bridge.js). A leader tab's transport wraps a real `EventSource`; a follower's delivers the
+// leader's relays and opens nothing. The rules below are the same either way, which is the point: a
+// page's behaviour must not depend on which side of the browser a bell arrived from.
+//
+// `EventSource` is used for the real connection rather than a hand-rolled fetch loop for one reason:
+// it reconnects by itself. This is the channel that tells a page about work it would otherwise never
+// notice, so a connection dropped by a proxy restart has to come back without the page doing
+// anything.
 
 // How long to keep trying after a bell that arrived while this page was busy. The page can't look
 // while it owns the progress bar, and the bell won't ring again for this batch — so without a
@@ -29,22 +36,23 @@ const MAX_RETRIES = 30; // ~60s: longer than any fetch this page would plausibly
  * is a question about what it's doing right then. A page mid-save or mid-fetch owns the progress bar
  * and the page lock, and attaching a second batch would have them fight over both.
  *
+ * `transport` is `{ connect(onFrame), onLeadership?(fn) }`. `connect` is called again whenever
+ * leadership moves, because a tab that just became the leader has to open the real connection and one
+ * that just lost it has to stop holding one.
+ *
  * Returns a function that stops watching.
  */
 export function watchServerStatus({
-  url = "/status",
+  transport,
   isIdle = () => true,
   onLook,
-  eventSource: EventSourceImpl = globalThis.EventSource,
   retryIntervalMs = RETRY_INTERVAL_MS,
   maxRetries = MAX_RETRIES,
 } = {}) {
-  if (!EventSourceImpl) return () => {};
-
-  let source = null;
   let stopped = false;
   let timer = null;
   let retries = 0;
+  let connection = null;
 
   const stopRetrying = () => {
     if (!timer) return;
@@ -81,29 +89,29 @@ export function watchServerStatus({
       .catch(() => {});
   }
 
-  function connect() {
-    source = new EventSourceImpl(url);
-    source.onmessage = (event) => {
-      let state;
-      try {
-        state = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      // `running: false` means there's nothing to go and look at, and a retry still waiting on a
-      // batch that has since finished should stop rather than keep probing for nothing.
-      if (!state?.running) return stopRetrying();
-      look();
-    };
-    // EventSource reconnects on its own, so there's nothing to do here but wait for it to.
-    source.onerror = () => {};
+  /** One frame of the bell, from whichever side of the browser delivered it. */
+  function onFrame(payload) {
+    // `running: false` means there's nothing to go and look at, and a retry still waiting on a batch
+    // that has since finished should stop rather than keep probing for nothing.
+    if (!payload?.running) return stopRetrying();
+    look();
   }
 
-  connect();
+  /** (Re)opens the connection for whichever role this tab holds right now. */
+  function reconnect() {
+    if (stopped) return;
+    connection?.close();
+    connection = transport.connect(onFrame);
+  }
+
+  reconnect();
+  // Leadership is the one thing that can change underneath a live watch. EventSource handles a dead
+  // socket on its own; nothing else tells a follower that it just inherited the connection.
+  transport.onLeadership?.(reconnect);
 
   return () => {
     stopped = true;
     stopRetrying();
-    source?.close();
+    connection?.close();
   };
 }
