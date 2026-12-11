@@ -24,7 +24,16 @@ import { createFetchFlow } from "./app/fetch-flow.js";
 import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
-import {
+import { createRenderer } from "./ui/render.js";
+import { setFilenameLock } from "./ui/filename-panel.js";
+
+// The page's controls, found once here. `createRenderer` owns the element handles, the card map, the
+// current page and the filter — all of which used to be module state that importing the file created.
+// It's handed `state` rather than a clip list because the grid is replaced wholesale (a re-read, a
+// clear), and a renderer holding a snapshot of it would be drawing last week's collection.
+const renderer = createRenderer({ state });
+
+const {
   elements,
   render,
   setStatus,
@@ -41,8 +50,7 @@ import {
   resetPage,
   resetFilter,
   onCollectionChange,
-} from "./ui/render.js";
-import { setFilenameLock } from "./ui/filename-panel.js";
+} = renderer;
 
 const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll, skipDownloadedBox } = elements;
 

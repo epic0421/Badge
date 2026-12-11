@@ -22,9 +22,10 @@ driven from a fake clock instead of waiting on a real one. That includes the two
 (`app/fetch-flow.js`, `app/save-flow.js`) and the grid's write scheduler (`app/collection.js`): each
 is a factory that takes the page's controls as arguments, so a test hands in fakes and drives the
 whole flow. `main.js` and `ui/render.js` are the two files a test can't import — they need the import
-map and a live DOM — so they're covered through the behaviours around them rather than directly, which
-is why a handful of tests (`retry-save`, `profile-attach`, `tab-bridge`) assert against their source
-text instead.
+map and a live DOM (`render.js` is a factory now, so the DOM lookup at least happens on demand rather
+than at import time, but it still looks the elements up) — so they're covered through the behaviours
+around them rather than directly, which is why a handful of tests (`retry-save`, `profile-attach`,
+`tab-bridge`) assert against their source text instead.
 
 Everything is pure Node — no external tools needed to run the suite.
 
@@ -130,7 +131,7 @@ public/                  what the browser loads
       links.js           follows the server's url walk and paints each answer on its card
 
     ui/                  everything that touches the DOM
-      render.js          drawing clip cards + status text
+      render.js          createRenderer(): finds the controls, draws clip cards + status text
       filename-panel.js  the Advanced panel for filename parts
 
     lib/                 DOM-free logic (so it can be unit-tested)
