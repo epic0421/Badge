@@ -1053,7 +1053,21 @@ function onClearTextClicked() {
 }
 
 /** Empties the collection only, leaving the links box untouched. */
-function onClearCollectionClicked() {
+// True while a clear is in flight. The handler now waits on the server, so without this a second
+// click during that gap would fire a second DELETE and announce a clear the first one hasn't settled.
+let clearInFlight = false;
+
+async function onClearCollectionClicked() {
+  if (clearInFlight) return;
+  clearInFlight = true;
+  try {
+    await doClearCollection();
+  } finally {
+    clearInFlight = false;
+  }
+}
+
+async function doClearCollection() {
   // Stop anything in flight first: a running probe would otherwise keep writing sizes into
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
   // it belongs to the tab that asked for it.
@@ -1069,20 +1083,28 @@ function onClearCollectionClicked() {
   linksFrozen = false;
   setBusy(false);
   state.clips = [];
+  // The last batch's failures belonged to clips that are now gone, so the Retry button has nothing
+  // honest left to offer. Cleared here as well as on any new save, because a clear is the one action
+  // that empties the grid without starting a save to supersede them.
+  retryableFailed = [];
+  setRetryButton(0);
   // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
   grid.stopPush();
-  clearStoredCollection();
+  // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
+  // would have a sibling re-read a grid the server hasn't cleared yet and repopulate it; and if the
+  // clear fails outright, the others must not be told about a clear that didn't happen.
+  const cleared = await clearStoredCollection();
   // The server no longer holds any of this grid, so nothing may be *merged* back into it: a patch
   // after a clear would resurrect the cards the user just deleted. Forgetting what was pushed makes
   // the page and the server agree that the grid is empty, which is what the leave-flush compares.
   grid.markPushed([]);
-  tabBridge.announceCollection();
+  if (cleared) tabBridge.announceCollection();
   resetFilter();
   resetPage();
   render();
-  setStatus("Cleared your collection.");
+  setStatus(cleared ? "Cleared your collection." : "Couldn't clear your collection — the server didn't confirm it.");
   syncFilenameLock();
   syncClearButton();
   syncFetchButton();

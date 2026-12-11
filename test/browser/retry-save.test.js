@@ -54,3 +54,22 @@ test("the retry list is dropped only once the server has accepted the batch", ()
   const busyAt = body.indexOf('ready.status === "busy"');
   assert.ok(busyAt > accepted.index, "the clear must precede the busy branch, not run after it");
 });
+
+// ---- Clear collection: reset the retry offer, and only announce a confirmed clear ----
+
+test("clearing the collection also drops the retry offer", () => {
+  const body = fnBody("doClearCollection");
+  assert.match(body, /retryableFailed\s*=\s*\[\];/, "the failed clips are gone, so the button must not offer them");
+  assert.match(body, /setRetryButton\(0\);/);
+});
+
+test("clearing waits for the server before telling the other tabs", () => {
+  const body = fnBody("doClearCollection");
+  const deleteAt = body.search(/await\s+clearStoredCollection\(\)/);
+  const announceAt = body.indexOf("tabBridge.announceCollection()");
+  assert.notEqual(deleteAt, -1, "the clear must await the server");
+  assert.notEqual(announceAt, -1, "and still announce to siblings");
+  assert.ok(announceAt > deleteAt, "the announcement must come after the server confirms the clear");
+  // And only when it succeeded — a failed clear must not tell siblings about a clear that didn't happen.
+  assert.match(body, /if\s*\(\s*cleared\s*\)\s*tabBridge\.announceCollection\(\);/);
+});
