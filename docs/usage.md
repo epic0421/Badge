@@ -171,10 +171,10 @@ The phrases worth knowing:
 | `Tick at least one clip to download.` | Nothing was selected for the save. |
 | `A download is already running. Wait for it to finish, then save again.` | Another tab (or a batch this page lost) holds the one save slot, so your ticked clips were not fetched. |
 
-A save that was already running when the page loaded is picked up again silently — the page
-re-attaches to it, the progress line resumes where it left off, and the grid comes back with it. The
-same goes for a profile read. Reloading never stops either one; they run on the server's clock, and
-leaving the page only detaches it.
+A save that was already running when the page loaded is picked up again silently — the page asks the
+server how it's going, the progress line resumes where it left off, and the grid comes back with it.
+The same goes for a profile read. Reloading never stops either one; they run on the server's clock,
+and leaving the page only stops *asking* about them.
 
 So **you can refresh at any time** — the browser won't ask, and the next load finds the same grid
 waiting. The grid lives on the server, keyed to your browser by a cookie, so a reload keeps it, a

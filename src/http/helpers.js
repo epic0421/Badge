@@ -106,8 +106,13 @@ export function writeNdjson(response, payload) {
  * `find`, `running`, `pattern` and the two nouns come from the caller so this stays independent of
  * either job store; only the wording differs between them. `noun` names the work ("profile fetch"),
  * `idNoun` the shorter form that reads well inside "Expected ?job=<<idNoun> id>".
+ *
+ * `idle`, when given, is what a `GET` that named no job is answered with when nothing is running.
+ * It exists because "is anything running?" and "where's the job I asked about?" are different
+ * questions, and only the second one has failed when the answer is nothing: a page asks the first
+ * one on a timer, and a `404` on every tick shows up as a console error in every open tab.
  */
-export function resolveJobParam(url, response, { find, running, pattern, noun, idNoun = noun, requireId = false }) {
+export function resolveJobParam(url, response, { find, running, pattern, noun, idNoun = noun, requireId = false, idle }) {
   const requested = url?.searchParams?.get("job") ?? "";
 
   if (requireId) {
@@ -130,7 +135,8 @@ export function resolveJobParam(url, response, { find, running, pattern, noun, i
 
   const job = requested ? find(requested) : running();
   if (!job) {
-    sendError(response, 404, requested ? `That ${noun} is finished and forgotten.` : `No ${noun} is running.`);
+    if (!requested && idle) sendJson(response, idle());
+    else sendError(response, 404, requested ? `That ${noun} is finished and forgotten.` : `No ${noun} is running.`);
     return null;
   }
   return job;

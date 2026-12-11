@@ -17,7 +17,7 @@ import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
 import { createProbeGate } from "./lib/probe-gate.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
-import { watchServerStatus } from "./lib/status-watch.js";
+import { watchServerJobs } from "./lib/job-watch.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
 import { resolveClipUrls } from "./app/resolve.js";
 import {
@@ -298,19 +298,17 @@ async function fetchClipInfo(links, signal) {
 }
 
 /**
- * Keeps the status line honest while a scrape streams in.
+ * Keeps the status line honest while a scrape is being read.
  *
- * Every snapshot and progress line carries the running total, so the count the user reads climbs
- * with the grid instead of freezing on whatever it was when the fetch began. Terminal lines are
- * left to the caller, which has the fuller sentence ("Added N…", "Stopped reading…").
+ * Every answer carries the running total, so the count the user reads climbs with the grid instead
+ * of freezing on whatever it was when the fetch began. A scrape that's already over is left to the
+ * caller, which has the fuller sentence ("Added N…", "Stopped reading…").
  */
-function reportScrapeProgress(event, prefix) {
-  // A snapshot from a scrape that already finished (state isn't "running") is immediately followed
-  // by its result line, so reporting progress for it would just flash "…so far" before the real
-  // status lands. Only a running snapshot or a progress line is worth announcing.
-  if (event.status === "snapshot" && event.state && event.state !== "running") return;
-  if (event.status !== "snapshot" && event.status !== "progress") return;
-  const count = typeof event.count === "number" ? event.count : 0;
+function reportScrapeProgress(snapshot, prefix) {
+  // A finished scrape's answer is the last one the poller sends, and the caller reports the real
+  // outcome a moment later — flashing "…so far" over it would only be a step backwards.
+  if (snapshot.running === false) return;
+  const count = typeof snapshot.count === "number" ? snapshot.count : 0;
   const caption = `${prefix} ${count} clip${count === 1 ? "" : "s"} so far`;
   setStatus(caption);
   // The bar runs for the whole fetch, not just the link pass: while we're still scraping we don't
@@ -332,7 +330,7 @@ function reportScrapeProgress(event, prefix) {
  * Resolves with the scrape's outcome plus how many clips this profile contributed.
  */
 async function fetchProfile(url, at = 0) {
-  return watchScrape((onEvent) => startProfileFetch(url, { onEvent }), profileNameFrom(url) || url, at);
+  return watchScrape((onSnapshot) => startProfileFetch(url, { onSnapshot }), profileNameFrom(url) || url, at);
 }
 
 /**
@@ -354,17 +352,13 @@ async function watchScrape(makeHandle, name = "", at = 0, onReady = () => {}) {
   // one the scrape is reading — and it arrives before the `ready` continuation below runs.
   const label = () => (name ? `@${name}` : "that profile");
 
-  const record = (event) => {
-    if (!name && event.status === "snapshot" && event.url) name = profileNameFrom(event.url) || event.url;
-    // The snapshot carries everything read so far; progress lines carry only the page that just
-    // arrived. Either way the collection grows in front of the user.
-    //
-    // A page that came back to a scrape that had *finished* gets neither: a finished job's snapshot
-    // is deliberately empty (its clips arrive on the result line, so they aren't serialised twice),
-    // and asking for a job by id is exactly how you land on one. Taking them from the result line is
-    // what stops the page announcing "Read 400 clips" over an empty grid. On a live scrape these are
-    // the same clips already added, and `addClips` dedupes them away.
-    const incoming = event.status === "progress" ? event.newClips : event.clips;
+  const record = (snapshot) => {
+    if (!name && snapshot.url) name = profileNameFrom(snapshot.url) || name || snapshot.url;
+    // A running answer carries only the clips this page hasn't been sent yet; a finished one carries
+    // the whole sorted list. Either way the collection grows in front of the user, and `addClips`
+    // dedupes away anything already on the grid — which matters, because the answer that started the
+    // watch and the poller's first answer can overlap.
+    const incoming = snapshot.running === false ? snapshot.clips : snapshot.newClips;
     if (Array.isArray(incoming) && incoming.length) {
       for (const clip of addClips(incoming, at)) keys.add(clipKey(clip.link));
       // The collection is growing in front of the user, so the grid has to follow it.
@@ -373,7 +367,7 @@ async function watchScrape(makeHandle, name = "", at = 0, onReady = () => {}) {
     // And the status line has to keep pace with the grid. Without this the count sat on "0 clips
     // so far" for the whole scrape while a thousand cards quietly appeared, which read as a fetch
     // that had stalled.
-    reportScrapeProgress(event, `Reading ${label()}…`);
+    reportScrapeProgress(snapshot, `Reading ${label()}…`);
   };
 
   const scrape = makeHandle(record);
@@ -869,10 +863,15 @@ async function onFetchClicked() {
 // whether anything is in flight, so it must be truthy for the whole download.
 let saveController = null;
 
-// True while a resume probe is in flight. The probe runs at load *and* every time the server's
-// doorbell rings, and until the first one comes back the page genuinely looks idle to `isIdle` —
-// so without this a page that reloaded into a running batch would attach to it twice and drive one
-// progress bar from two streams. Declared here rather than beside `resumeSave` because the boot
+// The handle of the batch this page is watching, whether it started it or found it. Held so the
+// page can ask it for an immediate answer when the tab comes back to the foreground, and so the
+// idle watch can stand down while a faster one is already running.
+let saveHandle = null;
+
+// True while a resume probe is in flight. The probe runs at load *and* every time the idle watch
+// finds a save, and until the first one comes back the page genuinely looks idle to `isIdle` — so
+// without this a page that reloaded into a running batch would start watching it twice and drive
+// one progress bar from two polls. Declared here rather than beside `resumeSave` because the boot
 // sequence at the foot of this file runs before that function is reached.
 let saveResumeInFlight = false;
 
@@ -882,6 +881,9 @@ let saveResumeInFlight = false;
  */
 function enterSavingState(cancel) {
   saveController = { cancel };
+  // A save is running, so its own poll is asking about it every second and a half; the idle watch
+  // would only be asking the same question slower, on top.
+  stopJobWatch();
   setBusy(true);
   syncFilenameLock();
   setSaveButtonMode("cancel");
@@ -892,6 +894,10 @@ function enterSavingState(cancel) {
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
+  saveHandle = null;
+  // The save's own poll was the only thing asking about this batch; now that it's over, the slow
+  // idle watch is what notices the next one.
+  startJobWatch();
   setSaveButtonMode("save");
   setBusy(linksFrozen);
   syncFilenameLock();
@@ -908,7 +914,10 @@ function leaveSavingState() {
  * immediately); this hands the state back on the way out.
  */
 async function followSave(download, progress) {
+  saveHandle = download;
   const ready = await download.ready;
+  // Anything that doesn't end up locking the page has no watch left to refresh.
+  if (ready.status !== "attached" && saveHandle === download) saveHandle = null;
 
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
@@ -962,6 +971,12 @@ async function drainSave(download, progress, { locked }) {
     return;
   }
   if (outcome.status === "gone") return;
+  // The server stopped answering. The batch is probably still running behind it — saying "Saved 0
+  // clips" would be a lie either way, so the page says what it actually knows.
+  if (outcome.status === "lost") {
+    setStatus("Lost touch with the server. The download may still be running — reload to check.");
+    return;
+  }
 
   const ok = Number(outcome.ok ?? progress.done());
   const bad = Number(outcome.failed ?? progress.failed());
@@ -997,7 +1012,7 @@ async function startSave() {
   }
 
   const progress = createProgress(clips.length, setProgress);
-  const download = startDownload(clips, { onEvent: progress.onEvent });
+  const download = startDownload(clips, { onSnapshot: progress.onSnapshot });
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
   // can start.
   enterSavingState(download.cancel);
@@ -1182,19 +1197,44 @@ function resumeRunningJobs() {
 }
 
 // The resume above runs once, at load, so a tab that was already open when another tab started a
-// save would never hear about it. The server's doorbell closes that gap: it rings whenever a batch
-// opens or closes, and an idle tab that hears it goes and looks. See lib/status-watch.js for why the
-// page asks rather than being told the batch's contents, and why a page already running something of
-// its own stays out of it.
+// save would never hear about it. This closes that gap: an idle tab asks whether a save is running,
+// and goes and looks when the answer says it is. See lib/job-watch.js for why that's a poll rather
+// than a doorbell the server rings, and why a page already running something of its own stays out
+// of it.
 //
-// The connection comes from the tab bridge, not from this page directly: only one tab in the browser
-// holds the socket, and the rest are fed the bell over BroadcastChannel. That's what keeps a browser
-// with many tabs inside Firefox's six-connections-per-server budget.
-watchServerStatus({
-  transport: tabBridge.statusTransport(),
-  isIdle: () => !saveController && !isFetching(),
-  onLook: () => resumeSave(),
+// It's stopped while a save is being watched, because at that point the save's own poll (which runs
+// far faster) is already asking the same question — and it's restarted when that watch ends, so a
+// tab that was following a batch is ready for the next one.
+let jobWatch = null;
+
+function startJobWatch() {
+  if (jobWatch) return;
+  jobWatch = watchServerJobs({
+    isIdle: () => !saveController && !isFetching(),
+    onLook: () => resumeSave(),
+  });
+}
+
+function stopJobWatch() {
+  if (!jobWatch) return;
+  jobWatch.stop();
+  jobWatch = null;
+}
+
+/** Asks the idle watch and a live save watch now, rather than on their next tick. */
+function refreshJobWatches() {
+  jobWatch?.refresh();
+  saveHandle?.refresh();
+}
+
+// A tab that has been in the background has been throttled, so its bar is showing whatever it read
+// before it was hidden. Coming to the front is the moment the user wants to know where the job
+// actually got to, so it asks straight away instead of waiting for the tab's own timer.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshJobWatches();
 });
+
+startJobWatch();
 
 /**
  * Follows a batch this page found rather than started.
@@ -1221,19 +1261,24 @@ async function resumeSave() {
 }
 
 async function lookForRunningSave() {
-  // The stream starts arriving before `ready` is handled, so whether the bar may be drawn has to be
+  // The first snapshot arrives before `ready` is handled, so whether the bar may be drawn has to be
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
   const progress = createProgress(0, setProgress, () => painting);
-  const download = watchRunningDownload({ onEvent: progress.onEvent });
+  const download = watchRunningDownload({ onSnapshot: progress.onSnapshot });
+  saveHandle = download;
 
   const ready = await download.ready;
   // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
-  // to resume, and an ordinary load is the common case — so neither is worth a status message.
-  if (ready.status !== "attached") return;
+  // to resume, and an ordinary load is the common case — so neither is worth a status message. The
+  // handle has to go either way: `refreshJobWatches` would otherwise poke a watch that has ended.
+  if (ready.status !== "attached") {
+    if (saveHandle === download) saveHandle = null;
+    return;
+  }
 
   // A job that finished in the moment between the request and this line has nothing left to watch:
-  // locking the page around a stream that closes a line later would only flash the button.
+  // locking the page around a batch that's already over would only flash the button.
   const locked = ready.running !== false;
   painting = locked;
   if (locked) {
@@ -1245,15 +1290,16 @@ async function lookForRunningSave() {
     // appear together — a bar that shows up a frame ahead of the cards it's downloading reads as two
     // separate things happening.
     restoreCollection(ready.clips);
-    // Paint now, from the counts already collected. The snapshot and any lines after it arrived
-    // while `painting` was still false, so every one of them was folded into the counts and then
-    // dropped — without this the bar stays hidden until the *next* event, which on a batch between
-    // clips can be a couple of seconds. The reload then reads as the progress bar vanishing and
-    // coming back, when nothing about the batch changed.
+    // Paint now, from the counts the first snapshot carried. It arrived while `painting` was still
+    // false, so it was folded into the counts and then dropped — without this the bar stays hidden
+    // until the *next* poll, a second and a half of a page that looks like it lost the download.
     progress.paint();
     setStatus("A download is already running — following it.");
   }
   await drainSave(download, progress, { locked });
+  // A batch that had already finished never took the saving state, so nothing handed the handle
+  // back on the way out.
+  if (saveHandle === download) saveHandle = null;
 }
 
 /**
@@ -1315,7 +1361,7 @@ async function resumeScrape() {
   let watched;
   try {
     watched = await watchScrape(
-      (onEvent) => watchRunningProfile({ onEvent, job: scrapeClaim.claimed() }),
+      (onSnapshot) => watchRunningProfile({ onSnapshot, job: scrapeClaim.claimed() }),
       "",
       0,
       // The verdict has landed, so the page can answer "is anything running?" truthfully. Closing

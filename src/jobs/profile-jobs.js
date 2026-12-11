@@ -3,23 +3,24 @@
 // A profile fetch can run for a long time (a large profile walks Medal's clip feed page by page).
 // If the browser made one blocking request and the tab was reloaded mid-fetch, everything collected
 // so far was lost and the fetch did not resume. So the scrape runs detached from the request, exactly
-// like a download job: it streams progress as it goes, any viewer can detach and re-attach, and the
-// finished result is kept for a short while.
+// like a download job: it keeps whatever it has read, and a page asks it how far it's got.
 //
-// The registry, the viewer handshake and the finished-job sweep live in ./job-store.js. What's here
-// is the scrape itself and the shape of its lines.
+// The registry and the finished-job sweep live in ./job-store.js. What's here is the scrape itself
+// and the shape of its answer.
 //
-// The wire format is newline-delimited JSON:
-//   { status: "snapshot",  job, url, state, count, clips }    // first line, always
-//   { status: "progress",  job, count, newClips }             // a page of clips just landed
-//   { status: "result",    job, username, clips, note, error } // finished; full sorted list
-//   { status: "cancelled", job, count }                       // stopped by the user
+// A page's answer is one JSON object:
+//   { job, url, state, count, clips, newClips, username, note, error }
 //
-// `clips` is always "everything the job has" and `newClips` "only what just arrived", so a viewer
-// that arrives halfway through is redrawn by the snapshot rather than by replaying what it missed.
-// The result line carries the full list even though a viewer may have seen every clip in it: the
-// scrape reads a big profile from both ends and then game by game, so pages arrive out of order
-// and only the finished list is sorted newest-first.
+// `clips` is everything the job has and `newClips` only what has arrived since the caller last
+// asked, so a page that comes back halfway through is redrawn from `clips` while one that's been
+// watching pays for the pages it hasn't seen yet rather than for all of them again — see
+// `snapshotPayload` for how "since you last asked" is worked out.
+//
+// `username`, `note` and `error` are only filled in once the scrape is over. The clips still arrive
+// without their video urls (most of a profile's clips are disguised); the browser fills those in
+// from POST /resolve as before. The finished list is the sorted one, so a page that comes back late
+// gets the order the collection is meant to read rather than the order the pages happened to
+// arrive in.
 
 import { randomUUID } from "node:crypto";
 
@@ -53,39 +54,60 @@ function runningJobFor(url) {
   return null;
 }
 
-// Whichever scrape is running right now, for a `GET /profile` with no job id —
-// the same "attach to whatever's in flight" the download route offers.
+// Whichever scrape is running right now, for a `GET /profile` with no job id — the same
+// "tell me about whatever's in flight" the download route offers.
 export function runningJob() {
   return store.running();
 }
 
-function snapshotPayload(job) {
+/**
+ * The scrape's state as one JSON object — the only way a page learns how a fetch is going.
+ *
+ * `seen` is how many clips the caller says it already has: it passes back the `count` from its last
+ * poll, and `newClips` is what has arrived since. A page that reloads sends no `seen` and so is
+ * handed the whole list, which is exactly what a page that has lost its grid needs.
+ *
+ * While the scrape runs, only the unseen part is sent — a thousand-clip profile would otherwise be
+ * re-serialised to every open tab on every poll. Once it's over, the whole list goes out
+ * regardless: finishing is the moment the order becomes the one the collection is meant to read
+ * (the scrape works from both ends of the feed and then game by game, so pages land out of order),
+ * and a page holding 100 clips in arrival order has to be handed the sorted list rather than told
+ * to keep what it guessed.
+ */
+export function snapshotPayload(job, seen = 0, extra = {}) {
+  const done = job.state !== "running";
+  const from = Number.isInteger(seen) && seen > 0 ? Math.min(seen, job.collected.length) : 0;
   return {
-    status: "snapshot",
     job: job.id,
     url: job.url,
     state: job.state,
+    // Spelled out alongside `state` rather than left to the caller to infer, because it's the field
+    // the poller stops on (see public/js/lib/job-poll.js) and both job endpoints answer that
+    // question the same way.
+    running: job.state === "running",
     count: job.collected.length,
-    // A finished job's clips arrive on the result line that follows in the same tick, so there's
-    // no reason to serialise a thousand of them twice for a page that comes back late.
-    clips: job.state === "running" ? job.collected : [],
+    clips: done ? job.collected : [],
+    newClips: done ? [] : job.collected.slice(from),
+    // `username`, `note` and `error` — the shape the old blocking reply had. `clips` is left out of
+    // the spread because the field above already carries the list, and it's the one field a finished
+    // job holds twice.
+    ...(done ? omitClips(job.result) : {}),
+    // `joined`, when the caller is the POST that started or joined this scrape: it's the only thing
+    // that lets a page tell "my scrape" from "someone else's".
+    ...extra,
   };
 }
 
-/** The job's closing line, replayed to a viewer that attaches after the scrape already ended. */
-function terminalPayload(job) {
-  if (job.state === "cancelled") {
-    return { status: "cancelled", job: job.id, count: job.collected.length };
-  }
-  return { status: "result", job: job.id, ...job.result };
+function omitClips(result) {
+  if (!result) return {};
+  const { clips, ...rest } = result;
+  return rest;
 }
-
-const VIEWERS = { snapshot: snapshotPayload, terminal: terminalPayload };
 
 function finish(job, result) {
   job.state = "finished";
   job.result = result;
-  // The finished list is the sorted one, so a page attaching later gets it in the order the
+  // The finished list is the sorted one, so a page that comes back later gets it in the order the
   // collection is meant to read rather than the order the pages happened to arrive in.
   job.collected = Array.isArray(result.clips) ? result.clips : job.collected;
   job.finishedAt = Date.now();
@@ -100,9 +122,6 @@ function finish(job, result) {
     error: result.error || undefined,
     ms: job.startedAt ? Date.now() - job.startedAt : undefined,
   });
-
-  store.broadcast(job, terminalPayload(job));
-  store.endViewers(job);
 }
 
 function fail(job, message) {
@@ -120,8 +139,6 @@ function cancelJob(id) {
   job.state = "cancelled";
   job.finishedAt = Date.now();
   log.info("profile fetch cancelled", { job: job.id, url: job.url, clips: job.collected.length });
-  store.broadcast(job, terminalPayload(job));
-  store.endViewers(job);
   return job;
 }
 
@@ -131,19 +148,13 @@ async function runScrape(job) {
       // Read between pages, so it must stay live rather than snapshot the flag.
       signal: { get aborted() { return job.aborted; } },
       // The scrape reports only the clips a page added, so the job stays the one place that knows
-      // the whole list and can hand a complete snapshot to a viewer that arrives late.
+      // the whole list and can answer a page that arrives (or comes back) halfway through.
       onProgress: (newClips) => {
         if (job.state !== "running") return;
         job.collected.push(...newClips);
-        store.broadcast(job, {
-          status: "progress",
-          job: job.id,
-          count: job.collected.length,
-          newClips,
-        });
       },
     });
-    // A cancelled job has already ended its viewers; do not resurrect it.
+    // A cancelled job has already been closed out; do not resurrect it.
     if (job.state === "running") finish(job, result);
   } catch (error) {
     if (job.state === "running") fail(job, error?.message || "Profile fetch failed.");
@@ -190,23 +201,6 @@ export function startProfileJob(url) {
   // `shutdownJobs` can wait for it to notice the cancel.
   job.settled = runScrape(job);
   return { ok: true, job, joined: false };
-}
-
-/**
- * Attaches a response to a job: writes the current snapshot, then streams every
- * later event. Detaching (reload, navigating away) only drops this viewer.
- *
- * `joined` is passed by the POST route only, and only when this very request joined a scrape that
- * was already running. It has to be per-attach rather than a field on the job: the job doesn't know
- * or care how each viewer arrived, but the page does — a page that joined someone else's scrape must
- * not cancel it when it goes away.
- */
-export function attach(job, response, { joined } = {}) {
-  const viewers =
-    joined === undefined
-      ? VIEWERS
-      : { snapshot: (job) => ({ ...snapshotPayload(job), joined }), terminal: VIEWERS.terminal };
-  store.attach(job, response, viewers);
 }
 
 export function findJob(id) {

@@ -1,112 +1,89 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { applyEvent, clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
+import { clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
 
-const fresh = () => ({ ok: 0, failed: 0, total: 0, running: true, cancelled: false });
+// A snapshot is the whole state of a batch, so these tests are about what a page does with one
+// answer and with the ones that follow it: what it reports when the batch belongs to another tab,
+// what it reports when it comes back to one it lost, and what it reports when the server stops
+// answering.
 
-/** An NDJSON Response whose body is `lines`. */
-const ndjson = (lines, status = 200) =>
-  new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
-    status,
-    headers: { "content-type": "application/x-ndjson" },
-  });
+/** A JSON Response carrying `value`. */
+const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
-/** Installs a fake `fetch` for one test and records what it saw. */
+/**
+ * Installs a fake `fetch` for one test and records what it saw.
+ *
+ * A route's value may be a Response (used verbatim) or an array of them, handed out one per call —
+ * which is how a test describes a batch that moves between polls.
+ */
 function stubFetch(routes) {
   const seen = [];
   const previous = globalThis.fetch;
+  const calls = new Map();
   globalThis.fetch = async (url, options = {}) => {
     const method = (options.method || "get").toUpperCase();
     seen.push({ method, url, body: options.body });
-    const handler = routes[`${method} ${url}`];
-    if (handler) return handler;
-    throw new Error(`unexpected fetch: ${method} ${url}`);
+    // Matched on the path alone: a poll names the job it's asking about, and which job that is is
+    // the poller's business rather than the test's.
+    const key = `${method} ${url.split("?")[0]}`;
+    const handler = routes[key];
+    if (handler === undefined) throw new Error(`unexpected fetch: ${method} ${url}`);
+    // An array is a script: each call to *that route* gets the next Response, and the last one
+    // repeats. Counted per route so a test can put a `DELETE` in the middle of a poll script.
+    if (Array.isArray(handler)) {
+      const nth = calls.get(key) ?? 0;
+      calls.set(key, nth + 1);
+      return handler[Math.min(nth, handler.length - 1)];
+    }
+    return handler;
   };
   return { seen, restore: () => (globalThis.fetch = previous) };
 }
 
+/** A timer that never fires, so a test can assert on the first answer alone. */
+const frozenTimer = () => ({ set: () => 0, clear: () => {}, fired: 0 });
+
+/**
+ * A timer that runs the next poll on a later macrotask, up to `limit` times.
+ *
+ * A microtask loop would starve the test runner if a case ever left a watch running, and a bounded
+ * timer turns that hang into a failure that says so.
+ */
+function steppingTimer(limit = 10) {
+  let scheduled = 0;
+  return {
+    set(fn) {
+      if (scheduled >= limit) throw new Error("poll loop outlived the test's step budget");
+      scheduled += 1;
+      const handle = setTimeout(fn, 0);
+      return handle;
+    },
+    clear(handle) {
+      clearTimeout(handle);
+    },
+  };
+}
+
 const CLIPS = [{ link: "https://medal.tv/clips/abc", name: "A clip", url: "https://cdn.medal.tv/a.mp4" }];
 
-test("a snapshot seeds the totals a late viewer never saw", () => {
-  const counts = fresh();
-  applyEvent({ status: "snapshot", total: 10, done: 4, failed: 1, active: [] }, counts);
-
-  assert.equal(counts.total, 10);
-  assert.equal(counts.ok, 4);
-  assert.equal(counts.failed, 1);
-  assert.equal(counts.running, true);
-});
-
-test("a snapshot for a batch that finished while the page was away says so", () => {
-  // The whole point of `running`: a returning page must report the outcome rather than lock itself
-  // around a stream that ends one line later.
-  const counts = fresh();
-  applyEvent({ status: "snapshot", total: 4, done: 4, running: false }, counts);
-  assert.equal(counts.running, false);
-
-  applyEvent({ status: "snapshot", total: 4, done: 2, running: true }, counts);
-  assert.equal(counts.running, true);
-});
-
-test("a snapshot without `running` is treated as live", () => {
-  // An older server omits the field; assuming "finished" would strand a live download with no bar.
-  const counts = fresh();
-  applyEvent({ status: "snapshot", total: 3, done: 1 }, counts);
-  assert.equal(counts.running, true);
-});
-
-test("a cancelled snapshot is remembered as cancelled", () => {
-  const counts = fresh();
-  applyEvent({ status: "snapshot", total: 3, done: 1, cancelled: true, running: false }, counts);
-  assert.equal(counts.cancelled, true);
-});
-
-test("the server's batch line is the last word on the counts", () => {
-  const counts = fresh();
-  applyEvent({ status: "snapshot", total: 5, done: 2 }, counts);
-  applyEvent({ status: "done", index: 2 }, counts);
-  applyEvent({ status: "batch", ok: 5, failed: 0 }, counts);
-
-  assert.deepEqual(counts.batch, { status: "done", ok: 5, failed: 0 });
-});
-
-test("a cancelled batch line keeps its status", () => {
-  const counts = fresh();
-  applyEvent({ status: "batch", ok: 1, failed: 0, cancelled: true }, counts);
-  assert.deepEqual(counts.batch, { status: "cancelled", ok: 1, failed: 0 });
-});
-
-test("a batch line that never ran carries its reason", () => {
-  // A batch whose output folder couldn't be created reports every clip as failed. Reporting only
-  // the counts would tell the user "0 saved, 12 failed" and hide the one fixable fact: the folder.
-  const counts = fresh();
-  applyEvent({ status: "batch", ok: 0, failed: 12, cancelled: false, error: "Could not create the output folder" }, counts);
-  assert.deepEqual(counts.batch, { status: "done", ok: 0, failed: 12, message: "Could not create the output folder" });
-});
-
-test("a batch line without an error gets no message", () => {
-  const counts = fresh();
-  applyEvent({ status: "batch", ok: 3, failed: 0, cancelled: false }, counts);
-  assert.equal("message" in counts.batch, false, "an ordinary batch must not look like a failure");
-});
+const running = (over = {}) => ({ job: "j1", total: 4, done: 1, failed: 0, running: true, active: [], clips: [], ...over });
 
 // ---- progressLabel ----
 
-test("the caption names the .mp4 filename from the very first line", () => {
-  // A `start` line carries both the raw title (`name`) and the saved filename (`file`). The
-  // caption must pick `file`: preferring the title makes it change the moment bytes start
-  // flowing, because `progress` lines carry only `file` — that flip is the pop-in.
+test("the caption names the .mp4 filename rather than the title", () => {
+  // A clip that has just started carries both the raw title (`name`) and the saved filename
+  // (`file`). The caption must pick `file`: preferring the title makes it change the moment bytes
+  // start flowing, because a clip reporting bytes carries only `file` — that flip is the pop-in.
   const start = { index: 0, name: "Minecraft EpicOOF", file: "Minecraft_EpicOOF.mp4", status: "start" };
   assert.equal(progressLabel(0, 4, [start]), "Downloading 0/4 — Minecraft_EpicOOF.mp4");
 
-  // The first `progress` line for the same clip must produce the identical caption.
   const progress = { index: 0, file: "Minecraft_EpicOOF.mp4", status: "progress", bytes: 1024, total: 4096 };
   assert.equal(progressLabel(0, 4, [progress]), "Downloading 0/4 — Minecraft_EpicOOF.mp4");
 });
 
 test("a clip with no filename falls back to its title", () => {
-  // Defensive: `file` is always present today, but a line missing it shouldn't render "undefined".
+  // Defensive: `file` is always present today, but an entry missing it shouldn't render "undefined".
   assert.equal(progressLabel(1, 3, [{ index: 0, name: "just a title" }]), "Downloading 1/3 — just a title");
 });
 
@@ -118,12 +95,11 @@ test("the caption drops the filename once nothing is in flight", () => {
 
 test("a second tab is told the batch is someone else's, not that its own clips saved", async () => {
   // The bug this guards: a 409 used to be read as a stream error, and the page quietly followed the
-  // batch already running. It then reported "Saved N clips" from *that* batch's counts while the
-  // clips the user had just ticked were never fetched.
-  const api = stubFetch({ "POST /download": new Response("A download is already running.", { status: 409 }) });
+  // other batch — reporting "Saved 4 clips" for clips the user in this tab had never asked for.
+  const api = stubFetch({ "POST /download": json({ error: "A download is already running." }, 409) });
   try {
-    const download = startDownload(CLIPS);
-    assert.deepEqual(await download.ready, { status: "busy" });
+    const download = startDownload(CLIPS, { timer: frozenTimer() });
+    assert.equal((await download.ready).status, "busy");
     assert.deepEqual(await download.promise, { status: "busy" });
   } finally {
     api.restore();
@@ -131,88 +107,164 @@ test("a second tab is told the batch is someone else's, not that its own clips s
 });
 
 test("a reload re-attaches to the batch still running on the server", async () => {
-  const api = stubFetch({
-    "GET /download": ndjson([
-      { status: "snapshot", job: "j9", total: 5, done: 2, failed: 0, running: true, active: [] },
-      { index: 2, file: "c.mp4", status: "done" },
-      { status: "batch", job: "j9", ok: 5, failed: 0, cancelled: false },
-    ]),
-  });
+  const api = stubFetch({ "GET /download": json(running({ clips: [{ link: "https://medal.tv/clips/abc", file: "abc.mp4" }] })) });
   try {
-    const watched = watchRunningDownload();
-    const ready = await watched.ready;
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const ready = await download.ready;
     assert.equal(ready.status, "attached");
-    assert.equal(ready.job, "j9", "the id is needed so Cancel stops this batch");
-    assert.equal(ready.total, 5, "the snapshot seeds totals this page never saw happen");
+    assert.equal(ready.job, "j1");
+    assert.equal(ready.total, 4);
     assert.equal(ready.running, true);
-
-    assert.deepEqual(await watched.promise, { status: "done", ok: 5, failed: 0 });
-    assert.deepEqual(api.seen.map((r) => `${r.method} ${r.url}`), ["GET /download"], "watching must not start a batch");
+    assert.equal(ready.clips.length, 1, "the batch's own cards come back so the bar has tiles under it");
   } finally {
     api.restore();
   }
 });
 
 test("a reload with nothing running loads idle rather than as an error", async () => {
-  const api = stubFetch({ "GET /download": new Response("no job", { status: 404 }) });
+  const api = stubFetch({ "GET /download": json({ error: "No download is running." }, 404) });
   try {
-    const watched = watchRunningDownload();
-    assert.deepEqual(await watched.ready, { status: "idle" });
-    assert.equal((await watched.promise).status, "idle");
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    assert.equal((await download.ready).status, "idle");
+    assert.deepEqual(await download.promise, { status: "idle" });
   } finally {
     api.restore();
   }
 });
 
 test("a reload that arrives after the batch already finished reports the outcome", async () => {
-  // The snapshot's `running: false` is what stops the page locking itself around a stream that ends
-  // one line later.
-  const api = stubFetch({
-    "GET /download": ndjson([
-      { status: "snapshot", job: "j8", total: 3, done: 3, failed: 0, running: false, cancelled: false },
-      { status: "batch", job: "j8", ok: 3, failed: 0, cancelled: false },
-    ]),
-  });
+  const api = stubFetch({ "GET /download": json(running({ done: 3, failed: 1, running: false })) });
   try {
-    const watched = watchRunningDownload();
-    assert.equal((await watched.ready).running, false);
-    assert.deepEqual(await watched.promise, { status: "done", ok: 3, failed: 0 });
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const ready = await download.ready;
+    assert.equal(ready.status, "attached");
+    // `running: false` is what tells the page not to lock itself around a batch that's already over.
+    assert.equal(ready.running, false);
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
   } finally {
     api.restore();
   }
 });
 
-test("the snapshot's cards reach the caller that has to draw them", async () => {
-  // A page that joins mid-batch has nothing to render a grid from unless the snapshot's `clips`
-  // survive the trip through `ready`. Without them the progress bar counts clips nobody can see.
-  const cards = [
-    { index: 0, file: "a.mp4", title: "A", name: "a", game: "minecraft", username: "u", thumbnail: "https://cdn.medal.tv/t.png", link: "https://medal.tv/games/minecraft/clips/a", url: "https://cdn.medal.tv/a.mp4", date: "2024-05-01T12:00:00.000Z", size: 10 },
-    { index: 1, file: "b.mp4", title: "B", name: "b", game: "", username: "", thumbnail: "", link: "", url: "", date: null, size: 0 },
-  ];
+test("the batch's counts come from the server, not from what this page happened to see", async () => {
+  // Two polls: the batch moves from 1/4 to 4/4 between them. The page reports the second answer,
+  // which is the server's own tally — a page that joined for the last clip still reports four saved.
   const api = stubFetch({
-    "GET /download": ndjson([
-      { status: "snapshot", job: "j7", total: 2, done: 0, failed: 0, running: true, active: [], clips: cards },
-      { status: "batch", job: "j7", ok: 2, failed: 0, cancelled: false },
-    ]),
+    "GET /download": [json(running({ done: 1 })), json(running({ done: 3, failed: 1, running: false }))],
   });
   try {
-    const ready = await watchRunningDownload().ready;
-    assert.equal(ready.clips.length, 2);
-    assert.equal(ready.clips[0].title, "A");
+    const download = watchRunningDownload({ timer: steppingTimer() });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
   } finally {
     api.restore();
   }
 });
 
-test("a snapshot without cards is a grid of nothing, not a crash", async () => {
+test("a cancelled batch is reported as cancelled", async () => {
+  const api = stubFetch({ "GET /download": json(running({ done: 2, failed: 0, running: false, cancelled: true })) });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 2, failed: 0 });
+  } finally {
+    api.restore();
+  }
+});
+
+test("a batch that never ran reports the reason rather than a count of failures", async () => {
+  // "Saved 0 clips — 12 failed" hides that the output folder couldn't be written to, which is the
+  // one thing the user can go and fix.
+  const api = stubFetch({ "GET /download": json(running({ done: 0, failed: 12, running: false, error: "Could not create the output folder." })) });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const outcome = await download.promise;
+    assert.equal(outcome.message, "Could not create the output folder.");
+  } finally {
+    api.restore();
+  }
+});
+
+test("a server that stops answering is reported as lost, not as a finished save", async () => {
+  // The batch is probably still running behind a server that's gone away. Saying "Saved 0 clips"
+  // would be a lie either way.
+  let asked = 0;
+  const download = watchRunningDownload({
+    // Answers once, so the watch starts, then goes quiet — which is what a server that died
+    // mid-batch looks like from here.
+    fetchImpl: async () => {
+      asked += 1;
+      if (asked === 1) return json(running());
+      throw new Error("offline");
+    },
+    timer: steppingTimer(),
+    maxFailures: 3,
+  });
+  assert.deepEqual(await download.promise, { status: "lost" });
+});
+
+test("the first answer is handed to the caller before the next poll", async () => {
+  // A page that reloaded mid-batch must draw the bar from the answer that found it, not wait a poll
+  // interval for the poller's own first request.
+  const seen = [];
+  const api = stubFetch({ "GET /download": json(running({ done: 2 })) });
+  try {
+    watchRunningDownload({ onSnapshot: (snapshot) => seen.push(snapshot.done), timer: frozenTimer() });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(seen, [2]);
+  } finally {
+    api.restore();
+  }
+});
+
+test("a viewer that walks away stops asking and leaves the batch running", async () => {
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked += 1;
+    return json(running());
+  };
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    await download.ready;
+    download.abandon();
+    assert.equal(asked, 1, "only the answer that found the batch, then silence");
+    assert.deepEqual(await download.promise, { status: "detached" });
+  } finally {
+    delete globalThis.fetch;
+  }
+});
+
+test("cancel stops the batch on the server by its id", async () => {
+  const api = stubFetch({ "GET /download": json(running({ job: "j9" })) });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    await download.ready;
+    await download.cancel();
+    assert.deepEqual(
+      api.seen.map((call) => `${call.method} ${call.url}`),
+      ["GET /download", "DELETE /download?job=j9"],
+    );
+  } finally {
+    api.restore();
+  }
+});
+
+test("cancel leaves the watch running so the page learns the batch stopped", async () => {
+  // The terminal snapshot is the only thing that settles `promise`, and the caller is awaiting it
+  // before it hands the page back. Cancelling used to stop the poll outright — which was fine when
+  // the server pushed a closing line down a stream, but under polling it left the page locked on
+  // "Downloading 0/4" with a Cancel button that did nothing.
   const api = stubFetch({
-    "GET /download": ndjson([
-      { status: "snapshot", job: "j6", total: 1, done: 0, running: true, active: [] },
-      { status: "batch", job: "j6", ok: 1, failed: 0, cancelled: false },
-    ]),
+    "GET /download": [json(running({ job: "j9", done: 1 })), json(running({ job: "j9", done: 1, running: false, cancelled: true }))],
+    "DELETE /download": json({ job: "j9", cancelled: true, total: 4, done: 1, failed: 0 }),
   });
   try {
-    assert.deepEqual((await watchRunningDownload().ready).clips, []);
+    const download = watchRunningDownload({ timer: steppingTimer() });
+    await download.ready;
+    await download.cancel();
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 1, failed: 0 });
+    assert.ok(
+      api.seen.some((call) => call.method === "GET" && call.url.includes("job=j9")),
+      "the batch is still asked about after the cancel",
+    );
   } finally {
     api.restore();
   }
@@ -221,11 +273,11 @@ test("a snapshot without cards is a grid of nothing, not a crash", async () => {
 test("a save request carries the fields a mirrored card is drawn from", async () => {
   // The server never uses title/game/username/thumbnail to do the download. It echoes them back in
   // the snapshot, which is what lets a second tab draw the batch's cards instead of blank tiles.
-  const api = stubFetch({ "POST /download": ndjson([{ status: "snapshot", job: "j5", total: 1, running: true }]) });
+  const api = stubFetch({ "POST /download": json(running({ job: "j5", total: 1 })) });
   try {
     await startDownload([
       { link: "https://medal.tv/games/minecraft/clips/abc", title: "My clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t.png", url: "https://cdn.medal.tv/a.mp4", date: "2024-05-01T12:00:00.000Z", sizeBytes: 42 },
-    ]);
+    ], { timer: frozenTimer() });
     const sent = JSON.parse(api.seen[0].body)[0];
     assert.equal(sent.title, "My clip");
     assert.equal(sent.game, "minecraft");
@@ -236,6 +288,8 @@ test("a save request carries the fields a mirrored card is drawn from", async ()
     api.restore();
   }
 });
+
+// ---- clipFromCard ----
 
 test("a snapshot card becomes a clip record the page can render", () => {
   const clip = clipFromCard({

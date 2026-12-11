@@ -10,7 +10,7 @@ import http from "node:http";
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-"));
 process.env.OUTPUT_DIR = OUT_DIR;
 
-const { handleDownload } = await import("../../src/routes/download.js");
+const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -66,15 +66,15 @@ function streamingResponse(chunks) {
   return new Response(stream, { status: 200 });
 }
 
-/** Runs handleDownload against a real socket, returning status, headers and the raw NDJSON body. */
-function callDownload(payload, tzOffset) {
+/** Runs handleDownload against a real socket, returning status, headers and the raw body. */
+function callDownload(payload, tzOffset, contentType = "application/json") {
   return new Promise((resolve, reject) => {
     const server = http.createServer((request, response) => {
       handleDownload(request, response).catch(reject);
     });
     server.listen(0, "127.0.0.1", () => {
       const body = typeof payload === "string" ? payload : JSON.stringify(payload);
-      const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body) };
+      const headers = { "content-type": contentType, "content-length": Buffer.byteLength(body) };
       if (tzOffset !== undefined) headers["x-badge-tz"] = String(tzOffset);
       const req = http.request(
         {
@@ -106,8 +106,57 @@ function callDownload(payload, tzOffset) {
 
 const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
 
-/** Parses the NDJSON body into objects, dropping blank lines. */
-const events = (text) => text.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+/** The single JSON answer a route gives. */
+const body = (text) => JSON.parse(text);
+
+/**
+ * Runs a whole batch the way a page does: POST, then ask until the job says it has stopped.
+ *
+ * The POST only queues the work, so a test that wants the files on disk has to follow the batch
+ * the same way the browser does. Polling is also what proves the point of the design — the answer
+ * is complete on its own, so nothing is missed by asking on a timer.
+ */
+async function runBatch(payload, tzOffset) {
+  const started = await callDownload(payload, tzOffset);
+  assert.equal(started.statusCode, 202, `batch was refused: ${started.text}`);
+  const job = body(started.text).job;
+
+  for (let i = 0; i < 400; i += 1) {
+    const answer = await callStatus(job);
+    const snapshot = body(answer.text);
+    if (!snapshot.running) return { started: body(started.text), snapshot };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("batch never finished");
+}
+
+/** `GET /download?job=…` against a throwaway socket. */
+function callStatus(job) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((request, response) => {
+      handleDownloadStatus(request, response, new URL(request.url, "http://localhost")).catch(reject);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const req = http.request(
+        { host: "127.0.0.1", port: server.address().port, method: "GET", path: `/download?job=${job}` },
+        (response) => {
+          let text = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => (text += chunk));
+          response.on("end", () => {
+            server.close();
+            resolve({ statusCode: response.statusCode, text });
+          });
+        },
+      );
+      req.on("error", (error) => {
+        server.close();
+        reject(error);
+      });
+      req.end();
+    });
+  });
+}
 
 function cleanup() {
   for (const entry of fs.readdirSync(OUT_DIR)) fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
@@ -146,21 +195,17 @@ test("a clip whose url is not an allowed Medal host is refused before any CDN ca
   }
 });
 
-test("a successful download writes the file to disk and reports start + done", async () => {
+test("a successful download writes the file to disk and reports it in the snapshot", async () => {
   cleanup();
   const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
   const cdn = stubCdn(() => videoResponse(bytes));
   try {
-    const result = await callDownload([clip({ name: "my clip" })]);
-    assert.equal(result.statusCode, 200);
-    assert.match(result.headers["content-type"], /application\/x-ndjson/);
-    assert.equal(result.headers["x-accel-buffering"], "no");
-
-    const lines = events(result.text);
-    assert.ok(lines.some((e) => e.status === "start" && e.file === "my clip.mp4"));
-    const done = lines.find((e) => e.status === "done");
-    assert.ok(done, "expected a done event");
-    assert.equal(done.bytes, bytes.length);
+    const { started, snapshot } = await runBatch([clip({ name: "my clip" })]);
+    assert.match(started.job, /^[0-9a-f]{24}$/, "the POST names the batch it started");
+    assert.deepEqual(
+      { total: snapshot.total, done: snapshot.done, failed: snapshot.failed, running: snapshot.running },
+      { total: 1, done: 1, failed: 0, running: false },
+    );
 
     const written = fs.readFileSync(batchFile("my clip.mp4"));
     assert.deepEqual([...written], [...bytes]);
@@ -182,11 +227,11 @@ test("the signal handed to the CDN is a real AbortSignal", async () => {
     return streamingResponse([bytes.slice(0, 3), bytes.slice(3)]);
   });
   try {
-    const result = await callDownload([clip({ name: "streamed" })]);
+    const { snapshot } = await runBatch([clip({ name: "streamed" })]);
     assert.ok(sawSignal, "the CDN fetch should receive a signal");
     assert.equal(typeof sawSignal.addEventListener, "function", "signal must be a real AbortSignal");
     assert.ok(sawSignal instanceof AbortSignal, "signal must be an AbortSignal");
-    assert.ok(events(result.text).some((e) => e.status === "done"), "streaming clip should finish");
+    assert.equal(snapshot.done, 1, "streaming clip should finish");
     assert.deepEqual([...fs.readFileSync(batchFile("streamed.mp4"))], [...bytes]);
   } finally {
     cdn.restore();
@@ -199,7 +244,7 @@ test("the saved file's modified time is the clip's original date", async () => {
   const cdn = stubCdn(() => videoResponse(new Uint8Array([9, 9, 9])));
   const date = "2019-03-04T05:06:07.000Z";
   try {
-    await callDownload([clip({ name: "dated", date })]);
+    await runBatch([clip({ name: "dated", date })]);
     const stat = fs.statSync(batchFile("dated.mp4"));
     assert.equal(stat.mtimeMs, new Date(date).getTime());
   } finally {
@@ -212,7 +257,7 @@ test("duplicate titles get unique names instead of overwriting", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    await callDownload([clip({ name: "same" }), clip({ name: "same" }), clip({ name: "same" })]);
+    await runBatch([clip({ name: "same" }), clip({ name: "same" }), clip({ name: "same" })]);
     const names = batchFiles();
     assert.deepEqual(names, ["same.mp4", "same_1.mp4", "same_2.mp4"]);
   } finally {
@@ -226,7 +271,7 @@ test("a batch is saved into one dated subfolder named for the fetch time", async
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
     const before = new Date();
-    await callDownload([clip({ name: "a" }), clip({ name: "b" })]);
+    await runBatch([clip({ name: "a" }), clip({ name: "b" })]);
     const dated = fs.readdirSync(OUT_DIR);
     assert.equal(dated.length, 1, "one dated folder per batch");
     // YYYY-MM-DD_HH.MM.SS — the same shape as the default filename's date and time.
@@ -251,7 +296,7 @@ test("the folder stamp uses the client's UTC offset, not the server's zone", asy
     // clock — 8h behind the UTC instant — regardless of the server's own zone.
     const offset = 480;
     const before = new Date();
-    await callDownload([clip({ name: "a" })], offset);
+    await runBatch([clip({ name: "a" })], offset);
     const after = new Date();
 
     const folder = fs.readdirSync(OUT_DIR)[0];
@@ -277,7 +322,7 @@ test("a hostile name cannot escape the output folder", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    await callDownload([clip({ name: "../../../../etc/pwned" })]);
+    await runBatch([clip({ name: "../../../../etc/pwned" })]);
     // Nothing should have been written outside the batch's dated folder, and the clip lands as a
     // bare basename inside it — the traversal dots must not carry through to the file name.
     assert.deepEqual(batchFiles(), ["pwned.mp4"]);
@@ -296,15 +341,16 @@ test("a clip that fails is reported and skipped; the batch continues", async () 
     return videoResponse(new Uint8Array([1, 2]));
   });
   try {
-    const result = await callDownload([
+    const { snapshot } = await runBatch([
       clip({ name: "good1", url: clipUrl("good1") }),
       clip({ name: "bad", url: clipUrl("bad") }),
       clip({ name: "good2", url: clipUrl("good2") }),
     ]);
-    const lines = events(result.text);
-    assert.equal(lines.filter((e) => e.status === "done").length, 2);
-    const err = lines.find((e) => e.status === "error");
-    assert.ok(err && err.file === "bad.mp4");
+    assert.deepEqual(
+      { total: snapshot.total, done: snapshot.done, failed: snapshot.failed, running: snapshot.running },
+      { total: 3, done: 2, failed: 1, running: false },
+      "one dead clip costs the batch one clip, not the batch",
+    );
     assert.ok(fs.existsSync(batchFile("good1.mp4")));
     assert.ok(fs.existsSync(batchFile("good2.mp4")));
     assert.ok(!fs.existsSync(batchFile("bad.mp4")));
@@ -331,11 +377,10 @@ test("a stale url is retried once against the authoritative clip endpoint", asyn
     return videoResponse(bytes);
   });
   try {
-    const result = await callDownload([
+    const { snapshot } = await runBatch([
       clip({ name: "recovered", url: clipUrl("stale"), link: "https://medal.tv/clips/stale" }),
     ]);
-    const lines = events(result.text);
-    assert.ok(lines.some((e) => e.status === "done"), "the clip should recover and finish");
+    assert.equal(snapshot.done, 1, "the clip should recover and finish");
     assert.ok(fs.existsSync(batchFile("recovered.mp4")));
   } finally {
     cdn.restore();
@@ -355,15 +400,15 @@ test("a clip the page never resolved is looked up here, not refused for the whol
     return videoResponse(bytes);
   });
   try {
-    const result = await callDownload([
+    const { started, snapshot } = await runBatch([
       clip({ name: "unresolved", url: "", link: "https://medal.tv/clips/aaa" }),
       clip({ name: "known", url: clipUrl("known") }),
     ]);
     // Before, one empty url answered the whole request with a 400 and wrote nothing at all.
-    assert.equal(result.statusCode, 200, `batch was refused: ${result.text}`);
+    assert.equal(started.total, 2, `batch was refused: ${JSON.stringify(started)}`);
     assert.deepEqual(batchFiles(), ["known.mp4", "unresolved.mp4"]);
     assert.deepEqual([...fs.readFileSync(batchFile("unresolved.mp4"))], [...bytes]);
-    assert.equal(events(result.text).filter((e) => e.status === "done").length, 2);
+    assert.equal(snapshot.done, 2);
   } finally {
     cdn.restore();
     cleanup();
@@ -381,7 +426,7 @@ test("a batch never files itself into a dated folder that already exists", async
       const stamp = localStamp(new Date());
       fs.mkdirSync(path.join(OUT_DIR, stamp), { recursive: true });
 
-      await callDownload([clip({ name: "a" })]);
+      await runBatch([clip({ name: "a" })]);
 
       const landed = fs
         .readdirSync(OUT_DIR, { withFileTypes: true })
@@ -416,7 +461,7 @@ test("the legacy data=<json> form body is refused", async () => {
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
     const body = `data=${encodeURIComponent(JSON.stringify([clip({ name: "form" })]))}`;
-    const result = await callDownload(body);
+    const result = await callDownload(body, undefined, "application/x-www-form-urlencoded");
     assert.equal(result.statusCode, 400);
     assert.equal(cdn.asked.length, 0, "a refused body must not reach the CDN");
   } finally {

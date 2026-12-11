@@ -3,23 +3,24 @@ import assert from "node:assert/strict";
 
 import { startProfileFetch, watchRunningProfile } from "../../public/js/app/profile.js";
 
-/** An NDJSON Response whose body is `lines`, delivered in one chunk. */
-const ndjsonResponse = (lines, status = 200) =>
-  new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), {
-    status,
-    headers: { "content-type": "application/x-ndjson" },
-  });
+/** The single JSON answer both profile endpoints give. */
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
-function stubFetch(routes) {
+/** A timer that never fires, so a test can read `ready` without leaving a watch running. */
+const frozenTimer = () => ({ set: () => ({}), clear: () => {} });
+
+function stubFetch(handler) {
   const previous = globalThis.fetch;
+  const asked = [];
   globalThis.fetch = async (url, options = {}) => {
     const method = (options.method || "get").toUpperCase();
-    const handler = routes[`${method} ${url}`] ?? routes[method];
-    if (typeof handler === "function") return handler({ url, options });
-    if (handler) return handler;
-    throw new Error(`unexpected fetch: ${method} ${url}`);
+    asked.push(`${method} ${url}`);
+    const result = handler({ method, url, options });
+    if (result instanceof Promise) return result;
+    return result ?? json({ job: "j1", state: "running", running: true, count: 0, clips: [], newClips: [] });
   };
-  return () => (globalThis.fetch = previous);
+  return { asked, restore: () => (globalThis.fetch = previous) };
 }
 
 // The ownership question main.js has to answer — "is this scrape mine to stop?" — turns entirely on
@@ -29,23 +30,20 @@ function stubFetch(routes) {
 // and a second tab's Clear button would cancel the first tab's read.
 
 test("a POST that started the scrape is told so", async () => {
-  const restore = stubFetch({
-    POST: ndjsonResponse([{ status: "snapshot", job: "j1", state: "running", count: 0, joined: false }]),
-  });
+  const { restore } = stubFetch(() => json({ job: "j1", state: "running", running: true, count: 0, clips: [], newClips: [], joined: false }));
   try {
-    const ready = await startProfileFetch("https://medal.tv/u/name").ready;
+    const ready = await startProfileFetch("https://medal.tv/u/name", { timer: frozenTimer() }).ready;
     assert.equal(ready.joined, false);
+    assert.equal(ready.job, "j1");
   } finally {
     restore();
   }
 });
 
 test("a POST that joined an existing scrape is told so", async () => {
-  const restore = stubFetch({
-    POST: ndjsonResponse([{ status: "snapshot", job: "j1", state: "running", count: 4, joined: true }]),
-  });
+  const { restore } = stubFetch(() => json({ job: "j1", state: "running", running: true, count: 4, clips: [], newClips: [], joined: true }));
   try {
-    const ready = await startProfileFetch("https://medal.tv/u/name").ready;
+    const ready = await startProfileFetch("https://medal.tv/u/name", { timer: frozenTimer() }).ready;
     assert.equal(ready.joined, true);
   } finally {
     restore();
@@ -53,15 +51,66 @@ test("a POST that joined an existing scrape is told so", async () => {
 });
 
 test("a bare GET reports no `joined` at all, rather than a misleading false", async () => {
-  const restore = stubFetch({
-    GET: ndjsonResponse([{ status: "snapshot", job: "j1", state: "running", count: 4 }]),
-  });
+  const { restore } = stubFetch(() => json({ job: "j1", state: "running", running: true, count: 4, clips: [], newClips: [] }));
   try {
-    const ready = await watchRunningProfile().ready;
+    const ready = await watchRunningProfile({ timer: frozenTimer() }).ready;
     assert.equal(ready.status, "attached");
     // `undefined`, not `false`: main.js treats a definite `false` as the server's answer that this
     // page started the scrape, and only falls back to the tab's own claim when it wasn't told.
     assert.equal(ready.joined, undefined, "the server's silence must survive as silence");
+  } finally {
+    restore();
+  }
+});
+
+test("a page that names a scrape that's been forgotten goes idle rather than adopting another", async () => {
+  // Up to four scrapes run at once, so a 404 must not fall back to "whichever is running" — those
+  // clips belong to a different profile, and filling the grid with them would look like a result.
+  const { restore, asked } = stubFetch(({ url }) => (url.includes("job=") ? json({ error: "That profile fetch is finished and forgotten." }, 404) : null));
+  try {
+    const handle = watchRunningProfile({ job: "j9", timer: frozenTimer() });
+    const ready = await handle.ready;
+    assert.deepEqual(ready, { status: "idle" });
+    assert.deepEqual(asked, ["GET /profile?job=j9"], "it asks only for the scrape it named");
+    assert.deepEqual(await handle.promise, { status: "idle" });
+  } finally {
+    restore();
+  }
+});
+
+test("a scrape that's already over is reported without a second request", async () => {
+  const { restore, asked } = stubFetch(() => json({ job: "j1", state: "finished", running: false, count: 2, clips: ["a", "b"], newClips: [], username: "someone", note: "", error: "" }));
+  try {
+    const handle = watchRunningProfile({ job: "j1", timer: frozenTimer() });
+    const ready = await handle.ready;
+    assert.equal(ready.running, false, "the page is told there's nothing left to watch");
+
+    const result = await handle.promise;
+    assert.deepEqual(result, { status: "result", username: "someone", clips: ["a", "b"], note: "", error: "" });
+    assert.equal(asked.length, 1, "a finished scrape is answered once, not polled");
+  } finally {
+    restore();
+  }
+});
+
+test("cancel leaves the watch running so the page learns the scrape stopped", async () => {
+  // Same reason as the download case: the terminal snapshot is the only thing that settles `promise`,
+  // and stopping the poll at the same moment as the DELETE leaves the caller awaiting forever.
+  let polls = 0;
+  const { restore, asked } = stubFetch(({ method }) => {
+    if (method === "DELETE") return json({ job: "j1", cancelled: true });
+    polls += 1;
+    return polls === 1
+      ? json({ job: "j1", state: "running", running: true, count: 3, clips: [], newClips: [] })
+      : json({ job: "j1", state: "cancelled", running: false, count: 3, clips: [], newClips: [] });
+  });
+  const stepping = { set: (fn) => setTimeout(fn, 0), clear: (h) => clearTimeout(h) };
+  try {
+    const handle = watchRunningProfile({ job: "j1", timer: stepping });
+    await handle.ready;
+    await handle.cancel();
+    assert.deepEqual(await handle.promise, { status: "cancelled", count: 3 });
+    assert.ok(asked.some((call) => call.startsWith("GET") && call.includes("job=j1")), "still asked about after the cancel");
   } finally {
     restore();
   }

@@ -1,0 +1,46 @@
+// One small shape for "ask the server something and read its answer", shared by the poller and the
+// two job starters.
+//
+// The point isn't to wrap `fetch`; it's that the three cases a page has to tell apart are easy to
+// confuse when each call site spells them out again. A server that answered with an error message,
+// a server that said "I've never heard of that job", and a request that never got an answer at all
+// need three different things drawn on screen, and reading them off `response.ok` at each call site
+// is how one of them ends up reported as another.
+
+/**
+ * Fetches `url` and reads the answer.
+ *
+ * Returns one of:
+ *   `{ status, value }`            — the server answered with JSON.
+ *   `{ status, notFound: true }`   — `404`, which is this API's documented answer to "how is that
+ *                                     job doing?" when it has finished and been forgotten. It's a
+ *                                     real answer rather than a failure, so it's reported apart.
+ *   `{ status, message }`          — the server answered, and said why not. `message` is its text.
+ *   `null`                         — no answer at all (offline, DNS, aborted). Nothing to show
+ *                                     beyond "couldn't reach the server".
+ *
+ * `fetchImpl` is passed in rather than used directly so the timing behaviour built on this can be
+ * tested without a network.
+ */
+export async function requestJson(fetchImpl, url, init) {
+  let response;
+  try {
+    response = await fetchImpl(url, init);
+  } catch (error) {
+    // An abort is the caller having walked away; everything else is the server being unreachable.
+    // Both mean "no answer", and the caller that aborted has already stopped listening.
+    if (error?.name === "AbortError") return null;
+    return null;
+  }
+
+  if (response.status === 404) return { status: 404, notFound: true };
+
+  const text = await response.text().catch(() => "");
+  if (!response.ok) return { status: response.status, message: text || `HTTP ${response.status}` };
+
+  try {
+    return { status: response.status, value: text ? JSON.parse(text) : {} };
+  } catch {
+    return { status: response.status, message: text || "The server did not answer with JSON." };
+  }
+}
