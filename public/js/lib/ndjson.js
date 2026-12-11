@@ -11,10 +11,12 @@
  * Reads `response` to the end, calling `onRecord(parsedObject)` for each complete line.
  *
  * Resolves when the stream ends, is cancelled or breaks — never rejects, because a stream that
- * stops early is how these endpoints behave when a tab goes away.
+ * stops early is how these endpoints behave when a tab goes away. The resolved answer says which
+ * of those it was: `true` only when the body reached its end, so a caller can tell "the server
+ * ran out of things to say" from "the server stopped talking".
  */
 export async function readNdjson(response, onRecord) {
-  if (!response.body) return;
+  if (!response.body) return true;
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -42,10 +44,12 @@ export async function readNdjson(response, onRecord) {
       for (const line of lines) consume(line);
     }
     consume(pending);
+    return true;
   } catch {
     // Aborted or disconnected mid-stream; whatever was reported already stands.
     // Only a bail-out needs the cancel — cancelling a stream we read to the end of makes
     // Chrome report the finished request as aborted.
     reader.cancel().catch(() => {});
+    return false;
   }
 }

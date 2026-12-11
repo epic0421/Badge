@@ -9,9 +9,11 @@ import path from "node:path";
 // `tzAfterImport` is read before the environment is put back, because importing config.js assigns
 // process.env.TZ as a side effect — restoring the environment afterwards would undo exactly the
 // thing some cases are checking.
+const ENV_NAMES = ["PORT", "HOST", "ALLOWED_HOSTS", "USER_AGENT", "TZ"];
+
 async function loadConfig(env) {
   const saved = {};
-  for (const name of ["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]) {
+  for (const name of ENV_NAMES) {
     saved[name] = process.env[name];
     if (env[name] === undefined) delete process.env[name];
     else process.env[name] = env[name];
@@ -31,7 +33,7 @@ async function loadConfig(env) {
   }
 }
 
-test("a declared-but-empty PORT, ALLOWED_HOSTS, USER_AGENT or TZ refuses to start", async () => {
+test("a declared-but-empty PORT, HOST, ALLOWED_HOSTS, USER_AGENT or TZ refuses to start", async () => {
   // The point of the check: under Docker these arrive from a required .env, so a blank line is a
   // half-edited file, and a server that comes up anyway looks healthy while failing every request.
   for (const name of ["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]) {
@@ -58,6 +60,18 @@ test("omitting them entirely is fine and yields the documented defaults", async 
   assert.equal(config.ALLOWED_HOSTS, config.DEFAULT_ALLOWED_HOSTS);
   assert.equal(config.USER_AGENT, config.DEFAULT_USER_AGENT);
   assert.equal(config.TIMEZONE, config.DEFAULT_TIMEZONE);
+  assert.equal(config.HOST, "127.0.0.1");
+});
+
+test("HOST defaults to loopback, because the app has no login", async () => {
+  // The default is the whole point of the setting: an unconfigured server must not be reachable from
+  // the rest of the network. Widening it is a deliberate act, so it has to be asked for.
+  const { config } = await loadConfig({});
+  assert.equal(config.HOST, "127.0.0.1");
+
+  const widened = await loadConfig({ HOST: "0.0.0.0" });
+  assert.equal(widened.error, null);
+  assert.equal(widened.config.HOST, "0.0.0.0", "the Docker image relies on being able to ask for this");
 });
 
 test("USER_AGENT falls back to the same string DEFAULT_USER_AGENT exports", async () => {
@@ -83,11 +97,23 @@ test("an unrecognised TZ falls back to the default instead of silently using UTC
   assert.equal(tzAfterImport, config.DEFAULT_TIMEZONE);
 });
 
-test("the default timezone is the one the docs promise", async () => {
+test("the default timezone is the machine's own, not a name written into the source", async () => {
+  // A hardcoded default stamped every batch folder in Los Angeles no matter who ran the server. The
+  // default has to be whatever the machine already says, which is the same answer `Intl` gives with
+  // no TZ in play — so it's read the same way here rather than repeated as a literal.
   const { config } = await loadConfig({});
-  assert.equal(config.DEFAULT_TIMEZONE, "America/Los_Angeles");
+  assert.equal(config.DEFAULT_TIMEZONE, Intl.DateTimeFormat().resolvedOptions().timeZone);
   // And it's a real zone name, not a typo that would only surface as a silent UTC fallback.
   new Intl.DateTimeFormat("en-US", { timeZone: config.DEFAULT_TIMEZONE }).format(new Date());
+});
+
+test("the default follows the machine instead of a literal in the source", async () => {
+  // The regression this guards is the literal itself: if `DEFAULT_TIMEZONE` ever goes back to a
+  // hardcoded name, these two come back identical and only one of them matches the machine.
+  const a = await loadConfig({ TZ: "Pacific/Honolulu" });
+  const b = await loadConfig({ TZ: "Atlantic/Reykjavik" });
+  assert.equal(a.config.DEFAULT_TIMEZONE, "Pacific/Honolulu");
+  assert.equal(b.config.DEFAULT_TIMEZONE, "Atlantic/Reykjavik");
 });
 
 test("OUTPUT_DIR defaults inside the app, so a plain `node server.js` needs no setup", async () => {

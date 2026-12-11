@@ -7,12 +7,18 @@ name: Publish image
 #   push to main   ->  latest, <short-sha>   (e.g. latest and 7987cb2)
 #   push tag v1.2.3 ->  1.2.3, 1.2, 1
 #
+# A pull request runs the tests and nothing else. There's one workflow rather than two because the
+# test job is the whole of what a PR needs checked, and a second file would be a second place for
+# the Node version and the test command to drift.
+#
 # `latest` always means the tip of main, never an older release, so pulling it can't move you
 # backwards. Every main push is also tagged with its short commit SHA, so you can pull the exact
 # commit you deployed (`ghcr.io/epic0421/badge:7987cb2`) instead of reaching for a digest. Pin a
 # version tag if you want a fixed release.
 
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     tags: ["v*"]
@@ -25,7 +31,8 @@ permissions:
   contents: read
 
 # A newer push to the same ref supersedes an in-flight build, so cancel the old one rather than
-# racing it to the `latest` tag.
+# racing it to the `latest` tag. `github.ref` differs between a PR and a push, so the two never
+# cancel each other.
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: true
@@ -45,6 +52,8 @@ jobs:
       - run: node --test test/
 
   build:
+    # A pull request has nothing to publish and no business holding a registry token.
+    if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
     # Job-level permissions replace the workflow's rather than adding to it, so `contents: read`

@@ -44,7 +44,7 @@ export async function probeTotal(target, signal) {
     } finally {
       await upstream.body?.cancel().catch(() => {});
     }
-  });
+  }, signal);
 }
 
 /**
@@ -64,11 +64,29 @@ async function* rangeParts(target, total, signal) {
   let next = 0;
   let inFlight = 0;
   let buffered = 0;
+  /** The first error, which is the one worth reporting — everything after it is its knock-on. */
+  let failure = null;
+
+  // The pieces get a cancel button of their own, wired to the caller's and to this generator's own
+  // death. Without it, a piece that fails leaves its siblings running: the caller only learns the
+  // generator threw once this function has returned, and by then the other pieces are still holding
+  // CDN sockets — which is the whole budget the next clip is waiting for. Since any missing piece
+  // means the file can't be assembled in order, a failure is the end of the clip, so the rest are
+  // asked to stop at once.
+  const parts = new AbortController();
+  const abort = () => parts.abort(signal?.reason);
+  signal?.addEventListener("abort", abort, { once: true });
 
   const notify = () => {
     const resolve = wake;
     wake = null;
     if (resolve) resolve();
+  };
+
+  const fail = (error) => {
+    failure ??= error;
+    abort();
+    notify();
   };
 
   const maybeLaunch = () => {
@@ -77,7 +95,7 @@ async function* rangeParts(target, total, signal) {
       const start = index * partSize;
       const last = Math.min(total - 1, start + partSize - 1);
       inFlight++;
-      fetchRange(target, start, last, signal).then(
+      fetchRange(target, start, last, parts.signal).then(
         (bytes) => {
           inFlight--;
           buffered += bytes?.length || 0;
@@ -87,34 +105,39 @@ async function* rangeParts(target, total, signal) {
         (error) => {
           inFlight--;
           settled.set(index, { error });
-          notify();
+          fail(error);
         },
       );
     }
   };
 
-  maybeLaunch();
-
-  for (let index = 0; index < partCount; index++) {
-    for (;;) {
-      if (settled.has(index)) break;
-      // A piece that failed before ours can never be delivered in order, so stop now rather
-      // than waiting out the idle timeout on the one we're blocked behind.
-      for (const [earlier, result] of settled) {
-        if (result.error && earlier < index) throw result.error;
-      }
-      await new Promise((resolve) => {
-        wake = resolve;
-      });
-    }
-
-    const result = settled.get(index);
-    settled.delete(index);
-    if (result.error) throw result.error;
-    if (!result.bytes) throw new Error("CDN ignored the Range request");
-    buffered -= result.bytes.length;
+  try {
     maybeLaunch();
-    yield result.bytes;
+
+    for (let index = 0; index < partCount; index++) {
+      for (;;) {
+        // Any piece's failure ends the clip, so it ends the wait too — which is what reports the
+        // first error rather than the "aborted" the cancellation hands the piece we were blocked on.
+        if (failure) throw failure;
+        if (settled.has(index)) break;
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+      }
+
+      const result = settled.get(index);
+      settled.delete(index);
+      if (result.error) throw result.error;
+      if (!result.bytes) throw new Error("CDN ignored the Range request");
+      buffered -= result.bytes.length;
+      maybeLaunch();
+      yield result.bytes;
+    }
+  } finally {
+    // Covers the caller walking away mid-file (a cancelled save, or a disk that refused the write)
+    // as well as the failure path above: either way, nothing else should still be fetching.
+    abort();
+    signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -184,10 +207,9 @@ async function writeChunksToFile(chunks, filePath, signal, onProgress, total = n
 
 /**
  * Fetch one clip and write it straight to `filePath`, piece by piece — never holding the whole
- * file in memory. Big clips use the parallel byte-range path, small ones a single request, the
- * same split the /proxy route uses; the difference from the proxy is that bytes go to disk as they
- * arrive instead of back to the browser. This is what lets a save of any size run inside a fixed
- * memory budget.
+ * file in memory. Big clips use the parallel byte-range path, small ones a single request; the
+ * choice is made from the size the CDN itself reports, not the one the browser claimed. This is
+ * what lets a save of any size run inside a fixed memory budget.
  *
  * The caller owns `filePath` (it should be a temp name it renames into place on success) and is
  * responsible for deleting it if this throws, since a half-written file is left behind.
@@ -228,5 +250,5 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
       throw new Error(`CDN responded ${upstream.status}`);
     }
     return writeChunksToFile(bodyChunks(upstream, signal), filePath, signal, onProgress, total);
-  });
+  }, signal);
 }

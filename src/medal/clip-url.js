@@ -58,9 +58,9 @@ const PAGE_RETRY_DELAYS_MS = [1000, 3000, 8000, 12000];
 const PAGE_MAX_RETRY_WAIT_MS = 15_000;
 
 /**
- * A url worth handing to the downloader: on the CDN /proxy accepts, and neither Medal's
+ * A url worth handing to the downloader: on the CDN the fetcher accepts, and neither Medal's
  * stand-in nor its share render. This is the only gate a `location` header passes on its way to
- * being downloaded, so it's what stops a redirect from turning /proxy into an open proxy.
+ * being downloaded, so it's what stops a redirect from making the server an open proxy.
  */
 export function isUsableVideoUrl(url) {
   if (!isAllowedVideoUrl(url) || isStandInUrl(url)) return false;

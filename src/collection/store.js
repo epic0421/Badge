@@ -112,6 +112,47 @@ export function createCollectionStore() {
     return entry.cards;
   }
 
+  /**
+   * Lays `cards` over the stored grid, by link, without a full rewrite.
+   *
+   * This exists for the one write that can't afford the grid: the save a page makes as it's being
+   * torn down. A browser will finish a request started from `pagehide` only if it's small, and a
+   * five-thousand-card grid isn't small — so the page sends the handful of cards whose size or link
+   * landed in the last few seconds instead.
+   *
+   * Upsert only, and deliberately so: a merge that could also delete would have to say what *wasn't*
+   * in the patch, which is the whole grid again. Membership changes therefore go by `set`, and the
+   * caller is expected to notice when it can't merge (see `sameMembership`).
+   *
+   * A card already in the grid keeps its slot; a new one joins the end, subject to the cap. A card
+   * with no link can't be matched to anything, so it's skipped rather than appended.
+   *
+   * Returns the cards, or null when this browser has no collection to patch.
+   */
+  function mergeCards(id, cards) {
+    const entry = collections.get(id);
+    if (!entry) return null;
+
+    const slotOf = new Map();
+    entry.cards.forEach((card, index) => {
+      if (card.link) slotOf.set(card.link, index);
+    });
+
+    for (const raw of Array.isArray(cards) ? cards : []) {
+      const clean = sanitizeCard(raw);
+      if (!clean || !clean.link) continue;
+      const slot = slotOf.get(clean.link);
+      if (slot !== undefined) entry.cards[slot] = clean;
+      else if (entry.cards.length < MAX_CARDS) {
+        slotOf.set(clean.link, entry.cards.length);
+        entry.cards.push(clean);
+      }
+    }
+
+    entry.updatedAt = Date.now();
+    return entry.cards;
+  }
+
   function clear(id) {
     return collections.delete(id);
   }
@@ -141,6 +182,7 @@ export function createCollectionStore() {
     has,
     set,
     patchSelection,
+    mergeCards,
     clear,
     /** How many browsers have a collection. For tests and for the cap. */
     clientCount: () => collections.size,

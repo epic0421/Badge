@@ -1,16 +1,16 @@
 // Tells this browser's other tabs that the grid changed, so they re-read it.
 //
 // The grid lives on the server, keyed to a cookie that names this browser (see
-// ../../../src/collection/store.js), which is what makes a reload, a duplicated tab and a tab on
-// another machine all draw the same clips. But the server has no way to speak *back* to the tabs
-// that didn't make the request: a tick in one tab reaches the store and stops there, and every other
-// tab would show a grid that's a step behind until it next loaded.
+// ../../../src/collection/store.js), which is what makes a reload and a duplicated tab draw the same
+// clips. But the server has no way to speak *back* to the tabs that didn't make the request: a tick in
+// one tab reaches the store and stops there, and every other tab would show a grid that's a step
+// behind until it next loaded.
 //
 // `BroadcastChannel` is the half that makes a change instant. It's scoped to one origin in one
 // browser, which is exactly the scope the server's collection is keyed to — so a second *browser*
-// never hears it, and converges by asking the server instead. Both halves are needed: the channel
-// makes a change land immediately, the server makes it survive a restart and reach a tab that opens
-// later.
+// never hears it, and has a collection of its own to converge on instead. Both halves are needed: the
+// channel makes a change land immediately, the server makes it survive a reload and reach a tab that
+// opens later.
 //
 // It carries an announcement rather than the grid itself, for the same reason the old doorbell did:
 // two tabs inventing the same merge is how the two of them drift apart, so a tab that hears about a

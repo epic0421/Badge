@@ -255,3 +255,67 @@ test("a wrong method on /collection is a 405 that names what's allowed", async (
     await server.close();
   }
 });
+
+test("patching whole cards merges them into the grid", async () => {
+  // The write a page makes as the browser tears it down: too small to be the grid, so the server has
+  // to be willing to lay it over the grid instead of replacing it.
+  const server = await startServer();
+  try {
+    const written = await server.call("PUT", "/collection", {
+      clips: [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")],
+    });
+    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
+
+    const patched = await server.call(
+      "PATCH",
+      "/collection",
+      { cards: [card("https://medal.tv/c/2", { size: 4096, probed: true, url: "https://cdn.example/2.mp4" })] },
+      cookie,
+    );
+    assert.equal(patched.status, 200);
+    assert.deepEqual(
+      patched.json.clips.map((c) => c.link),
+      ["https://medal.tv/c/1", "https://medal.tv/c/2"],
+      "the reply is the merged grid, so the page can adopt it rather than guess",
+    );
+    assert.equal(patched.json.clips[1].size, 4096);
+    assert.equal(patched.json.clips[1].probed, true);
+    assert.equal(patched.json.clips[0].url, "", "the untouched card is untouched");
+
+    const back = await server.call("GET", "/collection", undefined, cookie);
+    assert.equal(back.json.clips[1].size, 4096, "the merge was stored, not just echoed");
+  } finally {
+    await server.close();
+  }
+});
+
+test("patching whole cards into a gone collection is the same 404 the tick gives", async () => {
+  // One fallback for both patches: the page pushes its whole grid. It can only take it if the two
+  // shapes answer alike.
+  const server = await startServer();
+  try {
+    const missing = await server.call(
+      "PATCH",
+      "/collection",
+      { cards: [card("https://medal.tv/c/1")] },
+      `${CLIENT_COOKIE}=${"7".repeat(32)}`,
+    );
+    assert.equal(missing.status, 404);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a body that is neither cards nor updates is still refused", async () => {
+  const server = await startServer();
+  try {
+    await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    const written = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
+    const cookie = `${CLIENT_COOKIE}=${written.cookie}`;
+
+    const malformed = await server.call("PATCH", "/collection", { cards: "nope", updates: "nope" }, cookie);
+    assert.equal(malformed.status, 400);
+  } finally {
+    await server.close();
+  }
+});

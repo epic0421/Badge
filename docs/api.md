@@ -20,7 +20,7 @@ as `{"error":"…"}`.
 | `DELETE` | `/download` | Stop a save job by id |
 | `GET` | `/collection` | The clip grid this browser is showing |
 | `PUT` | `/collection` | Replace it |
-| `PATCH` | `/collection` | Tick or untick clips, without a full rewrite |
+| `PATCH` | `/collection` | Tick clips, or update a few cards, without a full rewrite |
 | `DELETE` | `/collection` | Empty it |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
@@ -180,6 +180,9 @@ whose line never arrived stays a hole, which the caller reports as not-found.
 | --- | --- |
 | Links per request | 500 (extras are dropped, not rejected) |
 | Parallel scrapes | 20 |
+
+The page batches a large paste into requests of 500, so the drop limit is a per-request ceiling
+rather than a ceiling on what you can paste.
 
 Each link is looked up through Medal's API directly rather than by fetching the clip's page — a
 few times quicker and a fraction of the download. The page is only fetched as a fallback, if the
@@ -399,7 +402,7 @@ than when it was downloaded.
 
 | Limit | Value |
 | --- | --- |
-| Body size | 4 MB |
+| Body size | 12.8 MB — a batch is a subset of the grid, so this is the collection's cap (see [`PUT /collection`](#put-collection)) |
 | Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
 
 Filenames are sanitised — only the final path component of `name` is used, path separators and
@@ -449,15 +452,25 @@ nothing to log in to. It's `HttpOnly; SameSite=Strict; Path=/` and a session coo
 window of one browser shares a collection, another browser on the same machine never sees it, and
 closing the browser discards it. See [security.md](security.md#the-collection-cookie).
 
-`PUT` (which `curl` sends as `-X PUT`) replaces the grid wholesale; there is no merge, because a merge
-would have to guess whether a card missing from a write meant "removed" or "not sent yet", and guessing
-wrong is how a clip silently disappears from somebody's list. `PATCH` only touches `selected`, which is
-the most common write there is — ticking "select all" on a thousand clips is one request, not a thousand.
+`PUT` (which `curl` sends as `-X PUT`) replaces the grid wholesale; a full write is never merged, because a merge
+would have to guess whether a card missing from it meant "removed" or "not sent yet", and guessing
+wrong is how a clip silently disappears from somebody's list. `PATCH` has two shapes. `{"updates": […]}`
+touches only `selected`, which is the most common write there is — ticking "select all" on a thousand
+clips is one request, not a thousand. `{"cards": […]}` lays whole cards over the grid by `link`, and
+exists for the one write that can't afford the grid: the save a page makes as the browser tears it down,
+which the browser only finishes if it's small.
 
 ```bash
 curl -b jar -X PATCH --data '{"updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/collection
+
+curl -b jar -X PATCH --data-binary @changed.json http://localhost:21475/collection   # {"cards":[…]}
 ```
+
+A card patch is upsert only — it updates a card in place, appends one the grid doesn't have, and can
+never remove one. So it is never the right write after a clip was added or removed from the grid; a
+caller whose grid changed shape sends the whole `PUT`. A card with no `link` can't be matched to
+anything, so it's skipped rather than appended.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
 intent. A card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's
@@ -466,13 +479,14 @@ carries no `selected` field at all) round-trip as "these are the clips the user 
 
 | Status | When |
 | --- | --- |
-| `400` | the body isn't `{"clips": […]}` or `{"updates": […]}` |
+| `400` | the body isn't `{"clips": […]}`, `{"updates": […]}` or `{"cards": […]}` |
 | `404` | `PATCH` for a browser with nothing stored — send the whole grid instead |
-| `413` | body over 4 MB, or more than 5 000 selection updates at once |
+| `413` | body over 12.8 MB, or more than 5 000 cards or selection updates at once |
 
 | Limit | Value |
 | --- | --- |
 | Cards per collection | 5 000 — past that, the tail is dropped rather than the write refused |
+| Body size | 12.8 MB — derived as 5 000 cards × 2 560 bytes, the widest card real clip data produces |
 | Collections held | 8 browsers — the least recently written is evicted |
 | Idle collection | reaped after 7 days |
 

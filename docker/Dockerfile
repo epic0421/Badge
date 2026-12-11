@@ -31,6 +31,12 @@ RUN set -eux; \
 WORKDIR /app
 COPY --chown=node:node . .
 
+# Listen on every interface inside the container. Outside Docker the app binds 127.0.0.1, because it
+# has no login and the machine boundary is all that protects it; here the container's own network
+# namespace is the boundary, and which host interface the port reaches is Compose's `BIND_ADDRESS`.
+# Without this, publishing on 0.0.0.0 would still leave nothing to reach.
+ENV HOST=0.0.0.0
+
 # Where saved clips are written. Set here rather than in `.env` so every run method gets it, and
 # `.env` only holds what actually differs between installs. The Compose files bind-mount the
 # repository's ./downloads folder here.

@@ -25,12 +25,12 @@ services:
     # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
     # 8080 while the container kept listening on the port in .env.
     #
-    # BIND_ADDRESS is the host interface the port is published on, and nothing defaults it: delete
-    # the line from .env and the value is blank, which publishes on every interface (Compose only
-    # warns). The server has no login, so keep it at 127.0.0.1 unless you have an authenticating
-    # proxy in front.
+    # BIND_ADDRESS is the host interface the port is published on. Both sides default here, so a
+    # missing or half-edited `.env` comes up loopback-only rather than publishing on every interface
+    # with only a warning — the server has no login, so that's the safe way to fail. Widen it only
+    # behind an authenticating proxy.
     ports:
-      - "${BIND_ADDRESS}:${PORT}:${PORT}"
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-21475}:${PORT:-21475}"
 
     # The only writable place besides /tmp. Relative to this file, so clips land in `docker/downloads`.
     # Created if missing; must stay owned by the uid the image was built for (1000 unless you passed
