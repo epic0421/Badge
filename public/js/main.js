@@ -657,9 +657,9 @@ async function fetchProfiles(profiles, at = 0) {
     added += keys.size;
     applyProfileOrder(keys, outcome.clips);
 
-    // A profile that failed has to say so. Before this, `error` was dropped on the floor and
-    // every failure — rate limit, dead profile, Medal being down — looked like "@: 0", i.e.
-    // indistinguishable from a profile that simply has nothing on it.
+    // A profile that failed has to say so. Dropping `error` makes every failure — rate limit, dead
+    // profile, Medal being down — look like "@: 0", indistinguishable from a profile that simply has
+    // nothing on it.
     if (outcome.error) {
       problems.push(`Couldn't read @${name} — ${outcome.error}`);
       continue;
@@ -707,8 +707,8 @@ async function onFetchClicked() {
   const newClips = parsed.clips.filter((url) => !known.has(clipKey(url)));
 
   // The box is left exactly as the user typed it: Fetch never edits it. Rewriting it to drop
-  // already-known clips used to look like the button had cleared their input, and re-fetching is
-  // already prevented by the `known` filter above, so the rewrite only ever cost them their text.
+  // already-known clips looks like the button cleared their input, and re-fetching is already
+  // prevented by the `known` filter above, so the rewrite only ever costs them their text.
   if (!parsed.profiles.length && !newClips.length) {
     setStatus(known.size ? "Nothing new to fetch." : "Paste some Medal links first.");
     return;
@@ -1045,15 +1045,15 @@ linksBox.addEventListener("input", () => {
 //
 // A save and a profile scrape both run on the server's clock, so leaving the page doesn't stop them
 // — it only detaches this page, and the next load picks them up again (see `resumeRunningJobs`
-// below). Cancelling them here would undo the whole point of that: closing a second tab used to stop
-// a batch that tab had merely looked at. What genuinely dies with the page is the in-page work — the
-// metadata pass, the link pass and the size pump — so that's all this stops.
+// below). Cancelling them here would undo the whole point of that: a tab that merely joined another
+// tab's batch must not stop it by closing. What genuinely dies with the page is the in-page work —
+// the metadata pass, the link pass and the size pump — so that's all this stops.
 //
 // The prompt follows the same split, and it matters more than it looks: a save is the job that runs
 // for minutes, so "refreshing kills your download" is the impression a blanket prompt would leave,
 // and it would be wrong. While a save is in flight a refresh is free, and the page says nothing. The
-// collection used to be a reason to prompt too; now that the server holds it, a refresh brings it
-// back and the prompt would be a click for a loss that doesn't happen.
+// collection is no reason to prompt either: the server holds it, so a refresh brings it back and the
+// prompt would be a click for a loss that doesn't happen.
 
 installLeaveWarning({
   fetching: isFetching,

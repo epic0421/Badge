@@ -134,10 +134,10 @@ export function serveStatic(request, response, pathname) {
   }
 
   const stat = fs.statSync(filePath);
-  // The page's body depends on a per-response nonce, so the file's own etag no longer describes
-  // what we send. Revalidating it would let a browser keep an old body and re-run its inline boot
-  // scripts against a nonce the CSP no longer lists — the panel would silently stop applying saved
-  // settings. So this one file always gets a fresh body.
+  // The page's body depends on a per-response nonce, so the file's own etag doesn't describe what
+  // we send. Revalidating it would let a browser keep an old body and re-run its inline boot scripts
+  // against a nonce the CSP doesn't list — the panel would silently stop applying saved settings. So
+  // this one file always gets a fresh body.
   const rewritten = filePath === NONCE_FILE;
   const etag = etagFor(stat);
   // HTTP dates have one-second resolution, so truncate mtime to match what we advertise — and

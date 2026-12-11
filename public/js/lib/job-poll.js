@@ -4,19 +4,16 @@
 // src/jobs/job-store.js), so the page is only ever a *viewer* of them. This is the viewing: fetch a
 // snapshot, hand it to the caller, repeat, stop when the snapshot says there's nothing left to watch.
 //
-// It used to be a stream instead: the page held `GET /download` open and the server pushed an event
-// per clip. That was a nicer protocol and a worse browser citizen. Every tab needed its own open
-// connection, which spent Firefox's six-connections-per-server budget on doorbells and starved
-// ordinary requests — so a leader tab was elected to hold the one connection and relay what it heard
-// to its siblings over `BroadcastChannel`. That fixed the socket budget, and then a second failure
-// appeared behind it: Firefox delays a *backgrounded* tab's request for a long-lived stream by
-// multiples of a second (measured at 3s, 6.6s and 20s, against 1–2ms in the foreground), so with
-// eight tabs open only the two that happened to be foregrounded drew the download at all.
+// Polling rather than a pushed stream is a deliberate choice, and the reason is Firefox. A page is
+// capped at six connections per server, so a stream per tab starves ordinary requests; and worse,
+// Firefox delays a *backgrounded* tab's request for a long-lived stream by multiples of a second
+// (measured at 3s, 6.6s and 20s, against 1–2ms in the foreground), so with eight tabs open only the
+// two that happened to be foregrounded would draw anything at all.
 //
-// Polling is immune to both, and that's the reason for it rather than a consolation. A snapshot is an
-// ordinary short request — Firefox serves those from a background tab in a couple of milliseconds —
-// and a poll that gets delayed or dropped costs nothing, because the next one is a complete answer on
-// its own. There is no state in the pipe to lose, so there is nothing to elect, relay, or reconnect.
+// A snapshot is an ordinary short request — Firefox serves those from a background tab in a couple of
+// milliseconds — and a poll that gets delayed or dropped costs nothing, because the next one is a
+// complete answer on its own. There is no state in the pipe to lose, so there is nothing to elect,
+// relay, or reconnect.
 //
 // What that costs is latency and bytes: progress moves at the poll interval rather than instantly,
 // and a page re-asks for the clips it's missing rather than being sent only the ones that just

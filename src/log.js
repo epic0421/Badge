@@ -1,10 +1,10 @@
 // One logging path for the whole server, shaped for `docker logs`.
 //
-// Before this, the app logged through bare `console` calls, which had three problems under
-// Docker: no timestamps of the app's own (Docker stamps them, but `node server.js` had none),
-// no levels (so a genuine failure sat next to a startup banner and neither could be turned
-// down), and no record of what the process had actually been *configured* with — which is the
-// first thing you want when a container misbehaves and you can't see its environment.
+// It exists because bare `console` calls have three problems under Docker: no timestamps of the
+// app's own (Docker stamps them, but `node server.js` has none), no levels (so a genuine failure sits
+// next to a startup banner and neither can be turned down), and no record of what the process was
+// actually *configured* with — which is the first thing you want when a container misbehaves and you
+// can't see its environment.
 //
 // Records are single lines of fixed-shape text rather than JSON. `docker logs` is read by a
 // person in a terminal far more often than it is parsed, and `key=value` tails and greps

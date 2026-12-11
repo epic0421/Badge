@@ -16,9 +16,9 @@
 // watching pays for the pages it hasn't seen yet rather than for all of them again — see
 // `snapshotPayload` for how "since you last asked" is worked out.
 //
-// `username`, `note` and `error` are only filled in once the scrape is over. The clips still arrive
-// without their video urls (most of a profile's clips are disguised); the browser fills those in
-// from POST /resolve as before. The finished list is the sorted one, so a page that comes back late
+// `username`, `note` and `error` are only filled in once the scrape is over. The clips arrive without
+// their video urls (most of a profile's clips are disguised); the browser fills those in from
+// POST /resolve. The finished list is the sorted one, so a page that comes back late
 // gets the order the collection is meant to read rather than the order the pages happened to
 // arrive in.
 
@@ -88,9 +88,9 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
     count: job.collected.length,
     clips: done ? job.collected : [],
     newClips: done ? [] : job.collected.slice(from),
-    // `username`, `note` and `error` — the shape the old blocking reply had. `clips` is left out of
-    // the spread because the field above already carries the list, and it's the one field a finished
-    // job holds twice.
+    // A finished scrape also carries `username`, `note` and `error`, which the spread brings in.
+    // `clips` is left out of the spread because the field above already carries the list, and it's
+    // the one field a finished job holds twice.
     ...(done ? omitClips(job.result) : {}),
     // `joined`, when the caller is the POST that started or joined this scrape: it's the only thing
     // that lets a page tell "my scrape" from "someone else's".

@@ -2,11 +2,9 @@
 // GET  /profile[?job=…][&seen=N]                         ->  one JSON snapshot of the scrape.
 // DELETE /profile?job=…                                  ->  stop a scrape the page can no longer reach.
 //
-// A profile read used to be one blocking request that answered with every clip at the very end.
-// A big profile takes a while, and reloading the tab mid-read threw away everything collected so
-// far and left nothing to resume — the collection came back empty. So the scrape runs as a job on
-// the server's clock, exactly like a download: it keeps whatever it has read, and the page asks how
-// far it's got.
+// A big profile takes a while, so the scrape runs as a job on the server's clock exactly like a
+// download: it keeps whatever it has read, and the page asks how far it's got. A blocking request
+// would throw everything away for a tab that reloaded mid-read.
 //
 //   GET /profile -> { job, url, state, count, clips: [ … ], newClips: [ … ], username, note, error }
 //
@@ -14,9 +12,8 @@
 // poll (it passes back the `count` it was given), so a page that comes back halfway through is
 // redrawn from `clips` while one that's been watching isn't sent the profile again from the start.
 //
-// The clips still arrive without their video urls (most of a profile's clips are disguised); the
-// browser fills those in from POST /resolve as before. `username`, `note` and `error` are the shape
-// the old blocking reply had, so nothing downstream changed.
+// The clips arrive without their video urls (most of a profile's clips are disguised); the browser
+// fills those in from POST /resolve.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
 import { cancelProfileJob, findJob, runningJob, snapshotPayload, startProfileJob } from "../jobs/profile-jobs.js";

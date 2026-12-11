@@ -1,8 +1,8 @@
 // POST /metadata  { urls: [...] }  ->  a stream of clip records, one per link.
 //
-// Scraping a clip's page is the slow part of adding pasted links, and the slowest link in a
-// paste used to hold up the whole list appearing. Results now stream back as newline-delimited
-// JSON, one line per clip as it resolves, so the browser can start adding clips immediately:
+// Scraping a clip's page is the slow part of adding pasted links, and waiting for the slowest link
+// in a paste would hold up the whole list. Results stream back as newline-delimited JSON, one line
+// per clip as it resolves, so the browser can start adding clips immediately:
 //
 //   {"i":0,"username":"…","title":"…","url":"…","thumbnail":"…"}
 //

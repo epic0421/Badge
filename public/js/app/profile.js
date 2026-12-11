@@ -1,9 +1,8 @@
 // Reading a profile as a resumable server job.
 //
-// A profile read used to be one blocking `POST /profile` that answered with every clip at the very
-// end. Reload the tab halfway through a big profile and everything collected so far was gone. So the
-// scrape now runs as a job on the server's clock (see src/jobs/profile-jobs.js), exactly like a
-// download: it keeps whatever it has read, and the page asks how far it's got.
+// A big profile takes a while, so the scrape runs as a job on the server's clock (see
+// src/jobs/profile-jobs.js) exactly like a download: it keeps whatever it has read, and the page asks
+// how far it's got. A blocking request would throw everything away for a tab that reloaded halfway.
 //
 // This module is the asking half. `startProfileFetch` begins a scrape; `watchRunningProfile` follows
 // one this request didn't start, which is how a page comes back to one it lost by reloading. Both
@@ -230,8 +229,8 @@ function attachInfo(snapshot) {
 /**
  * The scrape's outcome, read off its last answer.
  *
- * A scrape that finished reports the shape the old blocking reply had — `{ username, clips, note,
- * error }` — so nothing downstream changed. One that was cancelled reports the count it reached.
+ * A scrape that finished reports `{ username, clips, note, error }`. One that was cancelled reports
+ * the count it reached.
  */
 function outcome(snapshot) {
   if (snapshot.state === "cancelled") return { status: "cancelled", count: Number(snapshot.count) || 0 };

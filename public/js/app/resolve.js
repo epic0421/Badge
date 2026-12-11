@@ -36,8 +36,8 @@ const MAX_LINKS_PER_REQUEST = 2000;
  *   `undefined`      — nobody answered. The server was unreachable, refused the body, or the
  *                      stream died part way through. That says nothing about the clip, so a page
  *                      that marked it unavailable would refuse to retry a clip that was fine all
- *                      along — which is what a server restart in the middle of a thousand-clip
- *                      profile used to do to the tail of the list.
+ *                      along — which is what a server restart mid-profile would do to the tail of a
+ *                      thousand-clip list.
  *
  * Resolves when every clip has been answered or `signal` aborts; it never rejects, because a
  * link that can't be found is one missing clip, never a failed job. Everything still waiting when
