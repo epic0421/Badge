@@ -310,6 +310,11 @@ async function runTask(job, task, dir) {
     await fs.promises.rename(tmpPath, finalPath);
     await applyClipDate(finalPath, clip.date);
     job.done += 1;
+    // Recorded on the task so the snapshot can echo it, which is how a page learns this clip is
+    // already on disk. It's the *name that was written*, not one re-derived from the page's template:
+    // a batch de-duplicates collisions with `_2` suffixes, so only the writer knows the real name.
+    task.savedAs = fileName;
+    task.savedAt = new Date().toISOString();
     // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
     // long batch, which is otherwise invisible from outside a container.
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
@@ -337,6 +342,10 @@ async function runTask(job, task, dir) {
 // request, but these keep one absurd field from being re-sent to the page on every single poll.
 const MAX_TITLE_CHARS = 500;
 const MAX_URL_CHARS = 2_000;
+// A saved file's name. The writer built it from `uniqueFileName`, which is bounded by MAX_STEM_BYTES
+// plus the `.mp4`, so this is a backstop rather than a real limit — a path component can't exceed 255
+// bytes, and 300 characters is comfortably more than that in any encoding.
+const MAX_FILENAME_CHARS = 300;
 
 /**
  * The page-facing half of a stored clip: what a card is drawn from, plus the filename the clip is
@@ -366,6 +375,9 @@ function cardFor(task) {
     // narrowing this to a number would blank every date on a mirrored card.
     date: typeof clip.date === "string" || typeof clip.date === "number" ? clip.date : null,
     size: Number.isFinite(clip.size) && clip.size > 0 ? clip.size : 0,
+    // Present only once this clip has actually been written. A page keeps these on its card so a
+    // reload — or a second tab — can show the clip as downloaded and leave it out of the next batch.
+    ...(task.savedAs ? { savedAs: text(task.savedAs, MAX_FILENAME_CHARS), savedAt: task.savedAt } : {}),
   };
 }
 

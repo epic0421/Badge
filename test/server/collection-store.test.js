@@ -41,6 +41,18 @@ test("a write replaces the whole grid, and echoes what it kept", () => {
   assert.deepEqual(store.get().map((c) => c.link), ["https://medal.tv/c/3"]);
 });
 
+test("a saved clip's savedAs and savedAt survive the round trip", () => {
+  const store = createCollectionStore();
+  const kept = store.set([card("https://medal.tv/c/1", { savedAs: "My Clip.mp4", savedAt: "2026-01-01T00:00:00.000Z" })]);
+  assert.equal(kept[0].savedAs, "My Clip.mp4");
+  assert.equal(kept[0].savedAt, "2026-01-01T00:00:00.000Z");
+
+  // A card that was never saved carries them as empty, so a page can tell the two apart.
+  const plain = store.set([card("https://medal.tv/c/2")]);
+  assert.equal(plain[0].savedAs, "");
+  assert.equal(plain[0].savedAt, "");
+});
+
 test("a card that isn't clip-shaped is dropped rather than stored", () => {
   const store = createCollectionStore();
   const kept = store.set([

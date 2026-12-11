@@ -140,7 +140,7 @@ test("a reload that arrives after the batch already finished reports the outcome
     assert.equal(ready.status, "attached");
     // `running: false` is what tells the page not to lock itself around a batch that's already over.
     assert.equal(ready.running, false);
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
   } finally {
     api.restore();
   }
@@ -154,7 +154,36 @@ test("the batch's counts come from the server, not from what this page happened 
   });
   try {
     const download = watchRunningDownload({ timer: steppingTimer() });
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
+  } finally {
+    api.restore();
+  }
+});
+
+test("the outcome carries the clips the batch wrote, so the page can mark them downloaded", async () => {
+  // The saved list is read off the snapshot's own cards — the one place the server's chosen filename
+  // (with its `_2` de-dup suffixes) is visible to the page. A clip with no `savedAs` isn't listed.
+  const api = stubFetch({
+    "GET /download": json(
+      running({
+        done: 2,
+        failed: 1,
+        running: false,
+        clips: [
+          { index: 0, link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
+          { index: 1, link: "https://medal.tv/clips/bbb", savedAs: "Clip Two_2.mp4", savedAt: "2026-01-01T00:00:05.000Z" },
+          { index: 2, link: "https://medal.tv/clips/ccc" }, // failed: never written
+        ],
+      }),
+    ),
+  });
+  try {
+    const download = watchRunningDownload({ timer: frozenTimer() });
+    const outcome = await download.promise;
+    assert.deepEqual(outcome.saved, [
+      { link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
+      { link: "https://medal.tv/clips/bbb", savedAs: "Clip Two_2.mp4", savedAt: "2026-01-01T00:00:05.000Z" },
+    ]);
   } finally {
     api.restore();
   }
@@ -164,7 +193,7 @@ test("a cancelled batch is reported as cancelled", async () => {
   const api = stubFetch({ "GET /download": json(running({ done: 2, failed: 0, running: false, cancelled: true })) });
   try {
     const download = watchRunningDownload({ timer: frozenTimer() });
-    assert.deepEqual(await download.promise, { status: "cancelled", ok: 2, failed: 0 });
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 2, failed: 0, saved: [] });
   } finally {
     api.restore();
   }
@@ -260,7 +289,7 @@ test("cancel leaves the watch running so the page learns the batch stopped", asy
     const download = watchRunningDownload({ timer: steppingTimer() });
     await download.ready;
     await download.cancel();
-    assert.deepEqual(await download.promise, { status: "cancelled", ok: 1, failed: 0 });
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 1, failed: 0, saved: [] });
     assert.ok(
       api.seen.some((call) => call.method === "GET" && call.url.includes("job=j9")),
       "the batch is still asked about after the cancel",

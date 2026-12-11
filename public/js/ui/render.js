@@ -4,6 +4,7 @@ import { state } from "../app/state.js";
 import { titleCase } from "../lib/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
+import { isDownloaded, downloadable, skipDownloaded } from "../app/downloaded.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
 import { formatBytes, formatDate } from "../lib/format.js";
@@ -32,6 +33,8 @@ export const elements = {
   clearCollectionButton: document.getElementById("clear-collection-button"),
   selectAllWrap: document.getElementById("select-all-wrap"),
   selectAll: document.getElementById("select-all"),
+  skipDownloadedWrap: document.getElementById("skip-downloaded-wrap"),
+  skipDownloadedBox: document.getElementById("skip-downloaded"),
   progressBar: document.getElementById("progress"),
   progressFill: document.getElementById("progress-fill"),
   progressText: document.getElementById("progress-text"),
@@ -143,6 +146,9 @@ export function onCollectionChange(listener) {
 
 let busy = false; // a bulk save is running: individual buttons are locked
 let saveMode = "save"; // "save" | "cancel": what the main button currently does
+// Whether downloaded clips are held out of the next save. Cached from the preference at load so a
+// grid of thousands doesn't read web storage per card; `refreshDownloadedState` keeps it in step.
+let skip = skipDownloaded();
 
 // Pagination: only the current page's cards live in the DOM, so a 1,000-clip
 // profile doesn't build 1,000 nodes at once. Selection is stored on the clips
@@ -156,7 +162,28 @@ function paintCard(clip) {
   // While a bulk job runs, each card's own controls are locked. The download itself is the
   // browser's (a native download), so there's nothing per-card to paint beyond that lock.
   card.removeButton.disabled = busy;
-  card.checkbox.disabled = busy;
+  card.checkbox.disabled = boxDisabled(clip);
+  card.checkbox.checked = boxChecked(clip);
+  card.cardEl.classList.toggle("downloaded", isDownloaded(clip));
+  card.cardEl.classList.toggle("selected", boxChecked(clip));
+}
+
+// A downloaded clip held out of the next save (skip on) shows its box unchecked and disabled: it
+// won't be downloaded, so a ticked box would be a lie. Its `selected` field is left alone — untick
+// the skip and the box lights back up with whatever it was, so a re-download is one click away.
+const boxDisabled = (clip) => busy || (isDownloaded(clip) && skip);
+const boxChecked = (clip) => (isDownloaded(clip) && skip ? false : clip.selected !== false);
+
+/**
+ * Repaints every card and re-syncs the header after "Skip downloaded" flips.
+ *
+ * The new value is handed in rather than re-read per card: the flip touches every downloaded card's
+ * checkbox, and a five-thousand-card grid shouldn't pay five thousand web-storage reads to find out.
+ */
+export function refreshDownloadedState(skipNow) {
+  skip = skipNow;
+  for (const clip of cards.keys()) paintCard(clip);
+  syncSelection();
 }
 
 /**
@@ -246,7 +273,8 @@ function createClipCard(clip) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.className = "select";
-  checkbox.checked = clip.selected !== false;
+  checkbox.checked = boxChecked(clip);
+  checkbox.disabled = boxDisabled(clip);
   checkbox.setAttribute("aria-label", `Select ${clip.title}`);
 
   // Single place that flips selection so the checkbox and clicking the tile stay in sync.
@@ -259,9 +287,11 @@ function createClipCard(clip) {
   };
   checkbox.onchange = () => setSelected(checkbox.checked);
 
-  // Clicking anywhere on the tile toggles selection, except on its own controls.
+  // Clicking anywhere on the tile toggles selection, except on its own controls. A downloaded clip
+  // held out of the next save is inert — its box is disabled, and the tile shouldn't do the one
+  // thing the box refuses to.
   card.onclick = (event) => {
-    if (busy || event.target === checkbox || event.target.closest(".remove")) return;
+    if (busy || boxDisabled(clip) || event.target === checkbox || event.target.closest(".remove")) return;
     setSelected(!checkbox.checked);
   };
 
@@ -271,6 +301,13 @@ function createClipCard(clip) {
   const meta = makeElement("div", "card-meta");
   if (clip.game) meta.append(makeElement("span", "chip game", titleCase(clip.game)));
   if (clip.username) meta.append(makeElement("span", "chip", clip.username));
+  // A clip already on disk says so, so the user can see what a second "Download" would skip. The
+  // title is the file it was written as — the one fact about the save nothing else can recover.
+  if (isDownloaded(clip)) {
+    const badge = makeElement("span", "chip downloaded", "Downloaded");
+    badge.title = `Saved as ${clip.savedAs}`;
+    meta.append(badge);
+  }
 
   const sizeEl = makeElement("span", "clip-size", clip.sizeBytes ? formatBytes(clip.sizeBytes) : "");
   const dateEl = makeElement("span", "clip-date", formatDate(clip.date));
@@ -312,24 +349,30 @@ function updateSummary() {
     return;
   }
 
-  const selected = state.clips.filter((clip) => clip.selected !== false);
-  const count = selected.length;
+  // The clips a save would actually take: what's ticked, minus the downloaded ones while the skip is
+  // on. This is the number the "Download" button counts, so the two have to agree.
+  const chosen = downloadable(state.clips.filter((clip) => clip.selected !== false), skip);
+  const count = chosen.length;
 
   // Sum only the sizes we've actually probed (an unknown size counts as 0).
   const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-  const selectedSize = sizeOf(selected);
+  const selectedSize = sizeOf(chosen);
   const totalSize = sizeOf(state.clips);
 
   // A trailing "+" hints the totals may still grow while any clip is being probed;
   // once every clip is probed the numbers are final, so the line always settles.
   const plus = state.clips.some((clip) => !clip.sizeProbed) ? "+" : "";
 
+  // "N/M" reads as "N of M clips will be saved", where M is everything on the grid. The downloaded
+  // count is spelled out so the gap between N and M isn't a mystery.
+  const downloaded = state.clips.filter(isDownloaded).length;
+  const downloadedNote = skip && downloaded ? ` · ${downloaded} already downloaded` : "";
   const countText = `${count}/${total} clip${total === 1 ? "" : "s"}`;
   if (totalSize === 0) {
     // Nothing probed yet — just the selection count.
-    elements.summaryText.textContent = countText;
+    elements.summaryText.textContent = `${countText}${downloadedNote}`;
   } else {
-    elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}`;
+    elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${downloadedNote}`;
   }
 }
 
@@ -342,25 +385,35 @@ function syncSelection() {
   // The select-all box describes the clips on screen, because that's the only thing it can act
   // on — ticking it while filtered must not silently change hidden clips. The summary line and
   // the save button still describe the whole collection, since hidden clips do get downloaded.
+  // It reads the *displayed* box state, so downloaded clips held out of the next save don't leave
+  // the box stuck indeterminate over a page of tiles that all look unchecked.
   const visible = visibleClips();
-  const visibleSelected = visible.filter((clip) => clip.selected !== false).length;
+  const selectable = visible.filter((clip) => !boxDisabled(clip));
+  const visibleSelected = selectable.filter((clip) => clip.selected !== false).length;
 
   updateSummary();
   elements.selectAllWrap.hidden = total === 0;
+  // The skip box only earns its place once something on the grid has actually been saved — before
+  // that it's a control with nothing to do. Its checked state mirrors the preference so a second tab
+  // (or a reload) shows the same setting the first one chose.
+  const downloadedCount = state.clips.filter(isDownloaded).length;
+  elements.skipDownloadedWrap.hidden = downloadedCount === 0;
+  elements.skipDownloadedBox.checked = skip;
   // The clear-collection button only makes sense once there's a collection to clear, so it
   // appears and disappears with the select-all box.
   elements.clearCollectionButton.hidden = total === 0;
-  elements.selectAll.checked = visible.length > 0 && visibleSelected === visible.length;
-  elements.selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
+  elements.selectAll.checked = selectable.length > 0 && visibleSelected === selectable.length;
+  elements.selectAll.indeterminate = visibleSelected > 0 && visibleSelected < selectable.length;
   elements.selectAll.disabled = busy; // selections are frozen while a save runs
 
   if (saveMode === "cancel") return;
 
-  const all = selected.length === total;
-  elements.saveLabel.textContent = all
-    ? "Download all"
-    : `Download ${selected.length} selected`;
-  elements.saveButton.disabled = selected.length === 0 || busy;
+  // The button counts what a save would take — ticked clips minus the downloaded ones the skip holds
+  // back — so it agrees with the summary line rather than offering to re-save what's already on disk.
+  const chosen = downloadable(selected, skip).length;
+  const all = chosen === total;
+  elements.saveLabel.textContent = all ? "Download all" : `Download ${chosen} selected`;
+  elements.saveButton.disabled = chosen === 0 || busy;
 }
 
 // Show the main button as "Save" or "Cancel" (used while a bulk save is running).
@@ -396,11 +449,14 @@ export function setFetchButtonMode(mode) {
 
 /** Select or deselect every clip currently visible (driven by the header "Select all" box). */
 export function setAllSelected(selected) {
-  const changed = visibleClips();
+  // Ticking "Select all" while "Skip downloaded" is on leaves the downloaded clips alone — the box
+  // means "everything I don't already have". Unticking still clears everything, so nothing is left
+  // selected behind the scenes.
+  const changed = visibleClips().filter((clip) => !selected || !boxDisabled(clip));
   for (const clip of changed) clip.selected = selected;
   for (const [clip, card] of cards) {
-    card.checkbox.checked = selected;
-    card.cardEl.classList.toggle("selected", selected);
+    card.checkbox.checked = boxChecked(clip);
+    card.cardEl.classList.toggle("selected", boxChecked(clip));
   }
   syncSelection();
   // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one

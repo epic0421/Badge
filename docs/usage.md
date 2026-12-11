@@ -86,7 +86,9 @@ diamond cave   →   Minecraft Cave With Diamonds
 Clearing the box (or pressing its ×) brings everything back.
 
 Because filtering is only about what's on screen, **Select all** while filtered acts on the
-*visible* clips only — it won't quietly change clips you've filtered away from seeing. The
+*visible* clips only — it won't quietly change clips you've filtered away from seeing. It also
+leaves out any clip already marked **Downloaded** (see [Saving](#saving)), so a select-all never
+re-fetches something you already have. The
 `x/y clips` summary and the Save button always describe the whole collection, so a filtered view
 can't trick you into downloading less than you meant to.
 
@@ -141,6 +143,16 @@ Set `OUTPUT_DIR` to change it (see [Configuration](configuration.md)).
 
 A clip that fails is reported and skipped, so one dead link no longer takes the whole batch down
 with it.
+
+### Already-downloaded clips
+
+Once a clip has landed on disk, its card is marked **Downloaded** and muted, and it's left out of
+the next save automatically — re-fetching a profile you've partly downloaded won't quietly pull the
+same files again. The mark is the exact file the server wrote, so it survives a reload and follows
+the collection to any tab. If you *want* a fresh copy (you edited the filename template, or deleted
+the file by hand), untick **Skip downloaded** in the header: the downloaded cards become selectable
+again and the save counts them. Ticking it back on returns them to skipped. Nothing is ever refused
+server-side — the toggle only decides what the page offers up.
 
 ---
 

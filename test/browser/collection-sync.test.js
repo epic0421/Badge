@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createCollectionSync, cardForClip } from "../../public/js/app/collection.js";
+import { createCollectionSync, cardForClip, markSaved } from "../../public/js/app/collection.js";
 import { state } from "../../public/js/app/state.js";
 
 // The write scheduler is the part of the collection code that can actually be wrong in a way you'd
@@ -317,4 +317,43 @@ test("stopping the push cancels a write that hasn't gone out", async (t) => {
   t.mock.timers.tick(10_000);
   await settle();
   assert.deepEqual(http.calls, []);
+});
+
+// ---- markSaved ----
+
+test("markSaved stamps the clips a batch wrote and returns the ones it changed", () => {
+  const clips = [clip({ link: "https://medal.tv/clips/aaa" }), clip({ link: "https://medal.tv/clips/bbb" })];
+  const changed = markSaved(clips, [
+    { link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
+    { link: "https://medal.tv/clips/ccc", savedAs: "C.mp4", savedAt: "2026-01-01T00:00:00.000Z" }, // not on the grid
+  ]);
+
+  assert.equal(clips[0].savedAs, "A.mp4");
+  assert.equal(clips[0].savedAt, "2026-01-01T00:00:00.000Z");
+  assert.equal(clips[1].savedAs, undefined, "a clip the batch didn't write is left alone");
+  assert.deepEqual(changed, [clips[0]], "only the stamped clip counts as changed, and the unknown link is ignored");
+});
+
+test("markSaved matches a clip by id, not by the exact link spelling", () => {
+  // The page and the batch can hold different spellings of the same clip's page — a locale prefix, a
+  // /games/… path — and a saved clip must be recognised whichever arrived.
+  const clips = [clip({ link: "https://medal.tv/games/minecraft/clips/aaa" })];
+  const changed = markSaved(clips, [{ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "x" }]);
+  assert.equal(clips[0].savedAs, "A.mp4");
+  assert.equal(changed.length, 1);
+});
+
+test("markSaved is a no-op when nothing changed, so it doesn't force a write", () => {
+  const clips = [clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "x" })];
+  const changed = markSaved(clips, [{ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "x" }]);
+  assert.deepEqual(changed, []);
+});
+
+test("a saved clip's card carries savedAs and savedAt back to the server", () => {
+  const card = cardForClip(clip({ savedAs: "A.mp4", savedAt: "2026-01-01T00:00:00.000Z" }));
+  assert.equal(card.savedAs, "A.mp4");
+  assert.equal(card.savedAt, "2026-01-01T00:00:00.000Z");
+  // And an unsaved clip carries neither, so the two are distinguishable on the wire.
+  const plain = cardForClip(clip());
+  assert.equal("savedAs" in plain, false);
 });
