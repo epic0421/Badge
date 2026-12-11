@@ -8,8 +8,15 @@
 // app/collection.js's write scheduler does. That's what lets either half be driven from a test with
 // no DOM, and it keeps the page's own state (the tab bridge, the buttons, the links box) in one place
 // instead of duplicated across both flows.
+//
+// What they are *not* handed is a callback per control. The handful of page-wide flags everything
+// keys off — a fetch running, a save running, sizes still probing, a link pass holding the grid
+// frozen — live in one observable (`lib/store.js`) that each flow writes and this file watches. The
+// subscriber below is the only thing that turns those flags into buttons, so a flow never has to know
+// what a control is, and the two flows no longer need to reach each other at all.
 
 import { state } from "./app/state.js";
+import { createStore } from "./lib/store.js";
 import { loadLinksDraft, saveLinksDraft } from "./lib/links-draft.js";
 import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredCards } from "./app/collection.js";
 import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
@@ -46,6 +53,24 @@ const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, s
  */
 const selectedClips = () => downloadable(state.clips.filter((clip) => clip.selected !== false), skipDownloaded());
 
+// ---- The page's flags ----
+//
+// Four booleans decide almost everything the controls do. They live here, in one observable, because
+// each has exactly one writer (a flow) and several readers (the sync helpers below, the write
+// scheduler, the leave prompt) — and the alternative was a getter and a re-sync callback threaded
+// through both factories, which is how the two flows ended up needing each other at construction.
+//
+// `busy` is deliberately *not* stored. It's the same question as "is anything holding the grid
+// frozen", which is `linksFrozen || saving`, and a flag that's always derivable from two others is a
+// flag that eventually disagrees with them.
+const store = createStore({
+  fetching: false,
+  saving: false,
+  sizing: false,
+  linksFrozen: false,
+  linkPassRunning: false,
+});
+
 // ---- The collection, as the server holds it ----
 //
 // The grid lives on the server, one per instance (see ../../../src/collection/store.js). That's what
@@ -77,7 +102,7 @@ const tabBridge = createTabBridge({
 const grid = createCollectionSync({
   announce: () => tabBridge.announceCollection(),
   setStatus,
-  isLocked: () => save.isSaving(),
+  isLocked: () => store.get("saving"),
 });
 
 onCollectionChange((kind, changed) => {
@@ -96,9 +121,9 @@ onCollectionChange((kind, changed) => {
  * they're the same situation: cards that may still be missing a size or a disguised clip's link.
  */
 async function adoptStoredCollection() {
-  if (save.isSaving() || fetchFlow.isFetching()) return;
+  if (store.get("saving") || store.get("fetching")) return;
   const cards = await loadCollection();
-  if (!cards || save.isSaving() || fetchFlow.isFetching()) return;
+  if (!cards || store.get("saving") || store.get("fetching")) return;
 
   // Painting the server's grid over the page is not a change to send back to the server.
   grid.setAdopting(true);
@@ -130,20 +155,16 @@ function adoptStoredCards(cards) {
 // profile scrape) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
 // the Retry offer, and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
-// They are built in dependency order and handed each other lazily: a fetch needs to know whether a
-// save owns the grid, and a save needs to know whether a fetch is busy, so neither can read the
-// other's name at construction time. Every cross-reference below is an arrow called later, which is
-// what lets the two be built one after the other without a setter.
+// They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`,
+// and because each was built from the other's name they had to be wired with lazy arrows that were
+// only safe to call later. Now each publishes its own flag and reads the other's from the store, so
+// they're built in either order and nothing is deferred.
 const fetchFlow = createFetchFlow({
+  store,
   grid,
-  saveOwnsGrid: () => save.isSaving(),
   resetRetry: () => save.resetRetry(),
-  syncClearButton,
-  syncFilenameLock,
-  syncFetchButton,
   setStatus,
   setProgress,
-  setBusy,
   setClipSize,
   setClipUrl,
   setLinksWaiting,
@@ -154,25 +175,36 @@ const fetchFlow = createFetchFlow({
 });
 
 const save = createSaveFlow({
+  store,
   grid,
   selectedClips,
   adoptStoredCollection,
-  isFetching: fetchFlow.isFetching,
-  isLinksFrozen: fetchFlow.isLinksFrozen,
   missingLinks: fetchFlow.missingLinks,
   probeClipSizes: fetchFlow.probeClipSizes,
-  syncClearButton,
-  syncFilenameLock,
-  syncFetchButton,
   setStatus,
   setProgress,
-  setBusy,
   setClipSize,
   setLinksWaiting,
   setRetryButton,
   setSaveButtonMode,
   render,
   resetPage,
+});
+
+/**
+ * The one place the flags become controls.
+ *
+ * Every control that depends on what's running is re-synced here, from the snapshot the store just
+ * handed over — so a flow finishing a step ends by publishing its flags and gets all of this for
+ * free, in one place, in the same order. `setBusy` is derived rather than stored: the grid is frozen
+ * by a link pass or a save, and whichever ends first hands the page back to the other.
+ */
+store.subscribe(({ saving, linksFrozen, linkPassRunning }) => {
+  setBusy(linksFrozen || saving);
+  syncClearButton();
+  // The filename panel belongs to whichever long job needs it: a link pass, or a save.
+  setFilenameLock(linkPassRunning || saving);
+  syncFetchButton();
 });
 
 /**
@@ -186,15 +218,10 @@ const save = createSaveFlow({
  * still writing into clips that are about to be thrown away.
  */
 function syncClearButton() {
-  const running = fetchFlow.isFetching() || save.isSaving();
+  const running = store.get("fetching") || store.get("saving");
   clearButton.disabled = running;
   clearCollectionButton.disabled = running;
   linksBox.disabled = running;
-}
-
-/** The filename panel belongs to whichever long job needs it, if any. */
-function syncFilenameLock() {
-  setFilenameLock(fetchFlow.isLinkPassRunning() || save.isSaving());
 }
 
 /**
@@ -206,8 +233,8 @@ function syncFetchButton() {
   // A save owns the page's Cancel button, so while one runs this button is never the cancel control —
   // even when a link pass or a scrape is still in flight behind it. Showing "Cancel" here and then
   // disabling it (below) gave the page two red Cancel buttons, one of which did nothing.
-  const saving = save.isSaving();
-  const running = !saving && fetchFlow.isFetching();
+  const saving = store.get("saving");
+  const running = !saving && store.get("fetching");
   // `setFetchButtonMode` re-enables the button, so the disabled state has to be applied after it.
   setFetchButtonMode(running ? "cancel" : "fetch");
   fetchButton.disabled = saving || (!running && linksBox.value.trim() === "");
@@ -243,9 +270,8 @@ async function onClearCollectionClicked() {
 async function doClearCollection() {
   // Stop anything in flight first: a running probe would otherwise keep writing sizes into
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
-  // it belongs to the tab that asked for it.
+  // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
   fetchFlow.stopEverything();
-  setBusy(false);
   state.clips = [];
   // The last batch's failures belonged to clips that are now gone, so the Retry button has nothing
   // honest left to offer. Cleared here as well as on any new save, because a clear is the one action
@@ -268,9 +294,6 @@ async function doClearCollection() {
   resetPage();
   render();
   setStatus(cleared ? "Cleared your collection." : "Couldn't clear your collection — the server didn't confirm it.");
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
 }
 
 // ---- Page setup ----
@@ -319,9 +342,9 @@ linksBox.addEventListener("input", () => {
 // prompt would be a click for a loss that doesn't happen.
 
 installLeaveWarning({
-  fetching: fetchFlow.isFetching,
-  saving: save.isSaving,
-  sizing: fetchFlow.isSizing,
+  fetching: () => store.get("fetching"),
+  saving: () => store.get("saving"),
+  sizing: () => store.get("sizing"),
 });
 
 window.addEventListener("pagehide", (event) => {
@@ -378,8 +401,10 @@ window.addEventListener("pageshow", (event) => {
 linksBox.value = loadLinksDraft();
 autoGrowLinks();
 
+// The store's subscriber already ran once at boot and synced everything, but it did so before the
+// remembered draft was put back in the box — and the Fetch button's disabled state depends on the
+// box being empty. So this one is asked again, now that it isn't.
 syncFetchButton();
-syncClearButton(); // keeps the links box and Clear button in their "nothing running" state
 render();
 resumeRunningJobs();
 

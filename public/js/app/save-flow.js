@@ -13,7 +13,9 @@
 // only way to stop a batch another tab started.
 //
 // The page's controls come in as collaborators, exactly as `createCollectionSync` takes its own, so
-// the whole flow can be driven from a test with no page.
+// the whole flow can be driven from a test with no page. The one thing it doesn't take is a callback
+// per control: the flow publishes `saving` to `store` and the page's subscriber re-syncs everything
+// that depends on it, including the freeze the save shares with a link pass.
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard, partitionFailed } from "./download.js";
@@ -27,28 +29,23 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *
  * Collaborators are the page's controls and the fetch side's grid helpers, which this module must
  * not reach for itself:
+ *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes* `saving`
+ *                         and reads `fetching` (the idle watch stands down if a fetch is busy) and
+ *                         `linksFrozen` (whose freeze it inherits when a batch ends).
  *   `grid`              — the grid's write scheduler (see ./collection.js)
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
- *   `isFetching`        — whether the fetch side is busy (the idle watch stands down if so)
- *   `isLinksFrozen`     — whether a link pass holds the collection frozen
  *   `missingLinks` / `probeClipSizes` — refilling a resumed batch's cards
- *   `syncClearButton` / `syncFilenameLock` / `syncFetchButton` — put the controls back in step
  */
 export function createSaveFlow({
+  store,
   grid,
   selectedClips,
   adoptStoredCollection = async () => {},
-  isFetching = () => false,
-  isLinksFrozen = () => false,
   missingLinks = () => [],
   probeClipSizes = () => {},
-  syncClearButton = () => {},
-  syncFilenameLock = () => {},
-  syncFetchButton = () => {},
   setStatus = () => {},
   setProgress = () => {},
-  setBusy = () => {},
   setClipSize = () => {},
   setLinksWaiting = () => {},
   setRetryButton = () => {},
@@ -56,6 +53,15 @@ export function createSaveFlow({
   render = () => {},
   resetPage = () => {},
 } = {}) {
+
+// ---- The page's flags ----
+//
+// `saving` is this flow's to publish, and it's recomputed from `saveController` for the same reason
+// the fetch flow recomputes its own: a flag remembered beside the handle that implies it eventually
+// gets forgotten at one of the handle's assignments.
+function publishSaving() {
+  store.set({ saving: !!saveController });
+}
 
 // ---- Saving ----
 
@@ -88,28 +94,22 @@ let retryableFailed = [];
  */
 function enterSavingState(cancel) {
   saveController = { cancel };
+  publishSaving();
   // A save is running, so its own poll is asking about it every second and a half; the idle watch
   // would only be asking the same question slower, on top.
   stopJobWatch();
-  setBusy(true);
-  syncFilenameLock();
   setSaveButtonMode("cancel");
-  syncClearButton();
-  syncFetchButton();
 }
 
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
   saveHandle = null;
+  publishSaving();
   // The save's own poll was the only thing asking about this batch; now that it's over, the slow
   // idle watch is what notices the next one.
   startJobWatch();
   setSaveButtonMode("save");
-  setBusy(isLinksFrozen());
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
   setProgress(null);
 }
 
@@ -308,7 +308,7 @@ let jobWatch = null;
 function startJobWatch() {
   if (jobWatch) return;
   jobWatch = watchServerJobs({
-    isIdle: () => !saveController && !isFetching(),
+    isIdle: () => !saveController && !store.get("fetching"),
     onLook: () => resumeSave(),
   });
 }
@@ -430,8 +430,6 @@ function restoreCollection(cards) {
   for (const clip of stranded) setClipSize(clip, 0);
 }
   return {
-    /** True while a save owns the page. */
-    isSaving: () => !!saveController,
     /** The clips the last finished batch failed to write, which the Retry button offers back. */
     retryableClips: () => retryableFailed,
     /** Drops the Retry offer, because the grid it referred to has changed. */

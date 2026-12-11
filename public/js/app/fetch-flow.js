@@ -14,11 +14,20 @@
 // The three talk to each other constantly — a link landing feeds the size pump, the size pump holds
 // its batch open while a link pass is still running, the link pass owns the progress bar the scrape
 // was showing — so they live in one file rather than three. What they deliberately can't reach are
-// the page's *controls*: whether a save owns the grid, and how to re-sync the buttons. Those arrive
-// as collaborators, the same way `createCollectionSync` takes its own, so the whole flow can be
-// driven from a test with no page.
+// the page's *controls*: the buttons, the status line, the progress bar. Those arrive as
+// collaborators, the same way `createCollectionSync` takes its own, so the whole flow can be driven
+// from a test with no page.
+//
+// The one thing it does *not* take is a callback per control. Whether a fetch is running, whether
+// the size pump is draining, whether a link pass has the collection frozen — those used to be read
+// through a getter handed in from the page, and written by calling `syncClearButton()` and
+// `syncFetchButton()` and `syncFilenameLock()` and `setBusy()` in a pack at the end of every step
+// (sixteen such calls in this file alone). Now the flow *publishes* its own flags to `store` and the
+// page subscribes, so a step ends with one `publishFlags()` and the page decides what that means for
+// its controls. Same collaborators, minus the pack.
 
 import { state } from "./state.js";
+import { createStore } from "../lib/store.js";
 import { parseLinks } from "../lib/links.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey, profileNameFrom } from "../../../shared/medal-links.js";
@@ -33,23 +42,23 @@ import { resolveClipUrls } from "./resolve.js";
  * stopped when the page goes away or the collection is cleared.
  *
  * Collaborators are the page's controls, which this module must not reach for itself:
+ *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes*
+ *                         `fetching`, `sizing`, `linksFrozen` and `linkPassRunning`, and reads
+ *                         `saving` to know whether a save owns the grid and the progress bar.
  *   `grid`              — the grid's write scheduler (see ./collection.js)
- *   `saveOwnsGrid`      — true while a save owns the grid, and so owns the progress bar too
  *   `resetRetry`        — drop the last batch's "Retry N failed" offer
- *   `syncClearButton` / `syncFilenameLock` / `syncFetchButton` — put the controls back in step
  *   `linksBox`          — the textarea the links are pasted into
  *   `storage`           — sessionStorage: the scrape claim this tab carries across a reload
+ *
+ * `store` is required rather than defaulted: the flags are the interface between the two flows and
+ * the page, so a flow that can't publish them isn't wired up, not running quietly.
  */
 export function createFetchFlow({
+  store,
   grid,
-  saveOwnsGrid = () => false,
   resetRetry = () => {},
-  syncClearButton = () => {},
-  syncFilenameLock = () => {},
-  syncFetchButton = () => {},
   setStatus = () => {},
   setProgress = () => {},
-  setBusy = () => {},
   setClipSize = () => {},
   setClipUrl = () => {},
   setLinksWaiting = () => {},
@@ -58,6 +67,23 @@ export function createFetchFlow({
   linksBox,
   storage = globalThis.sessionStorage,
 } = {}) {
+
+// ---- The page's flags ----
+//
+// Four of the page's flags belong to this flow. They're recomputed from the handles below — never
+// tracked alongside them — because a flag that has to be remembered at every mutation is a flag that
+// eventually gets forgotten at one. `publishFlags` is cheap and only notifies on a real change, so
+// it's called wherever a handle changes rather than being rationed.
+const saveOwnsGrid = () => store.get("saving");
+
+function publishFlags() {
+  store.set({
+    fetching: !!profileHandle || !!fetchController || !!linkController,
+    sizing: !!sizePump,
+    linksFrozen,
+    linkPassRunning: !!linkController,
+  });
+}
 
 // ---- Fetching ----
 
@@ -181,6 +207,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
 
   const scrape = makeHandle(record);
   profileHandle = scrape;
+  publishFlags();
 
   const ready = await scrape.ready;
   // A probe that found nothing running must not leave its handle behind. `isFetching()` reads the
@@ -188,6 +215,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
   // — which is exactly how a refresh came back empty.
   if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
   profileOwned = ownsScrape(ready, scrapeClaim.claimed());
+  publishFlags();
   if (ready.status === "attached") {
     // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
     // tell a reload from a second tab — both arrive as a bare `GET` — so this is the only evidence.
@@ -197,8 +225,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
     // The page is watching a job now, and the controls have to say so. A page that came back to a
     // read on reload set `profileHandle` but never re-synced, so the button stayed on "Fetch clips"
     // and "Clear collection" stayed live while a scrape was quietly filling the grid.
-    syncFetchButton();
-    syncClearButton();
+    publishFlags();
   }
 
   const outcome = await scrape.promise;
@@ -208,8 +235,7 @@ async function watchScrape(makeHandle, name = "", at = 0) {
     // Back out of the claim: the scrape is over, and a stale id would only be a line of junk in
     // storage (job ids are UUIDs, so it could never be mistaken for a later one).
     if (ready.status === "attached") scrapeClaim.release(ready.job);
-    syncFetchButton();
-    syncClearButton();
+    publishFlags();
   }
   // Walking away from a read this page didn't start isn't a failure — the other page is still
   // waiting on it. Say so rather than reporting a dropped connection.
@@ -249,6 +275,7 @@ function probeClipSizes(clips) {
 
   sizeController ??= new AbortController();
   sizePump ??= drainSizeQueue(sizeController.signal, sizeGeneration);
+  publishFlags();
   // Only a full batch is worth a wake-up. Waking on every arrival would defeat the point: the
   // pump would send one request per clip as they trickle in. The remainder is flushed when the
   // last link pass finishes.
@@ -296,6 +323,7 @@ async function drainSizeQueue(signal, generation) {
     if (generation === sizeGeneration) {
       sizePump = null;
       sizeWake = null;
+      publishFlags();
     }
   }
 }
@@ -333,24 +361,21 @@ let linksFrozen = false;
 function freezeForLinks() {
   if (linksFrozen) return;
   linksFrozen = true;
-  setBusy(true); // cards, their checkboxes and ×, and select-all
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
+  // The flag is what freezes the cards, their checkboxes and ×, and select-all — the page's
+  // subscriber is what turns it into DOM, and it also unlocks the filename panel and the buttons.
+  publishFlags();
 }
 
 /**
- * Hands the page back. Callers clear `linkController` first: the sync helpers below read it to
- * decide whether anything is still running, and a superseded pass never calls this at all.
+ * Hands the page back. Callers clear `linkController` first: the published flags read it to decide
+ * whether anything is still running, and a superseded pass never calls this at all.
  */
 function thawLinks() {
   if (!linksFrozen) return;
   linksFrozen = false;
-  // A save can overlap the pass and still be running, and it owns the freeze from then on.
-  setBusy(saveOwnsGrid());
-  syncFilenameLock();
-  syncClearButton();
-  syncFetchButton();
+  // A save can overlap the pass and still be running, and it owns the freeze from then on — which
+  // is automatic, since the page derives the freeze from `linksFrozen || saving`.
+  publishFlags();
 }
 
 /**
@@ -361,6 +386,7 @@ function cancelLinkPass() {
   const controller = linkController;
   linkController = null;
   controller?.abort();
+  publishFlags();
   // Clips still without a link at this point aren't going to get one from this pass. Say so on
   // the card and close their size out, otherwise they read "getting link…" forever and the
   // summary keeps a "+" for totals that will never arrive. They stay savable: a save does its
@@ -394,6 +420,7 @@ async function resolveMissingLinks() {
   linkController?.abort();
   const controller = new AbortController();
   linkController = controller;
+  publishFlags();
   const { signal } = controller;
 
   const total = targets.length;
@@ -448,6 +475,7 @@ async function resolveMissingLinks() {
     const current = linkController === controller;
     if (current) linkController = null;
     if (current && !signal.aborted) thawLinks();
+    if (current) publishFlags();
   }
 
   if (signal.aborted) return;
@@ -582,8 +610,7 @@ async function onFetchClicked() {
     releaseScrape();
     fetchController?.abort();
     if (linkController) cancelLinkPass();
-    syncFetchButton();
-    syncClearButton();
+    publishFlags();
     // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
     // really is still going and this page was never in a position to stop it.
     if (joinedOnly && !hadOwnWork) {
@@ -610,8 +637,7 @@ async function onFetchClicked() {
 
   fetchController = new AbortController();
   const { signal } = fetchController;
-  syncFetchButton();
-  syncClearButton();
+  publishFlags();
 
   try {
     const notes = [];
@@ -669,9 +695,7 @@ async function onFetchClicked() {
     else setStatus(`Fetch failed: ${error?.message || error}`);
   } finally {
     fetchController = null;
-    syncFilenameLock();
-    syncClearButton();
-    syncFetchButton();
+    publishFlags();
   }
 }
 /**
@@ -719,19 +743,6 @@ async function resumeScrape() {
   else setStatus(`Read ${outcome.clips.length} clip${outcome.clips.length === 1 ? "" : "s"} from ${who}.`);
 }
   return {
-    /**
-     * Whether a profile read, the metadata pass, or the link pass is in progress. Three places ask
-     * the same question — the Fetch button's label, the Clear buttons, and the leave prompt — and a
-     * link pass outlives the fetch that started it, so "running" has to mean all three or the button
-     * goes back to "Fetch clips" mid-pass and the only way to stop it disappears.
-     */
-    isFetching: () => !!profileHandle || !!fetchController || !!linkController,
-    /** True while the size pump is still draining a queue — the leave prompt asks this. */
-    isSizing: () => !!sizePump,
-    /** True while a link pass is running, which is what locks the filename panel. */
-    isLinkPassRunning: () => !!linkController,
-    /** True while a link pass has the collection frozen. */
-    isLinksFrozen: () => linksFrozen,
     onFetchClicked,
     /** Picks up a scrape this tab started before it reloaded, or one another tab is running. */
     resumeScrape,
@@ -771,6 +782,7 @@ async function resumeScrape() {
       sizeGeneration++;
       sizePump = null;
       linksFrozen = false;
+      publishFlags();
     },
   };
 }
