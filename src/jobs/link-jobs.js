@@ -37,6 +37,8 @@ import { collectionStore } from "../collection/store.js";
 import { clipPageUrl } from "../medal/clip-url.js";
 import { MAX_PARALLEL_URL_LOOKUPS } from "../medal/records.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
+import { linkIsChasable } from "../../shared/link-retry.js";
+import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../shared/link-walk-limits.js";
 import { createLogger } from "../log.js";
 
 const log = createLogger("links");
@@ -78,7 +80,12 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
     done: job.results.length,
     failed: job.failed,
     unanswered: job.unanswered,
+    skipped: job.skipped,
     urls: job.results.slice(from),
+    // `stopped` names the limit a walk ran into, when it ran into one. It's the difference between a
+    // walk that finished and one that gave up part way, and a page that can't tell them apart tells
+    // the user the wrong thing about the clips still missing a link.
+    ...(job.stopped ? { stopped: job.stopped } : {}),
     // `joined`, when the caller is the POST that started or joined this walk: it's the only thing
     // that lets a page tell "my walk" from "someone else's".
     ...extra,
@@ -94,10 +101,12 @@ function finish(job, result = {}) {
   log.at(result.error ? "warn" : "info", "link fetch finished", {
     job: job.id,
     total: job.links.length,
-    resolved: job.results.length - job.failed - job.unanswered,
+    resolved: job.results.length - job.failed - job.unanswered - job.skipped,
     failed: job.failed,
+    skipped: job.skipped,
     unanswered: job.unanswered,
     cancelled: Boolean(result.cancelled),
+    stopped: job.stopped || undefined,
     error: result.error || undefined,
     ms: job.startedAt ? Date.now() - job.startedAt : undefined,
   });
@@ -136,13 +145,31 @@ function cancelJob(id) {
  */
 async function runWalk(job) {
   const worker = async () => {
-    while (!job.aborted) {
+    while (!job.aborted && !job.stopped) {
       // Checked before advancing, not after: a worker that finds nothing must leave the cursor where
       // it is, or a link appended afterwards sits at an index every worker has already stepped over.
       if (job.cursor >= job.links.length) return;
+      // The time limit is checked here rather than on a timer because a walk has no timer: it's a
+      // handful of workers and nothing else, and a deadline nobody can miss is worth more than one
+      // that has to be cleared on every exit path.
+      if (Date.now() - job.startedAt >= MAX_JOB_MS) {
+        stopAtLimit(job, "time");
+        return;
+      }
       const link = job.links[job.cursor];
       job.cursor += 1;
-      record(job, link, await resolveOne(link));
+      // The grid is asked before the page is, because the grid is what the last walk left behind: a
+      // clip it resolved is answered for free, and one it was refused inside the wait isn't worth
+      // another clip page yet. Both answers come from the stored card rather than from the caller's
+      // list, so the rule holds for a tab that has never seen the clip — a second tab, or this one
+      // after a reload.
+      const known = job.gridState.get(clipIdFrom(link));
+      if (known?.url) record(job, link, known.url);
+      else if (known && !linkIsChasable(known)) recordSkipped(job, link);
+      else record(job, link, await resolveOne(link));
+      // Counted after the answer rather than before, so a walk that resolves exactly the cap doesn't
+      // stop one clip short of the work it already paid for.
+      if (job.links.length >= MAX_LINKS_PER_JOB) stopAtLimit(job, "count");
     }
   };
 
@@ -153,6 +180,20 @@ async function runWalk(job) {
   } catch (error) {
     if (!job.aborted) fail(job, error?.message || "Link fetch failed.");
   }
+}
+
+/**
+ * Ends a walk that has run into one of its limits, naming the limit.
+ *
+ * Only the first worker to notice gets to say why: the others are already on their way out through
+ * the `job.stopped` check, and letting them overwrite the reason would turn "this walk covered 2 000
+ * of your 3 000 clips" into "this walk ran out of time", which is a different sentence to tell the
+ * user.
+ */
+function stopAtLimit(job, reason) {
+  if (job.stopped) return;
+  job.stopped = reason;
+  log.warn("link fetch hit its limit", { job: job.id, reason, done: job.results.length, total: job.links.length });
 }
 
 /**
@@ -185,31 +226,67 @@ async function resolveOne(link) {
  *
  * The grid write is the whole reason this is a server job. A url costs a clip page to obtain, so the
  * moment it's known it goes into the stored card — which is what lets a tab that closed mid-walk (or
- * never existed) still find the clip resolved on the next load.
- *
- * A refusal is deliberately *not* written into the grid. "Medal won't hand this clip over" is a
- * verdict the page records as `linkFailed` on the card it pushes; a blank stamped into a card would
- * read as "no url yet" and be chased again. A refusal nobody recorded is therefore re-attempted on
- * the next load, which costs one clip page and is the better of the two mistakes.
+ * never existed) still find the clip resolved on the next load. A refusal goes in too, with its time,
+ * for the same reason: it's an answer that cost a page, and `startLinkJob` reads it back so the next
+ * walk doesn't buy the same page again.
  */
 function record(job, link, url) {
+  if (url) {
+    job.results.push({ link, url });
+    collectionStore.stampUrl(link, url);
+    return;
+  }
+  // A refusal is written into the grid too, with the moment it was refused. It used to be left out on
+  // the grounds that a blank stamped into a card would read as "no url yet" and be chased again — but
+  // the flag and the timestamp say "refused, and not yet again" plainly enough that the walk can skip
+  // the clip instead of re-paying a page for it on every reload. See shared/link-retry.js.
+  if (url === "") {
+    const at = new Date().toISOString();
+    job.failed += 1;
+    collectionStore.stampLinkFailed(link, at);
+    // `at` travels with the answer so a page that was told about the refusal — rather than the one
+    // that just paid for it — stamps the time it really happened, not the time it got round to
+    // drawing it. A reload mid-walk is the case that matters: the refusal may be hours old.
+    job.results.push({ link, url, at });
+    return;
+  }
+  job.unanswered += 1;
   job.results.push({ link, url });
-  if (url) collectionStore.stampUrl(link, url);
-  else if (url === "") job.failed += 1;
-  else job.unanswered += 1;
+}
+
+/**
+ * Counts a clip the walk left alone because the grid already holds a recent refusal for it.
+ *
+ * It's reported separately from `failed` rather than folded into it. "Medal said no" and "we already
+ * knew Medal had said no, and it hasn't been long enough to ask again" are different sentences, and
+ * the second one is the one that explains to a user why a clip is still showing as unavailable after
+ * they pressed Fetch again.
+ */
+function recordSkipped(job, link) {
+  job.results.push({ link, url: null, skipped: true });
+  job.skipped += 1;
 }
 
 function createJob(links) {
   const job = store.createJob(randomBytes(12).toString("hex"));
   job.state = "running";
   job.links = [...links];
+  // What the stored grid already says about those clips, read once here rather than per clip: the
+  // walk would otherwise scan the whole grid for every link it works through. `appendLinks` extends
+  // it for links a joining caller adds later.
+  job.gridState = collectionStore.linkStateById(links);
   // Clip ids already queued, so a joining caller's list can't make the walk pay for one clip twice.
   job.ids = new Set(links.map((link) => clipIdFrom(link)).filter(Boolean));
   job.cursor = 0;
   job.results = [];
   job.failed = 0;
   job.unanswered = 0;
+  // Clips left alone because the grid already holds a recent refusal for them.
+  job.skipped = 0;
   job.aborted = false;
+  // Which limit ended the walk, if one did: "count" or "time". Null while it's running, absent from
+  // the snapshot of a walk that simply finished.
+  job.stopped = null;
   job.startedAt = Date.now();
   return store.add(job);
 }
@@ -223,8 +300,13 @@ function createJob(links) {
  * double the work.
  *
  * Returns `{ ok, job, joined, added }` — `added` is how many links the walk didn't already have.
+ *
+ * `force` means "ask Medal again even for a clip it has already refused". It's the user pressing
+ * "ask again" on a refused card, and it has to happen *here*, before the walk reads the stored grid,
+ * because that read is what decides whether a clip is worth a page: clear the marks afterwards and
+ * the walk has already skipped the clips it was asked to chase.
  */
-export function startLinkJob(links) {
+export function startLinkJob(links, { force = false } = {}) {
   const wanted = [...new Set((Array.isArray(links) ? links : []).map((link) => String(link || "").trim()).filter(Boolean))];
 
   // Asked to stop: a walk started now would be cancelled before it could stamp anything, so refuse
@@ -235,6 +317,11 @@ export function startLinkJob(links) {
   }
 
   if (!wanted.length) return { ok: false, reason: "empty" };
+
+  // Before the job is built, so both the fresh job's initial read and a joining walk's appended read
+  // see the cleared marks. A refusal that is being re-asked is not a refusal any more — if the new
+  // attempt fails too, `record` stamps a fresh one with a fresh time.
+  if (force) collectionStore.clearLinkFailed(wanted);
 
   const existing = store.running();
   if (existing) {
@@ -261,15 +348,18 @@ export function startLinkJob(links) {
  * handler is a macrotask, so it cannot interleave there.
  */
 function appendLinks(job, links) {
-  let added = 0;
+  const fresh = [];
   for (const link of links) {
     const id = clipIdFrom(link);
     if (id && job.ids.has(id)) continue;
     if (id) job.ids.add(id);
     job.links.push(link);
-    added += 1;
+    fresh.push(link);
   }
-  return added;
+  // The new links need the same grid lookup the job did when it started, or a clip refused an hour
+  // ago would be re-paid for by whichever tab joined late rather than by the one that started the walk.
+  for (const [id, state] of collectionStore.linkStateById(fresh)) job.gridState.set(id, state);
+  return fresh.length;
 }
 
 export function findJob(id) {
@@ -278,6 +368,26 @@ export function findJob(id) {
 
 export function cancelLinkJob(id) {
   return cancelJob(id);
+}
+
+/**
+ * Stops every running walk, because the grid they were working for has gone away.
+ *
+ * "Clear collection" is the caller. A walk spends a clip page per clip and writes the answers into
+ * the stored grid, so once the grid is empty there is nothing left for it to write into and nothing
+ * left to be useful about it — it is fetching Medal pages about clips the user has just deleted.
+ *
+ * It can't be left to the tab that started the walk, which is what the page's own Cancel button does:
+ * a page only ever stops a walk it owns, and the tab that started this one may be closed, or may be a
+ * second tab that never sees the clear. The server is the only place that knows the grid is gone.
+ *
+ * Returns how many walks were stopped, so a caller can log the fact without reaching into the
+ * registry itself.
+ */
+export function cancelRunningJobs() {
+  let cancelled = 0;
+  for (const job of [...store.all()]) if (cancelJob(job.id)) cancelled += 1;
+  return cancelled;
 }
 
 /**

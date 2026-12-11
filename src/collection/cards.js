@@ -81,6 +81,10 @@ export function sanitizeCard(raw) {
     probed: raw.probed === true,
     // True when Medal refused this clip's link, so a reload doesn't chase it again.
     linkFailed: raw.linkFailed === true,
+    // When that refusal was last paid for. A refusal costs a whole clip page, so it's worth more
+    // than a boolean: it's what lets a walk leave a refused clip alone for a while without giving up
+    // on it forever. Absent on a card that has never been refused.
+    linkFailedAt: text(raw.linkFailedAt, MAX_DATE_CHARS),
     // The file this clip was last saved as, and when. Both are only present once a save has written
     // it, and they're stored so a reload — or a second tab — can show the clip as downloaded and
     // leave it out of the next batch. `savedAs` is the name the server actually wrote (it de-dups

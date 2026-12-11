@@ -28,6 +28,8 @@ const {
   activeLinkJobCount,
   resetLinkJobs,
 } = await import("../../src/jobs/link-jobs.js");
+// The walk's own bounds, quoted rather than retyped so a case can't drift from the number it checks.
+const { MAX_LINKS_PER_JOB } = await import("../../shared/link-walk-limits.js");
 const { collectionStore } = await import("../../src/collection/store.js");
 // Medal's url cache is module-global and keyed by clip id, so a clip resolved by one case would be
 // handed to the next for free and never reach the stub.
@@ -146,6 +148,198 @@ test("the three answers are counted apart, because they mean different things do
     assert.equal(stored[link("ok")], REAL);
     assert.equal(stored[link("no")] || "", "", "a refusal is deliberately not stamped as a blank");
     assert.equal(stored[link("silent")] || "", "", "an unanswered clip stays chaseable");
+  } finally {
+    pages.restore();
+  }
+});
+
+// ---- The refusal mark ----
+//
+// A refusal costs a whole clip page to rediscover, so the walk writes it into the stored card with
+// the moment it was refused, and reads it back before paying for another one. These cases are about
+// that round trip: the stamp, the skip, the wait running out, and the user saying "ask now".
+
+test("a refusal is stamped into the grid with the moment it was refused", async () => {
+  reset([card("aaa")]);
+  const pages = stubClipPages(() => "");
+
+  try {
+    const before = Date.now();
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+
+    const [saved] = collectionStore.get();
+    assert.equal(saved.linkFailed, true);
+    assert.ok(saved.linkFailedAt, "a refusal without a time is a refusal forever");
+    assert.ok(Date.parse(saved.linkFailedAt) >= before, "the time is when it happened, not a placeholder");
+    assert.equal(snapshotPayload(findJob(job.id)).failed, 1);
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a clip the grid already resolved is answered without buying a page", async () => {
+  // The whole point of stamping: a second walk over the same clips — a reload, a second tab, a
+  // profile fetched twice — must not pay for the same clip pages again.
+  reset([card("aaa", { url: REAL })]);
+  const pages = stubClipPages(() => REAL);
+
+  try {
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+
+    assert.deepEqual(pages.asked, [], "the grid answered, so Medal wasn't asked");
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.done, 1, "the clip is still reported, because the page doesn't have the url");
+    assert.deepEqual(snap.urls, [{ link: link("aaa"), url: REAL }]);
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a clip refused inside the wait is skipped, and no page is bought for it", async () => {
+  const recent = new Date(Date.now() - 60_000).toISOString();
+  reset([card("aaa", { linkFailed: true, linkFailedAt: recent })]);
+  const pages = stubClipPages(() => REAL);
+
+  try {
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+
+    assert.deepEqual(pages.asked, [], "a refusal Medal only just gave is not worth another 285 KB");
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.skipped, 1);
+    assert.equal(snap.failed, 0, "the walk didn't ask, so it didn't get refused again");
+    assert.deepEqual(snap.urls, [{ link: link("aaa"), url: null, skipped: true }]);
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a refusal older than the wait is asked about again", async () => {
+  const stale = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+  reset([card("aaa", { linkFailed: true, linkFailedAt: stale })]);
+  const pages = stubClipPages(() => REAL);
+
+  try {
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+
+    assert.deepEqual(pages.asked, ["aaa"], "a day is long enough to be worth another page");
+    assert.equal(snapshotPayload(findJob(job.id)).skipped, 0);
+    assert.equal(collectionStore.get()[0].url, REAL, "and the new answer replaces the old verdict");
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a refusal with no time on it is asked about once", async () => {
+  // A card written before the time was recorded, or one whose stamp never reached the disk. Treating
+  // it as a fresh refusal would leave the clip unchasable forever with nothing the user could do.
+  reset([card("aaa", { linkFailed: true })]);
+  const pages = stubClipPages(() => "");
+
+  try {
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+
+    assert.deepEqual(pages.asked, ["aaa"]);
+    assert.ok(collectionStore.get()[0].linkFailedAt, "and the re-attempt leaves a proper timestamp behind");
+  } finally {
+    pages.restore();
+  }
+});
+
+test("`force` re-asks a clip the user asked about, inside the wait", async () => {
+  // The card's "ask again". The clearing has to happen before the walk reads the grid, or the walk
+  // skips the very clips the user just said they wanted chased.
+  const recent = new Date(Date.now() - 60_000).toISOString();
+  reset([card("aaa", { linkFailed: true, linkFailedAt: recent })]);
+  const pages = stubClipPages(() => REAL);
+
+  try {
+    const { job } = startLinkJob([link("aaa")], { force: true });
+    await settle(job);
+
+    assert.deepEqual(pages.asked, ["aaa"]);
+    assert.equal(snapshotPayload(findJob(job.id)).skipped, 0);
+    assert.equal(collectionStore.get()[0].url, REAL);
+  } finally {
+    pages.restore();
+  }
+});
+
+test("`force` only clears the clips it was asked about", async () => {
+  const recent = (mins) => new Date(Date.now() - mins * 60_000).toISOString();
+  reset([card("ask", { linkFailed: true, linkFailedAt: recent(5) }), card("leave", { linkFailed: true, linkFailedAt: recent(5) })]);
+  const pages = stubClipPages(() => REAL);
+
+  try {
+    const { job } = startLinkJob([link("ask")], { force: true });
+    await settle(job);
+
+    assert.deepEqual(pages.asked, ["ask"], "re-paying for every refusal the grid holds is the cost the wait exists to avoid");
+    const byId = Object.fromEntries(collectionStore.get().map((c) => [c.link, c]));
+    assert.equal(byId[link("leave")].linkFailed, true, "the others are still inside the wait");
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a joining caller's clips get the same grid lookup as the job's own", async () => {
+  // Without this, a clip refused an hour ago would be re-paid for by whichever tab joined late rather
+  // than by the one that started the walk.
+  const recent = new Date(Date.now() - 60_000).toISOString();
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  reset([card("slow"), card("late", { linkFailed: true, linkFailedAt: recent })]);
+  const pages = stubClipPages(async (id) => {
+    if (id === "slow") await gate;
+    return REAL;
+  });
+
+  try {
+    const first = startLinkJob([link("slow")]);
+    const joiner = startLinkJob([link("late")]);
+    assert.equal(joiner.joined, true);
+    assert.equal(joiner.added, 1);
+
+    release();
+    await settle(first.job);
+
+    assert.deepEqual(pages.asked, ["slow"], "the joined clip was skipped from the grid, not asked and refused");
+    assert.equal(snapshotPayload(findJob(first.job.id)).skipped, 1);
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a walk that runs into its clip limit stops and says so", async () => {
+  // A walk that gave up at its cap still has clips missing a link. Reporting only the failures reads
+  // as "these are the bad ones" when the truth is "there are more, and I stopped looking".
+  reset();
+  const pages = stubClipPages(() => REAL);
+  try {
+    const ids = Array.from({ length: MAX_LINKS_PER_JOB + 5 }, (_, i) => `cap${i}`);
+    const { job } = startLinkJob(ids.map((id) => link(id)));
+    await settle(job);
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.stopped, "count", "the reason is in the snapshot, not only in the log");
+    assert.ok(snap.done <= MAX_LINKS_PER_JOB, `a walk stops at its cap, not past it (got ${snap.done})`);
+    assert.ok(snap.done < ids.length, "it did not work through the whole list");
+  } finally {
+    pages.restore();
+  }
+});
+
+test("a walk that simply finished has no limit to report", async () => {
+  reset([card("aaa")]);
+  const pages = stubClipPages(() => REAL);
+  try {
+    const { job } = startLinkJob([link("aaa")]);
+    await settle(job);
+    assert.equal(snapshotPayload(findJob(job.id)).stopped, undefined, "absent, not empty: nothing was stopped");
   } finally {
     pages.restore();
   }

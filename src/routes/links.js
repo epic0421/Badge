@@ -67,7 +67,10 @@ export async function handleLinks(request, response) {
     return;
   }
 
-  const { ok, job, reason, joined, added } = startLinkJob(links);
+  // `force` is a user asking for a refused clip's link again rather than the page chasing what it's
+  // missing. It arrives here because the walk decides whether a clip is worth a clip page by reading
+  // the stored refusal, and only the server can clear that before the read happens.
+  const { ok, job, reason, joined, added } = startLinkJob(links, { force: body.force === true });
   if (!ok) {
     // Two different refusals, worth telling apart: one is "this server is going away", the other is
     // "you asked about nothing". A page that shows the first when the truth is the second sends the

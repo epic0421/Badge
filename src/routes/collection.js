@@ -23,6 +23,7 @@
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { collectionStore, MAX_CARDS } from "../collection/store.js";
 import { MAX_CARD_BYTES } from "../collection/cards.js";
+import { cancelRunningJobs } from "../jobs/link-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a collection it was told it could have: a 5 000-card grid measures
@@ -84,9 +85,18 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         return sendJson(response, { clips: cards });
       }
 
-      case "DELETE":
+      case "DELETE": {
         store.clear();
+        // A walk is only ever worth its clip pages while the grid it writes into still holds those
+        // clips. Once the user has emptied it, every page still to be fetched is spent on a card that
+        // no longer exists, so the clear stops the walks rather than leaving them to notice.
+        //
+        // It has to be the server that does this. A page only cancels a walk it *owns*, and the tab
+        // that started one may be closed, or may be a second tab that never sees this clear at all.
+        // `cancelJob` logs each walk it stops, so there's nothing to add here beyond calling it.
+        cancelRunningJobs();
         return sendJson(response, { clips: [] });
+      }
 
       default:
         // The router answers a wrong method with a 405 before reaching here; this is only reachable

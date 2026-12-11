@@ -65,6 +65,15 @@ exactly what's ready to save.
 Only clips Medal won't hand over at all end up without a link, and those are reported as
 `couldn't be read`.
 
+A clip Medal refused says so on its card — `refused, last tried Mar 4, 09:30` — and Badge doesn't ask
+it again for a day, because each attempt costs a whole clip page. A refusal isn't always permanent
+though (a clip can be re-encoded, a limit lifted), so the wait expires on its own and the clip is
+chased again the next day. If you don't want to wait, **ask again** on the card asks now.
+
+Reopening the page onto a walk that's still running says `Link lookup already running…`, so it's
+obvious the server is still working rather than the grid having quietly stopped filling in. A walk that
+runs into its own limit (2,000 clips, or half an hour) says which, rather than looking like it finished.
+
 ---
 
 ## File sizes
@@ -187,6 +196,9 @@ The phrases worth knowing:
 | `3 links couldn't be read` | Medal wouldn't hand those pasted links over. |
 | `Getting clip links 412/932` | The server is still chasing video links in the background. |
 | `5 clips couldn't be read, and 2 clips didn't get an answer.` | The walk finished: 5 clips Medal won't hand over, 2 it never spoke about (worth another go). |
+| `Link lookup already running…` | The page reopened onto a walk another tab started. The server is still working; the grid will keep filling in. |
+| `the lookup stopped at its 2,000-clip limit` | A walk covers at most 2,000 clips. Press **Fetch** again for the rest. |
+| `the lookup stopped after its 30-minute limit` | Same, on time rather than count. |
 | `Stopped following that link fetch — it's still running on the server.` | You cancelled the page's view of a walk another tab started, or one you're rejoining. |
 | `Stopped reading @name.` | You cancelled a profile read. |
 | `@name has no public clips.` | A real answer, not a failure — the profile is empty. |
@@ -219,7 +231,9 @@ While a save is running, the grid every tab shows is the batch's own clips (the 
 ticked); when it finishes, the grid you had before comes back.
 
 Selection is part of the grid, so ticking a few clips and opening a new tab leaves them ticked, and
-**Clear collection** empties it for the whole browser rather than for the tab you pressed it in.
+**Clear collection** empties it for the whole browser rather than for the tab you pressed it in. It also
+stops a link walk that's running: once the clips are gone there's nothing for the walk to be useful to,
+and every clip page it still buys would be spent on a card you've just deleted.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder

@@ -107,13 +107,22 @@ function createLinkView({
     settlePromise({ status: outcome, ...lastish() });
   }
 
-  /** The counts a caller reports to the user, read off whatever the last answer carried. */
+  /**
+   * The counts a caller reports to the user, read off whatever the last answer carried.
+   *
+   * `skipped` — the clips the walk declined to re-ask because the grid already holds a recent refusal
+   * — is deliberately absent. Nothing on the page says anything about them: each of those cards already
+   * reads "refused, last tried <time>", which is the same sentence with the clip's name on it.
+   */
   function lastish() {
     return {
       total: Number(last?.total) || 0,
       done: Number(last?.done) || 0,
       failed: Number(last?.failed) || 0,
       unanswered: Number(last?.unanswered) || 0,
+      // Which limit ended the walk — "count" or "time" — or "" when it simply finished. A page that
+      // can't tell them apart tells the user the wrong thing about the clips still missing a link.
+      stopped: typeof last?.stopped === "string" ? last.stopped : "",
     };
   }
 
@@ -207,12 +216,12 @@ function createLinkView({
      * server appends the ones it hasn't queued and answers with the same job, so this is one small
      * request that paints whatever it happened to resolve.
      */
-    async append(links) {
+    async append(links, { force = false } = {}) {
       if (abandoned || !links.length) return;
       const answer = await requestJson(fetchImpl, "/links", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ links }),
+        body: JSON.stringify(force ? { links, force: true } : { links }),
       });
       const snapshot = answer?.value;
       // A different id means the walk this view follows has been forgotten and another one started in
@@ -252,7 +261,7 @@ function createLinkView({
  *   maxFailures?: number,
  * }} [options]
  */
-export function startLinkFetch(links, { onSnapshot, fetchImpl, timer, intervalMs, maxFailures } = {}) {
+export function startLinkFetch(links, { onSnapshot, fetchImpl, timer, intervalMs, maxFailures, force = false } = {}) {
   const view = createLinkView({ onSnapshot, fetchImpl, timer, intervalMs, maxFailures });
   const doFetch = fetchImpl ?? ((url, init) => /** @type {Promise<Response>} */ (fetch(url, init)));
 
@@ -260,7 +269,7 @@ export function startLinkFetch(links, { onSnapshot, fetchImpl, timer, intervalMs
     const answer = await requestJson(doFetch, "/links", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ links }),
+      body: JSON.stringify(force ? { links, force: true } : { links }),
     });
     if (!answer) return view.over("error", "The server didn't answer.");
     if (answer.message) return view.over("error", answer.message);

@@ -175,6 +175,20 @@
 .clip-link-state.failed { color: var(--danger); font-style: normal; }
 .clip-link-state.ready { display: none; }
 
+/* "ask again" on a refused clip: the refusal is remembered for a day, so this is the only way to say
+   "now". Styled as a text link rather than a button because it sits at the end of a line of text. */
+.clip-link-retry {
+  font-size: 0.75rem;
+  margin-left: 0.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.clip-link-retry:hover { color: var(--text); }
+
 /* Empty state: reserves the height of one card row so the panel doesn't collapse when clips are cleared. */
 .empty {
   margin-top: 1.1rem;

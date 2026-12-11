@@ -31,6 +31,7 @@ test("the fetch flow loads with no DOM and exposes the page's controls", () => {
     "probeClipSizes",
     "resolveMissingLinks",
     "missingLinks",
+    "askAgainLink",
     "abortInFlight",
     "stopEverything",
   ]) {

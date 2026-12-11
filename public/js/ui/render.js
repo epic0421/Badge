@@ -16,7 +16,7 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { isDownloaded, downloadable, skipDownloaded } from "../app/downloaded.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
-import { formatBytes, formatDate } from "../lib/format.js";
+import { formatBytes, formatDate, formatDateTime } from "../lib/format.js";
 
 /**
  * Finds the page's controls and builds the renderer over them.
@@ -184,6 +184,21 @@ export function createRenderer({ state }) {
     collectionChanged = listener;
   }
 
+  /**
+   * Called when the user asks for one refused clip's link again.
+   *
+   * A refusal is remembered so a reload doesn't re-pay a clip page for it (see
+   * ../../../shared/link-retry.js), but "Medal wouldn't give me this one" is sometimes wrong for a
+   * while rather than forever — and the only other way to say "ask again" would be to wait out the
+   * day. The listener lives in main.js because clearing the mark and starting a walk is the flow's
+   * business; this file only owns the button that asks for it.
+   */
+  let askAgain = () => {};
+
+  function onLinkAskAgain(listener) {
+    askAgain = listener;
+  }
+
   let busy = false; // a bulk save is running: individual buttons are locked
   let saveMode = "save"; // "save" | "cancel": what the main button currently does
   // Whether downloaded clips are held out of the next save. Cached from the preference at load so a
@@ -227,12 +242,21 @@ export function createRenderer({ state }) {
   }
 
   /**
-   * What the card's foot says about a clip's video link: nothing once we have one, "unavailable"
-   * once we've asked and Medal refused, and a quiet "getting link…" in between.
+   * What the card's foot says about a clip's video link: nothing once we have one, when we asked and
+   * Medal refused, and a quiet "getting link…" in between.
+   *
+   * A refusal names the time it was last paid for, because that's the whole reason the refusal is
+   * remembered: a clip page costs real bytes, so a refused clip is left alone for a day (see
+   * ../../../shared/link-retry.js) and the user needs to know whether "unavailable" means "Medal says
+   * no" or "we haven't asked since Tuesday". A refusal with no time on it — one written before the
+   * time was recorded — still reads as a refusal, just without the date.
    */
   function linkStateText(clip) {
     if (clip.url) return "";
-    if (clip.linkFailed) return "unavailable";
+    if (clip.linkFailed) {
+      const when = formatDateTime(clip.linkFailedAt);
+      return when ? `refused, last tried ${when}` : "unavailable";
+    }
     if (clip.linkWaiting === false) return "no link yet";
     return "getting link\u2026";
   }
@@ -254,10 +278,17 @@ export function createRenderer({ state }) {
   /**
    * Record a clip's video url ("" when Medal won't give one) and repaint its card's link state.
    * Called as each answer lands from the server's link walk (see ../app/links.js).
+   *
+   * The refusal is stamped with the time here as well as in the stored grid, because the page's clip
+   * objects are what decide whether the *next* walk is asked to chase this one — a card that says
+   * "refused" without a time is a card the page re-chases on every reload. `at` names the moment the
+   * refusal actually happened, which the page needs when the answer is one it is being *told* about
+   * rather than one it just paid for.
    */
-  function setClipUrl(clip, url) {
+  function setClipUrl(clip, url, at) {
     clip.url = url;
     clip.linkFailed = !url;
+    clip.linkFailedAt = url ? "" : (at || new Date().toISOString());
     if (url) delete clip.needsUrl;
     const card = cards.get(clip);
     if (card) paintLinkState(card.linkEl, clip);
@@ -363,6 +394,20 @@ export function createRenderer({ state }) {
     foot.append(sizeEl);
     if (dateEl.textContent) foot.append(makeElement("span", "clip-sep", "·"), dateEl);
     foot.append(linkEl);
+    // A refused clip is left alone for a day, so this is the only way to say "ask now". It's a link
+    // rather than a button because it sits in a line of text, and it's built here rather than in
+    // `paintLinkState` because a card's refusal is only ever cleared by a walk answering — a card
+    // never goes from "has a url" to "refused" without this element having been made.
+    if (clip.linkFailed && !clip.url) {
+      const retry = makeElement("button", "clip-link-retry", "ask again");
+      retry.type = "button";
+      retry.title = "Ask Medal for this clip\u2019s link again, without waiting for the day to pass";
+      retry.onclick = (event) => {
+        event.stopPropagation();
+        askAgain(clip);
+      };
+      foot.append(retry);
+    }
 
     const body = makeElement("div", "card-body");
     body.append(makeTitle(clip), meta, foot);
@@ -693,5 +738,6 @@ export function createRenderer({ state }) {
     resetFilter,
     resetPage,
     onCollectionChange,
+    onLinkAskAgain,
   };
 }
