@@ -1,10 +1,10 @@
 // Everything that talks to Medal's video CDN: what we're allowed to ask for, how redirects
 // are policed, how many sockets we spend at once, and how one byte range is read.
 //
-// This is deliberately separate from the /proxy handler: the handler's job is turning a
-// browser request into one continuous response, and this file's job is making that response
-// come from cdn.medal.tv and nowhere else. Keeping the allow-list next to the fetch that
-// uses it is what makes it hard to bypass.
+// This is deliberately separate from the routes that use it: their job is answering a browser
+// or writing a file, and this file's job is making sure the bytes come from cdn.medal.tv and
+// nowhere else. Keeping the allow-list next to the fetch that uses it is what makes it hard to
+// bypass — there is no path through here that reaches another host.
 
 import { CDN_CONNECTIONS, USER_AGENT } from "../config.js";
 import { MEDAL_CDN_HOST } from "../../shared/medal-links.js";

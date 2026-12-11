@@ -12,6 +12,22 @@
 
 export const MAX_TITLE_CHARS = 500;
 export const MAX_URL_CHARS = 2_000;
+// A date is echoed as it arrived, so it needs a cap of its own or it's the one field a client can
+// grow without limit. Any real value is a 24-character ISO string.
+export const MAX_DATE_CHARS = 64;
+
+/**
+ * The ceiling a card carrying real Medal data occupies once serialised.
+ *
+ * The routes that accept a whole collection derive their body limit from this, so the cap on *cards*
+ * and the cap on *bytes* can't drift apart — and if they drift the wrong way, the store is accepting
+ * cards the route refuses to receive, which is a collection the page loses with nothing to show for
+ * it. Measured: a card from a real profile is 761 bytes, and the widest one a genuine clip can
+ * produce — a 500-character CJK title (three bytes a character on the wire) beside a signed CDN url —
+ * is 2 149. A scripted client can push a card past 9 KB by filling every url field, but that isn't
+ * what a page sends, and the routes are entitled to refuse it.
+ */
+export const MAX_CARD_BYTES = 2_560;
 
 /** Truncates rather than rejects: a title over the cap is a long title, not an attack. */
 export function text(value, max) {
@@ -34,8 +50,10 @@ export function sanitizeCard(raw) {
   if (!link && !url) return null;
 
   // A date is echoed as it arrived: the page sends an ISO string and renders it through
-  // `new Date()`, so narrowing this to a number would blank every date on a restored card.
-  const date = typeof raw.date === "string" || typeof raw.date === "number" ? raw.date : null;
+  // `new Date()`, so narrowing this to a number would blank every date on a restored card. It is
+  // still capped — it's the one field whose length nothing else bounded.
+  const date =
+    typeof raw.date === "string" ? (raw.date.length > MAX_DATE_CHARS ? null : raw.date) : typeof raw.date === "number" ? raw.date : null;
 
   return {
     title: text(raw.title, MAX_TITLE_CHARS),

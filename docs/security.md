@@ -160,18 +160,20 @@ applies either way. See [Running without Docker](deployment.md#running-without-d
 Worth stating plainly, so nobody is surprised:
 
 - **No authentication.** Anyone who can reach the port can use the server as a Medal downloader.
-  The server binds all interfaces inside the container, so the published port is what decides who can
-  reach it — and `BIND_ADDRESS` in `docker/.env` decides that. Nothing enforces it, so keep the line:
-  deleting it leaves the value blank, which publishes on every interface, and Compose only prints a
-  warning. The template sets it to `127.0.0.1`, so out of the box only your own machine can get in.
-  To publish it on your LAN, set `BIND_ADDRESS=0.0.0.0` in `docker/.env`:
+  Outside Docker the app binds `127.0.0.1` unless you set `HOST`, so a plain `node server.js` is
+  already loopback-only. Inside the container it binds every interface, because the container's own
+  network namespace is the boundary there — so the *published* port is what decides who can reach it,
+  and `BIND_ADDRESS` in `docker/.env` decides that. The Compose `ports:` line defaults it to
+  `127.0.0.1`, so a missing or half-edited `.env` comes up loopback-only rather than open. To publish
+  it on your LAN, set `BIND_ADDRESS=0.0.0.0` in `docker/.env`:
 
   ```yaml
   ports:
     - "0.0.0.0:21475:21475"
   ```
 
-  If you do want it reachable from a network, put a reverse proxy with auth in front.
+  Either way, widening it is a deliberate act, and the startup log says so when it happens. If you do
+  want it reachable from a network, put a reverse proxy with auth in front.
 - **No TLS.** Terminate TLS in front of it if this is ever exposed. The
   `cross-origin-opener-policy` header is only meaningful over `https`, and is set anyway so it's
   correct the moment it sits behind a TLS-terminating proxy.

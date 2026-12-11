@@ -91,3 +91,91 @@ test("a CDN that sends fewer bytes than it promised fails instead of writing a s
     cleanup(dir);
   }
 });
+
+test("a piece that fails cancels the pieces still in flight", async () => {
+  // The CDN gives eight sockets to the whole server, so a clip that has already failed and is still
+  // holding four of them is four sockets the *next* clip can't use — and it stays that way until each
+  // piece's 30s idle timer runs out. A missing piece can never be stitched back in, so the rest of the
+  // file is worthless the moment one is lost.
+  const real = 9 << 20;
+  const original = globalThis.fetch;
+  const hung = [];
+
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array([0]), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${real}` },
+      });
+    }
+
+    const start = Number(/bytes=(\d+)-/.exec(range)[1]);
+    if (start === 0) throw new Error("CDN dropped this piece");
+
+    // Every other piece sits there, which is what an unresponsive CDN does. It only ever finishes if
+    // the caller gives up on it — and that's the thing under test.
+    return new Promise((resolve, reject) => {
+      const piece = { range, aborted: false };
+      hung.push(piece);
+      options.signal.addEventListener("abort", () => {
+        piece.aborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+  };
+
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, null, new AbortController().signal, filePath), /dropped this piece/);
+    assert.ok(hung.length >= 2, `expected the rest of the file to have been requested, saw ${hung.length}`);
+    assert.ok(
+      hung.every((h) => h.aborted),
+      `every in-flight piece should have been cancelled: ${JSON.stringify(hung)}`,
+    );
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a cancelled save cancels the pieces it had already launched", async () => {
+  // The other direction: nothing has failed, the user just pressed Cancel. The pieces are the last
+  // thing still talking to the CDN, and each one is a socket held for its full 30s timeout otherwise.
+  const real = 9 << 20;
+  const original = globalThis.fetch;
+  const hung = [];
+
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array([0]), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${real}` },
+      });
+    }
+    return new Promise((resolve, reject) => {
+      const piece = { aborted: false };
+      hung.push(piece);
+      options.signal.addEventListener("abort", () => {
+        piece.aborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+  };
+
+  const { dir, filePath } = tmpFile();
+  const controller = new AbortController();
+  try {
+    const saving = writeClipToDisk(URL, null, controller.signal, filePath);
+    // Let the probe land and the pieces be launched.
+    while (hung.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+
+    await assert.rejects(() => saving, /aborted/);
+    assert.ok(hung.every((h) => h.aborted), "a cancelled job leaves nothing fetching");
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});

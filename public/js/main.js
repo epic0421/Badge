@@ -2,20 +2,21 @@
 
 import { state } from "./app/state.js";
 import { parseLinks } from "./lib/links.js";
-import { readNdjson } from "./lib/ndjson.js";
 import { clipKey, profileNameFrom } from "@shared/medal-links.js";
+import { fetchClipInfo } from "./app/metadata.js";
 import { startDownload, watchRunningDownload, probeSizes, clipFromCard } from "./app/download.js";
 import {
   loadCollection,
   saveCollection,
+  patchCards,
   patchSelection,
   selectionUpdate,
   clearStoredCollection,
+  cardForClip,
 } from "./app/collection.js";
 import { createProgress } from "./app/save-progress.js";
 import { startProfileFetch, watchRunningProfile } from "./app/profile.js";
 import { createScrapeClaim, ownsScrape } from "./lib/scrape-ownership.js";
-import { createProbeGate } from "./lib/probe-gate.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
 import { watchServerJobs } from "./lib/job-watch.js";
 import { installLeaveWarning } from "./lib/leave-guard.js";
@@ -46,18 +47,20 @@ const selectedClips = () => state.clips.filter((clip) => clip.selected !== false
 // ---- The collection, as the server holds it ----
 //
 // The grid lives on the server, keyed by a cookie that names this browser (see
-// ../../../src/collection/store.js). That's what makes a reload, a duplicated tab, and a tab opened on
-// a different machine all draw the same clips without anything being copied between them — and it's
-// what lets the page be a renderer of server state rather than the one place a clip list can be lost.
+// ../../../src/collection/store.js). That's what makes a reload, a duplicated tab, and a tab opened
+// hours later all draw the same clips without anything being copied between them — and it's what lets
+// the page be a renderer of server state rather than the one place a clip list can be lost.
 //
-// Two writes, matching the two things a person actually does: "this is the grid" (a debounced `PUT`)
-// and "this clip is ticked" (a `PATCH` carrying only the changed clips). Ticking a box on a
-// thousand-clip profile must not cost a thousand-card upload.
+// Three writes, matching the three things a person actually does: "this is the grid" (a debounced
+// `PUT`), "this clip is ticked" (a `PATCH` carrying only the changed clips), and — only as the page is
+// being torn down — "these few cards changed" (a `PATCH` carrying whole cards, small enough that the
+// browser will still finish it). Ticking a box on a thousand-clip profile must not cost a
+// thousand-card upload, and a refresh must not lose the last half-second of sizes.
 //
 // `BroadcastChannel` carries the announcement to this browser's other tabs, so a change lands
 // instantly rather than on their next load. The server is still the source of truth — the channel only
-// says "come and look" — so a tab that missed the message (or a second browser, which never hears it)
-// converges by asking.
+// says "come and look" — so a tab that missed the message (or a second browser, which never hears it
+// and has a grid of its own anyway) converges by asking.
 
 const tabBridge = createTabBridge({
   // A sibling changed the grid. Re-read it rather than trying to apply their change here: two tabs
@@ -73,6 +76,9 @@ const PUSH_DEBOUNCE_MS = 400;
 // would sit out the whole thing and persist nothing until it ended — so a reload mid-pass would lose
 // every link paid for so far. This puts a floor under how much work a reload can cost.
 const PUSH_MAX_WAIT_MS = 5_000;
+// A write that failed is tried again a few times, then left alone. A server that's refusing the body
+// (a collection over its cap) will keep refusing it, and hammering it doesn't help anybody.
+const PUSH_MAX_ATTEMPTS = 3;
 
 /** When the current run of changes started being deferred. 0 means nothing is waiting. */
 let pendingSince = 0;
@@ -80,16 +86,6 @@ let pendingSince = 0;
 /** True while a stored grid is being painted, so painting it can't trigger a write of its own. */
 let adopting = false;
 let pushTimer = null;
-
-/**
- * Whether this load's two job probes have answered yet.
- *
- * `adoptStoredCollection` waits on it rather than racing them: both probes claim their handle before
- * the server has replied (a job's stream needs routing the moment its first line lands), so a
- * collection read fired at the same instant sees a page that looks busy and declines. Every load
- * looked busy, so the grid never came back — which was the whole point of holding it on the server.
- */
-const bootProbes = createProbeGate();
 
 function stopPush() {
   if (pushTimer === null) return;
@@ -126,12 +122,98 @@ function schedulePush() {
   );
 }
 
-async function pushCollectionNow() {
+/** Writes of this grid that have failed in a row, so a refusing server isn't hammered. */
+let pushFailures = 0;
+
+/**
+ * What the server was last told about each clip, as `link -> signature`.
+ *
+ * The page pushes the whole grid on a debounce, so it always knows what the server has; this is
+ * just the cheap way of working out what's changed since. It's what lets the write made during
+ * unload be a patch of a dozen cards rather than a PUT of five thousand — and only the small one
+ * has any chance of surviving the page going away.
+ */
+let pushedCards = new Map();
+
+/** The facts about a clip the server stores, squashed to something comparable. */
+const signatureOf = (card) => `${card.url ?? ""}|${card.size ?? 0}|${card.probed === true}|${card.linkFailed === true}|${card.selected !== false}|${card.name ?? ""}`;
+
+/** The clips whose stored card the server doesn't have yet. */
+function unsyncedClips() {
+  return state.clips.filter((clip) => pushedCards.get(clip.link ?? "") !== signatureOf(cardForClip(clip)));
+}
+
+/**
+ * Records what the server now holds, so the next diff only reports what changed after this point.
+ *
+ * Defaults to the page's own grid, which is right after a write the page just made. It's passed the
+ * server's cards after an adoption instead — the page is sometimes deliberately ahead there (a link
+ * resolved moments before a sibling's write landed is kept rather than paid for twice), and that
+ * difference is exactly what a later patch needs to report.
+ */
+function markPushed(cards = state.clips.map(cardForClip)) {
+  pushedCards = new Map(cards.map((card) => [card.link ?? "", signatureOf(card)]));
+}
+
+async function pushCollectionNow({ keepalive = false } = {}) {
   if (saveController) return;
   // The reply is deliberately not adopted: the page is the only writer for its own browser, and
   // replacing `state.clips` would swap every clip object out from under the size pump and the link
   // pass, both of which hold references to the ones currently in flight.
-  if (await saveCollection(state.clips)) tabBridge.announceCollection();
+  const answer = await saveCollection(state.clips, { keepalive });
+  if (answer.ok) {
+    pushFailures = 0;
+    markPushed();
+    tabBridge.announceCollection();
+    return;
+  }
+
+  // A collection is a convenience, so a failed write is a message rather than an error state — but
+  // it has to be a message. Before this, a grid the server refused (a five-thousand-clip list that
+  // outgrew the body cap, say) was lost on the next reload with nothing on screen to explain it.
+  setStatus(
+    answer.reason === "unreachable"
+      ? "Can't reach the server — your collection isn't saved yet."
+      : `The server wouldn't store your collection (HTTP ${answer.reason}) — it may be too large.`
+  );
+
+  // Re-arm the write, so a grid that didn't land isn't simply gone until the user happens to tick
+  // something. Bounded, because a server refusing the body will keep refusing it.
+  if (pushFailures++ < PUSH_MAX_ATTEMPTS) schedulePush();
+}
+
+/**
+ * The last write a page makes before it's gone, in whichever form can still arrive.
+ *
+ * A request started from `pagehide` is only finished by the browser if it's small — the keepalive
+ * budget is 64 KiB per origin, and a big grid is multiples of that — so a full-grid `PUT` from here
+ * is a write that's usually dropped. The diff is what makes the last few seconds of work cheap
+ * enough to survive: sizes and links are the only things still landing at this point (a tick already
+ * went up through `PATCH`), and they touch a handful of clips, not thousands.
+ *
+ * Membership is the exception. A patch can update and add cards but can never remove one, so a grid
+ * that changed shape since the last write has to go up whole — there's no smaller correct answer.
+ */
+async function flushCollectionOnLeave() {
+  const changed = unsyncedClips();
+  if (!changed.length) return;
+
+  // A patch can add and update cards but can never remove one, so it's only a correct write when
+  // nothing has been removed since the last one — which, since the page is the only writer for its
+  // own grid, is exactly "the server holds as many cards as the page does".
+  const removed = pushedCards.size > state.clips.length;
+  if (!removed && changed.length < state.clips.length) {
+    const answer = await patchCards(changed, { keepalive: "auto" });
+    if (answer.ok) {
+      markPushed();
+      tabBridge.announceCollection();
+      return;
+    }
+    // A patch the server refused says nothing about the grid fitting either, and retrying the big
+    // write from a page that's already unloading is the one thing worth avoiding.
+    if (answer.reason !== "gone") return;
+  }
+  await pushCollectionNow({ keepalive: "auto" });
 }
 
 /**
@@ -148,8 +230,14 @@ async function pushCollectionNow() {
 async function persistSelection(clips) {
   if (adopting || saveController) return;
   const cards = await patchSelection(clips.map(selectionUpdate));
-  if (cards === null) schedulePush();
-  else tabBridge.announceCollection();
+  if (cards === null) {
+    schedulePush();
+    return;
+  }
+  // The tick is on the server now, so it must stop counting as an unsent change — otherwise the
+  // leave-flush would re-send every clip the user has ticked during the session.
+  for (const clip of clips) pushedCards.set(clip.link ?? "", signatureOf(cardForClip(clip)));
+  tabBridge.announceCollection();
 }
 
 onCollectionChange((kind, changed) => {
@@ -168,10 +256,6 @@ onCollectionChange((kind, changed) => {
  * they're the same situation: cards that may still be missing a size or a disguised clip's link.
  */
 async function adoptStoredCollection() {
-  // Wait for the boot probes to answer before deciding this page is idle. Both claim their handle
-  // before the server has replied, so `isFetching()` is true from the first instant of every load —
-  // guarded by that alone, adoption declined on every load and the grid never came back.
-  await bootProbes.settled();
   if (saveController || isFetching()) return;
   const cards = await loadCollection();
   if (!cards || saveController || isFetching()) return;
@@ -181,6 +265,9 @@ async function adoptStoredCollection() {
   resetPage();
   render();
   adopting = false;
+  // The server's own cards, not the page's: adoption deliberately keeps a link the server has never
+  // heard of, and the diff that drives the leave-flush has to know that clip still needs sending.
+  markPushed(cards);
 
   probeClipSizes(state.clips);
   resolveMissingLinks();
@@ -275,28 +362,6 @@ function releaseScrape() {
 let sizeController = null;
 let linkController = null;
 
-async function fetchClipInfo(links, signal) {
-  const response = await fetch("/metadata", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ urls: links }),
-    signal,
-  });
-  // A non-2xx comes back as plain text, so parsing it as JSON would throw a confusing
-  // SyntaxError instead of telling the user what actually went wrong.
-  if (!response.ok) throw new Error(await response.text().catch(() => `HTTP ${response.status}`));
-
-  // The endpoint streams one record per line as each clip resolves, out of order. We collect them
-  // by index so the array handed back matches the order the links were sent in — that order is
-  // what decides where clips land in the collection. A link whose line never arrived (the stream
-  // died) stays a hole, which `addClips` skips and the not-found count below reports.
-  const results = new Array(links.length);
-  await readNdjson(response, (record) => {
-    if (Number.isInteger(record.i) && record.i >= 0 && record.i < results.length) results[record.i] = record;
-  });
-  return results.filter(Boolean);
-}
-
 /**
  * Keeps the status line honest while a scrape is being read.
  *
@@ -344,7 +409,7 @@ async function fetchProfile(url, at = 0) {
  * `name` is only a hint: a page that joined a scrape it didn't start learns whose profile it is from
  * the snapshot's own `url`.
  */
-async function watchScrape(makeHandle, name = "", at = 0, onReady = () => {}) {
+async function watchScrape(makeHandle, name = "", at = 0) {
   // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
   // the slots they occupy without disturbing anything else that's in the collection.
   const keys = new Set();
@@ -378,8 +443,6 @@ async function watchScrape(makeHandle, name = "", at = 0, onReady = () => {}) {
   // handle, and a page that looks busy while nothing is running declines to adopt its own collection
   // — which is exactly how a refresh came back empty.
   if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
-  // Whoever opened this probe is told at the first moment the verdict exists.
-  onReady();
   profileOwned = ownsScrape(ready, scrapeClaim.claimed());
   if (ready.status === "attached") {
     // Remember the id of a scrape this tab started, so a reload can claim it back. The server can't
@@ -613,6 +676,7 @@ async function resolveMissingLinks() {
   const total = targets.length;
   let done = 0;
   let failed = 0;
+  let unanswered = 0;
   linkProgress(0, `Getting clip links 0/${total}`);
   // Tell the size pump to keep its batch open: links are landing, so a size request that went
   // out now would be asking about one clip instead of the hundred that follow it.
@@ -623,6 +687,18 @@ async function resolveMissingLinks() {
     await resolveClipUrls(
       targets,
       (clip, url) => {
+        // `undefined` means nobody answered for this clip — the server was unreachable or the
+        // stream broke. It is not a verdict on the clip, so the card must not read "unavailable"
+        // and the clip must stay in `missingLinks()` for the next pass to try again. Its size
+        // stays open too: a clip we may yet link has a size we may yet learn.
+        if (url === undefined) {
+          setLinksWaiting([clip], false);
+          done++;
+          unanswered++;
+          linkProgress(done / total, `Getting clip links ${done}/${total}`);
+          return;
+        }
+
         setClipUrl(clip, url);
         // A clip we're never going to link also has a size we're never going to learn, so close
         // it out — otherwise the summary keeps its "still counting" plus sign forever.
@@ -654,7 +730,12 @@ async function resolveMissingLinks() {
   if (signal.aborted) return;
 
   retireFetchBar();
-  if (failed) setStatus(`${failed} clip${failed === 1 ? "" : "s"} couldn't be read.`);
+  // Two different endings: clips Medal said no to, and clips the server never spoke about. The
+  // second group is still on the page and still savable, so it must not read as a loss.
+  const notes = [];
+  if (failed) notes.push(`${failed} clip${failed === 1 ? "" : "s"} couldn't be read`);
+  if (unanswered) notes.push(`${unanswered} clip${unanswered === 1 ? "" : "s"} didn't get an answer`);
+  if (notes.length) setStatus(`${notes.join(", and ")}.`);
 }
 
 /**
@@ -816,9 +897,22 @@ async function onFetchClicked() {
     notes.push(...profileResult.notes);
     added += profileResult.added;
 
+    // Cancelled means cancelled — including a profile-only paste, where nothing downstream would
+    // otherwise notice. Without this the tail below runs anyway: it starts a fresh link pass, which
+    // refreezes the page the user just unfroze and replaces "Stopped reading @name." with "Getting
+    // clip links…", so the cancel looks like it did nothing. The report still goes out, because
+    // what the user did was stop something and they're owed to know it stopped.
+    if (signal.aborted) {
+      resetPage();
+      render();
+      setStatus(notes.join(" ") || "Fetch cancelled.");
+      schedulePush();
+      return;
+    }
+
     if (newClips.length) {
       setStatus(`Fetching ${newClips.length} clip${newClips.length === 1 ? "" : "s"}…`);
-      const results = await fetchClipInfo(newClips, signal);
+      const results = await fetchClipInfo(newClips, { signal });
       added += addClips(results).length;
       const notFound = results.filter((result) => !result.url).length;
       if (notFound) notes.push(`${notFound} link${notFound === 1 ? "" : "s"} couldn't be read`);
@@ -1065,6 +1159,10 @@ function onClearCollectionClicked() {
   // immediately rather than on their next load.
   stopPush();
   clearStoredCollection();
+  // The server no longer holds any of this grid, so nothing may be *merged* back into it: a patch
+  // after a clear would resurrect the cards the user just deleted. Forgetting what was pushed makes
+  // the page and the server agree that the grid is empty, which is what `unsyncedClips()` compares.
+  markPushed([]);
   tabBridge.announceCollection();
   resetFilter();
   resetPage();
@@ -1140,17 +1238,46 @@ window.addEventListener("pagehide", (event) => {
   // merely frozen for the back/forward cache, where it may come straight back with its jobs intact.
   if (event.persisted) return;
   // A change that hasn't reached the server yet is a change that's about to be lost. This is the one
-  // moment where waiting is worth less than the round trip it costs, so the pending write goes out
-  // now rather than being cancelled with the page.
-  if (pushTimer !== null) {
-    stopPush();
-    pushCollectionNow();
-  }
+  // moment where waiting is worth less than the round trip it costs, so anything still owed goes out
+  // now rather than being cancelled with the page. Asked unconditionally rather than only when a
+  // timer is pending: a write that failed and gave up, or a grid adopted while deliberately ahead of
+  // the server, both leave changes owed with nothing scheduled.
+  stopPush();
+  // `keepalive` is what lets the request outlive the page at all — without it the browser is free
+  // to drop the write the instant it starts unloading, which meant a refresh routinely lost the
+  // last half-second of work. It's size-gated inside the client, because the browser *fails* (not
+  // downgrades) a keepalive request over its 64 KiB budget, and a big grid is over it — which is
+  // also why this sends the diff rather than the grid.
+  flushCollectionOnLeave();
+  // The BroadcastChannel is this tab's only handle on its siblings, and a tab that's gone away has no
+  // business holding one: an unclosed channel keeps the tab's message port alive in the browser until
+  // the document is collected, which is exactly the thing that makes a "torn down" page linger.
+  tabBridge.close();
   // The in-page work dies with the page anyway; aborting it here is what stops a half-finished pass
   // trying to paint into a DOM that's already gone.
   fetchController?.abort();
   linkController?.abort();
   sizeController?.abort();
+});
+
+/**
+ * Wakes the page up when the browser hands it back from the back/forward cache.
+ *
+ * A page in the bfcache was frozen, not torn down: `pagehide` fired with `persisted`, so nothing above
+ * was cancelled and the DOM is exactly as the user left it. What's stale is everything the page learned
+ * from the server while it sat there — another tab may have changed the grid, and a save may have
+ * started, finished or been cancelled. The polls were throttled to nothing, so this asks them now
+ * rather than waiting for a tick that may not come for minutes, and re-reads the grid the same way a
+ * sibling's announcement does.
+ *
+ * It deliberately does *not* re-run the whole boot resume: a frozen page is still attached to its save,
+ * and attaching a second watch to the same batch would give the page two progress bars counting the
+ * same clips.
+ */
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  adoptStoredCollection();
+  refreshJobWatches();
 });
 
 // ---- Boot ----
@@ -1181,19 +1308,27 @@ resumeRunningJobs();
  * an error. The two are independent: a scrape can be running while a save is, and neither is the
  * other's business.
  *
- * The stored collection is asked for alongside them rather than instead of them, and the two can't
- * fight over the grid: `adoptStoredCollection` declines once a save or a fetch has claimed the page,
- * and a job that attaches later replaces the grid with its own clip list anyway. Whichever order the
- * answers arrive in, the job wins — which is right, because the progress bar is counting its clips.
+ * The stored collection is asked for *first*, and the job probes start only once it has landed.
+ * That order is the whole reason they can coexist: a scrape adds clips to whatever grid is on the
+ * page, so a page that probes first and adopts later would fill the grid with a profile's clips and
+ * then have them overwritten by the stored collection — or, if the adoption declined because a probe
+ * had already claimed the page, would push its half-built grid to the server and quietly delete the
+ * clips that were already saved. Adopting first means a scrape's clips land *on top of* the
+ * collection, which is what the user sees when they add a profile to a list they already had.
+ *
+ * A save is the exception and is left alone: a batch replaces the grid with its own work list,
+ * because the tiles under a progress bar have to be the clips it's counting.
  */
-function resumeRunningJobs() {
-  // Opened before the scrape probe, which claims its handle the instant it starts and so makes the
-  // page look busy from then on. `adoptStoredCollection` waits for the gate to close rather than
-  // reading that handle. The save probe needs no gate: it claims nothing until a batch is confirmed.
-  bootProbes.open();
+async function resumeRunningJobs() {
+  // Awaited rather than fired alongside the probes, for the reason above. It resolves even when the
+  // server is unreachable — `loadCollection` swallows the failure — so a dead server costs a failed
+  // request, not a page that never asks about its jobs.
+  await adoptStoredCollection();
+  // Only now. The idle watch asks its first question the instant it starts, and a save it found
+  // would attach mid-adoption and have the two overwrite each other's grid.
+  startJobWatch();
   resumeSave();
   resumeScrape();
-  adoptStoredCollection();
 }
 
 // The resume above runs once, at load, so a tab that was already open when another tab started a
@@ -1233,8 +1368,6 @@ function refreshJobWatches() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refreshJobWatches();
 });
-
-startJobWatch();
 
 /**
  * Follows a batch this page found rather than started.
@@ -1352,27 +1485,17 @@ function restoreCollection(cards) {
  * browse whatever is running — and `ownsScrape` then declines to let it be cancelled.
  */
 async function resumeScrape() {
-  let answered = false;
-  const answer = () => {
-    if (answered) return;
-    answered = true;
-    bootProbes.close();
-  };
   let watched;
   try {
     watched = await watchScrape(
       (onSnapshot) => watchRunningProfile({ onSnapshot, job: scrapeClaim.claimed() }),
       "",
       0,
-      // The verdict has landed, so the page can answer "is anything running?" truthfully. Closing
-      // here rather than after the whole scrape is the point: a read runs for minutes, and the grid
-      // shouldn't wait that long to appear.
-      answer,
     );
-  } finally {
-    // A probe that threw before its first line would otherwise leave the gate shut forever, and with
-    // it the collection.
-    answer();
+  } catch {
+    // A probe that threw before its first answer is a load like any other: the grid the page has
+    // already drawn stays up, and the next load asks again.
+    return;
   }
   const { outcome, keys, name, ready } = watched;
   // Nothing was running (or it ended before we got here): an ordinary load, and not worth a word.

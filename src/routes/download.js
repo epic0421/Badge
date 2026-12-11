@@ -24,11 +24,15 @@
 // when the clip was recorded rather than when it was downloaded.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
+import { MAX_CARD_BYTES } from "../collection/cards.js";
+import { MAX_CARDS } from "../collection/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
-// A signed CDN url runs ~250 characters, so a few thousand clip records is comfortably under 4MB.
-const MAX_BODY_BYTES = 4_000_000;
+// A save is a subset of the grid, so the largest batch the page can build is the largest grid it
+// can hold — and that pairing is stated rather than coincidental. Two numbers picked by feel drift:
+// a 5 000-clip batch measured 761 bytes a clip, which sat within 5% of the flat 4 MB this replaces.
+const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
 const JOB_ID = /^[0-9a-f]{24}$/;
 // Wording for the shared job-id resolver; the profile route uses the same shape with its own noun.

@@ -103,8 +103,8 @@ async function fromMetaTags(html) {
   const raw = readMeta(html, "og:video:secure_url") || readMeta(html, "og:video:url") || readMeta(html, "og:video");
   if (!raw) return null;
 
-  // og:video is often a medal.tv redirect endpoint rather than a direct file; /proxy only
-  // accepts the CDN, so follow it to the real video URL (and bail if it never lands there).
+  // og:video is often a medal.tv redirect endpoint rather than a direct file, and only the CDN
+  // may be fetched, so follow it to the real video URL (and bail if it never lands there).
   const url = isCdnUrl(raw) ? raw : await resolveToCdn(raw);
   if (!url) return null;
 

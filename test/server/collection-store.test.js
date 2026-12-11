@@ -132,3 +132,87 @@ test("a read keeps a collection alive", () => {
   assert.notEqual(before, null);
   assert.equal(store.get(id), before, "the same cards, not a copy that lost a write");
 });
+
+// ---- mergeCards: the write a page makes as it's being torn down ----
+
+test("merging lays a card over the one it matches, in the same slot", () => {
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2"), card("https://medal.tv/c/3")]);
+
+  const merged = store.mergeCards(id, [card("https://medal.tv/c/2", { size: 4096, probed: true })]);
+  assert.deepEqual(
+    merged.map((c) => c.link),
+    ["https://medal.tv/c/1", "https://medal.tv/c/2", "https://medal.tv/c/3"],
+    "the grid keeps its order — a merge must not reshuffle what the page is looking at",
+  );
+  assert.equal(merged[1].size, 4096);
+  assert.equal(merged[1].probed, true);
+  assert.equal(merged[0].size, 0, "cards nobody mentioned are left alone");
+});
+
+test("merging adds a card the grid doesn't have yet, at the end", () => {
+  // A link pass that resolved a new clip's size between pushes is exactly this: the card is new to
+  // the server but the grid around it is unchanged, so only the new card needs sending.
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  store.set(id, [card("https://medal.tv/c/1")]);
+
+  const merged = store.mergeCards(id, [card("https://medal.tv/c/2", { size: 10 })]);
+  assert.deepEqual(merged.map((c) => c.link), ["https://medal.tv/c/1", "https://medal.tv/c/2"]);
+});
+
+test("merging can never remove a card", () => {
+  // The reason the page falls back to a full PUT when its grid shrank. A patch that could delete
+  // would have to enumerate what it left out, which is the whole grid again.
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  store.set(id, [card("https://medal.tv/c/1"), card("https://medal.tv/c/2")]);
+
+  const merged = store.mergeCards(id, [card("https://medal.tv/c/1")]);
+  assert.equal(merged.length, 2);
+});
+
+test("a merge past the card cap keeps what fits and drops the rest", () => {
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  const existing = Array.from({ length: MAX_CARDS }, (_, i) => card(`https://medal.tv/c/${i}`));
+  store.set(id, existing);
+
+  const merged = store.mergeCards(id, [
+    card("https://medal.tv/c/0", { size: 7 }),
+    card("https://medal.tv/c/new-1"),
+    card("https://medal.tv/c/new-2"),
+  ]);
+  assert.equal(merged.length, MAX_CARDS, "the cap holds against a merge as it does against a write");
+  assert.equal(merged[0].size, 7, "updating a card already in the grid isn't limited by the cap");
+  assert.equal(merged.some((c) => c.link === "https://medal.tv/c/new-1"), false);
+});
+
+test("a card with no link can't be merged, so it's skipped rather than appended", () => {
+  // Without a link there's nothing to match it against, and appending it would grow the grid with a
+  // card no later write could ever update or remove.
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  store.set(id, [card("https://medal.tv/c/1")]);
+
+  const merged = store.mergeCards(id, [{ title: "orphan" }, null, "nonsense"]);
+  assert.equal(merged.length, 1);
+});
+
+test("merging into a browser with nothing stored says so", () => {
+  // Same signal the selection patch gives: the collection aged out or the server restarted, and the
+  // page's only correct move is to push the whole grid.
+  const store = createCollectionStore();
+  assert.equal(store.mergeCards("b".repeat(32), [card("https://medal.tv/c/1")]), null);
+});
+
+test("a merge sanitises the cards it's given, exactly as a write does", () => {
+  const store = createCollectionStore();
+  const id = "a".repeat(32);
+  store.set(id, [card("https://medal.tv/c/1")]);
+
+  const oversized = { link: "https://medal.tv/c/1", title: "x".repeat(10_000) };
+  const merged = store.mergeCards(id, [oversized]);
+  assert.ok(merged[0].title.length < 10_000, "a patch is not a way around the card limits");
+});

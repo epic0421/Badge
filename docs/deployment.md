@@ -117,10 +117,10 @@ rather than as a broken mapping.
 authentication, so that one value decides whether only your own machine can reach Badge or the whole
 LAN can. `.env.example` ships it as `127.0.0.1`.
 
-Unlike `PORT`, it isn't enforced anywhere: Compose reads it only when substituting the `ports:` line,
-so deleting it leaves a blank and publishes on **every** interface, with nothing more than a warning
-in the output. Keep the line unless you mean to widen it, and check the `docker compose config` line
-if you're unsure which interface you're on.
+Both it and `PORT` are defaulted in the `ports:` line itself (`${BIND_ADDRESS:-127.0.0.1}` and
+`${PORT:-21475}`), so a missing or half-edited `.env` comes up loopback-only rather than open to the
+network — the safe way for the two settings that decide reachability to fail. Check
+`docker compose config` if you're unsure which interface you're on.
 
 To reach Badge from the rest of your LAN, set the value in `.env` and put a reverse proxy with auth
 in front of it:
@@ -143,7 +143,7 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 | Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and a `docker/downloads` bind mount at `/data/downloads` for saved clips |
 | Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
-| Network | the published port is bound to whatever `BIND_ADDRESS` says — the template says `127.0.0.1`, and deleting the line would widen it to every interface |
+| Network | the app listens on `0.0.0.0` *inside* the container, and the published port is bound to whatever `BIND_ADDRESS` says — defaulted to `127.0.0.1` in the `ports:` line, so only your own machine can reach it |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
@@ -281,6 +281,9 @@ node server.js          # or: npm start
 ```
 
 To use another port: `PORT=8080 node server.js`.
+
+It binds `127.0.0.1`, so nothing else on your network can reach it. `HOST=0.0.0.0 node server.js`
+widens that — the app has no login, so the startup log says so out loud when you do.
 
 What you give up is the container's isolation. The [request restrictions](security.md) — the CDN
 allow-list, the redirect policing, the static-path confinement and the `Host` allow-list — are

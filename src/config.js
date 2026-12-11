@@ -14,6 +14,7 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  * The settings that must carry a real value once they're declared at all.
  *
  * They're the ones where a blank is never deliberate: an empty `PORT` publishes nothing, an empty
+ * `HOST` would be read as "every interface" by some tools and "nothing" by others, an empty
  * `USER_AGENT` sends a header Medal may not answer, and an empty `ALLOWED_HOSTS` or `TZ` reads like
  * a mistake sitting next to the settings around it. `docker/.env` is required and declares all of
  * them, so a blank there is a half-edited file rather than a choice — and the container would
@@ -23,7 +24,7 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  * Absent is different from empty, and stays fine: running without Docker normally sets none of
  * them, and the defaults below are what that gets.
  */
-const REQUIRED_WHEN_SET = new Set(["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]);
+const REQUIRED_WHEN_SET = new Set(["PORT", "HOST", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]);
 
 /** Reads an env var, refusing a value that's present but blank. */
 function readSetting(name, fallback) {
@@ -60,6 +61,20 @@ export const USER_AGENT = readSetting("USER_AGENT", DEFAULT_USER_AGENT);
 export const PORT = numberFromEnv("PORT", 21475);
 
 /**
+ * The interface the server listens on.
+ *
+ * Loopback by default, because the app has no login: the `Host` check stops a stranger's browser from
+ * driving it, but it can't stop a machine that reaches the port at all, and an IP literal always passes
+ * that check. Binding to every interface is a deliberate act, so it has to be asked for — the Docker
+ * image asks for it, since the container's own network namespace is the boundary there and publishing
+ * is what Compose's `BIND_ADDRESS` controls.
+ *
+ * A name is allowed (`HOST=badge.local`) and resolved by Node; a name that doesn't resolve is a startup
+ * failure rather than a server that silently came up on nothing.
+ */
+export const HOST = readSetting("HOST", "127.0.0.1");
+
+/**
  * Hostnames accepted in the `Host` header, comma-separated.
  *
  * `localhost` is the default rather than nothing: it's already always accepted regardless of this
@@ -92,12 +107,12 @@ export const DEBUG_DIR = readSetting("DEBUG_DIR", path.join(os.tmpdir(), "badge-
 export const FETCH_TIMEOUT_MS = numberFromEnv("FETCH_TIMEOUT_MS", 20_000);
 
 /**
- * How many byte-range pieces of one clip the multipart proxy fetches ahead of the browser.
+ * How many byte-range pieces of one clip the multipart download fetches ahead of the writer.
  * More lookahead hides more CDN latency but holds more memory in flight.
  */
 export const LOOKAHEAD_PARTS = numberFromEnv("LOOKAHEAD", 8);
 
-/** Ceiling on pieces already downloaded but not yet handed to the browser (default 48 MB). */
+/** Ceiling on pieces already downloaded but not yet written to disk (default 48 MB). */
 export const MAX_BUFFERED_BYTES = numberFromEnv("BUFFER_BYTES", 48 << 20);
 
 /** Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). */
@@ -115,11 +130,21 @@ export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
  * The timezone the server reports dates in, and the one it stamps a batch folder with when the
  * browser didn't send its own offset.
  *
- * Assigning `process.env.TZ` here, at import time, is what makes it take effect: Node reads `TZ`
- * lazily on the first date formatting and caches it, so this has to run before anything builds a
+ * The default is the machine's own zone rather than a name written into this file. A hardcoded
+ * default meant a fresh `node server.js` stamped every batch folder in Los Angeles no matter who ran
+ * it, and the only way to find out was to notice the folder names were hours out. `Intl` reads the
+ * same thing `date` does — `TZ` if the environment sets it, otherwise the system's zone file — so
+ * the default is now "whatever you already told this machine".
+ *
+ * Docker is unaffected in practice: `docker/.env` is required and sets `TZ` explicitly, so the
+ * container never reaches the default. That matters, because the container's own zone *is* UTC and
+ * inheriting it would quietly re-date every install.
+ *
+ * Assigning `process.env.TZ` below, at import time, is what makes the answer take effect: Node reads
+ * `TZ` lazily on the first date formatting and caches it, so this has to run before anything builds a
  * date string. An unrecognised name would silently fall back to UTC, so it's checked first.
  */
-export const DEFAULT_TIMEZONE = "America/Los_Angeles";
+export const DEFAULT_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 function resolveTimezone() {
   const requested = readSetting("TZ", DEFAULT_TIMEZONE);

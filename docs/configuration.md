@@ -12,7 +12,7 @@ docker compose up
 ```
 
 Omitting a variable is how you take a default. Leaving it *empty* is not the same thing, and for
-four of them it's a startup error: `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` abort with a
+five of them it's a startup error: `PORT`, `HOST`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` abort with a
 message naming the variable. A blank there is a half-edited file, not a choice — and a container that
 comes up with a blank `PORT` or `USER_AGENT` looks healthy while refusing every request, which is far
 slower to diagnose than a process that exits and says why. Delete the line instead of emptying it.
@@ -26,9 +26,10 @@ them. The rest follow, grouped by what they affect.
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
 | `PORT` | `21475` | ✅ | Port to listen on. |
+| `HOST` | `127.0.0.1` | ❌ | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
 | `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
 | `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
-| `TZ` | `America/Los_Angeles` | ✅ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. An unrecognised name is reported and the default used. |
+| `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it stamps a batch folder with when the browser sends no offset. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
 | `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | ❌ | Where a page that failed to parse is written. |
 | `FETCH_TIMEOUT_MS` | `20000` | ❌ | How long Medal may take to answer before a request gives up. |
@@ -43,9 +44,9 @@ Three more values appear in `.env` but are never read by the app, so they aren't
 [Deployment](deployment.md#running-as-your-own-user)). `BIND_ADDRESS` is the one of the three that
 `.env.example` ships as a real line, above `PORT`: it is interpolated into the Compose `ports:` line
 and decides which host interface the port is published on, which is what keeps Badge to your own
-machine when it's `127.0.0.1`. Nothing enforces it — Compose substitutes an empty value silently, and
-an empty host means every interface — so keep the line unless you mean to widen it. Widen it only
-behind a reverse proxy with auth; see [Security](security.md#what-this-does-not-do).
+machine when it's `127.0.0.1`. The `ports:` line defaults it to `127.0.0.1` (and `PORT` to `21475`),
+so a missing or half-edited `.env` comes up loopback-only rather than publishing on every interface.
+Widen it only behind a reverse proxy with auth; see [Security](security.md#what-this-does-not-do).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
 — and it *overrides* the image's own default. The remaining settings are measured defaults that

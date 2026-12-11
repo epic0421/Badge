@@ -14,7 +14,9 @@
 // belongs to. Keyed rather than indexed because the server answers out of order and dedupes, so
 // an answer can only be paired back to its clip by the clip id inside the link.
 
-import { clipKey } from "@shared/medal-links.js";
+// Relative, not the "@shared/" import-map specifier: this module is also loaded directly by
+// `node --test`, and Node has no import map. See the same note in `lib/filename.js`.
+import { clipKey } from "../../../shared/medal-links.js";
 import { readNdjson } from "../lib/ndjson.js";
 
 // Matches the server's cap (src/routes/resolve.js). A profile can hold more clips than that, so
@@ -23,12 +25,24 @@ const MAX_LINKS_PER_REQUEST = 2000;
 
 /**
  * Fetches the video url of every clip in `clips`, calling `onUrl(clip, url)` exactly once per
- * clip as the answers land. `url` is "" when Medal won't hand the clip over at all.
+ * clip as the answers land.
+ *
+ * The three things a clip can come back as are deliberately three different values, because they
+ * mean three different things and a page must not treat them alike:
+ *
+ *   a url            — here it is.
+ *   `""`             — Medal was asked and refused. Permanent; the card can say "unavailable" and
+ *                      stop asking, and asking again would cost another clip page for the same no.
+ *   `undefined`      — nobody answered. The server was unreachable, refused the body, or the
+ *                      stream died part way through. That says nothing about the clip, so a page
+ *                      that marked it unavailable would refuse to retry a clip that was fine all
+ *                      along — which is what a server restart in the middle of a thousand-clip
+ *                      profile used to do to the tail of the list.
  *
  * Resolves when every clip has been answered or `signal` aborts; it never rejects, because a
- * link that can't be found is one missing clip, never a failed job. A stream that dies part way
- * through is answered with "" for everything still waiting, so a caller can rely on the final
- * call rather than counting lines itself.
+ * link that can't be found is one missing clip, never a failed job. Everything still waiting when
+ * the pass stops for a reason that isn't a cancellation is closed out with `undefined`, so a caller
+ * can rely on the final call rather than counting lines itself.
  */
 export async function resolveClipUrls(clips, onUrl, { signal } = {}) {
   const targets = distinctClips(clips);
@@ -55,20 +69,23 @@ export async function resolveClipUrls(clips, onUrl, { signal } = {}) {
     } catch {
       break; // Server went away; the clips already answered keep their answers.
     }
+    // A rejected request says nothing about the clips in it, so they stay in `unanswered` and are
+    // closed out as "nobody asked" rather than "asked and refused".
     if (!response.ok || !response.body) continue;
 
     await readNdjson(response, (record) => {
-      // A record whose url is absent or the wrong shape is ignored rather than answered with "",
-      // so a malformed line is treated as one that never arrived and still gets closed out below.
+      // A record whose url is absent or the wrong shape is ignored rather than answered, so a
+      // malformed line is treated as one that never arrived and still gets closed out below.
       const clip = byKey.get(clipKey(record.link));
       if (clip && typeof record.url === "string") answer(clip, record.url);
     });
   }
 
-  // Anything still waiting when we stop for a reason that isn't a cancellation is a clip we're
-  // not going to get an answer for. Reporting it lets the caller close the card out instead of
-  // leaving a "getting link…" placeholder on screen forever.
-  if (!signal?.aborted) for (const clip of unanswered) answer(clip, "");
+  // Anything still waiting when we stop for a reason that isn't a cancellation is a clip nobody
+  // ever refused. Reporting it lets the caller close the card out instead of leaving a "getting
+  // link…" placeholder on screen forever, but with `undefined`: `""` is reserved for the one case
+  // that earned it, a line from the server saying Medal wouldn't hand the clip over.
+  if (!signal?.aborted) for (const clip of unanswered) answer(clip, undefined);
 }
 
 /** `items` in slices of at most `size`, so one oversized request can't be rejected outright. */

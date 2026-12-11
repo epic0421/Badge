@@ -1,10 +1,10 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
-// Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve,
-// POST /download, the GET and DELETE halves of the two job endpoints and of /collection, and
-// GET /* for the static files.
-// This file only owns the socket-level concerns — timeouts, headers, shutdown — so the routing
-// table stays readable.
+// Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve and
+// POST /download; the GET and DELETE halves of /profile, /download and /collection; the PUT and
+// PATCH halves of /collection; and GET /* for the static files.
+// This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
+// the routing table stays readable.
 
 import http from "node:http";
 import { createRoutes } from "./src/router.js";
@@ -26,6 +26,7 @@ import {
   DEBUG_DIR,
   DEFAULT_USER_AGENT,
   FETCH_TIMEOUT_MS,
+  HOST,
   LOOKAHEAD_PARTS,
   MAX_BUFFERED_BYTES,
   OUTPUT_DIR,
@@ -273,6 +274,7 @@ function logStartup() {
     gid: process.getgid?.() ?? "n/a",
   });
   log.info("config", {
+    host: HOST,
     port: PORT,
     tz: TIMEZONE,
     allowed_hosts: ALLOWED_HOSTS,
@@ -293,10 +295,36 @@ function logStartup() {
   // "I set debug and saw nothing" hard to spot from inside a container.
   if (invalidLogLevel) log.warn("unrecognised LOG_LEVEL, using info", { value: invalidLogLevel });
 
-  log.info("listening", { url: `http://localhost:${PORT}` });
+  // The address the log names is the address that was bound, so a loopback-only server can't be
+  // mistaken for one the LAN can reach — and vice versa, which is the case that matters.
+  const bound = server.address();
+  log.info("listening", {
+    url: `http://${bound?.address === "0.0.0.0" || bound?.address === "::" ? "localhost" : bound?.address}:${PORT}`,
+    bind: bound?.address,
+    // Worth saying out loud: the app has no login, so anything that can reach this address can use it.
+    ...(bound?.address === "0.0.0.0" || bound?.address === "::"
+      ? { warning: "listening on every interface — anyone who can reach this machine can use Badge" }
+      : {}),
+  });
 }
 
-server.listen(PORT, logStartup);
+// Bound to HOST, not to everything. See src/config.js: the default is loopback because there's no
+// login, and the Docker image is what opts out (its own network namespace is the boundary).
+server.listen(PORT, HOST, logStartup);
+
+// A hostname that doesn't resolve, or an address this machine doesn't have, fails here rather than at
+// startup logging — `listen` reports it asynchronously, so without this the process just sits there
+// with no server and no explanation.
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") {
+    log.error(`port ${PORT} is already in use — set PORT, or stop whatever is holding it`);
+  } else if (error.code === "EACCES") {
+    log.error(`can't bind ${HOST}:${PORT} — ports below 1024 need root, and this app doesn't`);
+  } else {
+    log.error(`can't listen on ${HOST}:${PORT} — ${error.message}`);
+  }
+  process.exit(1);
+});
 
 /**
  * Docker (and Ctrl-C) sends SIGTERM, then kills the process after the stop grace period.
