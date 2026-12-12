@@ -326,17 +326,14 @@ store.subscribe(({ fetching, saving }) => {
 });
 
 /**
- * Which of the add panel's three shapes the page is in.
+ * Which of the add panel's two shapes the page is in.
  *
- * "large" while both lists are empty (the box *is* the page), "collapsed" while a job is running (the
- * box is dead weight while the queue fills itself), "full" otherwise. Membership is what decides it, so
- * this is called wherever membership changes as well as from the subscriber above.
+ * "large" while both lists are empty (the box *is* the page), "full" otherwise. Membership is what
+ * decides it, so this is called wherever membership changes as well as from the subscriber above. A
+ * running job used to fold the box into one line; it doesn't any more, because the box is where the
+ * next paste goes while the current one is still arriving.
  */
 function syncAddMode() {
-  if (store.get("fetching") || store.get("saving")) {
-    setAddMode("collapsed");
-    return;
-  }
   setAddMode(state.clips.length === 0 && state.done.length === 0 ? "large" : "full");
 }
 
@@ -495,10 +492,7 @@ addButton.onclick = fetchFlow.onFetchClicked;
 downloadButton.onclick = save.onSaveClicked;
 cancelLookupButton.onclick = () => fetchFlow.stopFetch();
 clearTextButton.onclick = onClearTextClicked;
-elements.clearQueueButton.onclick = () => {
-  renderer.setMenu(false);
-  void onClearQueueClicked();
-};
+elements.clearQueueButton.onclick = () => void onClearQueueClicked();
 elements.bulkRetry.onclick = () => retryFailed();
 elements.bulkRemove.onclick = () => void removeFailed();
 elements.finishedRetry.onclick = () => retryFailed();

@@ -205,20 +205,22 @@ a very long title is shortened and the Date and Time parts are never the ones th
 ## Saving
 
 **Download** sends the clips you've ticked to the server, which downloads each one into its output
-folder as its own `.mp4` file. The button always counts them — **Download 40** when the whole queue is
-ticked, **Download 3** when three of them are — so it always says what a press would take. Ticking
+folder as its own `.mp4` file. The button always counts them — **Download 40 clips** when the whole
+queue is ticked, **Download 3 clips** when three of them are — so it always says what a press would
+take. Ticking
 is how you download only part of a queue; leaving everything ticked (the default) is the whole thing.
 Because a filter or a state chip can hide clips a press would still take, the status line says so when
 the two numbers disagree: *Download will take all 1,204 clips in the queue, not just the 12 you can
 see.*
 
-**Download**, **Cancel lookup**, the **more** menu (which holds **Clear queue**) and the save's progress
-bar live in the action bar at the top of the page, with the `40 clips · about 4.0 GB · 3 failed`
-summary and the status line beside them. The bar stays stuck to the top of the window while you scroll
-the queue, so on a
+**Clear queue**, **Download**, **Cancel lookup** and the save's progress bar live in the action bar at
+the top of the page, with the `40 clips · about 4.0 GB · 3 failed` summary and the status line beside
+them. **Clear queue** sits to the left of **Download** rather than behind a menu — it's the one
+queue-wide action besides the save itself, so it's worth the space. The bar stays stuck to the top of
+the window while you scroll the queue, so on a
 thousand-clip queue you never have to scroll back up to start a save or check the total. The button that
-says **Download 12** turns into **Cancel download** while a batch runs; **Select all** is the box at the
-head of the list.
+says **Download 12 clips** turns into **Cancel download** while a batch runs; **Select all** is the box
+at the head of the list.
 
 The names are built on the server, from the template it has stored and the timezone your browser
 reported when the batch started — so closing the tab mid-save doesn't change what the remaining

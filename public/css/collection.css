@@ -6,7 +6,12 @@
 
    `top: 0` on a child inside a wrapper, rather than on the bar itself: the wrapper is what reserves
    the space in the flow and carries the page-coloured background, so rows scrolling past go *under* a
-   surface instead of through a gap in the panel. The bar keeps the panel's own padding inside it. */
+   surface instead of through a gap in the panel. The bar keeps the panel's own padding inside it.
+
+   The wrapper also needs the panel's own radius and a matching clip: it's page-coloured and it sits
+   over the panel's top corners, so without them a square block of `--bg` paints across the round
+   corner of the panel it lives in. `overflow: clip` (rather than `hidden`) gets the rounded corners
+   without creating a scroll container, which would otherwise trap the rows' focus rings. */
 .action-bar-wrap {
   position: sticky;
   top: 0;
@@ -15,6 +20,8 @@
   /* The panel's border-radius, so the wrapper doesn't square off the corner of the panel it sits in. */
   margin: -1.25rem -1.25rem 0;
   padding: 0.75rem 1.25rem 0.5rem;
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  overflow: clip;
 }
 .action-bar {
   display: grid;
@@ -32,8 +39,17 @@
 .status:empty { display: none; }
 
 .action-bar-controls { display: flex; align-items: center; gap: 0.5rem; }
-/* The progress bar and the template line take a row of their own under the heading and the buttons. */
-.action-bar .progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 0.7rem; margin: 0; }
+/* The progress block and the template line take a row of their own under the heading and the buttons.
+   The block is a column: the caption names the job the track is measuring, and the track and its
+   percentage share the line under it. */
+.action-bar .progress { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.3rem; margin: 0; }
+/* The job's own sentence, in the accent colour so it reads as "this is what's happening now" rather
+   than as another line of dim chrome. It lives here rather than only in the status line because the
+   status line is a running commentary — a filter hint or a finished size probe can overwrite the
+   number you're watching a bar fill by. */
+.progress-caption { margin: 0; font-size: 0.85rem; color: var(--accent-strong); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.progress-caption:empty { display: none; }
+.progress-line { display: flex; align-items: center; gap: 0.7rem; }
 .template-line {
   grid-column: 1 / -1;
   margin: 0;
@@ -97,13 +113,41 @@
 .row { display: grid; grid-template-columns: 2.5rem 76px minmax(0, 1fr) 5.5rem 7.5rem auto; align-items: center; }
 .list-head {
   margin-top: 0.9rem;
-  padding: 0 0.35rem 0.3rem;
+  /* 1px, not the rows' 0.35rem: a row's grid is inset by its own 1px border, and the header's cells
+     carry the same 0.35rem padding the rows' cells do. Anything more here and the whole header slides
+     right of the columns it names. */
+  padding: 0 1px 0.3rem;
   border-bottom: 1px solid var(--border);
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-dim);
 }
+/* The header row's cells are grid items in their own right, so they need the same flex treatment the
+   row's cells get — otherwise `justify-content` on them does nothing and the labels sit wherever the
+   text does. */
+.list-head > .cell { display: flex; align-items: center; min-width: 0; padding: 0 0.35rem; }
+.list-head > .cell-select { justify-content: center; padding-left: 0.5rem; }
+.list-head > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
+/* The last column is `auto`, so it sizes to its content — and a header's is empty. Left empty, the
+   header's Size and State columns sit a whole button's width left of the ones they name, because the
+   narrower last column hands that space back to the flexible title column.
+   So each header carries an invisible copy of the row's action content, built from the same classes:
+   it reserves exactly the width that content takes, with no magic number to keep in step. `visibility`
+   rather than `display: none` because it has to occupy the space to reserve it. */
+.cell-action-spacer {
+  visibility: hidden;
+  pointer-events: none;
+  /* The header is uppercase and letterspaced, and that inherits — "DOWNLOAD AGAIN" is wider than the
+     "Download again" it's standing in for, which would push the spacer's own width into the columns
+     to its left. */
+  text-transform: none;
+  letter-spacing: normal;
+}
+/* Size and State read left, like Clip and Title. The numbers in the rows under them stay right-aligned
+   so they still compare by magnitude. */
+.list-head > .cell-size,
+.list-head > .cell-state { justify-content: flex-start; }
 .rows { display: flex; flex-direction: column; gap: 0.4rem; margin-top: 0.5rem; }
 
 .row {
@@ -123,7 +167,6 @@
 .row > .cell-text { flex-direction: column; align-items: flex-start; gap: 0.1rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
 .row > .cell-size { justify-content: flex-end; }
 .row > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
-.list-head .cell-size { justify-content: flex-end; }
 
 /* The tick box and the remove button are both 44px to hit; the box itself is 20px, centred in a
    44px-tall cell. */

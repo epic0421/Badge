@@ -1,13 +1,35 @@
 /* The settings drawer: the dialog itself, its backdrop, and the file-name controls inside it.
 
    The drawer is the only thing on the page that floats over the sticky action bar, so its z-index has
-   to clear the bar's (5) and the "more" menu's (20) — and the backdrop's job is partly to prove that:
-   a bar showing through the dimming would be a bar you could still click while a dialog was open. */
+   to clear the bar's — and the backdrop's job is partly to prove that: a bar showing through the
+   dimming would be a bar you could still click while a dialog was open.
+
+   The slide. `settings-drawer.js` opens and closes the dialog by flipping `hidden`, and it should go
+   on doing that: `hidden` is what takes the drawer out of the tab order, out of the accessibility
+   tree and out of the backdrop's click target, and a dialog that animates by trading those for a
+   class is a dialog with a focus bug in it. So the animation is CSS's job, and the two pieces that
+   make it possible from `display: none` are both here:
+
+     - `transition-behavior: allow-discrete` on `display` keeps the element painted for the length of
+       the transition instead of vanishing the instant `hidden` lands, which is what buys the slide
+       *out*;
+     - `@starting-style` supplies the off-screen position for the first frame after `hidden` is
+       removed, without which the browser has no "before" value to animate from and the drawer simply
+       appears.
+
+   Both are ignored by a browser that doesn't know them, and the drawer just appears — which is the
+   old behaviour, not a broken one. */
 .drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: 90;
   background: rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 0.22s ease, display 0.22s allow-discrete;
+}
+.drawer-backdrop:not([hidden]) { opacity: 1; }
+@starting-style {
+  .drawer-backdrop:not([hidden]) { opacity: 0; }
 }
 .drawer {
   position: fixed;
@@ -22,6 +44,19 @@
   background: var(--surface);
   border-left: 1px solid var(--border-strong);
   box-shadow: var(--shadow-float);
+  /* Off-screen to the right is both the resting state while hidden and the frame the slide starts
+     from; `:not([hidden])` is what pulls it in. */
+  transform: translateX(100%);
+  transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), display 0.24s allow-discrete;
+}
+.drawer:not([hidden]) { transform: translateX(0); }
+@starting-style {
+  .drawer:not([hidden]) { transform: translateX(100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer,
+  .drawer-backdrop { transition: none; }
+  .drawer:not([hidden]) { transform: none; }
 }
 .drawer-head {
   position: sticky;
