@@ -383,7 +383,7 @@ const lookupClaim = createJobClaim(storage, LOOKUP_JOB_KEY);
  * page that reloaded finds them already on the grid it just adopted.
  */
 function adoptLookupCards(records, cursor) {
-  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
+  const known = new Set([...state.clips, ...state.done].map((clip) => clipKey(clip.link)));
   const fresh = [];
   for (const record of Array.isArray(records) ? records : []) {
     // A refusal carries no card (there's nothing to draw), and a duplicate is a clip this page is
@@ -906,9 +906,13 @@ function resumeLinks() {
  *
  * A clip with no video link is still accepted when the server says it can fetch one later
  * (`needsUrl`); a clip that came back blank is a link we couldn't read, and stays out.
+ *
+ * "Already there" means either list, not just the queue. A clip that saved earlier this session is on
+ * the done list, and the server refuses it as a duplicate — so a page that only looked at the queue
+ * would draw a tile the server then refused to add, and the two would disagree until the next reload.
  */
 function addClips(clips, at = "start") {
-  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
+  const known = new Set([...state.clips, ...state.done].map((clip) => clipKey(clip.link)));
   const fresh = clips.filter((clip) => (clip.url || clip.needsUrl) && !known.has(clipKey(clip.link)));
   if (!fresh.length) return [];
 
@@ -1019,7 +1023,10 @@ async function onFetchClicked() {
   }
 
   const parsed = parseLinks(linksBox.value);
-  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
+  // Both lists again, as in `addClips`: a clip that saved earlier this session is on the done list and
+  // the server will refuse it as a duplicate, so looking it up would spend a Medal clip page to be told
+  // "no".
+  const known = new Set([...state.clips, ...state.done].map((clip) => clipKey(clip.link)));
   const newClips = parsed.clips.filter((url) => !known.has(clipKey(url)));
 
   // The box is left exactly as the user typed it: Fetch never edits it. Rewriting it to drop
