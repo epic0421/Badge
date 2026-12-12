@@ -236,6 +236,10 @@ async function resolveOne(link) {
  * walk doesn't buy the same page again.
  */
 function record(job, link, url) {
+  // Both grid writes below are stamps, not inserts: `stampUrl` and `stampLinkFailed` only touch a
+  // card that is already on the grid, so an answer arriving after "Clear collection" is a no-op
+  // rather than a deleted clip being put back. That's why this job needs no `job.discard` check the
+  // way the lookup does — but an insert here would, so don't turn a stamp into an add.
   if (url) {
     job.results.push({ link, url });
     collectionStore.stampUrl(link, url);

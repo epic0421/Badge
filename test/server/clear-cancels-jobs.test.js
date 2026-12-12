@@ -222,3 +222,152 @@ test("a lookup or pass started after the clear is untouched", async () => {
     await server.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// A lookup is the one job that *inserts* into the grid, so cancelling it is not enough: an answer
+// that arrives after the clear would put a clip the user has just deleted back on the empty grid.
+// The walk and the size pass only stamp cards that are already there, so they can't do this.
+// ---------------------------------------------------------------------------
+
+const { snapshotPayload, cancelLookupJob } = await import("../../src/jobs/lookup-jobs.js");
+
+/**
+ * A fetch stub that parks every call until the case releases it by clip id, so a case can hold a
+ * lookup's scrapes open across a clear — a permit-count gate lets a scrape finish whenever it likes,
+ * which is no good for asking "what did the job do with an answer that landed *after* the grid went?".
+ */
+function holdableNetwork() {
+  const original = globalThis.fetch;
+  const parked = new Map();
+  let answered = 0;
+
+  globalThis.fetch = async (href) => {
+    const id = decodeURIComponent(String(href).split("/").pop());
+    await new Promise((resolve) => parked.set(id, resolve));
+    parked.delete(id);
+    answered += 1;
+    return new Response(
+      JSON.stringify({ contentUrl: url(id), contentTitle: "clip", created: 1_700_000_000 }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+
+  return {
+    answered: () => answered,
+    parked: () => [...parked.keys()],
+    release: (id) => parked.get(id)?.(),
+    releaseAll: () => {
+      for (const resolve of [...parked.values()]) resolve();
+    },
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
+/** Lets every microtask the released scrapes still owe run, including the job's own drain. */
+async function settle(rounds = 12) {
+  for (let i = 0; i < rounds; i++) await new Promise((resolve) => setTimeout(resolve, 1));
+}
+
+function freshLookupState() {
+  resetLookupJobs();
+  resetSizeJobs();
+  collectionStore.reset();
+  clearUrlCache();
+}
+
+test("a clear with scrapes in flight does not put the deleted clips back", async () => {
+  const server = await startServer();
+  const network = holdableNetwork();
+  freshLookupState();
+
+  try {
+    const { job } = startLookupJob([link("c0"), link("c1"), link("c2")]);
+    // The workers park inside `fetch` before `startLookupJob` even returns, so all three are in
+    // flight by the time the clear is issued.
+    assert.deepEqual(network.parked().sort(), ["c0", "c1", "c2"], "all three scrapes are in flight");
+
+    const cleared = await server.call("DELETE");
+    assert.equal(cleared.status, 200);
+
+    network.releaseAll();
+    await settle();
+
+    assert.deepEqual(collectionStore.get(), [], "no scraped clip is added back to the emptied grid");
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.added, 0, "the job does not claim it added anything");
+    assert.deepEqual(snap.clips, [], "and it echoes nothing back for a page to draw");
+    assert.equal(findJob(job.id).buffer.size, 0, "the reorder buffer is emptied, not left to drain later");
+  } finally {
+    network.releaseAll();
+    network.restore();
+    await server.close();
+  }
+});
+
+test("a clear drops answers already sitting in the reorder buffer", async () => {
+  const server = await startServer();
+  const network = holdableNetwork();
+  freshLookupState();
+
+  try {
+    const { job } = startLookupJob([link("c0"), link("c1"), link("c2")]);
+    // Answer the *last* link first. It can't be flushed — the buffer only emits a contiguous run from
+    // the head, and links 0 and 1 are still outstanding — so it sits there, paid for and unwritten.
+    network.release("c2");
+    await settle();
+    assert.equal(findJob(job.id).buffer.size, 1, "the out-of-order answer is waiting in the buffer");
+    assert.deepEqual(collectionStore.get(), [], "and nothing has been stored yet");
+
+    const cleared = await server.call("DELETE");
+    assert.equal(cleared.status, 200);
+
+    network.release("c0");
+    network.release("c1");
+    await settle();
+
+    assert.deepEqual(collectionStore.get(), [], "neither the buffered answer nor the later ones are stored");
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.added, 0);
+    assert.deepEqual(snap.clips, []);
+  } finally {
+    network.releaseAll();
+    network.restore();
+    await server.close();
+  }
+});
+
+test("a user Cancel still stores the clips a lookup has already paid for", async () => {
+  // The other half of the fix. `job.discard` belongs to a clear alone: pressing Cancel says "stop
+  // buying more", not "throw away what you bought", so an answer that has already arrived is still
+  // worth keeping on a grid that still exists.
+  const server = await startServer();
+  const network = holdableNetwork();
+  freshLookupState();
+
+  try {
+    const { job } = startLookupJob([link("c0"), link("c1"), link("c2")]);
+    network.release("c0");
+    await settle();
+    assert.equal(collectionStore.get().length, 1, "the first clip is on the grid");
+
+    assert.ok(cancelLookupJob(job.id), "the page cancels the lookup it owns");
+    assert.equal(findJob(job.id).discard, false, "a Cancel does not mark the answers for the bin");
+
+    network.release("c1");
+    network.release("c2");
+    await settle();
+
+    assert.deepEqual(
+      collectionStore.get().map((card) => card.link).sort(),
+      [link("c0"), link("c1"), link("c2")],
+      "the two scrapes already in flight are stored when they land",
+    );
+    assert.equal(snapshotPayload(findJob(job.id)).added, 3);
+  } finally {
+    network.releaseAll();
+    network.restore();
+    await server.close();
+  }
+});
