@@ -1,115 +1,111 @@
-/* Advanced: filename builder panel. */
+/* The settings drawer: the dialog itself, its backdrop, and the file-name controls inside it.
 
-.filename-panel { padding: 0; overflow: hidden; }
-.filename-toggle {
+   The drawer is the only thing on the page that floats over the sticky action bar, so its z-index has
+   to clear the bar's (5) and the "more" menu's (20) — and the backdrop's job is partly to prove that:
+   a bar showing through the dimming would be a bar you could still click while a dialog was open. */
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.6);
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 100;
+  width: 440px;
+  max-width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-float);
+}
+.drawer-head {
+  position: sticky;
+  top: 0;
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  width: 100%;
-  padding: 1rem 1.25rem;
-  background: transparent;
-  border: 0;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: 0.9rem;
-  cursor: pointer;
-  text-align: left;
+  gap: 0.6rem;
+  padding: 0.9rem 0.9rem 0.9rem 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
 }
-.filename-toggle:hover { color: var(--text); }
-.filename-toggle .chevron { transition: transform 0.18s ease; flex: none; }
-html.advanced-open .filename-panel .filename-toggle .chevron { transform: rotate(90deg); }
-.filename-toggle-label { font-weight: 600; color: var(--text); }
-.filename-toggle-hint { color: var(--text-faint); font-size: 0.82rem; margin-left: auto; }
+.drawer-title { margin: 0; font-size: 1.05rem; font-weight: 650; }
+.drawer-saved { margin-left: auto; font-size: 0.8rem; color: var(--accent-strong); opacity: 0; transition: opacity 0.25s; }
+.drawer-saved.show { opacity: 1; }
+.drawer-body { padding: 1.25rem; overflow-y: auto; }
+.drawer-section { display: flex; flex-direction: column; gap: 0.75rem; }
+.drawer-section-title { margin: 0; font-size: 0.9rem; font-weight: 650; }
+.drawer-help { margin: 0; font-size: 0.85rem; color: var(--text-dim); }
+.drawer-field { display: flex; flex-direction: column; gap: 0.35rem; }
+.drawer-field-label { font-size: 0.78rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-dim); }
 
-.filename-body { display: none; padding: 0 1.25rem 1.25rem; }
-html.advanced-open .filename-panel .filename-body { display: block; }
-
-/* While a bulk save runs the panel is frozen: dim the controls and drop the grab cursor. */
-.filename-panel.locked .filename-list,
-.filename-panel.locked .filename-format { opacity: 0.5; }
-.filename-panel.locked .part { cursor: default; }
-.filename-panel.locked .part:active { cursor: default; }
-/* A disabled select (date left out, or a save in progress) has to look unclickable, not just
-   reject a click: dim the text, sink the surface, weaken the border and fade the chevron. */
-.filename-select:disabled {
-  cursor: not-allowed;
-  color: var(--text-faint);
-  background-color: var(--surface);
-  border-color: var(--border);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23767676' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-}
-
-.filename-intro { margin: 0 0 0.85rem; font-size: 0.85rem; color: var(--text-dim); }
-.filename-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-
-.part {
-  display: inline-flex;
+/* The five parts, one row each: a tick box, the name, and the two buttons that move it. A list of
+   rows rather than draggable tiles because a tile you drag is the one control a keyboard and a thumb
+   are both bad at. */
+.part-rows { display: flex; flex-direction: column; gap: 0.4rem; }
+.part-row {
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 0.6rem;
-  background: var(--surface-2);
+  gap: 0.6rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  cursor: grab;
-  user-select: none;
+  background: var(--surface-2);
 }
-.part:active { cursor: grabbing; }
-.part.dragging { opacity: 0.4; }
-.part.drop-before { box-shadow: -3px 0 0 var(--accent); }
-.part.drop-after { box-shadow: 3px 0 0 var(--accent); }
-.part:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.part.off {
-  background: transparent;
-  border-style: dashed;
-  color: var(--text-faint);
+.part-row.off { border-style: dashed; color: var(--text-dim); }
+.part-row.off .part-name { text-decoration: line-through; }
+.part-name { flex: 1; font-size: 0.9rem; }
+.part-move {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-dim);
+  cursor: pointer;
 }
-.part.off .part-label { text-decoration: line-through; }
-.part.nope { animation: nope 0.28s ease; }
-@keyframes nope {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
-}
-.part-grip {
-  flex: none;
-  width: 14px;
-  height: 16px;
-  background-image: radial-gradient(currentColor 1.4px, transparent 1.5px);
-  background-size: 5px 5px;
-  background-position: center;
-  color: var(--text-faint);
-}
-.part-label { font-size: 0.9rem; }
-
-.filename-format { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; font-size: 0.85rem; color: var(--text-dim); }
-.filename-select {
+.part-move:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
+.part-move:disabled { opacity: 0.4; cursor: not-allowed; }
+.part-check {
   appearance: none;
   -webkit-appearance: none;
-  color-scheme: dark;
-  min-width: 9.5rem;
-  background-color: var(--surface-2);
-  /* Themed down-chevron replaces the native OS arrow so it matches the app's iconography. */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6a6a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 0.6rem center;
-  background-size: 15px;
-  color: var(--text);
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 0.35rem;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  padding: 0.45rem 2rem 0.45rem 0.7rem;
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 500;
+  border-radius: 5px;
+  background: var(--bg);
   cursor: pointer;
-  transition: border-color 0.15s, background-color 0.15s;
 }
-.filename-select:hover:not(:disabled) {
-  border-color: var(--text-faint);
-  background-color: var(--surface-hover);
+.part-check::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: no-repeat center / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  opacity: 0;
 }
-/* Suppress the native focus ring so the only highlight is the hover state. */
-.filename-select:focus { outline: none; }
+.part-check:checked { background: var(--accent); border-color: var(--accent); }
+.part-check:checked::after { opacity: 1; }
+.part-check:hover:not(:disabled) { border-color: var(--text-dim); }
+.part-check:disabled { cursor: not-allowed; opacity: 0.5; }
 
-.filename-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.9rem; flex-wrap: wrap; }
-.filename-preview-label { margin: 0; font-size: 0.82rem; color: var(--text-faint); }
-.filename-preview { color: var(--text-dim); font-variant-numeric: tabular-nums; word-break: break-all; }
+.preview {
+  margin: 0;
+  padding: 0.6rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}

@@ -414,6 +414,19 @@ function adoptLookupCards(records, cursor) {
  * would never have fitted anyway. Collapsing them tells the user to delete clips when deleting clips
  * wouldn't have bought anything.
  */
+/**
+ * Joins the notes into readable sentences.
+ *
+ * Each one is a clause, not a sentence, so joining them with a bare space produced a run-on the eye
+ * can't parse ("3 links couldn't be read stopped following that lookup"). A note that already ends in
+ * punctuation is left alone, so the ones that carry their own full stop don't get a second one.
+ */
+function joinNotes(notes) {
+  return notes
+    .map((note) => (/[.!?…]$/.test(note) ? note : `${note}.`))
+    .join(" ");
+}
+
 function lookupNotes(outcome) {
   const notes = [];
   const failed = Number(outcome?.failed) || 0;
@@ -452,7 +465,7 @@ async function followLookup(makeHandle) {
     // own total, and a lookup's progress is the cards appearing rather than a bar moving.
     const total = Number(snapshot.total) || 0;
     const done = Number(snapshot.done) || 0;
-    setStatus(`Looking up ${done} of ${total} link${total === 1 ? "" : "s"}…`);
+    setStatus(`Looking up links ${done} of about ${total} · running on the server, safe to close this tab`);
   };
 
   const lookup = makeHandle(record);
@@ -529,7 +542,7 @@ async function resumeLookup() {
   // only wanted to look at what's already there.
   const notes = lookupNotes(outcome);
   if (outcome.cancelled) {
-    setStatus(`Stopped looking up those links — ${added} clip${added === 1 ? "" : "s"} added. ${notes.join(" ")}`.trim());
+    setStatus(`Stopped looking up those links — ${added} clip${added === 1 ? "" : "s"} added. ${joinNotes(notes)}`.trim());
     return;
   }
   // "Added N" leads, because that's the thing the user did — and it's the job's own count rather than a
@@ -540,7 +553,7 @@ async function resumeLookup() {
     : notes.length
       ? ""
       : "Nothing new to add — those clips are already in your collection.";
-  setStatus([summary, notes.join(" ")].filter(Boolean).join(" "));
+  setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
 }
 
 // ---- Clip links ----
@@ -1063,7 +1076,7 @@ async function onFetchClicked() {
     if (fetchCancelled) {
       resetPage();
       render();
-      setStatus(notes.join(" ") || "Fetch cancelled.");
+      setStatus(joinNotes(notes) || "Fetch cancelled.");
       return;
     }
 
@@ -1076,7 +1089,7 @@ async function onFetchClicked() {
       notes.push(...lookupNotes(outcome));
       // Walking away from a lookup this page didn't start isn't a failure — the other page is still
       // waiting on it, and its clips are landing in the stored grid either way.
-      if (outcome.status === "detached") notes.push("stopped following that lookup — it's still running on the server");
+      if (outcome.status === "detached") notes.push("Stopped following that lookup — it's still running on the server");
     }
 
     // Cancelled during the lookup: the tail below would take the progress bar back from the message the
@@ -1084,7 +1097,7 @@ async function onFetchClicked() {
     if (fetchCancelled) {
       resetPage();
       render();
-      setStatus(notes.join(" ") || "Fetch cancelled.");
+      setStatus(joinNotes(notes) || "Fetch cancelled.");
       return;
     }
 
@@ -1101,7 +1114,7 @@ async function onFetchClicked() {
       : notes.length
         ? ""
         : "Nothing new to add — those clips are already in your collection.";
-    setStatus([summary, notes.join(" ")].filter(Boolean).join(" "));
+    setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
     // Sizes and links fill in behind the list rather than before it, which is the whole point: the
     // collection is visible straight away instead of after the slowest lookup. The lookup's clips are
     // sized as they land (see `adoptLookupCards`); this catches up anything else the grid still owes —
@@ -1187,6 +1200,8 @@ async function resumeScrape() {
 }
   return {
     onFetchClicked,
+    /** Stops the lookup or read this page is watching, as far as this page is allowed to. */
+    stopFetch,
     /** Picks up a scrape this tab started before it reloaded, or one another tab is running. */
     resumeScrape,
     /** Picks up a pasted-link lookup this tab started before it reloaded, or one another tab is running. */

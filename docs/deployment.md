@@ -213,7 +213,7 @@ not just that the socket is open.
 `docker/state` (mounted in the container as `/data/state`, and `DATA_DIR` outside Docker) is where the
 server keeps its own files, kept apart from `docker/downloads` so clearing one doesn't touch the other.
 
-It holds one file: **`settings.json`**, the filename template the Advanced panel edits (the part order,
+It holds one file: **`settings.json`**, the filename template the Settings drawer edits (the part order,
 which parts are on, and the date format). It's the one thing the server writes to disk, because it's a
 preference someone set deliberately and would have to work out again from scratch — unlike the clip
 queue, the "Done this session" list and the links box's draft, which are all held in memory and emptied

@@ -519,8 +519,19 @@ test("a card missing fields still becomes a usable clip", () => {
     url: "",
     date: null,
     sizeBytes: 0,
+    // The card's position in the batch, which is also the key the snapshot's `active` list uses — so
+    // a row can only show "this clip is at 40%" if the clip knows it is clip 0.
+    index: 0,
     sizeProbed: false,
     linkFailed: false,
     selected: true,
   });
+});
+
+test("a stored card has no index, so its row can't claim to be downloading", () => {
+  // Only a batch's cards carry a position. A stored collection card has none, and a clip that picked
+  // one up anyway would match against a running batch's `active` list and show a percentage for a
+  // download that isn't its own.
+  const clip = clipFromCard({ file: "a.mp4", title: "A" });
+  assert.equal("index" in clip, false);
 });

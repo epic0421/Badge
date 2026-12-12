@@ -367,6 +367,11 @@ export function clipFromCard(card) {
     url: card.url ?? "",
     date: card.date ?? null,
     sizeBytes: card.size ?? 0,
+    // A batch's cards carry their position in the batch, which is also the key the snapshot's
+    // `active` list uses. Carrying it across is what lets a row show its own byte count: the page
+    // can only match "clip 7 is at 40%" to a clip if the clip knows it is number 7. A stored
+    // collection card has no index, and gets no field.
+    ...(Number.isInteger(card.index) ? { index: card.index } : {}),
     // A card that came back with a size has already been asked; a card with none is still open, which
     // is what keeps the summary's "+" meaning something real rather than being permanently on.
     sizeProbed: card.probed === true || (card.size ?? 0) > 0,

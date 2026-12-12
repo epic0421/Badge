@@ -122,11 +122,12 @@ public/                  what the browser loads
   index.html             page markup
   css/                   styles, one file per area (base.css first, responsive.css last)
     base.css             design tokens, reset, page shell, masthead, footer
-    controls.css         panels, the links box, buttons
-    collection.css       collection head, progress bar, clip cards, empty state
-    filter.css           title filter
-    pager.css            pagination
-    filename.css         the Advanced filename-builder panel
+    controls.css         panels, the links box, buttons, the "more" menu
+    collection.css       the sticky action bar, state chips, the rows (the queue and the done list
+                         share them), the bulk bar, the finished card, empty state
+    filter.css           title filter and the state chips
+    pager.css            pagination under a list (both pagers share the markup)
+    filename.css         the settings drawer: the dialog, its backdrop, the file-name controls
     responsive.css       narrow-screen overrides
   js/
     main.js              the page: the controls both flows share, and who owns the queue right now
@@ -145,16 +146,17 @@ public/                  what the browser loads
       draft.js           the links box's text, kept on the server: the debounce, the byte cap, and
                          when to refuse to overwrite the box
       filename-settings.js the filename template, kept on the server: the debounce, the one-time
-                         migration off localStorage, and putting the panel back when a write fails
+                         migration off localStorage, and putting the drawer back when a write fails
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
-      links.js           follows the server's url walk and paints each answer on its card
+      links.js           follows the server's url walk and paints each answer on its row
       lookup.js          follows the server's clip lookup and adopts the cards it stores
-      sizes.js           follows the server's size pass and paints each size on its card
+      sizes.js           follows the server's size pass and paints each size on its row
 
     ui/                  everything that touches the DOM
-      render.js          createRenderer(): finds the controls, draws clip cards, the done list and
-                         status text
-      filename-panel.js  the Advanced panel for filename parts: the tiles, the format menu, the
+      render.js          createRenderer(): finds the controls, draws the rows (queue and done list),
+                         the chips, the two pagers, the bulk bar, the finished card and the status line
+      settings-drawer.js the Settings dialog: opening, focus trap, Escape and backdrop close
+      filename-panel.js  the drawer's file-name section: the tiles, the format menu, the
                          preview, and the status line a failed write puts a message in
 
     lib/                 DOM-free logic (so it can be unit-tested)

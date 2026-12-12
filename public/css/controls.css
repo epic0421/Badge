@@ -1,4 +1,5 @@
-/* Panels and the shared form controls that live inside them: the links box and the buttons. */
+/* Panels and the shared form controls that live inside them: the links box, the buttons, the menu,
+   the error banner. */
 
 /* Panels */
 .panel {
@@ -13,13 +14,12 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--text-faint);
-  margin-bottom: 0.6rem;
+  color: var(--text-dim);
+  margin-bottom: 0.5rem;
 }
 
 textarea {
   width: 100%;
-  min-height: 96px;
   resize: none;
   /* Grows/shrinks to fit the number of lines, so it never scrolls vertically; a line longer
      than the box scrolls sideways instead. */
@@ -29,74 +29,165 @@ textarea {
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 0.75rem 0.85rem;
+  padding: 0.65rem 0.8rem;
   font-family: inherit;
   font-size: 0.92rem;
   line-height: 1.55;
   /* One link per line: a line longer than the box scrolls sideways rather than wrapping. */
   white-space: nowrap;
 }
-textarea::placeholder { color: var(--text-faint); }
+textarea::placeholder { color: var(--text-dim); }
 textarea:focus { outline: none; border-color: var(--accent); }
-/* Frozen while a fetch or a save runs. Kept legible (not washed out) so the links
-   stay readable mid-job, but dimmed and non-interactive like the other disabled controls. */
-textarea:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-  background: var(--surface);
-}
-
-/* Small note under the links box explaining the profile-link shortcut. */
-.field-hint {
-  margin: 0.55rem 0 0;
-  font-size: 0.8rem;
-  line-height: 1.5;
-  color: var(--text-faint);
-}
-.field-hint b { color: var(--text-dim); font-weight: 600; }
+/* Frozen while a job runs. Kept legible (not washed out) so the links stay readable mid-job, but
+   dimmed and non-interactive like the other disabled controls. */
+textarea:disabled { cursor: not-allowed; opacity: 0.6; background: var(--surface); }
 
 /* Slim, theme-matched scrollbar for the links box */
-textarea {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
+textarea { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 textarea::-webkit-scrollbar { height: 10px; }
 textarea::-webkit-scrollbar-track { background: transparent; }
-textarea::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border: 3px solid var(--bg);
-  border-radius: 999px;
-}
-textarea::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3px solid var(--bg); border-radius: 999px; }
 
-.add-actions { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; flex-wrap: wrap; }
+/* The add panel's three looks share one panel: full, large (both lists empty) and collapsed (a job
+   running). The collapsed row is one line tall so the queue stays where it was. */
+.add-panel { padding: 1rem 1.25rem; }
+.add-full { display: flex; flex-direction: column; }
+.add-panel.large .add-full { gap: 0.75rem; }
+.add-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; margin-top: 0.75rem; flex-wrap: wrap; }
+.add-collapsed { display: flex; align-items: center; gap: 0.75rem; min-height: 2.2rem; }
+.add-collapsed-text { color: var(--text-dim); font-size: 0.9rem; }
+.add-collapsed .btn { margin-left: auto; }
 
 /* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  padding: 0.6rem 0.95rem;
+  padding: 0.55rem 0.9rem;
+  min-height: var(--tap);
   font: inherit;
   font-size: 0.9rem;
   font-weight: 550;
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
 }
-.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn.primary { background: linear-gradient(180deg, var(--accent-strong), var(--accent)); color: var(--accent-ink); font-weight: 650; }
 .btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-hover), var(--accent-strong)); }
 .btn.primary:active:not(:disabled) { transform: translateY(1px); }
-.btn.cancel {
-  background: linear-gradient(180deg, var(--danger-strong), var(--danger));
-  color: var(--danger-ink);
-  font-weight: 650;
-}
-.btn.cancel:hover:not(:disabled) { background: linear-gradient(180deg, #ff9a9a, var(--danger-strong)); }
-.btn.cancel:active:not(:disabled) { transform: translateY(1px); }
+/* Cancel is an outline, not a fill: a filled red button at the end of every batch would read as the
+   result rather than the action, and the one thing that must never look like a done state is the
+   control that stops the work. */
+.btn.danger-outline { background: transparent; color: var(--danger-strong); border-color: var(--danger); }
+.btn.danger-outline:hover:not(:disabled) { background: var(--danger-ink); }
 .btn.ghost { background: var(--surface-2); color: var(--text-dim); border-color: var(--border-strong); }
-.btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: var(--text-faint); }
+.btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: var(--text-dim); }
+.btn .icon { flex: none; }
+/* Icon-only below 640px (see responsive.css); the label is always in the accessible name. */
+.btn.icon-label .button-label { white-space: nowrap; }
 
-.status { margin-left: auto; font-size: 0.85rem; color: var(--text-dim); }
+/* A square icon button — the drawer's close, the banner's dismiss, the bar's "more". */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap);
+  height: var(--tap);
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.icon-button:hover { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
+.icon-button[aria-expanded="true"] { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
+
+/* A button that reads as a link — "Change this in Settings". */
+.link-button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: inherit;
+  color: var(--accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link-button:hover { color: var(--accent-hover); }
+
+/* The select, matching the themed buttons rather than the OS. */
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+  min-height: var(--tap);
+  width: 100%;
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6a6a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 15px;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 2.1rem 0.5rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.select:hover:not(:disabled) { border-color: var(--text-dim); background-color: var(--surface-hover); }
+.select:disabled { cursor: not-allowed; color: var(--text-dim); background-color: var(--surface); border-color: var(--border); opacity: 0.7; }
+
+/* The "more" menu. It's anchored to the button rather than the page, so it can't land somewhere the
+   button isn't. */
+.more-wrap { position: relative; }
+.menu {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  right: 0;
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.3rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible { background: var(--surface-hover); outline-offset: -2px; }
+.menu-item:disabled { color: var(--text-dim); cursor: not-allowed; }
+
+/* The page's one error surface. Anything that has to outlive the next sentence the page says goes
+   here rather than into the status line, which is a running commentary. */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem 0.7rem 0.7rem 0.9rem;
+  background: var(--danger-ink);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+}
+.banner-icon { flex: none; color: var(--danger-strong); }
+.banner-text { margin: 0; flex: 1; font-size: 0.9rem; color: var(--text); }
+.banner .icon-button { color: var(--danger-strong); }
+.banner .icon-button:hover { color: var(--text); background: rgba(255, 107, 107, 0.18); border-color: var(--danger); }

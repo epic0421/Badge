@@ -3,11 +3,9 @@
 /**
  * The Content-Security-Policy, minus the `script-src` directive.
  *
- * `script-src` is filled in per response because index.html has three inline tags — the import
- * map and two boot scripts that run before the module loads, which is the only way the Advanced
- * panel is already open and already the right height on the first paint after a reload. A nonce is
- * what lets those three run without `'unsafe-inline'`, which would license every inline script a
- * future injection could add.
+ * `script-src` is filled in per response because index.html has one inline tag — the import map the
+ * module files need for their `@shared/` and `@app/` specifiers. A nonce is what lets it run without
+ * `'unsafe-inline'`, which would license every inline script a future injection could add.
  */
 const CSP_BASE = [
   "default-src 'self'",
@@ -35,7 +33,7 @@ export function contentSecurityPolicy(nonce) {
 /**
  * The headers that never vary. `content-security-policy` is deliberately absent — the caller must
  * add it with contentSecurityPolicy(), because a fixed value here would reintroduce 'unsafe-inline'
- * for the one file that needs a nonce, or forbid the page's own boot scripts everywhere else.
+ * for the one file that needs a nonce, or forbid the page's own import map everywhere else.
  */
 export const SECURITY_HEADERS_BASE = {
   "x-content-type-options": "nosniff",

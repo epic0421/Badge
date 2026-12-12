@@ -19,202 +19,221 @@
       }
     }
   </script>
-  <script nonce="%%CSP_NONCE%%">
-    // Restore the Advanced panel's open state before the panel markup is even parsed, so
-    // its very first paint is already expanded. CSS never animates an element's initial
-    // render, so the chevron is born rotated: no collapsed-then-expand flash on reload.
-    try {
-      if (localStorage.getItem("medal.advancedOpen") === "1") {
-        document.documentElement.classList.add("advanced-open");
-      }
-    } catch (e) {}
-  </script>
 </head>
 
 <body>
   <div class="app">
     <header class="masthead">
       <div class="brand">
-        <img class="hero-logo" src="/favicon.svg" width="44" height="44" alt="Badge" />
+        <img class="brand-mark" src="/favicon.svg" width="32" height="32" alt="" />
         <h1>Badge</h1>
+        <p class="tagline">Grab your Medal.tv clips in one go — batch downloads, no watermarks, straight from your browser.</p>
       </div>
-      <p class="tagline">Grab your Medal.tv clips in one go — batch downloads, no watermarks, straight from your browser.</p>
+      <button id="settings-button" class="btn ghost icon-label" type="button" aria-label="Settings" aria-haspopup="dialog" aria-controls="settings-drawer">
+        <svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+        </svg>
+        <span class="button-label">Settings</span>
+      </button>
     </header>
 
-    <section class="panel add-panel" aria-label="Add links">
-      <label class="field-label" for="links">Paste clip links or a profile</label>
-      <textarea id="links" placeholder="https://medal.tv/clips/…  or  https://medal.tv/u/username  (one per line)" spellcheck="false" autocomplete="off"></textarea>
-      <p class="field-hint">A <b>/u/username</b> link adds every public clip on that profile.</p>
-
-      <div class="add-actions">
-        <button id="fetch-button" class="btn primary" disabled>
-          <svg id="fetch-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 5v14" /><path d="M5 12h14" />
-          </svg>
-          <svg id="fetch-cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-            <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-          </svg>
-          <span id="fetch-label">Fetch clips</span>
-        </button>
-        <button id="clear-button" class="btn ghost">Clear text</button>
-        <span id="status" class="status" role="status" aria-live="polite"></span>
-      </div>
-    </section>
-
-    <section class="panel filename-panel" id="filename-panel" aria-label="Filename format">
-      <button id="filename-toggle" class="filename-toggle" aria-expanded="false" aria-controls="filename-body">
-        <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m9 6 6 6-6 6" />
+    <!--
+      The page's one place for "something is wrong with the server". Anything the page can say about a
+      problem that has to outlive the next sentence — a write that didn't land, settings that had to be
+      put back — goes here rather than into the status line, which is a running commentary. It clears
+      itself when the problem goes away, and the dismiss button is for the case where the user has
+      already read it.
+    -->
+    <div id="error-banner" class="banner" role="alert" hidden>
+      <svg class="banner-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+      </svg>
+      <p id="error-banner-text" class="banner-text"></p>
+      <button id="error-banner-dismiss" class="icon-button" type="button" aria-label="Dismiss">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18" /><path d="m6 6 12 12" />
         </svg>
-        <span class="filename-toggle-label">Advanced</span>
-        <span class="filename-toggle-hint">Customize file names</span>
       </button>
+    </div>
 
-      <div id="filename-body" class="filename-body">
-        <p class="filename-intro">Drag the tiles to reorder a file name, or click one to leave it out. At least one part stays on.</p>
-        <!--
-          The tiles and the format options are written out rather than built by a script, in the
-          default order with everything on — which is exactly what the server answers with before
-          anyone has changed anything, so a first run paints the panel correctly and never changes it.
-          Having them here at all is what keeps the panel the right height on the very first paint: a
-          reload with the panel open doesn't fill in and shove the sections below it down. When the
-          settings *have* been changed, ui/filename-panel.js redraws the tiles once the server's
-          answer lands — a visible change a few milliseconds later, not a jump.
-        -->
-        <div id="filename-list" class="filename-list">
-          <div class="part" data-part="game" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Game included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Game</span></div>
-          <div class="part" data-part="username" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Uploader included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Uploader</span></div>
-          <div class="part" data-part="title" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Title included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Title</span></div>
-          <div class="part" data-part="date" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Date included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Date</span></div>
-          <div class="part" data-part="time" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Time included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Time</span></div>
+    <section class="panel add-panel" id="add-panel" aria-label="Add links">
+      <!--
+        Three looks, one panel. Full (the default): a label, a two-row box and the two buttons. Large
+        (both lists empty): a five-row box with examples under it, because there's nothing else on the
+        page to look at. Collapsed (a job is running): one line, because the box is dead weight while
+        the queue is filling itself, and leaving it up would push the queue down.
+      -->
+      <div id="add-full" class="add-full">
+        <label class="field-label" id="links-label" for="links">Paste clip links or a profile</label>
+        <textarea id="links" rows="2" placeholder="https://medal.tv/u/username&#10;https://medal.tv/clips/…" spellcheck="false" autocomplete="off"></textarea>
+        <div class="add-actions">
+          <button id="clear-text-button" class="btn ghost" type="button">Clear text</button>
+          <button id="add-button" class="btn primary" type="button" disabled>
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14" /><path d="M5 12h14" />
+            </svg>
+            <span id="add-label">Add to queue</span>
+          </button>
         </div>
-
-        <div class="filename-format">
-          <span>Date format</span>
-          <select id="filename-date-format" class="filename-select" aria-label="Date format">
-            <option value="iso">YYYY-MM-DD</option>
-            <option value="compact">YYYYMMDD</option>
-            <option value="dmy">DD-MM-YYYY</option>
-            <option value="mdy">MM-DD-YYYY</option>
-            <option value="dotted">DD.MM.YYYY</option>
-          </select>
-        </div>
-
-        <div class="filename-foot">
-          <p class="filename-preview-label">Preview: <span id="filename-preview" class="filename-preview"></span></p>
-          <button id="filename-reset" class="btn ghost">Reset</button>
-        </div>
+      </div>
+      <div id="add-collapsed" class="add-collapsed" hidden>
+        <span class="add-collapsed-text">Add more links</span>
+        <button id="expand-add-button" class="btn ghost" type="button" aria-expanded="false" aria-controls="add-full">Paste links</button>
       </div>
     </section>
 
-    <section class="panel collection" aria-label="Your clips">
-      <div class="collection-head">
-        <h2>Collection</h2>
-        <p id="cap-notice" class="cap-notice" role="status" aria-live="polite" hidden></p>
+    <section class="panel collection" id="queue" aria-label="Queue">
+      <!--
+        The queue's one status area, pinned to the *top* of the panel: the list scrolls under it, so
+        the count, the sentence and the button that starts the work are all where you're looking when
+        you need them. The wrapper is opaque and page-coloured so rows pass under a surface rather than
+        through a hole in the page.
+      -->
+      <div class="action-bar-wrap">
+        <div id="action-bar" class="action-bar">
+          <div class="action-bar-head">
+            <h2 id="queue-heading">Queue</h2>
+            <p id="summary" class="summary-line"></p>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+          </div>
+          <div class="action-bar-controls">
+            <button id="download-button" class="btn primary" type="button" disabled>
+              <svg class="icon" id="download-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
+              </svg>
+              <svg class="icon" id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+              </svg>
+              <span id="download-label">Download</span>
+            </button>
+            <!--
+              The control for a job you can watch filling the list. It's in the bar rather than beside
+              the links box because the box is collapsed while a job runs, and it's the bar that's
+              showing the count the job is changing.
+            -->
+            <button id="cancel-lookup-button" class="btn danger-outline" type="button" hidden>
+              <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+              </svg>
+              <span>Cancel lookup</span>
+            </button>
+            <div class="more-wrap">
+              <button id="more-button" class="icon-button" type="button" aria-label="More queue actions" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />
+                </svg>
+              </button>
+              <div id="more-menu" class="menu" role="menu" hidden>
+                <button id="clear-queue-button" class="menu-item" type="button" role="menuitem">Clear queue</button>
+              </div>
+            </div>
+          </div>
+          <div id="progress" class="progress" hidden>
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+            </div>
+            <span id="progress-percent" class="progress-percent"></span>
+          </div>
+          <p id="template-line" class="template-line">
+            <span id="template-text"></span>
+            <button id="template-edit-button" class="link-button" type="button">Change this in Settings</button>
+          </p>
+        </div>
       </div>
 
-      <div id="filter-bar" class="filter-bar" hidden>
+      <div id="filters" class="filters">
         <div class="filter-row">
           <span class="filter-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
             </svg>
           </span>
-          <input id="filter" class="filter-input" type="search" placeholder="Filter by title" aria-label="Filter your collection by clip title" spellcheck="false" autocomplete="off">
+          <input id="filter" class="filter-input" type="search" placeholder="Filter by title" aria-label="Filter the queue by clip title" spellcheck="false" autocomplete="off">
           <button id="filter-clear" class="filter-clear" type="button" aria-label="Clear filter" hidden>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 6 6 18" /><path d="m6 6 12 12" />
             </svg>
           </button>
         </div>
-        <p id="filter-status" class="filter-status" role="status" aria-live="polite"></p>
-      </div>
-
-      <div id="clips" class="clips" hidden></div>
-
-      <div id="empty" class="empty">
-        <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 9 4 3-4 3" /><path d="M21 9l-4 3 4 3" /><path d="M9 15h6" />
-        </svg>
-        <p class="empty-title" id="empty-title">Nothing queued</p>
-        <p class="empty-hint" id="empty-hint">Drop your links above and press <b>Fetch clips</b> to get started.</p>
+        <div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>
       </div>
 
       <!--
-        The queue's live commentary, mirrored here from the line beside "Fetch clips". It's a mirror
-        rather than a move: that one stays where it is because it belongs with the button that starts
-        the work, and it keeps the `role="status"` so a screen reader still hears the sentence once.
-        This copy is `aria-hidden` and purely visual — it exists because the grid is a screen or eight
-        long, and "Getting clip links 412/932" is worth nothing if it's off the top of the page.
+        Only ever shown while the Failed chip is active: the failures are the one group of clips the
+        page can act on as a set, and the actions belong beside the list they act on rather than in the
+        bar, where they'd read as applying to everything.
       -->
-      <p id="status-mirror" class="status-mirror" aria-hidden="true"></p>
-
-      <nav id="pager" class="pager" aria-label="Clip pages" hidden>
-        <button id="pager-prev" class="pager-nav" type="button" aria-label="Previous page">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
-          <span>Prev</span>
-        </button>
-        <div id="pager-pages" class="pager-pages"></div>
-        <span id="pager-current" class="pager-current" aria-live="polite"></span>
-        <button id="pager-next" class="pager-nav" type="button" aria-label="Next page">
-          <span>Next</span>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
-        </button>
-      </nav>
-      <p id="pager-info" class="pager-info" hidden></p>
-
-      <!--
-        The queue's controls, in one bar that stays pinned to the bottom of the viewport while the
-        grid is taller than the screen (see `.action-bar` in css/collection.css).
-
-        It sits *after* the pager rather than at the top of the panel because that's what `bottom: 0`
-        sticky needs: an element only sticks once its own place in the flow has scrolled below the
-        fold, so a bar written above the grid would never move. The trade is that on a one-page
-        collection it reads as being under the pager — which is where a footer of actions belongs
-        anyway — and on a long one it never leaves the bottom edge.
-
-        It sits *before* "Done this session" so that scrolling into the record releases it: the bar
-        belongs to the queue, and once the queue is off the top of the screen and the record is what
-        you're reading, a pinned Download button is just something in the way.
-
-        The summary line lives here rather than in the heading for the same reason: "12/40 clips ·
-        1.2 GB / 4.0 GB · 3 failed" is the number you re-read after every tick, and a tick happens
-        at the far end of a long grid.
-      -->
-      <div id="action-bar" class="action-bar">
-        <!--
-          The save's progress lives inside the bar rather than at the top of the panel, because a
-          batch runs while you're looking at the far end of a long grid and a bar you have to scroll
-          up for is a bar you watch by scrolling back and forth. Here it shares the pinned strip with
-          the button that turns into "Cancel", which is the pair worth reading together.
-        -->
-        <div id="progress" class="progress" hidden>
-          <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
-          <small id="progress-text" class="progress-text"></small>
+      <div id="bulk-bar" class="bulk-bar" hidden>
+        <p id="bulk-text" class="bulk-text"></p>
+        <div class="bulk-actions">
+          <button id="bulk-retry" class="btn ghost" type="button">Retry failed</button>
+          <button id="bulk-remove" class="btn ghost" type="button">Remove all failed</button>
         </div>
-        <p id="summary" class="summary-line">Nothing added yet</p>
-        <div class="action-bar-controls">
-          <label id="select-all-wrap" class="select-all" hidden>
-            <input type="checkbox" id="select-all">
-            <span>Select all</span>
-          </label>
-          <button id="clear-collection-button" class="btn ghost" hidden>Clear collection</button>
-          <button id="save-button" class="btn primary" disabled>
-            <svg id="save-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
-            </svg>
-            <svg id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-            </svg>
-            <span id="save-label">Download all</span>
+      </div>
+
+      <div id="finished" class="finished" hidden>
+        <span class="finished-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+        </span>
+        <div class="finished-body">
+          <h3 class="finished-title">All done</h3>
+          <p id="finished-summary" class="finished-summary"></p>
+          <p id="finished-dir" class="finished-dir"></p>
+        </div>
+        <div class="finished-actions">
+          <button id="finished-retry" class="btn ghost" type="button" hidden></button>
+          <button id="finished-new" class="btn primary" type="button">Start a new queue</button>
+        </div>
+      </div>
+
+      <div id="list-head" class="list-head" hidden>
+        <span class="cell cell-select">
+          <input type="checkbox" id="select-all">
+        </span>
+        <span class="cell cell-thumb">Clip</span>
+        <span class="cell cell-title">Title</span>
+        <span class="cell cell-size">Size</span>
+        <span class="cell cell-state">State</span>
+        <span class="cell cell-action" aria-hidden="true"></span>
+      </div>
+
+      <div id="clips" class="rows" hidden></div>
+
+      <div id="empty" class="empty" hidden>
+        <span class="empty-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
+          </svg>
+        </span>
+        <h3 class="empty-title" id="empty-title">Your queue is empty</h3>
+        <p class="empty-hint" id="empty-hint">Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.</p>
+        <ul class="empty-examples" id="empty-examples">
+          <li><code>https://medal.tv/u/username</code><span>a profile — every public clip on it</span></li>
+          <li><code>https://medal.tv/clips/12345678/clip-name</code><span>one clip</span></li>
+        </ul>
+      </div>
+
+      <nav id="pager" class="pager" aria-label="Queue pages" hidden>
+        <p id="pager-info" class="pager-info"></p>
+        <div class="pager-nav-group">
+          <button id="pager-prev" class="pager-nav" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+            <span>Prev</span>
+          </button>
+          <button id="pager-next" class="pager-nav" type="button">
+            <span>Next</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
           </button>
         </div>
-      </div>
+      </nav>
 
       <!--
-        What this server has saved, collapsed by default. It's a list rather than a second grid on
-        purpose: the queue above is what the user works on, and paging, filtering and ticking all
-        belong to it. This is a record — you look at it, and you take a clip out of it.
+        What this server has saved, collapsed by default. Same rows and the same pager as the queue
+        above, because a saved clip is a clip you may want back; the only difference is what the row
+        offers. Its page counter is its own — turning a page in the record must not move the queue.
       -->
       <section id="done-section" class="done" hidden>
         <button id="done-toggle" class="done-toggle" type="button" aria-expanded="false" aria-controls="done-body">
@@ -225,16 +244,77 @@
           <span id="done-count" class="done-count"></span>
         </button>
         <div id="done-body" class="done-body" hidden>
-          <p class="done-hint">Saved since this server started. <b>Download again</b> puts a clip back in the queue; a server restart empties this list.</p>
-          <ul id="done-list" class="done-list"></ul>
+          <p class="done-hint">Saved since this server started — cleared when the server restarts. <b>Download again</b> puts a clip back in the queue.</p>
+          <div id="done-head" class="list-head">
+            <span class="cell cell-select"></span>
+            <span class="cell cell-thumb">Clip</span>
+            <span class="cell cell-title">Title</span>
+            <span class="cell cell-size">Size</span>
+            <span class="cell cell-state">State</span>
+            <span class="cell cell-action"></span>
+          </div>
+          <div id="done-list" class="rows"></div>
+          <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>
+            <p id="done-pager-info" class="pager-info"></p>
+            <div class="pager-nav-group">
+              <button id="done-pager-prev" class="pager-nav" type="button">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+                <span>Prev</span>
+              </button>
+              <button id="done-pager-next" class="pager-nav" type="button">
+                <span>Next</span>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+              </button>
+            </div>
+          </nav>
         </div>
       </section>
-
     </section>
 
     <footer class="foot">
       <p class="disclaimer">Everything runs on your machine — the only requests that leave it go to Medal.tv. This is an independent, unofficial project. It isn't affiliated with, endorsed by, or maintained by Medal or Medal.tv. "Medal" is a trademark of its respective owner.</p>
     </footer>
+  </div>
+
+  <!--
+    The settings drawer. A real dialog rather than a panel in the page's flow: the template is
+    something you set once and forget, so it has no business spending vertical space on every load. The
+    backdrop is above the sticky action bar (and everything else on the page) so the bar can never end
+    up painted over the dialog.
+  -->
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <div id="settings-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <div class="drawer-head">
+      <h2 id="drawer-title" class="drawer-title">Settings</h2>
+      <span id="drawer-saved" class="drawer-saved" aria-live="polite"></span>
+      <button id="drawer-close" class="icon-button" type="button" aria-label="Close settings">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+        </svg>
+      </button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-section" aria-labelledby="drawer-filenames-title">
+        <h3 id="drawer-filenames-title" class="drawer-section-title">File names</h3>
+        <p class="drawer-help">Pick the parts and their order. Saved on the server, so every tab and device agrees.</p>
+        <div id="filename-list" class="part-rows"></div>
+
+        <div class="drawer-field">
+          <!-- The options are painted by ui/filename-panel.js from shared/filename.js. They used to
+               be written out here as well, which cost a test to keep the two copies in step and bought
+               nothing: the drawer is closed on first paint, so nobody ever saw the static ones. -->
+          <label class="drawer-field-label" for="filename-date-format">Date format</label>
+          <select id="filename-date-format" class="select"></select>
+        </div>
+
+        <div class="drawer-field">
+          <span class="drawer-field-label" id="preview-label">Preview</span>
+          <p id="filename-preview" class="preview" aria-labelledby="preview-label"></p>
+        </div>
+
+        <button id="filename-reset" class="btn ghost" type="button">Reset to defaults</button>
+      </section>
+    </div>
   </div>
 
   <script type="module" src="/js/main.js"></script>

@@ -1,67 +1,77 @@
 /* Screen-size overrides. Must load last: these rules intentionally win over the base rules for the
    same selectors in the other files.
 
-   Three steps rather than one, because the old single 480px breakpoint meant everything between 481px
-   and 896px was laid out like a desktop — a 768px tablet got three 262px cards and the same 1.25rem
-   gutters as a 1440px monitor.
+   One breakpoint, at 640px, because that's where the queue stops being a table: below it there isn't
+   room for a thumbnail, a size column and a state column beside a title, and a row that squeezes all
+   six columns into 358px gives you a three-character title. So the phone row is checkbox, text, remove
+   — with the badge and the size moved into the text block, where they're still both on screen. */
 
-   Only two of them touch the grid at all, and neither of them counts columns: `auto-fill` does that,
-   from the grid's width and the card's minimum, and both are now monotonic in the window width so the
-   count can only ever go up as you widen. The gutter and the reading width are custom properties on
-   `.app` (see base.css), so a step here moves a number rather than introducing a second `max-width`
-   that can desync from the first. */
+@media (max-width: 640px) {
+  .app { --page-gutter: 1rem; padding-top: 1rem; gap: 0.75rem; }
+  .panel { padding: 1rem; }
+  .action-bar-wrap { margin: -1rem -1rem 0; padding: 0.6rem 1rem 0.4rem; }
 
-/* Phones and small windows: the queue's controls stack into two rows instead of one line. */
-@media (max-width: 480px) {
-  .app { padding-top: 1.25rem; }
-  .status { margin-left: 0; width: 100%; }
+  /* The tagline is the first thing to go: the wordmark already says what the page is. */
+  .tagline { display: none; }
+  /* Settings becomes a 44px square. The label is gone from the visual, not from the name. */
+  .masthead .btn.icon-label { width: var(--tap); padding: 0; }
+  .masthead .btn.icon-label .button-label { display: none; }
 
-  /* The action bar's controls don't share one line at this width, so they split: "Select all" keeps a
-     line to itself and the two buttons share the next. Three stacked rows came to 180px — a fifth of a
-     phone screen pinned to the bottom for a bar that's mostly there to be out of the way. */
-  .action-bar { padding: 0.6rem 0.75rem; }
-  .action-bar-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-left: 0; }
-  /* `nowrap` because a wrapped label doubles the button's height, and the bar is pinned: two lines of
-     "Download all" is what pushed the stacked version to 180px. The tighter padding buys the room. */
-  .action-bar .btn { justify-content: center; padding-left: 0.6rem; padding-right: 0.6rem; white-space: nowrap; }
-  .select-all { grid-column: 1 / -1; justify-content: center; }
+  /* The bar's primary action takes the row, with "more" beside it; the progress bar and the status
+     line wrap underneath, which is what they're for. */
+  .action-bar { grid-template-columns: 1fr auto; }
+  .action-bar-controls { align-self: center; }
+  .action-bar-controls .btn.primary,
+  .action-bar-controls .btn.danger-outline { flex: 1; min-width: 0; }
+  .action-bar .btn { white-space: nowrap; }
 
-  /* Pager: swap the numbered buttons for a compact "Page X of Y" label and let
-     prev/next split the row so they stay comfortably tappable. */
-  .pager { gap: 0.5rem; }
-  .pager-pages { display: none; }
-  .pager-current { display: inline; margin: 0 auto; }
-  .pager-nav { flex: 1 1 0; justify-content: center; min-width: 0; }
+  /* Rows: checkbox, text, remove. */
+  .list-head,
+  .row { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
+  .list-head .cell-thumb,
+  .list-head .cell-size,
+  .list-head .cell-state,
+  .row > .cell-thumb,
+  .row > .cell-size,
+  .row > .cell-state { display: none; }
+  .row > .cell-text { padding-left: 0.25rem; }
+  .row-inline { display: flex; }
+  .row-sub { display: none; }
+
+  /* Chips scroll sideways rather than wrapping into three lines of pills, so the filter block stays
+     one screen's worth tall and the list starts at the same place whatever the counts are. */
+  .chips { overflow-x: auto; padding-bottom: 0.25rem; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+
+  .finished { flex-direction: column; }
+  .finished-actions { width: 100%; }
+  .finished-actions .btn { flex: 1; }
+
+  .bulk-bar { flex-direction: column; align-items: stretch; }
+  .bulk-actions { width: 100%; }
+  .bulk-actions .btn { flex: 1; }
+
+  /* The drawer is the whole screen, with its heading pinned so "Settings" and the close button are
+     always reachable while the file-name list scrolls under them. */
+  .drawer { width: 100%; height: 100%; border-left: 0; }
+
+  .pager { justify-content: center; }
+  .pager-info { width: 100%; text-align: center; }
+  .pager-nav { flex: 1; }
 }
 
-/* Tablets and half-width windows: the column is nearly the whole viewport, so the gutter narrows to
-   give the cards the room rather than the margins. */
-@media (max-width: 900px) {
-  .app { --page-gutter: 1rem; }
+/* The phone row's second line — badge and size together — only exists below 640px, where the columns
+   that normally hold them are hidden. */
+.row-inline { display: none; align-items: center; gap: 0.5rem; }
+
+/* Above 640px the columns do the job, so the duplicate line is never painted. */
+@media (min-width: 641px) {
+  .row-inline { display: none !important; }
 }
 
-/* Wide windows. A thumbnail grid is the one part of this page that gets better the wider it is —
-   you're comparing clips, not reading prose — so the column opens up here. The prose is held back at
-   the old reading width instead: a disclaimer or a tagline stretched across 1,200px is a line nobody
-   finishes, and a textarea that wide doesn't help anyone paste a link.
-   The grid needs no rule of its own. `auto-fill` counts the columns from the grid's width, and the
-   only thing that changes here is that width — a bigger card minimum on top of it would be a second
-   input to keep monotonic, and it was the one that used to cost a column at 901px. */
-@media (min-width: 901px) {
-  /* Only the reading width moves; the gutter keeps its own value, so the content can't shrink as the
-     window grows. */
-  .app { --content-max: 75rem; }
-  .tagline,
-  .disclaimer,
-  .field-hint,
-  .filename-intro,
-  .done-hint { max-width: 56rem; }
-}
-
-/* Touch devices. The card's corner controls are already always-visible there (see the `hover: none`
-   block in collection.css); this widens the remaining small targets a thumb still has to hit. */
+/* Touch devices: the remaining small targets get widened for a thumb. */
 @media (hover: none) and (pointer: coarse) {
-  .pager-nav,
-  .pager-num { min-width: 2.5rem; height: 2.5rem; }
-  .filter-clear { width: 32px; height: 32px; right: 0.3rem; }
+  .chip { min-height: var(--tap); }
+  .part-move { width: var(--tap); height: var(--tap); }
+  .row-again { min-height: var(--tap); }
 }

@@ -796,7 +796,7 @@ the user is actually in (see `public/js/app/draft.js`).
 
 ## `/filename-settings`
 
-The filename template the **Advanced** panel edits: which of the five parts are on, the order they go
+The filename template the **Settings** drawer edits: which of the five parts are on, the order they go
 in, and the date format. Unlike the queue and the draft, this one **is** written to disk —
 `settings.json` in the server's data folder — because it's a preference someone chose deliberately.
 That's also why a save can be named after its tab is gone: the server reads the template once, when the

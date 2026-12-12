@@ -1,14 +1,17 @@
-// Everything that touches the page: finding elements, showing clips, status text.
+// Everything that touches the page: the rows, the sticky action bar, the chips, the two pagers, the
+// empty/finished states and the one status line.
 //
-// This is a factory, not a module of singletons. Everything it owns — the element handles, the card
-// map, the current page, the filter, the busy lock — is per-instance state that used to live at
-// module scope, which meant importing the file *was* the setup: the elements were looked up the
-// moment the module graph resolved, and a second renderer (a test, a second grid) was impossible
-// because the second copy would have fought the first over the same DOM.
+// This is a factory, not a module of singletons. Everything it owns — the element handles, the row
+// map, the two page counters, the filter — is per-instance state, which is what makes the file
+// testable and keeps its state from leaking into every importer.
 //
-// `createRenderer()` does that work on demand and hands back the controls. The clip grid is the only
-// instance the page has, but the shape is what makes the file testable and keeps its state from
-// leaking into every importer.
+// The queue and the done list are drawn by the *same* row builder (`renderRow(clip, mode)`); they
+// differ only in what the row's first and last cells hold. Two copies of the row markup is how a
+// layout change ends up applied to one list and not the other.
+//
+// Rows are updated in place wherever a poll only changes a number: a size, a percentage, a badge. The
+// list is rebuilt only when membership, order, the filter or the page change — otherwise a 500-clip
+// queue would rebuild 12 rows (and lose the checkbox you're aiming at) every second and a half.
 
 import { titleCase } from "@shared/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
@@ -16,111 +19,210 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { MAX_CARDS } from "@shared/collection-limit.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
-import { formatBytes, formatDate, formatDateTime } from "../lib/format.js";
+import { formatBytes, formatDate } from "../lib/format.js";
+
+/** Rows per page, in both lists. */
+const PAGE_SIZE = 12;
+
+/** The state chips, in the order they're shown. */
+const CHIPS = [
+  { key: "all", label: "All" },
+  { key: "queued", label: "Queued" },
+  { key: "downloading", label: "Downloading" },
+  { key: "failed", label: "Failed" },
+  { key: "waiting", label: "Waiting for link" },
+];
+
+/**
+ * Turns a server failure message into one plain sentence.
+ *
+ * The server's text is whatever the CDN or the fetch threw ("CDN responded 403", "CDN stalled",
+ * "Couldn't find a video link for this clip."), which is accurate but reads like a log line. These
+ * are the shapes it actually produces (see the `throw new Error` sites in src/cdn/stream.js and
+ * src/jobs/download-jobs.js); anything unrecognised is passed through untouched rather than replaced
+ * with a vaguer generality, because the raw message is usually the thing worth reading.
+ */
+const FAILURE_COPY = [
+  { test: /403|401|unauthor|forbidden|login|auth/i, text: "Needs a Medal login." },
+  { test: /404|not found|expired|signature/i, text: "Link expired. Retry later." },
+  { test: /stall|timeout|timed out|network|socket|ECONN|fetch failed|aborted/i, text: "Network timeout. Retry." },
+  { test: /no video link|couldn.t find a video/i, text: "Medal wouldn't give a video link. Retry later." },
+  { test: /removed|deleted|private/i, text: "Clip removed by its owner. Retrying will not help." },
+  { test: /output folder|EACCES|EPERM|ENOENT|mkdir/i, text: "The downloads folder couldn't be written to." },
+  { test: /bytes for this clip|ignored the Range/i, text: "The download stopped part way through. Retry." },
+];
+
+export function failureSentence(message) {
+  const text = String(message ?? "").trim();
+  if (!text) return "";
+  for (const { test, text: copy } of FAILURE_COPY) if (test.test(text)) return copy;
+  return text;
+}
 
 /**
  * Finds the page's controls and builds the renderer over them.
  *
- * `state` is the page's clip grid. It's handed in rather than imported so this file doesn't own a
+ * `state` is the page's clip lists. It's handed in rather than imported so this file doesn't own a
  * private copy of the truth, and it's read as `state.clips` on every pass rather than captured once:
- * the page *replaces* that array when it adopts the server's collection or clears the grid, so a
- * snapshot taken here would be a stale grid the moment either happened.
+ * the page *replaces* that array when it adopts the server's collection or clears the queue.
  *
- * @param {{ state: { clips: import("../app/state.js").Clip[] } }} page
+ * @param {{ state: { clips: import("../app/state.js").Clip[], done: import("../app/state.js").Clip[] } }} page
  */
 export function createRenderer({ state }) {
   const elements = {
     linksBox: document.getElementById("links"),
+    addPanel: document.getElementById("add-panel"),
+    addFull: document.getElementById("add-full"),
+    addCollapsed: document.getElementById("add-collapsed"),
+    addButton: document.getElementById("add-button"),
+    addLabel: document.getElementById("add-label"),
+    clearTextButton: document.getElementById("clear-text-button"),
+    expandAddButton: document.getElementById("expand-add-button"),
+
+    errorBanner: document.getElementById("error-banner"),
+    errorBannerText: document.getElementById("error-banner-text"),
+    errorBannerDismiss: document.getElementById("error-banner-dismiss"),
+
+    actionBar: document.getElementById("action-bar"),
+    summaryText: document.getElementById("summary"),
+    statusText: document.getElementById("status"),
+    downloadButton: document.getElementById("download-button"),
+    downloadLabel: document.getElementById("download-label"),
+    downloadIcon: document.getElementById("download-icon"),
+    cancelIcon: document.getElementById("cancel-icon"),
+    cancelLookupButton: document.getElementById("cancel-lookup-button"),
+    moreButton: document.getElementById("more-button"),
+    moreMenu: document.getElementById("more-menu"),
+    clearQueueButton: document.getElementById("clear-queue-button"),
+    progressBar: document.getElementById("progress"),
+    progressFill: document.getElementById("progress-fill"),
+    progressPercent: document.getElementById("progress-percent"),
+    templateLine: document.getElementById("template-line"),
+    templateText: document.getElementById("template-text"),
+    templateEditButton: document.getElementById("template-edit-button"),
+
+    filters: document.getElementById("filters"),
+    filterInput: document.getElementById("filter"),
+    filterClear: document.getElementById("filter-clear"),
+    chips: document.getElementById("chips"),
+
+    bulkBar: document.getElementById("bulk-bar"),
+    bulkText: document.getElementById("bulk-text"),
+    bulkRetry: document.getElementById("bulk-retry"),
+    bulkRemove: document.getElementById("bulk-remove"),
+
+    finished: document.getElementById("finished"),
+    finishedSummary: document.getElementById("finished-summary"),
+    finishedDir: document.getElementById("finished-dir"),
+    finishedRetry: document.getElementById("finished-retry"),
+    finishedNew: document.getElementById("finished-new"),
+
+    listHead: document.getElementById("list-head"),
     clipsList: document.getElementById("clips"),
+    selectAll: document.getElementById("select-all"),
     emptyState: document.getElementById("empty"),
+    emptyTitle: document.getElementById("empty-title"),
+    emptyHint: document.getElementById("empty-hint"),
+    emptyExamples: document.getElementById("empty-examples"),
     pager: document.getElementById("pager"),
+    pagerInfo: document.getElementById("pager-info"),
     pagerPrev: document.getElementById("pager-prev"),
     pagerNext: document.getElementById("pager-next"),
-    pagerPages: document.getElementById("pager-pages"),
-    pagerCurrent: document.getElementById("pager-current"),
-    pagerInfo: document.getElementById("pager-info"),
-    summaryText: document.getElementById("summary"),
-    capNotice: document.getElementById("cap-notice"),
-    statusText: document.getElementById("status"),
-    statusMirror: document.getElementById("status-mirror"),
-    actionBar: document.getElementById("action-bar"),
-    fetchButton: document.getElementById("fetch-button"),
-    fetchLabel: document.getElementById("fetch-label"),
-    fetchIcon: document.getElementById("fetch-icon"),
-    fetchCancelIcon: document.getElementById("fetch-cancel-icon"),
-    saveButton: document.getElementById("save-button"),
-    saveLabel: document.getElementById("save-label"),
-    saveIcon: document.getElementById("save-icon"),
-    cancelIcon: document.getElementById("cancel-icon"),
-    clearButton: document.getElementById("clear-button"),
-    clearCollectionButton: document.getElementById("clear-collection-button"),
-    selectAllWrap: document.getElementById("select-all-wrap"),
-    selectAll: document.getElementById("select-all"),
+
     doneSection: document.getElementById("done-section"),
     doneToggle: document.getElementById("done-toggle"),
     doneBody: document.getElementById("done-body"),
     doneCount: document.getElementById("done-count"),
     doneList: document.getElementById("done-list"),
-    progressBar: document.getElementById("progress"),
-    progressFill: document.getElementById("progress-fill"),
-    progressText: document.getElementById("progress-text"),
-    filterBar: document.getElementById("filter-bar"),
-    filterInput: document.getElementById("filter"),
-    filterClear: document.getElementById("filter-clear"),
-    filterStatus: document.getElementById("filter-status"),
-    emptyTitle: document.getElementById("empty-title"),
-    emptyHint: document.getElementById("empty-hint"),
+    donePager: document.getElementById("done-pager"),
+    donePagerInfo: document.getElementById("done-pager-info"),
+    donePagerPrev: document.getElementById("done-pager-prev"),
+    donePagerNext: document.getElementById("done-pager-next"),
+  };
+
+  // ---- the one status line ----
+  //
+  // Everything the page wants to say *now* goes here: what a job is doing, why a button is disabled,
+  // what a paste just did. It's the only live region outside the drawer, so a screen reader hears one
+  // sentence per change rather than a chorus.
+
+  function setStatus(message) {
+    elements.statusText.textContent = message ?? "";
+  }
+
+  // ---- the error banner ----
+  //
+  // The status line is a running commentary, so it's the wrong home for anything that has to outlive
+  // the next sentence: "the server refused your collection" is still true a minute later, and a size
+  // probe finishing must not erase it. Problems are keyed, so two independent ones (a write that
+  // didn't land, a queue over the ceiling) can't clear each other — the banner shows the first one
+  // still open and disappears when the last one closes.
+
+  const problems = new Map();
+  let dismissed = false;
+
+  function reportProblem(key, message) {
+    if (problems.get(key) === message) return;
+    problems.set(key, message);
+    dismissed = false;
+    paintProblems();
+  }
+
+  function resolveProblem(key) {
+    if (!problems.delete(key)) return;
+    paintProblems();
+  }
+
+  function paintProblems() {
+    const first = problems.values().next().value;
+    if (!first || dismissed) {
+      elements.errorBanner.hidden = true;
+      elements.errorBannerText.textContent = "";
+      return;
+    }
+    elements.errorBannerText.textContent = first;
+    elements.errorBanner.hidden = false;
+  }
+
+  elements.errorBannerDismiss.onclick = () => {
+    dismissed = true;
+    paintProblems();
   };
 
   /**
-   * Writes the page's one status line — and its copy inside the Collection panel.
+   * Shows or hides the line saying the queue hit its ceiling.
    *
-   * The copy exists because the two lines answer for different halves of the page. The real one sits
-   * beside **Fetch clips**, where the sentence is written from, and keeps `role="status"` so it is
-   * announced once. The mirror sits above the grid, which on a phone runs to eight screens: a
-   * progress sentence nobody can see run is not progress. It's `aria-hidden` so a screen reader
-   * doesn't hear every message twice.
-   */
-  function setStatus(message) {
-    elements.statusText.textContent = message;
-    if (elements.statusMirror) elements.statusMirror.textContent = message;
-  }
-
-  /**
-   * Shows or hides the line under the summary that says the collection hit its ceiling.
-   *
-   * `dropped` is how many clips the server refused to keep; anything falsy hides the line. It's a
-   * separate element rather than a `setStatus` call because the status line is a running commentary —
-   * the next thing the page says wipes it — and "you lost clips" is not the sort of thing that should
-   * vanish because a size probe finished. It stays up until the grid drops back under the cap, which
-   * `updateSummary` checks on every pass, so removing clips is what clears it.
+   * `dropped` is how many clips the server refused to keep; anything falsy resolves it. It lives in
+   * the banner rather than the status line because the status line is a running commentary — "you lost
+   * clips" is not the sort of thing that should vanish because a size probe finished. `updateSummary`
+   * resolves it on every pass once the grid is back under the cap, so removing clips is what clears it.
    */
   function setCapNotice(dropped) {
-    const notice = elements.capNotice;
-    if (!notice) return;
     if (!dropped) {
-      notice.hidden = true;
-      notice.textContent = "";
+      resolveProblem("cap");
       return;
     }
-    notice.hidden = false;
-    notice.textContent =
-      `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`;
+    reportProblem(
+      "cap",
+      `Your queue is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`,
+    );
   }
 
   /**
-   * Show the progress bar with a caption.
+   * Shows the progress bar.
    *
-   * `fraction` is 0..1 for a determinate bar, the string "indeterminate" for a bar that slides on
-   * its own (a phase with no known total, like scraping a profile whose size we can't know up
-   * front), or null to hide the bar entirely.
+   * `fraction` is 0..1 for a determinate bar, the string "indeterminate" for a bar that slides on its
+   * own (a phase with no known total), or null to hide it. `text` is accepted for the callers that
+   * still pass a caption; the bar itself only shows a percentage, because the sentence beside it is
+   * the status line's job and two writers on one line is a line that flickers.
    */
   function setProgress(fraction, text) {
     if (fraction === null) {
       elements.progressBar.hidden = true;
       elements.progressFill.classList.remove("progress-fill--indeterminate");
       elements.progressFill.style.width = "0%";
-      elements.progressText.textContent = "";
+      elements.progressFill.setAttribute("aria-valuenow", "0");
+      elements.progressPercent.textContent = "";
       return;
     }
 
@@ -128,24 +230,53 @@ export function createRenderer({ state }) {
     if (fraction === "indeterminate") {
       elements.progressFill.classList.add("progress-fill--indeterminate");
       elements.progressFill.style.width = "";
-    } else {
-      elements.progressFill.classList.remove("progress-fill--indeterminate");
-      elements.progressFill.style.width = `${(Math.min(Math.max(fraction, 0), 1) * 100).toFixed(2)}%`;
+      elements.progressFill.setAttribute("aria-valuenow", "0");
+      elements.progressPercent.textContent = "";
+      return;
     }
-    elements.progressText.textContent = text ?? "";
+    const percent = Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
+    elements.progressFill.classList.remove("progress-fill--indeterminate");
+    elements.progressFill.style.width = `${(Math.min(Math.max(fraction, 0), 1) * 100).toFixed(2)}%`;
+    elements.progressFill.setAttribute("aria-valuenow", String(percent));
+    elements.progressPercent.textContent = `${percent}%`;
   }
+
+  // ---- small DOM helpers ----
+  //
+  // `makeElement` is the only way anything user-supplied reaches the page: `textContent`, never
+  // `innerHTML`. A clip title is Medal's text, and a filename is built from it.
 
   function makeElement(tag, className, text) {
     const element = document.createElement(tag);
     if (className) element.className = className;
-    if (text !== undefined) element.textContent = text; // textContent: clip data is untrusted
+    if (text !== undefined) element.textContent = text;
     return element;
   }
 
+  /** An inline stroke icon. Icons are decoration, so they're hidden from assistive tech. */
+  function makeIcon(pathData, size = 16) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const d of pathData) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  }
+
   /**
-   * A thumbnail url we're willing to put in an <img src>. `thumbnail` comes from Medal's API,
-   * so it's untrusted: only an absolute http(s) url is used, anything else (a javascript: url,
-   * a data: url that could carry script, or junk) gets no image at all.
+   * A thumbnail url we're willing to put in an <img src>. `thumbnail` comes from Medal's API, so it's
+   * untrusted: only an absolute http(s) url is used, anything else (a javascript: url, a data: url
+   * that could carry script, or junk) gets no image at all.
    */
   function thumbnailUrl(url) {
     if (typeof url !== "string" || !url) return "";
@@ -157,442 +288,543 @@ export function createRenderer({ state }) {
     }
   }
 
-  /**
-   * The title, linking to its Medal page when we have a usable one. The link is an inline
-   * element inside the clamped paragraph on purpose: an inline box only covers the glyphs, so
-   * the empty space beside a short title stays part of the card (clicking it still toggles
-   * selection) instead of opening a tab.
-   */
-  function makeTitle(clip) {
-    const title = makeElement("p", "card-title");
-    const pageUrl = medalPageUrl(clip.link);
-    if (!pageUrl) {
-      title.textContent = clip.title;
-      return title;
-    }
+  // ---- what a clip's state is ----
+  //
+  // One function answers it, because the badge, the chip counts, the filter and the bulk bar all have
+  // to agree, and a second opinion on "is this clip downloading" is how they drift.
 
-    const link = makeElement("a", "card-link", clip.title);
-    link.href = pageUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.title = "Open on Medal.tv";
-    // The tile toggles selection on click, so the link has to keep its clicks to itself.
-    link.onclick = (event) => event.stopPropagation();
-    title.append(link);
-    return title;
+  /** Indices the running batch has in flight, as `index -> { bytes, total }`, filled by setSaveState. */
+  let activeTasks = new Map();
+
+  function clipState(clip) {
+    if (clip.failed === true) return "failed";
+    if (typeof clip.index === "number" && activeTasks.has(clip.index)) return "downloading";
+    if (clip.savedAs) return "done";
+    if (!clip.url) return "waiting";
+    return "queued";
   }
 
-  // Card for each clip, so status updates can find the right one without re-rendering.
-  // Each entry: { cardEl, removeButton, checkbox, sizeEl, linkEl }
-  const cards = new Map();
+  /** The badge's text. Every state carries words, so colour is never the only signal. */
+  function badgeText(clip, state) {
+    if (state === "downloading") {
+      const task = activeTasks.get(clip.index);
+      const percent = task && task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : null;
+      return percent === null ? "Downloading" : `Downloading ${percent}%`;
+    }
+    if (state === "failed") return "Failed";
+    if (state === "done") return "Done";
+    if (state === "waiting") return "Waiting for link";
+    return "Queued";
+  }
 
-  /**
-   * Called whenever the *user* changes the grid — ticking a clip, removing one, or select-all.
-   *
-   * It's a listener rather than a direct call because the persistence lives in main.js (which owns the
-   * server round trip) and render.js only owns the DOM. The argument says which kind of change it was,
-   * because they're different operations on the server: `"selection"` carries the clips that changed,
-   * `"remove"` names the one clip that left. Sizes and links are deliberately *not* routed through
-   * here: they arrive asynchronously in bulk, and main.js reports them on its own schedule — repainting
-   * a card a hundred times a second must not mean a request a hundred times a second.
-   */
+  // ---- the rows ----
+  //
+  // One entry per clip the page is drawing: the row itself and the handful of parts a poll repaints.
+  // Keyed by the clip object, which is the identity the flows hold on to across a re-read.
+  const rows = new Map();
+
+  /** Called whenever the *user* changes the grid — a tick, a removal, select-all. */
   let collectionChanged = () => {};
-
   function onCollectionChange(listener) {
     collectionChanged = listener;
   }
 
-  /**
-   * Called when the user asks for one refused clip's link again.
-   *
-   * A refusal is remembered so a reload doesn't re-pay a clip page for it (see
-   * ../../../shared/link-retry.js), but "Medal wouldn't give me this one" is sometimes wrong for a
-   * while rather than forever — and the only other way to say "ask again" would be to wait out the
-   * day. The listener lives in main.js because clearing the mark and starting a walk is the flow's
-   * business; this file only owns the button that asks for it.
-   */
+  /** Called when the user asks for one refused clip's link again. */
   let askAgain = () => {};
-
   function onLinkAskAgain(listener) {
     askAgain = listener;
   }
 
-  let busy = false; // a bulk save is running: individual buttons are locked
-  let saveMode = "save"; // "save" | "cancel": what the main button currently does
+  /** Called when the user acts on a saved clip: "requeue" or "remove". */
+  let doneAction = () => {};
+  function onDoneAction(listener) {
+    doneAction = listener;
+  }
 
-  // Pagination: only the current page's cards live in the DOM, so a 1,000-clip
-  // profile doesn't build 1,000 nodes at once. Selection is stored on the clips
-  // themselves, so it survives paging.
-  const PAGE_SIZE = 24;
+  let busy = false; // a bulk save is running: individual controls are locked
+  let saveMode = "save"; // "save" | "cancel": what the bar's main button currently does
+  // True while a lookup or a profile read is running. Unlike `busy` it locks nothing in the rows —
+  // the cards arriving are the point of the job, and hiding their controls would be silly — but a
+  // Download press during one would start a batch over a queue that's still being written.
+  let fetching = false;
+
+  // Pagination. Each list has its own page, because turning a page in the record must not move the
+  // queue the user is working on.
   let page = 0;
+  let donePage = 0;
 
-  function paintCard(clip) {
-    const card = cards.get(clip);
-    if (!card) return;
-    // While a bulk job runs, each card's own controls are locked. The download itself is the
-    // browser's (a native download), so there's nothing per-card to paint beyond that lock.
-    card.removeButton.disabled = busy;
-    card.checkbox.disabled = busy;
-    card.checkbox.checked = clip.selected !== false;
-    // A clip the last batch couldn't write. It's still in the queue — "retry" is pressing Download
-    // again — so this is the only thing that distinguishes it from a clip nobody has tried.
-    card.cardEl.classList.toggle("failed", clip.failed === true);
-    card.cardEl.classList.toggle("selected", clip.selected !== false);
-    paintOutcome(card, clip);
-  }
+  // True once the user has pressed "Paste links" on the collapsed add panel. A job starting must not
+  // fold the box back up on them mid-paste, so `setAddMode` respects this rather than the job.
+  let expanded = false;
 
   /**
-   * Paints what the batch has done to this clip: a "Failed" badge with the reason, or a "Saved" one
-   * with the name the server wrote.
+   * Builds one row, for either list.
    *
-   * Both are built once and hidden rather than added and removed, because a batch flips a clip from
-   * one to the other (it failed, the user pressed Download again, it worked) and a card that grows and
-   * shrinks its own meta row makes the grid jump about under the progress bar.
+   * `mode` is "queue" or "done", and it changes exactly two things: the first cell (a tick box, or
+   * nothing — the column stays so the two lists line up) and the last (a remove button, or "Download
+   * again" plus one). Everything else is the same clip and the same cells.
    */
-  function paintOutcome(card, clip) {
-    const failed = clip.failed === true;
-    card.failedChip.hidden = !failed;
-    card.failedChip.title = clip.failedMessage || "The last download couldn\u2019t save this clip.";
-    card.failedLine.hidden = !(failed && clip.failedMessage);
-    if (!card.failedLine.hidden) card.failedLine.textContent = clip.failedMessage;
+  function renderRow(clip, mode) {
+    const row = makeElement("div", "row");
+    row.dataset.state = clipState(clip);
 
-    card.savedChip.hidden = !clip.savedAs;
-    card.savedChip.title = clip.savedAs ? `Saved as ${clip.savedAs}` : "";
+    const checkbox = mode === "queue" ? makeCheck(clip, row) : null;
+    const selectCell = makeElement("span", "cell cell-select");
+    if (checkbox) selectCell.append(checkbox);
+
+    const thumbCell = makeElement("span", "cell cell-thumb");
+    thumbCell.append(makeThumb(clip));
+
+    const textCell = makeElement("span", "cell cell-text");
+    const title = makeTitle(clip);
+    const sub = makeElement("span", "row-sub");
+    const reason = makeElement("span", "row-reason");
+    reason.hidden = true;
+    // The phone's second line: the badge and the size, which have no columns of their own down there.
+    const inline = makeElement("span", "row-inline");
+    const inlineBadge = makeElement("span", "badge");
+    const inlineSize = makeElement("span", "row-size");
+    inline.append(inlineBadge, inlineSize);
+    textCell.append(title, sub, inline, reason);
+
+    const sizeCell = makeElement("span", "cell cell-size");
+    const sizeEl = makeElement("span", "row-size");
+    sizeCell.append(sizeEl);
+
+    const stateCell = makeElement("span", "cell cell-state");
+    const badge = makeElement("span", "badge");
+    stateCell.append(badge);
+
+    const actionCell = makeElement("span", "cell cell-action");
+    const actions = makeElement("span", "row-actions");
+    if (mode === "done") {
+      const again = makeElement("button", "row-again", "Download again");
+      again.type = "button";
+      again.disabled = busy;
+      again.title = "Put this clip back in the queue, so the next Download press takes it";
+      again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
+      again.onclick = () => doneAction("requeue", clip);
+      actions.append(again);
+    }
+    // A clip Medal refused a link for is left alone for a day, so this is the only way to say "ask
+    // now". It's painted only for a queue row that's still linkless — see `paintRow`.
+    const retryLink = makeElement("button", "row-again", "Ask again");
+    retryLink.type = "button";
+    retryLink.disabled = busy;
+    retryLink.hidden = true;
+    retryLink.title = "Ask Medal for this clip's link again, without waiting for the day to pass";
+    retryLink.setAttribute("aria-label", `Ask for ${clip.title || "this clip"}'s link again`);
+    retryLink.onclick = () => askAgain(clip);
+    actions.append(retryLink);
+
+    const remove = makeIconButton("Remove", ["M18 6 6 18", "m6 6 12 12"]);
+    remove.classList.add("row-action");
+    remove.disabled = busy;
+    remove.setAttribute(
+      "aria-label",
+      mode === "done" ? `Remove ${clip.title || "this clip"} from the done list` : `Remove ${clip.title || "this clip"} from the queue`,
+    );
+    remove.title = mode === "done" ? "Take this clip off the list. The file stays on disk." : "Take this clip off the queue.";
+    remove.onclick = () => {
+      if (mode === "queue") {
+        state.clips = state.clips.filter((other) => other !== clip);
+        render();
+        // Named rather than "structure" so the page knows this one is the server's to undo too.
+        collectionChanged("remove", clip);
+        return;
+      }
+      doneAction("remove", clip);
+    };
+    actions.append(remove);
+    actionCell.append(actions);
+
+    // A downloading row carries its own bar along its bottom edge.
+    const progress = makeElement("div", "row-progress");
+    const progressFill = makeElement("span");
+    progress.append(progressFill);
+    progress.hidden = true;
+    row.append(selectCell, thumbCell, textCell, sizeCell, stateCell, actionCell, progress);
+
+    const entry = { row, mode, checkbox, sub, reason, sizeEl, badge, inlineBadge, inlineSize, progress, progressFill, remove, retryLink, title };
+    rows.set(clip, entry);
+    paintRow(clip, entry);
+    return row;
+  }
+
+  function makeCheck(clip, row) {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "row-check";
+    checkbox.checked = clip.selected !== false;
+    checkbox.disabled = busy;
+    checkbox.setAttribute("aria-label", `Include ${clip.title || "this clip"}`);
+    const setSelected = (value) => {
+      clip.selected = value;
+      checkbox.checked = value;
+      row.classList.toggle("selected", value);
+      syncSelection();
+      collectionChanged("selection", [clip]);
+    };
+    checkbox.onchange = () => setSelected(checkbox.checked);
+    return checkbox;
+  }
+
+  function makeThumb(clip) {
+    const box = makeElement("span", "thumb-box");
+    const image = thumbnailUrl(clip.thumbnail);
+    if (image) {
+      const img = document.createElement("img");
+      img.src = image;
+      // An <img> with no usable src keeps its 16:9 box and shows only the CSS background, so an
+      // unusable thumbnail degrades to a plain dark tile rather than a broken-image icon.
+      img.alt = "";
+      img.loading = "lazy";
+      box.append(img);
+      return box;
+    }
+    box.append(makeIcon(["m8 5 12 7-12 7z"], 16));
+    return box;
+  }
+
+  function makeIconButton(label, pathData) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.append(makeIcon(pathData, 16));
+    button.setAttribute("aria-label", label);
+    return button;
   }
 
   /**
-   * What the card's foot says about a clip's video link: nothing once we have one, when we asked and
-   * Medal refused, and a quiet "getting link…" in between.
+   * The title, linking to its Medal page when we have a usable one. The text is always set through
+   * `textContent`, so a title containing markup renders as the markup it is.
+   */
+  function makeTitle(clip) {
+    const title = makeElement("span", "row-title");
+    const pageUrl = medalPageUrl(clip.link);
+    if (!pageUrl) {
+      title.textContent = clip.title || clip.link || "Untitled clip";
+      title.setAttribute("title", clip.title || clip.link || "");
+      return title;
+    }
+    const link = makeElement("a", null, clip.title || clip.link || "Untitled clip");
+    link.href = pageUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = clip.title || clip.link || "";
+    title.append(link);
+    title.setAttribute("title", clip.title || clip.link || "");
+    return title;
+  }
+
+  /** The dim second line: game · uploader · date, or the saved filename in the done list. */
+  function subLine(clip, mode) {
+    if (mode === "done") return clip.savedAs || "";
+    return [clip.game ? titleCase(clip.game) : "", clip.username || "", formatDate(clip.date)].filter(Boolean).join(" · ");
+  }
+
+  /** Repaints the parts of a row a poll can change, without rebuilding it. */
+  function paintRow(clip, entry = rows.get(clip)) {
+    if (!entry) return;
+    const state = clipState(clip);
+    entry.row.dataset.state = state;
+    entry.row.classList.toggle("failed", state === "failed");
+    entry.row.classList.toggle("selected", entry.mode === "queue" && clip.selected !== false);
+
+    const text = badgeText(clip, state);
+    entry.badge.textContent = text;
+    entry.badge.className = `badge badge-${state}`;
+    entry.inlineBadge.textContent = text;
+    entry.inlineBadge.className = `badge badge-${state}`;
+
+    const size = clip.sizeBytes ? formatBytes(clip.sizeBytes) : "";
+    const counting = !clip.sizeBytes && !clip.sizeProbed;
+    entry.sizeEl.textContent = size || (counting ? "counting" : "");
+    entry.sizeEl.classList.toggle("counting", counting && !size);
+    entry.inlineSize.textContent = size;
+
+    const sub = subLine(clip, entry.mode);
+    entry.sub.textContent = sub;
+    entry.sub.hidden = !sub;
+    entry.sub.setAttribute("title", sub);
+
+    const reason = state === "failed" ? failureSentence(clip.failedMessage) : "";
+    entry.reason.textContent = reason;
+    entry.reason.hidden = !reason;
+    entry.reason.setAttribute("title", clip.failedMessage || reason);
+
+    const task = state === "downloading" ? activeTasks.get(clip.index) : null;
+    entry.progress.hidden = !task;
+    if (task) {
+      const percent = task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : 0;
+      entry.progressFill.style.width = `${percent}%`;
+    }
+
+    if (entry.checkbox) entry.checkbox.disabled = busy;
+    entry.remove.disabled = busy;
+    // "Ask again" only means something for a queue row Medal refused a link for — a clip that has a
+    // url has nothing to ask about, and a done row isn't in the queue to be filled.
+    const askable = entry.mode === "queue" && !clip.url && clip.linkFailed === true;
+    entry.retryLink.hidden = !askable;
+    entry.retryLink.disabled = busy;
+  }
+
+  /** Repaints every row the page is holding. Cheap: it's twelve rows, not the whole queue. */
+  function repaintRows() {
+    for (const [clip, entry] of rows) paintRow(clip, entry);
+  }
+
+  // ---- the summary, the chips and the bar ----
+
+  /** The clips the list should show: the chip's state, and the search box's words. */
+  let filterTerms = [];
+  let chip = "all";
+
+  function matchesChip(clip) {
+    return chip === "all" || clipState(clip) === chip;
+  }
+
+  function visibleClips() {
+    return state.clips.filter((clip) => matchesChip(clip) && matchesFilter(clip, filterTerms));
+  }
+
+  function stateCounts() {
+    const counts = { all: state.clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 };
+    for (const clip of state.clips) counts[clipState(clip)] += 1;
+    return counts;
+  }
+
+  /**
+   * The dim summary under the heading: "540 clips · about 14.2 GB · 12 failed".
    *
-   * A refusal names the time it was last paid for, because that's the whole reason the refusal is
-   * remembered: a clip page costs real bytes, so a refused clip is left alone for a day (see
-   * ../../../shared/link-retry.js) and the user needs to know whether "unavailable" means "Medal says
-   * no" or "we haven't asked since Tuesday". A refusal with no time on it — one written before the
-   * time was recorded — still reads as a refusal, just without the date.
+   * The size is left out while any clip is still being counted, because a total that's about to grow
+   * is not a total. The failed count is spelled out because it's the one thing about the queue a clip
+   * count can't show — and the failures may be on another page entirely.
    */
-  function linkStateText(clip) {
-    if (clip.url) return "";
-    if (clip.linkFailed) {
-      const when = formatDateTime(clip.linkFailedAt);
-      return when ? `refused, last tried ${when}` : "unavailable";
+  function updateSummary() {
+    const total = state.clips.length + state.done.length;
+    if (total < MAX_CARDS) setCapNotice(0);
+
+    const counts = stateCounts();
+    const queued = state.clips.length;
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
+    const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
+    const counting = state.clips.some((clip) => !clip.sizeProbed);
+    const sizeText = counting || sizeOf(state.clips) === 0 ? "" : `about ${formatBytes(sizeOf(state.clips))}`;
+    const parts = [`${queued.toLocaleString("en-US")} clip${queued === 1 ? "" : "s"}`];
+    if (sizeText) parts.push(sizeText);
+    if (counts.failed) parts.push(`${counts.failed} failed`);
+    elements.summaryText.textContent = queued ? parts.join(" · ") : state.done.length ? "Nothing queued" : "";
+
+    // The number on the button is the number a press would take, so the two can't disagree.
+    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1" : `Download ${chosen.length}`;
+    renderChips(counts);
+  }
+
+  function renderChips(counts) {
+    if (elements.chips.childElementCount !== CHIPS.length) {
+      elements.chips.replaceChildren(
+        ...CHIPS.map(({ key, label }) => {
+          const button = makeElement("button", `chip chip-${key}`, label);
+          button.type = "button";
+          button.dataset.chip = key;
+          const count = makeElement("span", "chip-count");
+          button.append(count);
+          button.onclick = () => {
+            chip = key;
+            page = 0;
+            render();
+          };
+          return button;
+        }),
+      );
     }
-    if (clip.linkWaiting === false) return "no link yet";
-    return "getting link\u2026";
+    for (const button of elements.chips.children) {
+      const key = button.dataset.chip;
+      button.setAttribute("aria-pressed", String(chip === key));
+      button.querySelector(".chip-count").textContent = String(counts[key] ?? 0);
+    }
+  }
+
+  /** Reflects selection in the header box and the Download button. */
+  function syncSelection() {
+    const total = state.clips.length;
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
+    const visible = visibleClips();
+
+    updateSummary();
+    // The box covers the whole queue, not the page you're looking at — which is what its label says,
+    // and why ticking it while filtered still takes every clip.
+    elements.selectAll.disabled = busy || total === 0;
+    elements.selectAll.checked = total > 0 && chosen.length === total;
+    elements.selectAll.indeterminate = chosen.length > 0 && chosen.length < total;
+    elements.selectAll.setAttribute("aria-label", `Select all ${total.toLocaleString("en-US")} clips in the queue`);
+
+    if (saveMode === "cancel") return;
+    elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
+    elements.clearQueueButton.disabled = busy || fetching;
+    // A filtered or chipped-away view can hide the clips a press would take; say so rather than
+    // letting the number on the button look wrong. Only when nothing else has just spoken — the
+    // status line is one sentence, and a job's progress outranks a standing hint.
+    if (chosen.length === 0 && total) setStatus("Tick at least one clip to download.");
+    else if (chosen.length && visible.length !== chosen.length && !elements.statusText.textContent) {
+      const shown = visible.length.toLocaleString("en-US");
+      // Two different mismatches, and they want different sentences: everything is ticked but the view
+      // is narrowed (a press takes *more* than the screen shows), or the user has unticked clips (a
+      // press takes fewer than the queue holds). Neither claims *why* the numbers differ, because a
+      // filter and an untick can both be in play at once.
+      setStatus(
+        chosen.length === total
+          ? `Download will take all ${total.toLocaleString("en-US")} clips in the queue, not just the ${shown} you can see.`
+          : `Download will take the ${chosen.length.toLocaleString("en-US")} ticked clips in the queue — this view shows ${shown}.`,
+      );
+    }
+  }
+
+  /** Shows the bar's main button as "Download N" or "Cancel download". */
+  function setSaveButtonMode(mode) {
+    saveMode = mode;
+    const cancel = mode === "cancel";
+    // SVG elements have no `hidden` IDL property, so toggle the attribute directly.
+    elements.downloadIcon.toggleAttribute("hidden", cancel);
+    elements.cancelIcon.toggleAttribute("hidden", !cancel);
+    elements.downloadButton.classList.toggle("primary", !cancel);
+    elements.downloadButton.classList.toggle("danger-outline", cancel);
+    if (cancel) {
+      elements.downloadLabel.textContent = "Cancel download";
+      elements.downloadButton.disabled = false;
+      return;
+    }
+    syncSelection();
   }
 
   /**
-   * Says whether `clips` are still waiting on a video link, and repaints their cards. Passing
-   * false is how a cancelled pass admits it isn't coming back — without it the cards keep saying
-   * "getting link…" about a lookup that no longer exists.
+   * The bar's second button: "Cancel lookup", shown only while a paste is being looked up or a
+   * profile is being read.
+   *
+   * It lives in the bar rather than beside the links box because the box is collapsed while a job
+   * runs — so a control for a job you can watch filling the list belongs where the list is, next to
+   * the count it's changing.
    */
-  function setLinksWaiting(clips, waiting) {
-    for (const clip of clips) {
-      if (clip.url || clip.linkFailed) continue;
-      clip.linkWaiting = waiting;
-      const card = cards.get(clip);
-      if (card) paintLinkState(card.linkEl, clip);
-    }
+  function setLookupButtonMode(mode) {
+    elements.cancelLookupButton.hidden = mode !== "cancel";
   }
 
   /**
-   * Record a clip's video url ("" when Medal won't give one) and repaint its card's link state.
-   * Called as each answer lands from the server's link walk (see ../app/links.js).
+   * The add panel's shape.
+   *
+   * "large" when there's nothing on either list (the box is the page, so it's the size of the page),
+   * "collapsed" while a job is running (the box is dead weight while the queue fills itself), "full"
+   * otherwise.
+   */
+  function setAddMode(mode) {
+    const large = mode === "large";
+    elements.addPanel.classList.toggle("large", large);
+    // A job running collapses the box, but a user who has just pressed "Paste links" is not
+    // re-collapsed by the next poll — they asked for the box, and taking it back mid-paste is worse
+    // than a box that's open while a job runs.
+    const collapsed = mode === "collapsed" && !expanded;
+    elements.addCollapsed.hidden = !collapsed;
+    elements.addFull.hidden = collapsed;
+    // Five rows when the box is the biggest thing on the page, two when there's a queue under it to
+    // read. `rows` is a property, not an attribute, so it costs no style and no reflow of anything else.
+    elements.linksBox.rows = large ? 5 : 2;
+    if (collapsed && !expanded) elements.linksBox.blur?.();
+  }
+
+  /**
+   * Records what the running batch has in flight, and repaints the rows and the status line from it.
+   *
+   * The snapshot is the whole state, so this never accumulates: any one call is enough to draw the
+   * bar and every row on its own.
+   *
+   * `bytesDone`/`bytesTotal` are the batch's running byte counts. They're optional because the
+   * server's snapshot only reports bytes *per clip in flight* — a page can add up what's arrived, but
+   * it can't know the size of a clip the CDN hasn't answered for yet. So the byte clause is printed
+   * only when both numbers are there, and the sentence keeps working against a server that sends
+   * neither.
+   */
+  function setSaveState({ total = 0, done = 0, failed = 0, active = [], bytesDone = 0, bytesTotal = 0 } = {}) {
+    activeTasks = new Map(active.map((task) => [task.index, task]));
+    repaintRows();
+    renderChips(stateCounts());
+
+    if (!total) return;
+    const parts = [`Downloading ${done + failed} of ${total}`];
+    if (bytesTotal > 0) parts.push(`${formatBytes(bytesDone)} of ${formatBytes(bytesTotal)}`);
+    parts.push("running on the server, safe to close this tab");
+    setStatus(parts.join(" · "));
+  }
+
+  /**
+   * Says whether a lookup or a profile read is running, which is a different lock from `setBusy`.
+   *
+   * A save freezes the rows because it's writing into clips the user is looking at. A lookup is
+   * *adding* clips, and the cards it brings in are the thing the user is watching — so its only
+   * effect is on the bar's buttons: you can't start a batch over a queue that's still being written.
+   */
+  function setFetching(value) {
+    if (fetching === value) return;
+    fetching = value;
+    syncSelection();
+  }
+
+  /** Locks every row's controls while a bulk save runs. */
+  function setBusy(value) {
+    busy = value;
+    repaintRows();
+    syncSelection();
+    doneDirty = true;
+    renderDone();
+  }
+
+  /**
+   * Records a clip's video url ("" when Medal won't give one) and repaints its row.
    *
    * The refusal is stamped with the time here as well as in the stored grid, because the page's clip
-   * objects are what decide whether the *next* walk is asked to chase this one — a card that says
-   * "refused" without a time is a card the page re-chases on every reload. `at` names the moment the
-   * refusal actually happened, which the page needs when the answer is one it is being *told* about
-   * rather than one it just paid for.
+   * objects are what decide whether the *next* walk is asked to chase this one.
    */
   function setClipUrl(clip, url, at) {
     clip.url = url;
     clip.linkFailed = !url;
     clip.linkFailedAt = url ? "" : (at || new Date().toISOString());
     if (url) delete clip.needsUrl;
-    const card = cards.get(clip);
-    if (card) paintLinkState(card.linkEl, clip);
-  }
-
-  function paintLinkState(linkEl, clip) {
-    linkEl.textContent = linkStateText(clip);
-    linkEl.classList.toggle("failed", Boolean(clip.linkFailed));
-    linkEl.classList.toggle("ready", !clip.needsUrl && !clip.linkFailed);
-    // The row it lives in collapses with it. A clip with a link has nothing to say here, and an
-    // empty flex row still costs the card a line of height — which would leave every healthy card a
-    // little taller than the ones it's sitting beside.
-    if (linkEl.parentElement?.classList.contains("card-status")) {
-      linkEl.parentElement.hidden = linkEl.classList.contains("ready");
-    }
+    paintRow(clip);
+    renderChips(stateCounts());
   }
 
   /**
-   * Record a clip's probed file size (0 if unknown) and mark it as probed so the
-   * summary knows this clip's size is final. Always call once per clip, even on
-   * failure, otherwise the summary waits forever on a size that will never come.
+   * Says whether `clips` are still waiting on a video link, and repaints their rows. Passing false is
+   * how a cancelled pass admits it isn't coming back — without it the rows keep saying "Waiting for
+   * link" about a lookup that no longer exists.
+   */
+  function setLinksWaiting(clips, waiting) {
+    for (const clip of clips) {
+      if (clip.url || clip.linkFailed) continue;
+      clip.linkWaiting = waiting;
+      paintRow(clip);
+    }
+    renderChips(stateCounts());
+  }
+
+  /**
+   * Record a clip's probed file size (0 if unknown) and mark it as probed so the summary knows this
+   * clip's size is final. Always call once per clip, even on failure, or the summary waits forever on
+   * a size that will never come.
    */
   function setClipSize(clip, bytes) {
     clip.sizeBytes = bytes;
     clip.sizeProbed = true;
-    const card = cards.get(clip);
-    if (card) card.sizeEl.textContent = bytes ? formatBytes(bytes) : "";
+    paintRow(clip);
     updateSummary();
   }
 
-  /** Lock/unlock every card's buttons while a bulk save runs. */
-  function setBusy(value) {
-    busy = value;
-    for (const clip of cards.keys()) paintCard(clip);
-    syncSelection();
-    // The done list's buttons too: "Download again" starts a batch, so it's the same lock, and
-    // leaving it live would let a second save be started from under a progress bar.
-    doneDirty = true;
-    renderDone();
-  }
-
-  function createClipCard(clip) {
-    const card = makeElement("div", "card");
-    if (clip.selected !== false) card.classList.add("selected");
-
-    const thumbnail = makeElement("img", "thumb");
-    // An <img> with no src keeps its 16:9 box and shows only the CSS background, so an unusable
-    // thumbnail degrades to a plain black tile rather than a broken-image icon.
-    const image = thumbnailUrl(clip.thumbnail);
-    if (image) thumbnail.src = image;
-    thumbnail.alt = clip.title; // for screen readers; CSS keeps any fallback text invisible
-    thumbnail.loading = "lazy";
-
-    const removeButton = makeElement("button", "remove", "×");
-    removeButton.title = "Remove";
-    removeButton.setAttribute("aria-label", `Remove ${clip.title}`);
-    removeButton.onclick = () => {
-      state.clips = state.clips.filter((other) => other !== clip);
-      render();
-      // Named rather than "structure" so the page knows this one is the server's to undo too. Every
-      // other change the renderer reports is the page reacting to something, and only a removal is a
-      // request the user made of the collection.
-      collectionChanged("remove", clip);
-    };
-
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "select";
-    checkbox.checked = clip.selected !== false;
-    checkbox.disabled = busy;
-    checkbox.setAttribute("aria-label", `Select ${clip.title}`);
-
-    // Single place that flips selection so the checkbox and clicking the tile stay in sync.
-    const setSelected = (value) => {
-      clip.selected = value;
-      checkbox.checked = value;
-      card.classList.toggle("selected", value);
-      syncSelection();
-      collectionChanged("selection", [clip]);
-    };
-    checkbox.onchange = () => setSelected(checkbox.checked);
-
-    // Clicking anywhere on the tile toggles selection, except on its own controls.
-    card.onclick = (event) => {
-      if (busy || event.target === checkbox || event.target.closest(".remove")) return;
-      setSelected(!checkbox.checked);
-    };
-
-    const thumbWrap = makeElement("div", "thumb-wrap");
-    thumbWrap.append(checkbox, thumbnail, removeButton);
-
-    const meta = makeElement("div", "card-meta");
-    if (clip.game) meta.append(makeElement("span", "chip game", titleCase(clip.game)));
-    if (clip.username) meta.append(makeElement("span", "chip", clip.username));
-    // A clip the last batch couldn't write, and a clip this batch has already written. Both are
-    // always built and hidden until they apply — see `paintOutcome`.
-    const failedChip = makeElement("span", "chip failed", "Failed");
-    const savedChip = makeElement("span", "chip downloaded", "Saved");
-    meta.append(failedChip, savedChip);
-
-    const sizeEl = makeElement("span", "clip-size", clip.sizeBytes ? formatBytes(clip.sizeBytes) : "");
-    const dateEl = makeElement("span", "clip-date", formatDate(clip.date));
-    // A clip whose video link hasn't come in yet (see ../app/links.js). The card is still selectable
-    // — the download re-resolves anything still missing — so this is a status, not a warning.
-    const linkEl = makeElement("span", "clip-link-state", linkStateText(clip));
-
-    const foot = makeElement("div", "card-foot");
-    // Size and date read as one line ("44 MB · 1/17/2022"). The size arrives after the card is
-    // built (it's probed asynchronously), so the dot is always present when there's a date and
-    // simply hidden by CSS (`.clip-size:empty + .clip-sep`) until the size lands.
-    foot.append(sizeEl);
-    if (dateEl.textContent) foot.append(makeElement("span", "clip-sep", "·"), dateEl);
-    // The link state gets its own row rather than the end of the one above: a refusal is a sentence
-    // and the two figures beside it are not, and on a narrow card they wrapped into a stack that
-    // read as three unrelated numbers.
-    const statusRow = makeElement("div", "card-status");
-    statusRow.append(linkEl);
-    // A refused clip is left alone for a day, so this is the only way to say "ask now". It's a link
-    // rather than a button because it sits in a line of text, and it's built here rather than in
-    // `paintLinkState` because a card's refusal is only ever cleared by a walk answering — a card
-    // never goes from "has a url" to "refused" without this element having been made.
-    if (clip.linkFailed && !clip.url) {
-      const retry = makeElement("button", "clip-link-retry", "ask again");
-      retry.type = "button";
-      retry.title = "Ask Medal for this clip\u2019s link again, without waiting for the day to pass";
-      retry.onclick = (event) => {
-        event.stopPropagation();
-        askAgain(clip);
-      };
-      statusRow.append(retry);
-    }
-    // Painted only now that the row exists: `paintLinkState` collapses the row for a clip that has
-    // nothing to report, and it can only do that once it can see its parent.
-    paintLinkState(linkEl, clip);
-
-    const body = makeElement("div", "card-body");
-    body.append(makeTitle(clip), meta, foot, statusRow);
-    // What the last batch actually said about this clip, on its own line under the foot rather than
-    // squeezed into it: the foot is already a size, a date and a link state, and a failure worth
-    // reading is a failure worth a line. Clamped to two lines by CSS, because the server caps the
-    // message at 200 characters and a card shouldn't grow to fit one.
-    const failedLine = makeElement("p", "clip-failed");
-    failedLine.hidden = true;
-    body.append(failedLine);
-
-    card.append(thumbWrap, body);
-
-    cards.set(clip, {
-      cardEl: card,
-      removeButton,
-      checkbox,
-      thumbnail,
-      sizeEl,
-      linkEl,
-      failedChip,
-      savedChip,
-      failedLine,
-    });
-    paintCard(clip); // reflect the busy lock on the fresh card
-    return card;
-  }
-
-  /** "N clips · total size" line, counting only the selected clips (and only sizes we've probed). */
-  function updateSummary() {
-    // The server caps the queue and the done list together, so that's the number the ceiling is
-    // measured against — a page that only counted the queue would keep adding long after the server
-    // had started dropping clips.
-    const total = state.clips.length + state.done.length;
-    // The cap notice outlives the status line, so this is where it gets taken away: once the grid is
-    // back under the ceiling, whatever the user removed has made the warning stale. It's only hidden on
-    // that condition — never on a passing render — so it can't be erased by the next thing the page
-    // draws, which is the whole reason it isn't a status message. Checked before the empty-grid return
-    // below, because clearing the collection is one of the ways the grid drops under the cap.
-    if (total < MAX_CARDS) setCapNotice(0);
-    if (state.clips.length === 0) {
-      elements.summaryText.textContent = state.done.length ? "Nothing queued \u2014 see what\u2019s done below" : "Nothing added yet";
-      return;
-    }
-
-    // The clips a save would take: the ones on the queue the user has left ticked. This is the number
-    // the "Download" button counts, so the two have to agree.
-    const queued = state.clips.length;
-    const chosen = state.clips.filter((clip) => clip.selected !== false);
-    const count = chosen.length;
-
-    // Sum only the sizes we've actually probed (an unknown size counts as 0).
-    const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const selectedSize = sizeOf(chosen);
-    const totalSize = sizeOf(state.clips);
-
-    // A trailing "+" hints the totals may still grow while any clip is being probed;
-    // once every clip is probed the numbers are final, so the line always settles.
-    const plus = state.clips.some((clip) => !clip.sizeProbed) ? "+" : "";
-
-    // "N/M" reads as "N of M clips will be saved", where M is everything on the queue.
-    const countText = `${count}/${queued} clip${queued === 1 ? "" : "s"}`;
-    // Clips the last batch couldn't write, spelled out because they're the one thing about the queue
-    // a count can't show: a failed clip looks exactly like a clip nobody has tried, and it may be on
-    // another page. Naming the number is what makes "press Download again" something the user knows to
-    // do without hunting for the tile.
-    const failed = state.clips.filter((clip) => clip.failed === true).length;
-    const failedNote = failed ? ` · ${failed} failed` : "";
-    if (totalSize === 0) {
-      // Nothing probed yet — just the selection count.
-      elements.summaryText.textContent = `${countText}${failedNote}`;
-    } else {
-      elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${failedNote}`;
-    }
-  }
-
-  // Reflect selection in the header: select-all box state + the save button label/enabled.
-  // While a save runs (cancel mode) the button is owned by setSaveButtonMode, so we skip it.
-  function syncSelection() {
-    const total = state.clips.length;
-    // The same set the summary line counts, so the number on the button and the number in the line
-    // can't drift apart.
-    const chosen = state.clips.filter((clip) => clip.selected !== false);
-
-    // The select-all box describes the clips on screen, because that's the only thing it can act
-    // on — ticking it while filtered must not silently change hidden clips. The summary line and
-    // the save button still describe the whole collection, since hidden clips do get downloaded.
-    const visible = visibleClips();
-    const visibleSelected = visible.filter((clip) => clip.selected !== false).length;
-
-    updateSummary();
-    // With nothing on either list the bar has nothing to offer — a pinned strip holding one disabled
-    // button and a line that repeats the empty state below it. It comes back the moment there's a
-    // queue, or a record worth clearing.
-    elements.actionBar.hidden = total === 0 && state.done.length === 0;
-    elements.selectAllWrap.hidden = total === 0;
-    // The clear-collection button only makes sense once there's a collection to clear, so it
-    // appears and disappears with the select-all box.
-    elements.clearCollectionButton.hidden = total === 0 && state.done.length === 0;
-    elements.selectAll.checked = visible.length > 0 && visibleSelected === visible.length;
-    elements.selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
-    elements.selectAll.disabled = busy; // selections are frozen while a save runs
-
-    if (saveMode === "cancel") return;
-
-    // The button counts what a save would take — the ticked clips on the queue — so it agrees with the
-    // summary line. A saved clip isn't in that count because it isn't on the queue any more; getting it
-    // back is "Download again" on the done list, not a tick.
-    const all = chosen.length === total;
-    elements.saveLabel.textContent = all ? "Download all" : `Download ${chosen.length}`;
-    elements.saveButton.disabled = chosen.length === 0 || busy;
-  }
-
-  // Show the main button as "Save" or "Cancel" (used while a bulk save is running).
-  function setSaveButtonMode(mode) {
-    saveMode = mode;
-    const cancel = mode === "cancel";
-    // SVG elements have no `hidden` IDL property, so toggle the attribute directly.
-    elements.saveIcon.toggleAttribute("hidden", cancel);
-    elements.cancelIcon.toggleAttribute("hidden", !cancel);
-    elements.saveButton.classList.toggle("cancel", cancel);
-    if (cancel) {
-      elements.saveLabel.textContent = "Cancel";
-      elements.saveButton.disabled = false; // always clickable so you can cancel
-    } else {
-      syncSelection(); // restore the normal label/enabled state
-    }
-  }
-
-  /**
-   * Flips the Fetch button between its normal "Fetch clips" state and a red
-   * "Cancel" state used while a fetch is in progress. Unlike the save button it
-   * is never disabled, so it stays clickable to abort the in-flight fetch.
-   */
-  function setFetchButtonMode(mode) {
-    const cancel = mode === "cancel";
-    // SVG elements have no `hidden` IDL property, so toggle the attribute directly.
-    elements.fetchIcon.toggleAttribute("hidden", cancel);
-    elements.fetchCancelIcon.toggleAttribute("hidden", !cancel);
-    elements.fetchButton.classList.toggle("cancel", cancel);
-    elements.fetchLabel.textContent = cancel ? "Cancel" : "Fetch clips";
-    elements.fetchButton.disabled = false;
-  }
-
-  /** Select or deselect every clip currently visible (driven by the header "Select all" box). */
+  /** Select or deselect every clip in the queue — not merely the ones on this page or in this view. */
   function setAllSelected(selected) {
-    const changed = visibleClips();
+    const changed = state.clips.filter((clip) => (clip.selected !== false) !== selected);
     for (const clip of changed) clip.selected = selected;
-    for (const [clip, card] of cards) {
-      card.checkbox.checked = clip.selected !== false;
-      card.cardEl.classList.toggle("selected", clip.selected !== false);
+    for (const [clip, entry] of rows) {
+      if (entry.checkbox) entry.checkbox.checked = clip.selected !== false;
+      entry.row.classList.toggle("selected", clip.selected !== false);
     }
     syncSelection();
     // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one
@@ -600,37 +832,11 @@ export function createRenderer({ state }) {
     if (changed.length) collectionChanged("selection", changed);
   }
 
-  // ---- Title filter ----
+  // ---- the title filter ----
   //
-  // A filter is presentation only: it never touches `state.clips`, so selection and a running save
-  // are both unaffected by what's currently on screen. That's deliberate — hiding a
-  // clip is not the same as leaving it out of a download, and ticking "Select all" while filtered
-  // shouldn't quietly drop everything you can't see.
-
-  let filterTerms = [];
-
-  /** The clips the grid should show: everything, or just the ones whose title matches. */
-  function visibleClips() {
-    return filterTerms.length ? state.clips.filter((clip) => matchesFilter(clip, filterTerms)) : state.clips;
-  }
-
-  function isFiltering() {
-    return filterTerms.length > 0;
-  }
-
-  /**
-   * The line under the filter box. Only speaks up while filtering — otherwise the collection's own
-   * summary is the only count the user needs, and repeating it would be two identical numbers.
-   */
-  function updateFilterStatus(shown, total) {
-    if (!isFiltering()) {
-      elements.filterStatus.textContent = "";
-      return;
-    }
-    elements.filterStatus.textContent = shown
-      ? `${shown} of ${total.toLocaleString()} clip${total === 1 ? "" : "s"} match`
-      : `No clips match \u201C${elements.filterInput.value.trim()}\u201D`;
-  }
+  // A filter is presentation only: it never touches `state.clips`, so selection and a running save are
+  // both unaffected by what's currently on screen. Hiding a clip is not the same as leaving it out of
+  // a download.
 
   function onFilterChanged() {
     filterTerms = parseFilter(elements.filterInput.value);
@@ -646,41 +852,91 @@ export function createRenderer({ state }) {
     elements.filterInput.focus();
   };
 
-  /**
-   * Drops the filter. Called when the collection is cleared: a filter left over from the clips you
-   * just removed would silently hide whatever you fetch next, which looks like the fetch failed.
-   */
+  /** Drops the filter and the chip. Called when the queue is cleared. */
   function resetFilter() {
-    if (!filterTerms.length && elements.filterInput.value === "") return;
-    elements.filterInput.value = "";
-    filterTerms = [];
-    elements.filterClear.hidden = true;
+    let changed = false;
+    if (filterTerms.length || elements.filterInput.value !== "") {
+      elements.filterInput.value = "";
+      filterTerms = [];
+      elements.filterClear.hidden = true;
+      changed = true;
+    }
+    if (chip !== "all") {
+      chip = "all";
+      changed = true;
+    }
+    return changed;
+  }
+
+  // ---- the bulk bar and the finished card ----
+
+  const failedClips = () => state.clips.filter((clip) => clip.failed === true);
+
+  /**
+   * The bar over the rows while the Failed chip is active.
+   *
+   * The page can't tell a failure that would succeed on a retry from one that never will — the
+   * server's `failedMessage` is free text — so the sentence says only what it knows.
+   */
+  function renderBulkBar() {
+    const failed = failedClips();
+    const show = chip === "failed" && failed.length > 0;
+    elements.bulkBar.hidden = !show;
+    if (!show) return;
+    elements.bulkText.textContent = `${failed.length} clip${failed.length === 1 ? "" : "s"} failed.`;
+    elements.bulkRetry.textContent = `Retry ${failed.length} failed`;
+    elements.bulkRetry.disabled = busy;
+    elements.bulkRemove.disabled = busy;
+  }
+
+  /**
+   * The card that closes out a session: everything saved, nothing left to do.
+   *
+   * "Nothing left to do" means nothing *ticked*, not an empty queue — a queue of clips the user has
+   * unticked, or of failures they haven't taken back, is a queue a Download press wouldn't act on, and
+   * that's the moment the card is worth showing. It's the same surface as every other panel rather than
+   * a green success card, because this is a state, not a celebration.
+   *
+   * Only the numbers the page actually has are printed: a queue whose sizes are still being probed has
+   * no total, and a card that guessed at one would be corrected a second later.
+   */
+  function renderFinished() {
+    const failed = failedClips();
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
+    const show = state.done.length > 0 && chosen.length === 0;
+    elements.finished.hidden = !show;
+    if (!show) return;
+
+    const saved = state.done.length;
+    const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
+    const parts = [`${saved.toLocaleString("en-US")} clip${saved === 1 ? "" : "s"} saved`];
+    if (failed.length) parts.push(`${failed.length} failed`);
+    if (size) parts.push(`${formatBytes(size)} in total`);
+    elements.finishedSummary.textContent = parts.join(" · ");
+    elements.finishedDir.textContent = "They're in this server's downloads folder, in a folder stamped with the time the batch ran.";
+    // Retry only means something for failures the queue still holds; a batch's failures that the user
+    // has since removed have nothing left to retry.
+    elements.finishedRetry.hidden = failed.length === 0;
+    if (failed.length) elements.finishedRetry.textContent = `Retry ${failed.length} failed`;
+  }
+
+  // ---- the two pagers ----
+
+  function renderPager(nav, info, prev, next, shown, total, current) {
+    const show = total > PAGE_SIZE;
+    nav.hidden = !show;
+    if (!show) return;
+    const from = current * PAGE_SIZE;
+    info.textContent = `Showing ${from + 1} to ${from + shown} of ${total.toLocaleString("en-US")}`;
+    prev.disabled = current === 0;
+    next.disabled = current >= Math.ceil(total / PAGE_SIZE) - 1;
   }
 
   // ---- Done this session ----
-  //
-  // The record of what this server has saved, drawn from `state.done`. It's a list rather than a
-  // second grid on purpose: no filter, no ticking, no paging. The queue above is what the user works
-  // on; this is what they consult, and the only thing they do to it is take a clip out of it.
-  //
-  // The rows are built only while the section is open. A session that saved two thousand clips would
-  // otherwise build two thousand nodes to display one line of text — and unlike the queue, this list
-  // is never the thing the user is mid-way through working with, so it can afford to be lazy.
-  const DONE_ROWS = 200;
+
   let doneOpen = false;
   /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
   let doneDirty = true;
-
-  /**
-   * Called when the user acts on a saved clip: `"requeue"` puts it back in the queue, `"remove"`
-   * forgets it. Both are the server's to do — the done list is its list — so this file only owns the
-   * buttons that ask.
-   */
-  let doneAction = () => {};
-
-  function onDoneAction(listener) {
-    doneAction = listener;
-  }
 
   function renderDone() {
     const total = state.done.length;
@@ -693,7 +949,9 @@ export function createRenderer({ state }) {
       elements.doneCount.textContent = "";
       return;
     }
-    elements.doneCount.textContent = `(${total.toLocaleString("en-US")})`;
+    const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
+    const size = sizeOf(state.done);
+    elements.doneCount.textContent = `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""} · cleared when the server restarts)`;
     if (!doneOpen) {
       doneDirty = true;
       return;
@@ -703,53 +961,18 @@ export function createRenderer({ state }) {
 
     // Newest first: the clip saved a moment ago is the one the user would want back, and the server
     // keeps the list oldest-first, so the tail is the head here.
-    const shown = state.done.slice(-DONE_ROWS).slice().reverse();
-    const fragment = document.createDocumentFragment();
-    for (const clip of shown) fragment.append(makeDoneRow(clip));
-    if (total > shown.length) {
-      const more = makeElement(
-        "li",
-        "done-item done-more",
-        `…and ${(total - shown.length).toLocaleString("en-US")} saved before these.`,
-      );
-      fragment.append(more);
-    }
-    elements.doneList.replaceChildren(fragment);
-  }
+    const ordered = [...state.done].reverse();
+    const pageCount = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
+    if (donePage > pageCount - 1) donePage = pageCount - 1;
+    if (donePage < 0) donePage = 0;
+    const start = donePage * PAGE_SIZE;
+    const pageClips = ordered.slice(start, start + PAGE_SIZE);
 
-  function makeDoneRow(clip) {
-    const row = makeElement("li", "done-item");
-    const title = makeElement("span", "done-item-title", clip.title || clip.link);
-    title.title = clip.title || clip.link;
-    row.append(title);
-
-    // The name the server actually wrote, which is the one fact about the save nothing else can
-    // recover — the page's template may have changed since, and a batch de-dups collisions with `_2`
-    // suffixes that only the writer saw.
-    if (clip.savedAs) {
-      const file = makeElement("span", "done-item-file", clip.savedAs);
-      file.title = `Saved as ${clip.savedAs}`;
-      row.append(file);
-    }
-
-    const actions = makeElement("span", "done-item-actions");
-    const again = makeElement("button", "done-again", "Download again");
-    again.type = "button";
-    again.disabled = busy;
-    again.title = "Put this clip back in the queue, so the next Download press takes it";
-    again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
-    again.onclick = () => doneAction("requeue", clip);
-
-    const remove = makeElement("button", "done-remove", "remove");
-    remove.type = "button";
-    remove.disabled = busy;
-    remove.title = "Take this clip off the list. The file stays on disk.";
-    remove.setAttribute("aria-label", `Remove ${clip.title || "this clip"} from the done list`);
-    remove.onclick = () => doneAction("remove", clip);
-
-    actions.append(again, remove);
-    row.append(actions);
-    return row;
+    rows.forEach((entry, clip) => {
+      if (entry.mode === "done") rows.delete(clip);
+    });
+    elements.doneList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "done")));
+    renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, pageClips.length, ordered.length, donePage);
   }
 
   function setDoneOpen(open) {
@@ -762,9 +985,72 @@ export function createRenderer({ state }) {
 
   elements.doneToggle.onclick = () => setDoneOpen(!doneOpen);
 
-  /** Redraw the current page of clips from state. */
+  /**
+   * Moves the done list to page `n`, within its own bounds.
+   *
+   * The list is only repainted when its rows are stale, so a page change has to say so itself —
+   * without that, Prev and Next moved a counter nothing read and the rows sat still.
+   */
+  function applyDonePage(n) {
+    const pageCount = Math.max(1, Math.ceil(state.done.length / PAGE_SIZE));
+    donePage = Math.min(Math.max(n, 0), pageCount - 1);
+    doneDirty = true;
+    renderDone();
+  }
+
+  elements.donePagerPrev.onclick = () => applyDonePage(donePage - 1);
+  elements.donePagerNext.onclick = () => applyDonePage(donePage + 1);
+
+  // ---- the "more" menu ----
+
+  let menuOpen = false;
+
+  function setMenu(open) {
+    menuOpen = open;
+    elements.moreMenu.hidden = !open;
+    elements.moreButton.setAttribute("aria-expanded", String(open));
+    if (open) elements.clearQueueButton.focus();
+  }
+
+  elements.moreButton.onclick = () => setMenu(!menuOpen);
+  elements.moreMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      setMenu(false);
+      elements.moreButton.focus();
+      return;
+    }
+    // One item today, but a menu that ignores the arrow keys is a menu that breaks the first time a
+    // second item is added — and the keys are what the `role="menu"` name promises.
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = [...elements.moreMenu.querySelectorAll(".menu-item")];
+    if (!items.length) return;
+    const at = items.indexOf(document.activeElement);
+    const next = event.key === "ArrowDown" ? at + 1 : at - 1;
+    items[(next + items.length) % items.length].focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (menuOpen && !event.target.closest(".more-wrap")) setMenu(false);
+  });
+
+  // ---- the add panel's collapsed row ----
+
+  elements.expandAddButton.onclick = () => {
+    expanded = true;
+    elements.expandAddButton.setAttribute("aria-expanded", "true");
+    elements.addCollapsed.hidden = true;
+    elements.addFull.hidden = false;
+    elements.linksBox.focus();
+  };
+
+  // ---- drawing everything ----
+
+  /** Redraw the current page of the queue from state. */
   function render() {
-    cards.clear();
+    rows.forEach((entry, clip) => {
+      if (entry.mode === "queue") rows.delete(clip);
+    });
 
     const total = state.clips.length;
     const visible = visibleClips();
@@ -774,96 +1060,60 @@ export function createRenderer({ state }) {
 
     const start = page * PAGE_SIZE;
     const pageClips = visible.slice(start, start + PAGE_SIZE);
-    elements.clipsList.replaceChildren(...pageClips.map(createClipCard));
+    elements.clipsList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "queue")));
 
-    const hasClips = total > 0;
-    elements.filterBar.hidden = !hasClips;
-    // The empty state covers two different "nothing to show"s: no clips at all, and clips you've
-    // filtered away from seeing. Both need it, but they need different words (see renderEmptyState).
-    elements.emptyState.hidden = visible.length > 0;
+    const hasRows = visible.length > 0;
+    elements.listHead.hidden = !hasRows;
+    elements.clipsList.hidden = !hasRows;
+    elements.filters.hidden = total === 0;
     renderEmptyState(visible.length, total);
-    // Toggle `hidden` (not an inline style): CSP blocks inline style attributes, and hiding the
-    // grid from the very first paint keeps its margin from nudging the empty state down and then
-    // snapping it back up when this first runs.
-    elements.clipsList.hidden = visible.length === 0;
-
-    updateFilterStatus(visible.length, total);
-    renderPager(visible.length, pageCount, start, pageClips.length);
+    renderBulkBar();
+    renderFinished();
+    renderPager(elements.pager, elements.pagerInfo, elements.pagerPrev, elements.pagerNext, pageClips.length, visible.length, page);
     syncSelection();
     // The done list is drawn from `state.done` on every pass. It's cheap when closed (a length and a
-    // count) and only rebuilds rows when something actually changed, so a filter keystroke or a page
-    // turn doesn't rebuild a list the user isn't looking at.
+    // count) and only rebuilds rows when something actually changed.
     renderDone();
   }
 
-  /** Compact page list: first, last, current ±1, with "…" for the gaps. */
-  function pageNumbers(current, count, window = 1) {
-    if (count <= 7) return Array.from({ length: count }, (_, i) => i);
-    const last = count - 1;
-    const left = Math.max(1, current - window);
-    const right = Math.min(last - 1, current + window);
-    const out = [0];
-    if (left > 1) out.push("…");
-    for (let i = left; i <= right; i++) out.push(i);
-    if (right < last - 1) out.push("…");
-    out.push(last);
-    return out;
-  }
-
-  function renderPager(total, pageCount, start, shown) {
-    const show = total > PAGE_SIZE;
-    elements.pager.hidden = !show;
-    elements.pagerInfo.hidden = !show;
-    if (!show) {
-      elements.pagerPages.replaceChildren();
+  /**
+   * The empty state says different things depending on why nothing is showing: an empty queue needs
+   * links, a filtered one just needs the filter cleared.
+   */
+  function renderEmptyState(visibleCount, total) {
+    const filtered = total > 0 && visibleCount === 0;
+    elements.emptyState.hidden = !filtered && total > 0;
+    if (filtered) {
+      elements.emptyTitle.textContent = "No clips match";
+      elements.emptyHint.replaceChildren();
+      elements.emptyHint.append("Clear the filter to see all ", String(total), " clip", total === 1 ? "" : "s", ".");
+      // The examples teach someone how to fill an empty queue; someone whose filter is too tight needs
+      // the opposite advice.
+      elements.emptyExamples.hidden = true;
+      elements.emptyState.classList.add("filtered");
       return;
     }
-
-    elements.pagerInfo.textContent = `Showing ${start + 1}–${start + shown} of ${total.toLocaleString()} clips`;
-    elements.pagerCurrent.textContent = `Page ${page + 1} of ${pageCount}`;
-    elements.pagerPrev.disabled = page === 0;
-    elements.pagerNext.disabled = page >= pageCount - 1;
-
-    const fragment = document.createDocumentFragment();
-    for (const item of pageNumbers(page, pageCount)) {
-      if (item === "…") {
-        fragment.append(makeElement("span", "pager-gap", "…"));
-        continue;
-      }
-      const button = makeElement("button", "pager-num", String(item + 1));
-      button.type = "button";
-      button.setAttribute("aria-label", `Go to page ${item + 1}`);
-      if (item === page) {
-        button.classList.add("current");
-        button.setAttribute("aria-current", "page");
-        button.disabled = true;
-      }
-      button.onclick = () => applyPage(item, true);
-      fragment.append(button);
-    }
-    elements.pagerPages.replaceChildren(fragment);
+    elements.emptyExamples.hidden = false;
+    elements.emptyState.classList.remove("filtered");
+    elements.emptyTitle.textContent = "Your queue is empty";
+    elements.emptyHint.textContent = "Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.";
   }
 
   /**
    * Brings the queue to the top of the screen.
    *
-   * The panel is scrolled to rather than the grid itself, so the heading and the filter box come with
-   * it — a grid whose filter is off the top is a grid you can't narrow.
-   *
    * `smooth` is dropped for anyone who's asked the OS to cut animation, and the scroll is skipped
-   * entirely when the page is already showing the grid: yanking the view down from a links box
-   * someone is still reading, to re-show a grid they can already see, is worse than doing nothing.
+   * entirely when the page is already showing the queue.
    */
   function revealGrid() {
-    const target = elements.clipsList.closest(".collection") ?? elements.clipsList;
     if (elements.clipsList.hidden) return;
-    const box = target.getBoundingClientRect();
+    const box = elements.actionBar.getBoundingClientRect();
     if (box.top >= 0 && box.top <= Math.min(80, innerHeight * 0.2)) return;
     const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+    elements.actionBar.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
   }
 
-  /** Move to page `n` (clamped) and redraw; `scroll` brings the grid back into view. */
+  /** Move to page `n` (clamped) and redraw; `scroll` brings the queue back into view. */
   function applyPage(n, scroll) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
     page = Math.min(Math.max(n, 0), pageCount - 1);
@@ -876,50 +1126,33 @@ export function createRenderer({ state }) {
     page = 0;
   }
 
-  /**
-   * The empty state says different things depending on why nothing is showing: an empty collection
-   * needs links, a filtered one just needs the filter cleared.
-   */
-  function renderEmptyState(visibleCount, total) {
-    const title = elements.emptyTitle;
-    const hint = elements.emptyHint;
-    if (total > 0 && visibleCount === 0) {
-      title.textContent = "No clips match that filter";
-      hint.replaceChildren();
-      hint.append("Clear the filter above to see all ", String(total), " clip", total === 1 ? "" : "s", ".");
-      return;
-    }
-    title.textContent = "Nothing queued";
-    hint.replaceChildren();
-    hint.append("Drop your links above and press ");
-    const bold = document.createElement("b");
-    bold.textContent = "Fetch clips";
-    hint.append(bold, " to get started.");
-    // The queue being empty isn't the same as nothing having happened: a session that has saved clips
-    // left them in the done list below, and without a pointer the page reads as a fresh start.
-    if (state.done.length) {
-      hint.append(" Anything you've saved is in ");
-      const done = document.createElement("b");
-      done.textContent = "Done this session";
-      hint.append(done, " below.");
-    }
-  }
-
   elements.pagerPrev.onclick = () => applyPage(page - 1, true);
   elements.pagerNext.onclick = () => applyPage(page + 1, true);
+
+  /** The line under the bar saying what files are called, and how to change it. */
+  function setFilenameTemplate(text) {
+    elements.templateText.textContent = text ? `Files are named ${text}.` : "";
+    elements.templateLine.hidden = !text;
+  }
 
   return {
     elements,
     render,
     setStatus,
     setCapNotice,
+    reportProblem,
+    resolveProblem,
     setProgress,
+    setSaveState,
+    setSaveButtonMode,
+    setLookupButtonMode,
+    setAddMode,
+    setFilenameTemplate,
     setLinksWaiting,
     setClipUrl,
     setClipSize,
     setBusy,
-    setSaveButtonMode,
-    setFetchButtonMode,
+    setFetching,
     setAllSelected,
     resetFilter,
     resetPage,
@@ -929,5 +1162,8 @@ export function createRenderer({ state }) {
     onDoneAction,
     renderDone,
     setDoneOpen,
+    setMenu,
+    failureSentence,
+    PAGE_SIZE,
   };
 }

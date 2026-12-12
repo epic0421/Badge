@@ -386,11 +386,11 @@ of them interleaved.
 
 ## The filename template
 
-The **Advanced** panel's settings — the part order, which parts are switched on, and the date format —
+The **Settings** drawer's settings — the part order, which parts are switched on, and the date format —
 live on the server (`src/settings/filename-settings.js`, `src/routes/filename-settings.js`), not in one
 browser's `localStorage`.
 
-That move is what makes the rest of the naming story work. The panel's preview and the batch's writer
+That move is what makes the rest of the naming story work. The drawer's preview and the batch's writer
 read the same one object, so a preview can't promise a name the files don't have; a second tab, a
 second browser and a restart all find the same template; and a batch that outlives its tab is still
 named from the settings the user chose, because the server had them already. It's the only thing the

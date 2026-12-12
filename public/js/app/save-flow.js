@@ -38,8 +38,8 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *   `grid`              — the grid's write scheduler (see ./collection.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setSaveButtonMode`,
- *                         `render`, `resetPage`. One object because they're one module's exports and
- *                         always travel together.
+ *                         `setSaveState`, `render`, `resetPage`. One object because they're one
+ *                         module's exports and always travel together.
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
  *   `missingLinks` / `probeAllSizes` — refilling a resumed batch's cards
@@ -62,9 +62,23 @@ const {
   setClipSize = () => {},
   setLinksWaiting = () => {},
   setSaveButtonMode = () => {},
+  setSaveState = () => {},
   render = () => {},
   resetPage = () => {},
 } = ui;
+
+/**
+ * One snapshot, two drawings: the bar's percentage and the rows.
+ *
+ * `createProgress` owns the bar because it has to hold the counts back until the page knows whether
+ * the batch it found is still running. The rows can't be held back the same way — a clip that has
+ * started downloading should say so the moment the page learns it — so the same snapshot goes to both,
+ * and the renderer takes the per-clip byte counts straight from `active`.
+ */
+const paintSnapshot = (progress) => (snapshot) => {
+  progress.onSnapshot(snapshot);
+  setSaveState(snapshot);
+};
 
 // ---- The page's flags ----
 //
@@ -224,7 +238,7 @@ async function startSave(clips = selectedClips()) {
   await grid.flushPending();
 
   const progress = createProgress(clips.length, setProgress);
-  const download = startDownload(clips, { onSnapshot: progress.onSnapshot });
+  const download = startDownload(clips, { onSnapshot: paintSnapshot(progress) });
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
   // can start.
   enterSavingState(download.cancel);
@@ -319,7 +333,7 @@ async function lookForRunningSave() {
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
   const progress = createProgress(0, setProgress, () => painting);
-  const download = watchRunningDownload({ onSnapshot: progress.onSnapshot });
+  const download = watchRunningDownload({ onSnapshot: paintSnapshot(progress) });
   saveHandle = download;
 
   const ready = await download.ready;

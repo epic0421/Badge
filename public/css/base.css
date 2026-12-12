@@ -17,15 +17,21 @@
   --accent-strong: #dafd57;
   --accent-hover: #e4ff7a;
   --accent-ink: #161617;
-  --accent-tint: #28301a; /* faint lime wash for a selected card's body */
+  --accent-tint: #28301a; /* faint lime wash for a chosen row */
   --danger: #ff6b6b;
   --danger-strong: #ff8585;
   --danger-ink: #2a0a0a;
+  /* The one hue that isn't in the original set: "waiting on something" needs to read as neither
+     the lime of progress nor the red of failure. */
+  --warn: #f0b429;
+  --warn-tint: #2e2410;
   --radius: 14px;
   --radius-sm: 9px;
   /* The lift under something that floats over the page rather than sitting in it. */
   --shadow-float: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /* Every control a thumb has to hit. */
+  --tap: 44px;
 }
 
 * { box-sizing: border-box; }
@@ -46,33 +52,37 @@ body {
    `--page-gutter` is the strip of background that stays visible down both sides of it, and it's
    padding rather than a subtraction from `max-width` so it survives every width: a block can never be
    wider than the window, so the gutter is still there even once the column has been squeezed to the
-   full width. It's stepped rather than fluid because `vw` counts the scrollbar, which makes a
-   percentage gutter a different number on every page that happens to scroll.
-   `--content-max` caps what's left inside the gutter, which is the number that decides how many cards
-   fit across; keeping it a variable lets responsive.css widen the reading width without a second
-   `max-width` that can desync from the gutter. The two are set together in responsive.css so the
-   column count only ever goes up as the window widens. */
+   full width. `--content-max` caps what's left inside it. */
 .app {
   --page-gutter: 1.5rem;
-  --content-max: 56rem;
+  --content-max: 68rem;
   max-width: calc(var(--content-max) + (var(--page-gutter) * 2));
   margin: 0 auto;
-  padding: 2rem var(--page-gutter) 4rem;
+  padding: 1.25rem var(--page-gutter) 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1rem;
 }
 
-/* Masthead.
-   The logo used to sit above the wordmark at 96px, which spent a fifth of a phone's first screen on
-   a mark you've already seen. It's inline with the title now and small: the page still says what it
-   is, and the Collection — the thing you came for — starts higher. */
-.hero-logo { display: block; flex: none; }
-.masthead { text-align: left; }
-.brand { display: flex; align-items: center; gap: 0.6rem; }
-.masthead h1 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: -0.02em; }
-.tagline { margin: 0.35rem 0 0; color: var(--text-dim); font-size: 0.9rem; }
+/* Masthead: one compact row — mark, word, tagline, and Settings at the far right. The old hero spent
+   a fifth of a phone's first screen on a logo mark you'd already seen. */
+.masthead { display: flex; align-items: center; gap: 1rem; }
+.brand { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
+.brand-mark { display: block; flex: none; }
+.masthead h1 { margin: 0; font-size: 1.15rem; font-weight: 650; letter-spacing: -0.02em; }
+.tagline {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.masthead .btn { margin-left: auto; flex: none; }
 
 /* Footer */
-.foot { text-align: center; font-size: 0.78rem; color: var(--text-faint); }
-.disclaimer { margin: 0; line-height: 1.5; }
+.foot { text-align: center; font-size: 0.78rem; color: var(--text-dim); }
+.disclaimer { margin: 0; line-height: 1.5; max-width: 56rem; margin-inline: auto; }
+
+/* One focus ring, everywhere. Anything focusable gets it unless it deliberately restates it. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

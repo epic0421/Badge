@@ -1,13 +1,18 @@
-// The "Advanced" panel: drag tiles to reorder a saved file's name, click one to include/exclude it,
-// and pick a date format.
+// The drawer's file-name section: which parts a saved file's name is built from, in what order, and
+// what the date looks like.
 //
-// The panel renders and edits the settings the *server* holds (see ../../../src/settings/
-// filename-settings.js and ../app/filename-settings.js). It holds no settings of its own: every tile,
+// This section renders and edits the settings the *server* holds (see ../../../src/settings/
+// filename-settings.js and ../app/filename-settings.js). It holds no settings of its own: every row,
 // the dropdown and the preview are drawn from `settings.get()`, and every edit goes through
-// `settings.change()` — which is what makes a failed write able to put the panel back.
+// `settings.change()` — which is what makes a failed write able to put the section back.
 //
 // The name itself is built by shared/filename.js, the same module the batch uses, so the preview is
 // the name rather than an approximation of it.
+//
+// It used to be a row of draggable tiles in an "Advanced" panel that lived in the page's flow. Two
+// things changed: a tile you drag is the one control a keyboard and a thumb are both bad at, so the
+// parts are rows with a tick box and two move buttons; and a template is something you set once and
+// forget, so it lives in a dialog that's closed until you ask for it.
 
 import {
   DATE_FORMATS,
@@ -21,13 +26,11 @@ import {
 } from "@shared/filename.js";
 import { localTimeZone } from "@shared/timezone.js";
 
-const panel = document.getElementById("filename-panel");
-const toggleButton = document.getElementById("filename-toggle");
-const OPEN_KEY = "medal.advancedOpen";
 const list = document.getElementById("filename-list");
 const preview = document.getElementById("filename-preview");
 const resetButton = document.getElementById("filename-reset");
 const formatSelect = document.getElementById("filename-date-format");
+const savedNote = document.getElementById("drawer-saved");
 
 /**
  * The settings, as the server holds them. Owned by ../app/filename-settings.js; this module only
@@ -51,36 +54,86 @@ const SAMPLE_CLIP = {
   date: "2026-01-17T14:05:33",
 };
 
+/** An arrow for the move buttons. Icons are decoration, so they're hidden from assistive tech. */
+function arrow(direction) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", direction === "up" ? "m6 14 6-6 6 6" : "m6 10 6 6 6-6");
+  svg.append(path);
+  return svg;
+}
+
 function renderList() {
   const { order, enabled } = settings.get();
   const on = new Set(enabled);
 
   list.replaceChildren(
-    ...order.map((part) => {
+    ...order.map((part, position) => {
       const included = on.has(part);
 
-      const tile = document.createElement("div");
-      tile.className = "part" + (included ? "" : " off");
-      tile.draggable = !locked;
-      tile.tabIndex = locked ? -1 : 0;
-      tile.dataset.part = part;
-      tile.setAttribute("role", "switch");
-      tile.setAttribute("aria-checked", String(included));
-      tile.setAttribute("aria-label", `${PARTS[part].label} ${included ? "included" : "excluded"}`);
+      const row = document.createElement("div");
+      row.className = "part-row" + (included ? "" : " off");
+      row.dataset.part = part;
 
-      const grip = document.createElement("span");
-      grip.className = "part-grip";
-      grip.setAttribute("aria-hidden", "true");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "part-check";
+      checkbox.checked = included;
+      checkbox.disabled = locked;
+      checkbox.id = `filename-part-${part}`;
+      checkbox.setAttribute("aria-label", `Include the ${PARTS[part].label.toLowerCase()} in the file name`);
+      checkbox.onchange = () => {
+        const next = withToggledPart(settings.get(), part);
+        // Null means "that was the last one on": a name with no parts in it isn't a name, so the box
+        // goes back where it was rather than showing a state the server would refuse to store.
+        if (!next) {
+          checkbox.checked = true;
+          return;
+        }
+        settings.change(next);
+      };
 
-      const label = document.createElement("span");
-      label.className = "part-label";
+      const label = document.createElement("label");
+      label.className = "part-name";
+      label.htmlFor = checkbox.id;
       label.textContent = PARTS[part].label;
 
-      tile.append(grip, label);
-      addHandlers(tile, part);
-      return tile;
+      row.append(checkbox, label, moveButton("up", part, position === 0), moveButton("down", part, position === order.length - 1));
+      return row;
     }),
   );
+}
+
+function moveButton(direction, part, disabled) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "part-move";
+  button.dataset.part = part;
+  button.dataset.direction = direction;
+  button.disabled = locked || disabled;
+  button.append(arrow(direction));
+  button.setAttribute("aria-label", `Move ${PARTS[part].label} ${direction}`);
+  button.title = `Move ${PARTS[part].label} ${direction}`;
+  button.onclick = () => {
+    const { order } = settings.get();
+    const index = order.indexOf(part);
+    const to = direction === "up" ? index - 1 : index + 1;
+    if (to < 0 || to >= order.length) return;
+    settings.change(withMovedPart(settings.get(), part, order[to], direction === "up"));
+    // The repaint rebuilds the rows, so focus has to be found again by what the button *is* rather
+    // than left on the node that was just thrown away.
+    list.querySelector(`.part-move[data-part="${part}"][data-direction="${direction}"]`)?.focus();
+  };
+  return button;
 }
 
 function renderFormat() {
@@ -97,7 +150,7 @@ function renderPreview() {
   // module and same zone as the writer, which is the whole reason the preview can be trusted.
   preview.textContent = `${buildFilename(SAMPLE_CLIP, current, localTimeZone())}.mp4`;
 
-  // Reset is dead weight when the panel is already showing the defaults — and before the first read
+  // Reset is dead weight when the section is already showing the defaults — and before the first read
   // lands, because "is this mine or the server's?" isn't a question this tab can answer yet.
   const isDefault =
     settings.isLoaded() &&
@@ -113,80 +166,8 @@ function commit() {
   renderPreview();
 }
 
-// Click toggles include/exclude; a real drag reorders instead (a drag never fires a click).
-function addHandlers(tile, part) {
-  tile.addEventListener("click", () => {
-    if (locked) return;
-    const next = withToggledPart(settings.get(), part);
-    if (!next) {
-      tile.classList.remove("nope");
-      void tile.offsetWidth; // restart the shake
-      tile.classList.add("nope");
-      return;
-    }
-    settings.change(next);
-  });
-
-  tile.addEventListener("keydown", (event) => {
-    if (locked) return;
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      tile.click();
-      return;
-    }
-    const { order } = settings.get();
-    const index = order.indexOf(part);
-    let to = -1;
-    if (event.key === "ArrowLeft") to = index - 1;
-    else if (event.key === "ArrowRight") to = index + 1;
-    else return;
-
-    event.preventDefault();
-    if (to < 0 || to >= order.length) return;
-    settings.change(withMovedPart(settings.get(), part, order[to], to < index));
-    list.querySelector(`[data-part="${part}"]`)?.focus();
-  });
-
-  tile.addEventListener("dragstart", () => {
-    if (locked) return;
-    dragging = part;
-    tile.classList.add("dragging");
-  });
-  tile.addEventListener("dragend", () => {
-    dragging = null;
-    tile.classList.remove("dragging");
-    clearDropMarkers();
-  });
-  tile.addEventListener("dragover", (event) => {
-    if (locked) return;
-    event.preventDefault();
-    if (!dragging || dragging === part) return;
-    const before = isBeforeMidpoint(event, tile);
-    clearDropMarkers();
-    tile.classList.add(before ? "drop-before" : "drop-after");
-  });
-  tile.addEventListener("dragleave", () => tile.classList.remove("drop-before", "drop-after"));
-  tile.addEventListener("drop", (event) => {
-    event.preventDefault();
-    if (locked || !dragging || dragging === part) return;
-    settings.change(withMovedPart(settings.get(), dragging, part, isBeforeMidpoint(event, tile)));
-  });
-}
-
-function clearDropMarkers() {
-  for (const el of list.children) el.classList.remove("drop-before", "drop-after");
-}
-
-// Tiles sit in a row, so "before" means dropping on the left half of the target. Measured from the
-// tile's own box rather than `offsetX`, which is relative to whatever the cursor is over — the grip
-// or the label inside the tile — so half the tile reported the wrong side.
-function isBeforeMidpoint(event, tile) {
-  return event.clientX - tile.getBoundingClientRect().left < tile.offsetWidth / 2;
-}
-
-let dragging = null;
-
-// Fill the date-format dropdown once from the available formats.
+// Fill the date-format dropdown once from the available formats, so the options are the module's
+// rather than a second copy of them in the markup.
 formatSelect.replaceChildren(
   ...Object.entries(DATE_FORMATS).map(([key, format]) => {
     const option = document.createElement("option");
@@ -196,24 +177,6 @@ formatSelect.replaceChildren(
   }),
 );
 
-// The panel's open/closed state is restored in `<head>`, before this markup exists, so the button can
-// be born `aria-expanded="false"` over a panel that's already expanded. The class is the fact and the
-// attribute is a report of it, so the report is corrected as soon as the button can be reached.
-function syncToggleAria() {
-  toggleButton.setAttribute("aria-expanded", String(document.documentElement.classList.contains("advanced-open")));
-}
-syncToggleAria();
-
-toggleButton.onclick = () => {
-  const open = !document.documentElement.classList.contains("advanced-open");
-  document.documentElement.classList.toggle("advanced-open", open);
-  toggleButton.setAttribute("aria-expanded", String(open));
-  try {
-    localStorage.setItem(OPEN_KEY, open ? "1" : "0");
-  } catch {
-    // Best-effort; the in-memory state still applies this session.
-  }
-};
 formatSelect.onchange = () => {
   const next = withDateFormat(settings.get(), formatSelect.value);
   if (next) settings.change(next);
@@ -225,8 +188,35 @@ resetButton.onclick = () => {
   void settings.set({ ...DEFAULT_SETTINGS, order: [...DEFAULT_ORDER], enabled: [...DEFAULT_ORDER] });
 };
 
+let savedTimer = null;
 /**
- * Hands the panel the settings sync, and paints it for the first time.
+ * Flashes "Saved" beside the drawer's title.
+ *
+ * A failure is reported by the sync, which is the right place — but while the drawer is open the
+ * status line is behind a backdrop, so the confirmation belongs here too. It's a flash rather than a
+ * standing line because a note that never goes away stops being a confirmation.
+ */
+export function markFilenameSaved() {
+  savedNote.textContent = "Saved";
+  savedNote.classList.add("show");
+  if (savedTimer !== null) clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => savedNote.classList.remove("show"), 1600);
+}
+
+/**
+ * The template as a name, for the line under the action bar.
+ *
+ * Built by the same call the preview uses, so the sentence on the page and the name in the drawer can
+ * never disagree — which matters because the sentence is the only place the template is visible once
+ * the drawer is closed, and it's the thing a user compares a downloaded file against.
+ */
+export function templateExample() {
+  if (!settings) return "";
+  return buildFilename(SAMPLE_CLIP, settings.get(), localTimeZone());
+}
+
+/**
+ * Hands the section the settings sync, and paints it for the first time.
  *
  * Called by main.js once the sync exists, and again by it whenever the server's copy changes (boot, a
  * sibling tab, a write the server refused) — the sync calls `onChanged`, which lands here.
@@ -237,13 +227,13 @@ export function initFilenamePanel(sync) {
 }
 
 /**
- * Called by main.js to freeze/unfreeze the whole panel while a bulk save runs, so
+ * Called by main.js to freeze/unfreeze the whole section while a bulk save runs, so
  * filenames can't change mid-download (which would mix formats within one batch).
  */
 export function setFilenameLock(value) {
   if (locked === value) return;
   locked = value;
-  panel.classList.toggle("locked", locked);
+  list.classList.toggle("locked", locked);
   // Before the sync arrives there's nothing to draw, and the markup is already the defaults.
   if (!settings) return;
   renderList();

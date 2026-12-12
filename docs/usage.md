@@ -110,10 +110,10 @@ exactly what's ready to save.
 Only clips Medal won't hand over at all end up without a link, and those are reported as
 `couldn't be read`.
 
-A clip Medal refused says so on its card — `refused, last tried Mar 4, 09:30` — and Badge doesn't ask
+A clip Medal refused says so on its row — `refused, last tried Mar 4, 09:30` — and Badge doesn't ask
 it again for a day, because each attempt costs a whole clip page. A refusal isn't always permanent
 though (a clip can be re-encoded, a limit lifted), so the wait expires on its own and the clip is
-chased again the next day. If you don't want to wait, **ask again** on the card asks now.
+chased again the next day. If you don't want to wait, **Ask again** on the row asks now.
 
 Reopening the page onto a walk that's still running says `Link lookup already running…`, so it's
 obvious the server is still working rather than the queue having quietly stopped filling in. A walk that
@@ -123,7 +123,7 @@ runs into its own limit (2,000 clips, or half an hour) says which, rather than l
 
 ## File sizes
 
-The `MB / MB` total in the bar at the foot of the collection is *selected / whole queue*, on disk.
+The `x clips · about 4.0 GB` line in the action bar is the whole queue, on disk.
 Medal reports no file sizes anywhere, so each one has to be probed from the CDN — and only once its
 video link is known. Sizes therefore ride along behind the links: as links land they're queued
 and probed on the server, and each answer is written into the queue as it arrives. The
@@ -147,31 +147,48 @@ diamond cave   →   Minecraft Cave With Diamonds
 
 Clearing the box (or pressing its ×) brings everything back.
 
-Because filtering is only about what's on screen, **Select all** while filtered acts on the
-*visible* clips only — it won't quietly change clips you've filtered away from seeing. The
-`x/y clips` summary and the **Download** button always describe the whole queue, so a filtered view
-can't trick you into downloading less than you meant to.
+Because filtering is only about what's on screen, it never changes what's selected or what a press
+would take. The **Select all** box at the head of the list covers the whole queue rather than the
+visible rows — which is what its label says — so a filtered view can't trick you into downloading less
+than you meant to. When the two numbers disagree, the status line says so.
 
 The filter is the page's, not the server's: it's not part of the queue, and a second tab doesn't
 inherit it.
 
 ---
 
+## Filtering by state
+
+Beside the title box are five chips — **All**, **Queued**, **Downloading**, **Failed** and **Waiting
+for link** — each with a live count. They narrow the list the same way the title box does: nothing is
+unticked, nothing is removed, and a **Download** press still takes what it would have taken. Only one
+chip is active at a time, and it combines with the title box rather than replacing it.
+
+The chips are the page's too, so a second tab opens back on **All**.
+
+---
+
 ## Paging
 
-Queues are split into pages of 24 clips, so a 1,000-clip profile doesn't build a thousand
-cards at once. Only the current page is in the DOM; selection is kept per clip, so paging back
-and forth keeps everything exactly where you left it. On narrow screens the numbered buttons
-collapse to a compact `Page X of Y` label with Prev/Next.
+Both lists are split into pages of 12 rows, so a 1,000-clip profile doesn't build a thousand
+rows at once. Only the current page is in the DOM; selection is kept per clip, so paging back
+and forth keeps everything exactly where you left it.
+
+The queue and **Done this session** have their own pagers and their own page number, and neither
+one moves the other — you can read page 3 of what you've saved without losing your place in the
+queue. Each pager says what it's showing (`Showing 13 to 24 of 37`) and hides itself when
+everything fits.
 
 ---
 
 ## Filenames
 
-The **Advanced** panel builds the saved file name out of five parts — Game, Uploader, Title,
-Date, Time. Drag the tiles to reorder them, click one to leave it out (at least one always
-stays on), and pick a date format. **Reset** puts all of it back to the defaults. The choice is
-stored on the server, not in the browser: reload, open a second tab, or restart the server and
+The **Settings** drawer builds the saved file name out of five parts — Game, Uploader, Title,
+Date, Time. Open it from the **Settings** button in the page header, or from the template line
+under the action bar. Drag the tiles to reorder them, click one to leave it out (at least one always
+stays on), and pick a date format. **Reset** puts all of it back to the defaults. The drawer is a
+real dialog: it covers the page, keeps the keyboard inside it, and closes on Escape or on the
+backdrop. The choice is stored on the server, not in the browser: reload, open a second tab, or restart the server and
 the same template is there, and any tab that's open updates itself when another tab changes it.
 The default produces:
 
@@ -188,16 +205,20 @@ a very long title is shortened and the Date and Time parts are never the ones th
 ## Saving
 
 **Download** sends the clips you've ticked to the server, which downloads each one into its output
-folder as its own `.mp4` file. The button counts them — **Download all** when every clip on the queue
-is ticked, **Download 3** when three of them are — so it always says what a press would take. Ticking
+folder as its own `.mp4` file. The button always counts them — **Download 40** when the whole queue is
+ticked, **Download 3** when three of them are — so it always says what a press would take. Ticking
 is how you download only part of a queue; leaving everything ticked (the default) is the whole thing.
+Because a filter or a state chip can hide clips a press would still take, the status line says so when
+the two numbers disagree: *Download will take all 1,204 clips in the queue, not just the 12 you can
+see.*
 
-**Download**, **Clear collection**, **Select all** and the `x/y clips` summary sit in a bar at the foot
-of the collection, and that bar stays pinned to the bottom of the window while the queue is on screen —
-on a thousand-clip queue you never have to scroll back up to start a save or check the total. It lets go
-once you scroll into **Done this session**, because by then the queue is off the top of the screen and a
-pinned button is only in the way. The save's progress bar appears in that same strip, above the button
-that turns into **Cancel**.
+**Download**, **Cancel lookup**, the **more** menu (which holds **Clear queue**) and the save's progress
+bar live in the action bar at the top of the page, with the `40 clips · about 4.0 GB · 3 failed`
+summary and the status line beside them. The bar stays stuck to the top of the window while you scroll
+the queue, so on a
+thousand-clip queue you never have to scroll back up to start a save or check the total. The button that
+says **Download 12** turns into **Cancel download** while a batch runs; **Select all** is the box at the
+head of the list.
 
 The names are built on the server, from the template it has stored and the timezone your browser
 reported when the batch started — so closing the tab mid-save doesn't change what the remaining
@@ -234,21 +255,25 @@ writer saw), and has two actions:
 
 - **Download again** puts the clip back in the queue, so the next **Download** press takes it. That's
   what you want after editing the filename template, or after deleting the file by hand.
-- **remove** takes it off the list. The file stays on disk; this only forgets the record.
+- **Remove** (the × on the row) takes it off the list. The file stays on disk; this only forgets the record.
 
 A clip that saved is never queued again by a re-fetch, even after you remove it from the done list —
 otherwise re-reading a profile you'd half-downloaded would quietly put the saved ones back. Only
-**Clear collection** or a server restart forgets that a clip has been saved.
+**Clear queue** or a server restart forgets that a clip has been saved.
 
 ### Failed clips
 
 A clip that fails is reported and skipped, so one dead link no longer takes the whole batch down with
-it — and it stays in the queue, marked **Failed**, with the server's reason on the card. The summary
-line counts them (`12/40 clips · 1.2 GB / 4.0 GB · 3 failed`) because the failed ones may be on
-another page of the queue.
+it — and it stays in the queue, marked **Failed**, with the server's reason on its row. The summary
+line counts them (`40 clips · about 4.0 GB · 3 failed`) because the failed ones may be on
+another page of the queue, and the **Failed** chip shows the same count and lists only them.
 
-**There's no retry button, because there's nothing separate to retry: pressing Download again takes
-the failed clips with whatever else is waiting.** Untick everything else first if you only want those.
+While that chip is active, a bar above the rows offers two bulk actions: **Retry N failed** starts a
+save of just the failures, whatever else is ticked, and **Remove all failed** takes them off the queue
+in one request.
+
+**There's no per-clip retry button, because there's nothing separate to retry: pressing Download again
+takes the failed clips with whatever else is waiting.** Untick everything else first if you only want those.
 
 A cancelled batch is the one case where a clip in the queue was never tried at all — it stopped early,
 so the clips at the back may not have been reached. They aren't marked, and pressing Download again
@@ -258,10 +283,14 @@ simply works through them.
 
 ## Status messages
 
-The status line next to **Fetch clips** is where everything the page wants to tell you appears.
-The collection repeats it at its own foot, so a message about a queue you're scrolled to the bottom
-of doesn't arrive somewhere you have to scroll up for. The two say the same thing; only the one by
-**Fetch clips** is announced to screen readers.
+The status line in the action bar is where everything the page wants to tell you appears. It's the
+only live region outside the settings drawer, so a screen reader hears one sentence per change rather
+than a chorus, and it stays with you while you scroll because the bar is stuck to the top.
+
+Anything that has to outlive the next sentence doesn't go there at all — it goes in the red banner
+under the header. A write that didn't land, or settings that had to be put back, is still true a
+minute later, and shouldn't be erased because a size probe finished. The banner clears itself when the
+problem goes away; its dismiss button is for when you've read it.
 
 The phrases worth knowing:
 
@@ -292,11 +321,17 @@ The phrases worth knowing:
 | `That's too much text to remember (1,204,312 bytes, over a limit of 1,000,000). Fetch it in smaller batches.` | The links box holds more than the server will keep. The box still shows your text; it just won't come back after a reload. |
 | `Can't reach the server — your links box won't come back after a reload.` | The text is still in the box, and the next write may still land it. |
 
-The one message that doesn't vanish is the ceiling: `Your collection is over 5,000
-clips — the newest 42 weren't saved. Remove some to make room.` It sits under the **Collection**
-heading in red rather than in the status line, because the status line is a running commentary and a
+The one message that doesn't vanish is the ceiling: `Your queue is over 5,000
+clips — the newest 42 weren't saved. Remove some to make room.` It sits in the red banner under the
+header rather than in the status line, because the status line is a running commentary and a
 warning about lost clips shouldn't disappear because a size probe finished. It goes away on its own
 once the queue and the done list together are back under 5,000.
+
+When a save finishes with nothing left ticked, a card appears above the list saying what got saved
+(`23 clips saved · 1 failed · 1.2 GB in total`) and where it went, with **Retry N failed** when the
+queue still holds failures and **Start a new queue** (which clears both lists and puts the cursor back
+in the links box). It's a state rather than a celebration, so it uses the same surface as every other
+panel; it disappears the moment there's something for a **Download** press to act on.
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the queue comes back with it.
@@ -325,7 +360,7 @@ ticked); when it finishes, the queue you had before comes back, with the saved c
 list.
 
 Selection is part of the queue, so ticking a few clips and opening a new tab leaves them ticked, and
-**Clear collection** empties it for every tab rather than for the one you pressed it in. It empties
+**Clear queue** empties it for every tab rather than for the one you pressed it in. It empties
 *both* lists — the queue and **Done this session** — and stops a link walk, a clip lookup or a size
 pass that's running: once the clips are gone there's nothing for them to be useful to, and every clip
 page, Medal page and CDN probe they still make would be spent on a card you've just deleted. The files
