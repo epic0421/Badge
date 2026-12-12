@@ -119,10 +119,18 @@ from `https://*.medal.tv` because that's where they live.
 `https://medal.tv/…` url, or that carries whitespace, control characters or quotes. An href is a
 classic injection point, and the value comes from whatever was pasted or from Medal's API.
 
-The same care applies to the filenames the `/download` route writes: only the final path component
-of a clip's `name` is used, path separators and control characters are stripped, leading dots are
-removed (a bare `.` or `..` would be a traversal), and `.mp4` is appended when missing — so a
-hostile name can never write outside the output folder.
+The same care applies to the filenames the `/download` route writes. They're built on the server from
+a clip's `game`, `username` and `title`, and every part is cleaned on the way in: path separators and
+control characters are stripped, leading dots are removed (a bare `.` or `..` would be a traversal),
+and `.mp4` is appended when missing — so a hostile clip field can never write outside the output
+folder. `uniqueFileName` in `src/jobs/download-jobs.js` repeats the same stripping as a backstop,
+because it's the last thing to touch the name before the write.
+
+`GET`/`PUT /filename-settings` is the one endpoint that writes to disk, and it's the most tightly
+bounded: a 4 KiB body cap, a fixed set of five part names and five date formats, and validation before
+anything is stored — so the only thing a caller can put in `settings.json` is a template the naming
+code already knows how to render. The file is written to a temp path and renamed, and a file that can't
+be parsed is moved aside rather than overwritten.
 
 ---
 

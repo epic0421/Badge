@@ -13,23 +13,29 @@ flowchart LR
     J["src/jobs<br/>profile + lookup + sizes<br/>+ links + download"]
     M["src/medal"]
     C["src/cdn"]
+    S["src/settings<br/>filename-settings"]
+    D[("data<br/>settings.json")]
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
     UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
     UI -->|"GET / POST / DELETE<br/>/collection · GET / PUT /draft"| R
+    UI -->|"GET / PUT<br/>/filename-settings"| R
     UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
+    R --> S
+    S --> D
+    J -->|"names each file from<br/>the stored template"| S
     J --> M
     J --> C
     M --> Medal
     C --> CDN
 ```
 
-Three top-level areas: `shared/` (one copy of the link rules, used by both ends), `src/` (the
-Node server), and `public/` (what the browser loads). `test/` mirrors both.
+Three top-level areas: `shared/` (one copy of the link and filename rules, used by both ends), `src/`
+(the Node server), and `public/` (what the browser loads). `test/` mirrors both.
 
 The split of labour is deliberate: **the browser decides what it wants, the server does
 everything slow.** Medal's API needs a guest token, its pages need scraping, its CDN blocks
@@ -179,10 +185,21 @@ clips download at once (up to the CDN socket cap), and the page is told which cl
 how far each has got every time it asks — a clip that fails is counted and skipped rather than
 aborting the batch. Each file's modified date is stamped with the date the clip was recorded.
 
-The subfolder's name is the moment the batch started, but in the *browser's* timezone rather than
-the server's: the page sends its UTC offset with the request, and the server shifts the stamp by it.
-That matters because the server's own zone (`TZ`) may not be the user's — without the offset,
-a batch pressed at 3 a.m. PST on a server set to UTC would be filed under `11.00.00`.
+**Who names the file.** The server does. The page sends clip records and no filename; when a batch
+starts, the server builds each name from the stored template (see
+[the filename template](#the-filename-template)) and the clip's own fields, then truncates and
+de-duplicates as it always has. That's what lets a save finish correctly with its tab closed: the
+names were decided before the first byte, from settings the server holds rather than a page that may
+be gone.
+
+The date and time in both the file names and the subfolder's stamp are in the *browser's* timezone
+rather than the server's: the page sends its IANA zone name (`America/Los_Angeles`) with the request,
+and the server renders the calendar fields in that zone. A name rather than a minute offset, because
+a fixed offset is wrong for half the year somewhere — a July clip and a December clip from a zone with
+daylight saving need different offsets, and `Intl` with the zone name gets both right. It matters
+because the server's own zone (`TZ`) may not be the user's — without it, a batch pressed at 3 a.m. PST
+on a server set to UTC would be filed under `11.00.00`. An unrecognised zone name falls back to UTC,
+and no header at all means the server's own zone.
 
 **Stale links.** Every url Medal signs carries its own deadline, nested in the `auth=exp=` part of
 the query string. A content list's `contentUrl` is good for about an hour; a thumbnail, a single
@@ -295,8 +312,9 @@ whose cost of losing is re-pasting a link; the cost of persisting it is a file i
 folder, the write-and-rescue machinery that goes with it, and a list that outlives the machine it was
 meant for — a Badge that had moved its downloads folder used to come back with a grid full of clips
 already saved somewhere it no longer wrote. So a server restart empties both lists, and a page reload
-or a new tab does not. The `data` folder and its bind mount stay, because the downloads and the
-settings live there; only the queue stopped using it.
+or a new tab does not. The `data` folder and its bind mount stay because the server's own files live
+there — today that's `settings.json`, the filename template (see
+[the filename template](#the-filename-template)); only the queue stopped using it.
 
 There is one queue per server instance. It used to be keyed to a per-browser cookie, which only
 separated two browsers on one machine; with no login anywhere and the port loopback-only by default,
@@ -366,6 +384,39 @@ of them interleaved.
 
 ---
 
+## The filename template
+
+The **Advanced** panel's settings — the part order, which parts are switched on, and the date format —
+live on the server (`src/settings/filename-settings.js`, `src/routes/filename-settings.js`), not in one
+browser's `localStorage`.
+
+That move is what makes the rest of the naming story work. The panel's preview and the batch's writer
+read the same one object, so a preview can't promise a name the files don't have; a second tab, a
+second browser and a restart all find the same template; and a batch that outlives its tab is still
+named from the settings the user chose, because the server had them already. It's the only thing the
+server writes to disk — `settings.json` in its data folder, written as a temp file and renamed, so a
+crash mid-write can't leave half a template behind. A file the server can't parse is moved aside to a
+`.corrupt-*` sibling (the newest three are kept) and the defaults are used, rather than overwriting
+data the server couldn't read.
+
+The rules for what a valid template is live in `shared/filename.js`, next to the code that turns a
+template into a name, and both ends run them: the store before it writes, and the page before it
+uploads anything. A rule stated twice is a rule that eventually disagrees with itself, and the
+disagreement shows up as a panel showing one name and files carrying another.
+
+The page writes on a 300 ms debounce, and a write that's refused or doesn't arrive puts the panel back
+to the last settings the server confirmed and says so in the status line — a panel showing a template
+the server doesn't have is worse than one that admits it failed. **Reset** is a normal write of the
+defaults, sent straight away rather than on the debounce, so a reload can't land in the window between
+pressing it and the write. A sibling tab's change is adopted by re-reading, exactly as with the draft.
+
+`localStorage` is only touched once, on the first load after this change: if it still holds a template
+from the old page and the server has nothing stored, that template is uploaded and the key deleted. If
+the server already has settings, they win and the key is simply dropped — the server is the one the
+files are named by.
+
+---
+
 ## Shared link rules
 
 `shared/medal-links.js` is plain ESM with no runtime imports, so the *same file* is loaded by
@@ -383,6 +434,12 @@ enforces and the other has to describe:
 | `link-walk-limits.js` | the walk and the lookup enforce their page and time bounds; the status line quotes them |
 | `collection-limit.js` | the store cuts the queue and the done list off at 5,000 together; the page explains the dropped tail |
 | `grid-insert.js` | the store places new clips in the queue; the page reproduces the same order in its own copy, so the tiles don't jump as a paste arrives a run at a time |
+
+`shared/filename.js` and `shared/timezone.js` are shared the same way, and more tightly: the panel's
+preview and the server's writer call the *same* `buildFilename`, so the name a user sees before
+pressing **Download** is the name that lands on disk. `timezone.js` is why that works from either end —
+it renders a clip's calendar fields in a named IANA zone with `Intl`, because a `Date` only knows the
+machine's own zone and the server's is not the user's.
 
 ---
 

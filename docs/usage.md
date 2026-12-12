@@ -170,8 +170,10 @@ collapse to a compact `Page X of Y` label with Prev/Next.
 
 The **Advanced** panel builds the saved file name out of five parts — Game, Uploader, Title,
 Date, Time. Drag the tiles to reorder them, click one to leave it out (at least one always
-stays on), and pick a date format. The choice is remembered in `localStorage`. The default
-produces:
+stays on), and pick a date format. **Reset** puts all of it back to the defaults. The choice is
+stored on the server, not in the browser: reload, open a second tab, or restart the server and
+the same template is there, and any tab that's open updates itself when another tab changes it.
+The default produces:
 
 ```
 Minecraft_username_Best-clip-title-ever_2022-01-17_14.05.33.mp4
@@ -190,6 +192,10 @@ folder as its own `.mp4` file. The button counts them — **Download all** when 
 is ticked, **Download 3** when three of them are — so it always says what a press would take. Ticking
 is how you download only part of a queue; leaving everything ticked (the default) is the whole thing.
 
+The names are built on the server, from the template it has stored and the timezone your browser
+reported when the batch started — so closing the tab mid-save doesn't change what the remaining
+files are called.
+
 The whole batch is saved together in a subfolder named for the moment
 you fetched it, in your own timezone (like `2026-12-07_03.08.09`), so separate downloads stay
 separate on disk. The clips
@@ -197,8 +203,8 @@ stream to disk in pieces, so neither the page nor the server ever holds a whole 
 batch of a thousand clips costs the same as one.
 
 The page shows live progress as the clips land: how many are done, and which one is downloading
-right now. Each file's modified date is set to the date the clip was recorded, not the moment you
-downloaded it.
+right now. Each file's modified date is set to the date the clip was recorded, in your timezone,
+not the moment you downloaded it.
 
 Where the files land depends on how you run Badge:
 
