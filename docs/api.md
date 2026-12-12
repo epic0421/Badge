@@ -25,14 +25,18 @@ as `{"error":"…"}`.
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
-| `GET` | `/retry` | The clips the last finished save failed to write |
-| `GET` | `/collection` | The clip grid on screen |
-| `POST` | `/collection` | Change it with one operation: add, remove, select or sizes |
-| `DELETE` | `/collection` | Empty it |
+| `GET` | `/collection` | The queue and the done list |
+| `POST` | `/collection` | Change them with one operation: add, remove, select, sizes or requeue |
+| `DELETE` | `/collection` | Empty both lists |
+| `GET` | `/draft` | The links box's text |
+| `PUT` | `/draft` | Replace it |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
 falling through to the file lookup and reporting `404`.
+
+Both `/collection` and `/draft` are **server memory only**. Nothing about either is written to disk, so
+a server restart empties them and a page reload does not.
 
 ---
 
@@ -54,7 +58,7 @@ falling through to the file lookup and reporting `404`.
 
 A clip Medal disguises comes back with `"url": ""` and `"needsUrl": true` — its real file costs
 a whole clip page to obtain, so it isn't paid for up front. Those are chased afterwards by a
-[`/links` job](#post-links), which writes each url into the stored collection as it lands. See
+[`/links` job](#post-links), which writes each url into the queue as it lands. See
 [Disguised clips](how-it-works.md#disguised-clips).
 
 ---
@@ -150,10 +154,10 @@ request came from, and it runs before any handler for every `POST`, `PUT`, `PATC
 | --- | --- |
 | `Origin`, when present, must name the same host as `Host` | `403` |
 | Otherwise `Sec-Fetch-Site`, when present, must not be `cross-site`/`cross-origin` | `403` |
-| `POST` must carry `content-type: application/json` | `415` |
+| `POST` or `PUT` must carry `content-type: application/json` | `415` |
 
 Requiring JSON is the load-bearing one: a cross-origin form post can only ever be
-`x-www-form-urlencoded`, `multipart/form-data` or `text/plain`, so no cross-site `POST` can be
+`x-www-form-urlencoded`, `multipart/form-data` or `text/plain`, so no cross-site `POST` or `PUT` can be
 crafted that passes. `GET` and `HEAD` are not gated — they only read, and a cross-origin `GET`
 cannot be turned into a write.
 
@@ -167,7 +171,7 @@ still needs a reverse proxy if you expose the port.
 ## `POST /lookup`
 
 Scrapes a paste of clip links as a **job** (see [Jobs](#jobs)), and writes each clip into the stored
-collection the moment it's known.
+queue the moment it's known.
 
 ```bash
 curl -X POST http://localhost:21475/lookup \
@@ -195,24 +199,24 @@ Each answer is one of three things, because the three mean different things to t
 
 | Answer | Meaning |
 | --- | --- |
-| `{ link, clip }` | a new card, already in the stored collection |
+| `{ link, clip }` | a new card, already on the queue |
 | `{ link, failed: true }` | Medal was asked and gave nothing. It isn't a card, and the count is reported |
-| `{ link, duplicate: true }` | the collection already held this clip, so nothing was added |
+| `{ link, duplicate: true }` | the queue or the done list already held this clip, so nothing was added |
 
 **A paste lands in the order it was pasted.** Scrapes come back out of order, so an answer waits until
 every link ahead of it has been answered and then the whole run is written at once. A paste is added
-above what's already on the grid, and a long paste is written a run at a time — each run behind the last
+above what's already on the queue, and a long paste is written a run at a time — each run behind the last
 clip of the run before it, because adding every run at the top would put the paste in reverse.
 
 Asking while a lookup is running **joins** it rather than starting a second one, and only the links it
 hasn't already queued are added — so a reload and a second tab both cost Medal one lookup over the same
 clip pages. `joined` says which of the two happened, and `queued` how many links the lookup didn't
 already have — spelled apart from `added`, which is the snapshot's own count of clips that reached the
-grid, and the number the page tells the user.
+queue, and the number the page tells the user.
 
 | Limit | Value |
 | --- | --- |
-| Links per request | 5,000 (the size of the whole collection) |
+| Links per request | 5,000 (the size of the whole queue) |
 | Parallel scrapes | 20 |
 | Links per lookup | 5,000 |
 | Time per lookup | 30 minutes |
@@ -240,7 +244,7 @@ curl "http://localhost:21475/lookup?job=<id>&seen=4" # that lookup, minus the 4 
 The snapshot above, again, with `clips` sliced to what the caller hasn't reported. `?seen=` is an
 optimisation and nothing else: leave it off and the reply is the whole list from the beginning. The
 slicing continues after the lookup is over, which matters more than it looks — the page that *started*
-it doesn't hold the clips, the server wrote them into its copy of the collection.
+it doesn't hold the clips, the server wrote them into its copy of the queue.
 
 `DELETE /lookup?job=<id>` stops a lookup and replies with where it got to:
 
@@ -248,7 +252,7 @@ it doesn't hold the clips, the server wrote them into its copy of the collection
 { "job": "…", "cancelled": true, "done": 12, "total": 40 }
 ```
 
-The clips it had already scraped stay in the collection — they're paid for either way.
+The clips it had already scraped stay on the queue — they're paid for either way.
 
 ---
 
@@ -333,8 +337,8 @@ timer, and the way back to a scrape it started and lost by reloading, or one run
 
 `?seen=N` says how many clips the caller already holds, and only the rest come back in `newClips`.
 It's an optimisation and nothing else: leave it off and the reply is the same list from the beginning,
-which is what a page that has lost its grid has to be sent. Once the scrape is over, the whole list
-goes out regardless of `seen` — finishing is the moment the order becomes the one the collection is
+which is what a page that has lost its place has to be sent. Once the scrape is over, the whole list
+goes out regardless of `seen` — finishing is the moment the order becomes the one the queue is
 meant to read, so a page holding 120 clips in arrival order has to be handed the sorted list rather
 than told to keep what it guessed.
 
@@ -343,7 +347,7 @@ than told to keep what it guessed.
 ## `POST /sizes`
 
 Works out how big each clip's file is, as a **job** (see [Jobs](#jobs)), and writes each size into the
-stored collection the moment it's measured.
+queue the moment it's measured.
 
 ```bash
 curl -X POST http://localhost:21475/sizes -H 'content-type: application/json' -d '{}'
@@ -352,11 +356,11 @@ curl -X POST http://localhost:21475/sizes \
      -d '{"links": ["https://medal.tv/clips/abc"]}'
 ```
 
-With no `links`, the pass covers every clip the stored collection holds that still owes a size — which
-is what a page asks on load, and why it doesn't have to hold a copy of the grid to ask. With `links`,
+With no `links`, the pass covers every clip on the queue that still owes a size — which
+is what a page asks on load, and why it doesn't have to hold a copy of the queue to ask. With `links`,
 it's narrowed to those clips: that's how a page asks about one clip whose link just landed. Either way
-the body names clip *links*, not CDN urls, and the job reads the urls out of the stored grid, so a clip
-the grid has forgotten is skipped rather than probed.
+the body names clip *links*, not CDN urls, and the job reads the urls out of the queue, so a clip
+the queue has forgotten is skipped rather than probed.
 
 Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from then on:
 
@@ -370,7 +374,7 @@ Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from t
 
 `sizes` is sliced by `?seen=` exactly as `/lookup` slices `clips`. A size of `0` with `probed: true` is
 a settled answer — "asked, and the CDN wouldn't say" — and it's worth storing because it's what stops
-the collection's "still counting" sign coming back for the same clip on every reload. A probe the pass
+the queue's "still counting" sign coming back for the same clip on every reload. A probe the pass
 itself cancelled is *not* recorded that way: it would settle the clip for good, and the next pass would
 skip a clip that was never measured.
 
@@ -381,19 +385,19 @@ faster on a full profile.
 
 | Limit | Value |
 | --- | --- |
-| Links per request | 5,000 (the size of the whole collection) |
+| Links per request | 5,000 (the size of the whole queue) |
 | Parallel probes | 32 |
 | Time per pass | 30 minutes |
 
 A pass that runs into its time limit stops and says so in `stopped`. `DELETE /sizes?job=<id>` stops one
-and replies with where it got to; the sizes already measured stay in the collection.
+and replies with where it got to; the sizes already measured stay on the queue.
 
 ---
 
 ## `POST /links`
 
 Chases the video urls of disguised clips as a **job** (see [Jobs](#jobs)), and writes each one into
-the stored collection the moment it's known.
+the stored queue the moment it's known.
 
 ```bash
 curl -X POST http://localhost:21475/links \
@@ -418,7 +422,7 @@ else. A page that reloaded sends no `seen` and is handed the whole list.
 
 The slicing continues after the walk is over, which matters more than it looks: the page that
 *started* the walk doesn't hold the urls itself — the server wrote them into its copy of the
-collection — so a page whose walk finished before its first poll is still owed the answers.
+queue — so a page whose walk finished before its first poll is still owed the answers.
 
 Each url is one of three things, because the three mean different things to the page:
 
@@ -439,33 +443,33 @@ withdrawn.
 A refusal with no time on it is chased once, because the alternative is that a card written before the
 time was recorded is refused forever with nothing the user can do.
 
-`skipped` counts the clips the walk declined to re-ask because the grid already held a recent refusal
+`skipped` counts the clips the walk declined to re-ask because the queue already held a recent refusal
 for them. It's reported apart from `failed` on purpose: "Medal said no" and "we already knew Medal had
 said no" are different sentences.
 
 **`force` asks again now.** `{"links": […], "force": true}` clears the stored refusal on those clips
 before the walk consults it, which is what the card's **ask again** button does. It has to be a flag on
 the request rather than something the page does to its own copy: the walk decides whether a clip is
-worth a page by reading the *server's* grid, so a page that only cleared its own mark would watch the
+worth a page by reading the *server's* queue, so a page that only cleared its own mark would watch the
 walk skip the clip anyway. Only the clips named are cleared — clearing them all would re-pay for every
-refusal the grid holds, which is the cost the wait exists to avoid.
+refusal the queue holds, which is the cost the wait exists to avoid.
 
 Asking while a walk is running **joins** it rather than starting a second one, and only the links it
 hasn't already queued are added — so a reload, a second tab, and the tail of a profile read all cost
 Medal one walk over the same clip pages. `joined` says which of the two happened, and `added` how many
 links the walk didn't already have. A clip the walk has already resolved is answered from the stored
-grid without buying a page, which is what makes joining free rather than merely deduped.
+queue without buying a page, which is what makes joining free rather than merely deduped.
 
 | Limit | Value |
 | --- | --- |
-| Links per request | 5,000 (the size of the whole collection) |
+| Links per request | 5,000 (the size of the whole queue) |
 | Parallel lookups | 12 |
 | Concurrent walks | 1 |
 | Clip pages per walk | 2,000 |
 | Time per walk | 30 minutes |
 
 Either walk limit ends the walk *cleanly* and puts the reason in its snapshot as `stopped`
-(`"count"` or `"time"`) rather than leaving it running. It isn't a limit on the collection: a page that
+(`"count"` or `"time"`) rather than leaving it running. It isn't a limit on the queue: a page that
 still has clips missing a link simply asks again and gets a fresh walk for the rest, which is what
 pressing **Fetch** does.
 
@@ -517,7 +521,7 @@ than an index, because resolution finishes out of order and the caller may be as
 clips it already has and clips it doesn't.
 
 Links are deduped server-side, so the same clip pasted as a share url and an invite url only
-costs one page. It also fixes a collection that has gone stale: a download that fails comes back
+costs one page. It also fixes a queue that has gone stale: a download that fails comes back
 through this endpoint for a fresh url and retries once before giving up.
 
 | Limit | Value |
@@ -574,13 +578,21 @@ Answers `202` with the batch's snapshot, and `GET /download` answers it again fr
 A clip that fails is counted and skipped rather than ending the batch, so one dead link doesn't cost
 the user the other ninety-nine.
 
+As each clip lands, the save moves its card off the queue and onto the done list (`markSaved`); as each
+one fails, it stamps `failed`/`failedAt`/`failedMessage` on the card still sitting on the queue
+(`markFailed`). Both are matched by clip id, and a clip the user removed from the queue mid-batch is
+ignored when its file lands. That's why there's no retry endpoint: a failed clip never left the queue,
+so pressing **Download** again takes it. The marks on the snapshot's `clips` entries below are a
+convenience for a page drawing the batch's own cards, not how the queue learns what happened.
+
 `clips` is the batch's own work list — one entry per clip, in the order they were sent — so a page
 that never saw the save begin can draw the cards the progress bar is counting instead of a bar with
 nothing under it. Each entry echoes back the fields the caller sent (`title`, `name`, `game`,
 `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index` and the `file` the clip is
 being saved as. Once a clip has landed on disk, its entry also carries `savedAs` (the name the server
-actually wrote, which may differ from `file` where a collision was de-duplicated) and `savedAt`. The
-list itself is fixed when the batch is created and never grows — those two fields only fill in on
+actually wrote, which may differ from `file` where a collision was de-duplicated) and `savedAt`; once
+one has failed, `failed: true`, `failedAt` and `failedMessage`. The
+list itself is fixed when the batch is created and never grows — those fields only fill in on
 entries that already exist — which is what keeps the answer small no matter how long the batch has
 been running.
 
@@ -601,7 +613,7 @@ than when it was downloaded.
 
 | Limit | Value |
 | --- | --- |
-| Body size | 12.8 MB — a batch is a subset of the grid, so this is the collection's cap (see [`POST /collection`](#collection)) |
+| Body size | 14.1 MB — a batch is a subset of the queue, so this is the queue's cap (see [`POST /collection`](#collection)) |
 | Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
 
 Filenames are sanitised — only the final path component of `name` is used, path separators and
@@ -633,116 +645,93 @@ because there's only ever one batch and reading about the wrong one costs nothin
 
 ---
 
-## `GET /retry`
-
-```bash
-curl http://localhost:21475/retry
-{"clips":[{"link":"https://medal.tv/clips/abc","url":"https://cdn.medal.tv/…","title":"Clip"}],"permanent":0,"job":"4f2c…"}
-```
-
-The clips the last save **to finish** tried and did not write — what the page's **Retry N failed**
-button offers back. There is nothing to post or delete here: a new accepted save supersedes the answer,
-and emptying the grid clears it, so a third way to say the same thing would only be a way to get the
-three out of step.
-
-It lives on the server rather than on the page because it's a fact about the *batch*, and a batch runs
-on the server's clock. It can finish with every tab closed, and a page that reopens an hour later still
-wants to be told which clips it owes another go for. A page-side list died with the tab, so the button —
-and the only record of what failed — vanished on a reload.
-
-| Field | Meaning |
-| --- | --- |
-| `clips` | Stored cards worth asking for again, in the batch's own order |
-| `permanent` | How many failures were left out because Medal refuses their link |
-| `job` | The batch they came from, or `""` when there's nothing to offer |
-
-`clips` is derived against the grid on every call, not stored, because "worth retrying" changes
-underneath it. A clip Medal refused outright (`linkFailed` with no url) is a guaranteed second failure,
-so it's counted in `permanent` rather than offered — but if the [link walk](#post-links) has since won a
-url for it, `stampUrl` clears the refusal and the clip is offered again. A failed clip that has since
-left the grid is still offered, rebuilt from the card the batch was working from: it's the clip the user
-pressed Download on, and that card carries the url and metadata a retry needs.
-
-Three kinds of batch leave nothing to offer, and each for a reason worth stating:
-
-- one that **saved everything** — nothing failed;
-- one that was **cancelled** — it stopped early, so its unsaved clips may never have been reached, and
-  calling them "failed" would offer clips that were never attempted;
-- one that **never ran** (its output folder couldn't be created) — every clip failed for the same reason
-  the user can go and fix, and re-running the batch changes nothing until they do.
-
-The offer is held in memory, like the job registry it comes from. A restarted server has no last batch
-to speak of, and answering "nothing to retry" is honest rather than a claim about a batch it never saw.
-
----
-
 ## `/collection`
 
-The clip grid the page is showing, held on the server. It's what makes a reload keep the tiles, and
-what lets a second tab — or a third, or a tenth — open onto the same list instead of an empty one.
-There is one grid per server instance, and it survives a restart.
+The queue the page is working on, and the list of what this instance has saved, both held in the
+server's memory. It's what makes a reload keep the tiles, and what lets a second tab — or a third, or a
+tenth — open onto the same lists instead of empty ones. There is one pair of lists per server instance,
+and **a restart empties them**: nothing about either is written to disk.
 
 ```bash
 curl http://localhost:21475/collection
-{"clips":[]}                                  # nothing stored yet
+{"clips":[],"done":[]}                          # nothing queued, nothing saved
 ```
+
+`clips` is the queue — what a **Download** press would take. `done` is what this instance has written
+since it started, oldest first, each card carrying the `savedAs`/`savedAt` the save actually wrote. A
+clip is in exactly one of the two.
 
 There's no login and no identity: the app binds to loopback by default, so whoever can reach the port
 is the same person. It used to be keyed to a `badge_client` cookie so each browser had its own grid;
 that only separated two browsers on one machine, and cost a cookie, a per-client cap and an idle sweep.
-See [security.md](security.md#the-clip-grid).
+See [security.md](security.md#the-clip-queue).
 
-A change is an **operation**, sent as `POST` with `op`, and every operation answers with the grid it
-now holds:
+A change is an **operation**, sent as `POST` with `op`, and every operation answers with both lists as
+they now stand:
 
 | `op` | Body | What it does |
 | --- | --- | --- |
-| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips the grid doesn't already hold |
-| `remove` | `{"links":[…]}` | Takes those clips out |
-| `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips |
+| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that are on neither list |
+| `remove` | `{"links":[…]}` | Takes those clips out of **both** lists |
+| `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
 | `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
+| `requeue` | `{"link":"…"}` | Moves a saved clip from `done` back onto `clips` |
 
 ```bash
 curl -X POST --data-binary @clips.json http://localhost:21475/collection   # {"op":"add","clips":[…]}
 curl -X POST --data '{"op":"select","updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/collection
+curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc"}' http://localhost:21475/collection
 ```
 
-There is no whole-grid write, and that's the point. A page sending "this is the grid" forces the server
+There is no whole-queue write, and that's the point. A page sending "this is the queue" forces the server
 to guess whether a card it didn't receive means "removed" or "hasn't heard yet", and guessing wrong is
 how a clip silently disappears from somebody's list. It's also why the server used to have to carry a
-"Downloaded" mark or a resolved url across from the old grid on every write: a stale tab's whole-grid
+save mark or a resolved url across from the old queue on every write: a stale tab's whole-queue
 write would otherwise erase what the server itself had recorded. An operation can't erase what it
 doesn't name, so no tab needs to be current to write safely:
 
-- `add` **skips** a clip the grid already holds rather than overwriting it, so a tab that has never
-  heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
+- `add` **skips** a clip that's already queued or already saved rather than overwriting it, so a tab
+  that has never heard of a clip can name it all it likes and can't replace the stored card with its own
+  blank one. It's also what makes re-fetching a profile cheap: only what's new is added.
 - `select` touches `selected` and nothing else; `sizes` touches `size` and `probed` and nothing else.
 - `remove` names the clips that left, so it can't delete what another tab added in the meantime.
+- `requeue` is the page's only way to ask for a saved clip again. It's an operation rather than an
+  `add` because the server is the one that knows the clip has saved, and an `add` deliberately refuses
+  to re-queue a clip that has.
 
 Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
-one clip everywhere. `at` is a side rather than an index — an index is a claim about a grid this tab
+one clip everywhere. `at` is a side rather than an index — an index is a claim about a queue this tab
 may not be looking at.
 
-`DELETE` empties the grid — and stops any link walk, clip lookup or size pass that's running. Each of
-them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into the
-stored grid, so once the grid is empty every request still to be made is spent on a card that no longer
+**Moving a clip between the two lists is the server's, not the page's.** As each file lands, the save
+calls `markSaved`, which takes the card off `clips` and puts it on `done` with the name it wrote; as
+each one fails it calls `markFailed`, which stamps `failed`/`failedAt`/`failedMessage` on the card that
+is still sitting on `clips`. A clip removed from the queue while the batch ran is ignored when its file
+lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
+pressing **Download** again.
+
+`DELETE` empties **both** lists — and stops any link walk, clip lookup or size pass that's running. Each
+of them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into
+the queue, so once the queue is empty every request still to be made is spent on a card that no longer
 exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
 *owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
-all. The server is the only place that knows the grid is gone.
+all. The server is the only place that knows the queue is gone.
 
-It also drops the [Retry offer](#get-retry): the failed clips the button was offering were clips on
-this grid, so a page that re-read the offer after the clear would put deleted clips straight back.
+It also forgets which clips have saved, which is the one thing that lets a previously-saved clip be
+queued again. It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` with `""`.
 
 Two fields are the server's to write, not the page's, because both cost something to rediscover:
-`savedAs`/`savedAt`, stamped as each file lands in a finished batch, and `url`/`linkFailed`/
-`linkFailedAt`, stamped as each clip page is paid for. A page only ever reads them back. Withdrawing a
+`savedAs`/`savedAt` (and the failure marks), stamped as each file lands or fails, and `url`/`linkFailed`/
+`linkFailedAt`, stamped as each clip page is paid for. A page only ever reads them back — `cardForClip`
+in `public/js/app/collection.js` doesn't send them. Withdrawing a
 refusal is the one exception, and it goes through `POST /links` with `force` rather than through the
-grid — the walk decides whether a clip is worth a clip page by reading the stored mark, so the server
+queue — the walk decides whether a clip is worth a clip page by reading the stored mark, so the server
 has to clear it before that read.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
-intent, plus a count of what actually happened: `added`/`dropped`, `removed`, `changed`, `stamped`. A
+intent, plus a count of what actually happened: `added`/`dropped`, `removed`, `changed`, `stamped`,
+`requeued`. A
 card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's dropped.
 `selected` is `true` unless sent as `false`, which is what lets a save job's work list (which carries
 no `selected` field at all) round-trip as "these are the clips the user chose".
@@ -750,13 +739,49 @@ no `selected` field at all) round-trip as "these are the clips the user chose".
 | Status | When |
 | --- | --- |
 | `400` | the body has no `op`, an unknown `op`, or the wrong payload for the `op` it names |
-| `405` | `PUT` or `PATCH` — there is no whole-grid write any more |
-| `413` | body over 12.8 MB, or more than 5 000 cards or updates at once |
+| `405` | `PUT` or `PATCH` — there is no whole-queue write any more |
+| `413` | body over 14.1 MB, or more than 5 000 cards or updates at once |
 
 | Limit | Value |
 | --- | --- |
-| Cards in the grid | 5 000 — past that, the tail is dropped rather than the write refused, and `dropped` says how many |
-| Body size | 12.8 MB — derived as 5 000 cards × 2 560 bytes, the widest card real clip data produces |
+| Cards, across both lists | 5 000 — past that, the tail is dropped rather than the write refused, and `dropped` says how many |
+| Body size | 14.1 MB — derived as 5 000 cards × 2 816 bytes, the widest card real clip data produces |
+
+---
+
+## `/draft`
+
+The links box's text, held by the server so a reload or a second tab finds it. Like the queue, it's
+**one string in memory**: nothing is written to disk, and a restart empties it.
+
+```bash
+curl http://localhost:21475/draft
+{"text":""}
+
+curl -X PUT --data '{"text":"https://medal.tv/u/Minism\nhttps://medal.tv/clips/abc"}' \
+  http://localhost:21475/draft
+{"ok":true,"bytes":54}
+```
+
+`PUT` because it replaces the whole thing — there's no appending, no merging, and no way to ask for
+part of a text box. That also makes the write idempotent, which matters because the page sends it on a
+debounce and again as it's torn down. Clearing is `{"text":""}`; there's no `DELETE` for one string.
+
+The reply echoes the byte count rather than the text: the caller already has the text, and a page that
+wrote a megabyte doesn't need it handed back.
+
+There's no identity and no version number, exactly as with the queue. Two tabs writing at once is
+last-write-wins, and the page is what keeps that from being a surprise — it declines to overwrite a box
+the user is actually in (see `public/js/app/draft.js`).
+
+| Status | When |
+| --- | --- |
+| `400` | the body isn't `{"text":"…"}`, or `text` isn't a string (a `null` would look like a clear) |
+| `413` | `text` over 1 000 000 bytes |
+
+| Limit | Value |
+| --- | --- |
+| Draft size | 1 000 000 bytes of UTF-8 — refused outright rather than truncated, because half a paste is worse than none |
 
 ---
 

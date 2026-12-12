@@ -42,6 +42,10 @@ its own subfolder named for the moment you fetched it, in your own timezone (lik
 `2026-12-07_03.08.09`), and inside it each clip is its own `.mp4` file whose modified date is the
 date the clip was recorded.
 
+What you've queued, what you've saved this session, and what you've typed in the links box are held in
+the server's memory — so a page reload or a second tab keeps them, and a server restart empties them.
+Nothing about those three is written to disk.
+
 That's it. The container runs locked-down and starts again automatically when your machine reboots.
 If you'd rather not use Docker, Badge also runs on plain [Node.js](https://nodejs.org) (version 26
 or newer) with `node server.js` — no dependencies to install.
@@ -51,6 +55,8 @@ or newer) with `node server.js` — no dependencies to install.
 - **Whole profiles, not just single clips** — paste one link and grab everything someone's posted.
 - **Handles big collections** — even very long profiles, and batches of a thousand clips, without
   hogging your memory.
+- **A queue, not a one-shot** — clips you've already saved leave the queue and go on a list, so
+  re-fetching a profile only queues what's new, and a clip that failed is still there waiting.
 - **Fast** — large clips download in parallel, so big saves finish quicker.
 - **Private** — everything runs on your own machine. The only thing that leaves it is the request
   to Medal.tv itself.

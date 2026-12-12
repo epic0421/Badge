@@ -17,7 +17,7 @@ flowchart LR
     CDN["cdn.medal.tv<br/>video files"]
 
     UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
-    UI -->|"GET / POST / DELETE<br/>/collection · GET /retry"| R
+    UI -->|"GET / POST / DELETE<br/>/collection · GET / PUT /draft"| R
     UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
     R --> J
     R --> M
@@ -39,7 +39,7 @@ fan-out happens server-side.
 The five long jobs (a profile read, a paste of clip links, a size pass, a link walk, a save) sit in
 `src/jobs/` rather than in their routes, because they run on the server's clock and outlive the request
 that started them. That's what lets a tab close halfway through any of them and find the work still
-there — each job writes its answers into the stored grid as it learns them. See [Jobs](api.md#jobs).
+there — each job writes its answers into the queue as it learns them. See [Jobs](api.md#jobs).
 
 ---
 
@@ -133,7 +133,7 @@ the same six clips twice costs six page fetches without the cache and none with 
 **Remembering the refusals too.** The cache only helps a clip that *has* a url. A clip Medal refused
 has nothing to cache, and the url cache is in-memory anyway, so it dies with the process — which meant
 every reload of a big profile paid for the same refusals all over again. A refusal therefore goes into
-the stored card as `linkFailed` plus `linkFailedAt`, and the walk asks the grid before it asks Medal:
+the stored card as `linkFailed` plus `linkFailedAt`, and the walk asks the queue before it asks Medal:
 a clip already resolved is answered for free, and one refused inside the last day is left alone.
 
 A day, not forever. A refusal is sometimes wrong *for a while* rather than permanently — a re-encode,
@@ -150,7 +150,7 @@ is how one end starts chasing what the other is deliberately leaving alone.
 
 **Bounded walks.** One walk covers at most 2,000 clip pages or 30 minutes, whichever comes first, and
 says which in its snapshot. A job that never ends is a job a page can never stop waiting on. It isn't a
-cap on the collection: a page still missing links simply asks again, which is what pressing **Fetch**
+cap on the queue: a page still missing links simply asks again, which is what pressing **Fetch**
 does.
 
 ---
@@ -187,18 +187,21 @@ a batch pressed at 3 a.m. PST on a server set to UTC would be filed under `11.00
 **Stale links.** Every url Medal signs carries its own deadline, nested in the `auth=exp=` part of
 the query string. A content list's `contentUrl` is good for about an hour; a thumbnail, a single
 clip's `contentUrl`, and any url obtained from a clip page are good for about six. Either way a
-collection left open long enough stops downloading. A failed fetch is re-resolved from the clip's
+queue left open long enough stops downloading. A failed fetch is re-resolved from the clip's
 page link and retried once before being skipped.
 
-**Who remembers what failed.** The clips a batch tried and didn't write are the server's record, not
-the page's (`GET /retry`). It used to be a page-side array built from the snapshots that page happened
-to be watching — so a reload lost it, and a batch that finished with every tab closed never produced
-one at all. Only a batch that ran to the end is recorded: a cancelled one stopped early, so its
-unsaved clips may never have been reached, and a batch whose output folder couldn't be made failed
-every clip for one reason the user can go and fix. Whether each one is *worth* offering again is
-worked out when someone asks rather than when the batch ends, because that answer depends on the grid
-as it is now — a clip Medal refused is a guaranteed second failure until the link walk wins a url for
-it, and then it isn't.
+**Who says a clip has been saved.** The server does, and the page never does. As each file lands, the
+save moves that clip out of the queue and onto the done list (`markSaved` in
+`src/collection/store.js`), and as each one fails it marks the clip still sitting in the queue
+(`markFailed`). It has to be that way round: a batch runs on the server's clock and can finish with
+every tab closed, so a page that stamped its own cards from the snapshots it happened to be watching
+would leave a reload showing a saved clip as unsaved, and a second tab would never hear the batch
+happened.
+
+That's also why there's no retry list and no retry endpoint. A clip a batch couldn't write never left
+the queue, so "retry" is pressing **Download** again — and the queue is the only place a clip can be
+waiting. A clip removed from the queue mid-batch is simply ignored when its file lands, rather than
+resurrected.
 
 ---
 
@@ -258,12 +261,12 @@ stream; under polling it leaves the page locked around a bar that can never move
 `GET /profile`, `GET /lookup`, `GET /sizes` and `GET /links` also take `?seen=N`: the page passes back
 the count it was last given and only the rest comes back, so a thousand-clip profile isn't re-serialised
 to every open tab on every poll. It's an optimisation and nothing else — leave it off and the reply is
-the same list from the beginning, which is what a page that has lost its grid has to be sent.
+the same list from the beginning, which is what a page that has lost its place has to be sent.
 
 They then part company, because they write to different places. A profile scrape's list *is* its answer,
 so once it's over the whole sorted list goes out regardless of `seen` — finishing is the moment the
-order becomes the one the collection is meant to read. A lookup, a size pass and a link walk each write
-their answers into the stored collection as they land, so their `seen` slicing never stops, and a page
+order becomes the one the queue is meant to read. A lookup, a size pass and a link walk each write
+their answers into the queue as they land, so their `seen` slicing never stops, and a page
 that comes back late can read the clips, sizes or urls off `/collection` instead of polling at all.
 
 That difference is the reason all three are jobs at all. A disguised clip's url costs a whole clip page
@@ -274,54 +277,92 @@ keep going with nobody watching, and a page that arrives halfway through is told
 
 ---
 
-## The grid
+## The queue
 
-The clip grid the page shows is held **on the server**, in one JSON file (`src/collection/`,
+What the page shows is held **on the server**, in memory (`src/collection/`,
 `src/routes/collection.js`). That's the difference between a page that remembers and a page that
 imitates one: the browser is a renderer of server state, so a reload, a duplicated tab, or a tab
 opened an hour later all ask `GET /collection` and get the same answer. Nothing is mirrored between
 tabs, because there's nothing to mirror — they're all looking at the same thing.
 
-There is one grid per server instance, and it lives in `data/collection.json` (under `DATA_DIR`), so
-a restart comes back to the same list rather than an empty one. It used to be keyed to a per-browser
-cookie, which only separated two browsers on one machine; with no login anywhere and the port
-loopback-only by default, whoever can reach the port is already the same person.
+There are two lists, and the server decides which one a clip is on. The **queue** is what the user is
+working on: what a **Download** press would take. The **done list** is what this instance has written
+since it started, and a clip only moves into it when its file lands. Membership is the server's to
+decide for the same reason the save is: a batch can finish with every tab closed.
 
-If that file can't be parsed — a container killed mid-write, a disk that filled — the server starts
-empty but first renames the unreadable bytes to a `collection.json.corrupt-<time>` sibling, so the
-next write can't destroy a grid it simply couldn't read. Only the newest three of those are kept: a
-grid that goes unreadable once and then keeps starting empty would otherwise leave one full
-serialisation of an unreadable grid per restart, forever, in the folder the user bind-mounted.
+**In memory, deliberately, and nothing about it is written to disk.** A queue is a few minutes of work
+whose cost of losing is re-pasting a link; the cost of persisting it is a file in the user's data
+folder, the write-and-rescue machinery that goes with it, and a list that outlives the machine it was
+meant for — a Badge that had moved its downloads folder used to come back with a grid full of clips
+already saved somewhere it no longer wrote. So a server restart empties both lists, and a page reload
+or a new tab does not. The `data` folder and its bind mount stay, because the downloads and the
+settings live there; only the queue stopped using it.
+
+There is one queue per server instance. It used to be keyed to a per-browser cookie, which only
+separated two browsers on one machine; with no login anywhere and the port loopback-only by default,
+whoever can reach the port is already the same person.
 
 The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
-with its own store and its own rules, and the collection knows nothing about either.
+with its own store and its own rules, and the queue knows nothing about either.
 
-The grid changes by **operations** — add clips, remove clips, set selection, record sizes — rather than
-by a page handing over a whole grid. That's not a saving in bytes, it's the thing that makes a stale tab
-harmless. A page sending "this is the grid" forces the server to guess whether a card it didn't receive
-means *removed* or *hasn't heard about yet*, and it used to have to carry a download mark or a resolved
-url across from the old grid on every write precisely so that guess couldn't erase what the server itself
-had recorded. An operation can't erase what it doesn't name: `add` skips a clip the grid already holds
+The queue changes by **operations** — add clips, remove clips, set selection, record sizes, requeue a
+saved clip — rather than by a page handing over a whole queue. That's not a saving in bytes, it's the
+thing that makes a stale tab
+harmless. A page sending "this is the queue" forces the server to guess whether a card it didn't receive
+means *removed* or *hasn't heard about yet*, and it used to have to carry a save mark or a resolved
+url across from the old queue on every write precisely so that guess couldn't erase what the server itself
+had recorded. An operation can't erase what it doesn't name: `add` skips a clip the server already holds
 instead of overwriting it, `select` touches `selected` and nothing else, `remove` names the clips that
 left. So no tab has to be current to write safely, and the merges that worked around stale writes are
 gone.
 
 Two of those fields record something that has already been *paid for* and can't be re-derived:
-`savedAs`/`savedAt`, which is what makes a card say "Downloaded", and `linkFailed`/`linkFailedAt`,
-which is what stops a walk re-buying a clip page for a clip Medal already refused. Both are written by
-the server as the work happens rather than by a page reporting it afterwards, because the work outlives
-the page — a batch can finish with every tab closed, and so can a link walk.
+`linkFailed`/`linkFailedAt`, which is what stops a walk re-buying a clip page for a clip Medal already
+refused, and `savedAs`/`savedAt`, which is the name the save actually wrote — the page's template may
+have changed since, and a batch de-dups collisions with `_2` suffixes only the writer saw. Both are
+written by the server as the work happens rather than by a page reporting it afterwards, because the
+work outlives the page — a batch can finish with every tab closed, and so can a link walk. A page that
+echoed them back would be claiming a fact it only ever heard from the server, and the one moment it
+could get that wrong is the moment it matters: mid-batch, from a snapshot it joined late. So
+`cardForClip` in `public/js/app/collection.js` doesn't send them.
 
-Tabs still tell each other when the grid changes, over `BroadcastChannel`, so a change is instant in
+A clip that has been saved is never queued again by an `add`, even after it leaves the done list —
+otherwise re-reading a profile you'd half-downloaded would quietly put the saved ones back on the
+queue. The set of ids that have saved outlives the card; only a clear or a restart forgets it, and
+**Download again** is the one thing that deliberately puts a saved clip back.
+
+Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so
-it reaches the tabs sharing this page's grid right now; the server is what makes a change survive a
+it reaches the tabs sharing this page's queue right now; the server is what makes a change survive a
 reload, reach a tab that opens later, or reach a tab in another browser pointed at the same server.
-Both halves are needed — the channel makes a change instant, the server makes it durable.
+Both halves are needed — the channel makes a change instant, the server makes it shared.
 
 What the channel no longer does is carry job progress. Since every tab asks the server for that
 itself, there is nothing for one tab to relay to another, and no tab has to be elected to ask on the
 others' behalf.
+
+---
+
+## The links box's draft
+
+The queue is the server's, and so is the text in the links box (`src/routes/draft.js`,
+`public/js/app/draft.js`) — one string in memory, capped at a megabyte, emptied by a restart exactly
+like the queue is.
+
+It's the one thing on the page that holds text nothing on the server can re-derive: the queue comes
+back from the queue, but the paste that produced it does not. It used to live in `localStorage`, which
+bought the same convenience for a reload and cost two things: a second *browser* on the same server
+couldn't see it, and a draft could outlive the server it was meant for.
+
+The page writes on a 400 ms debounce and once more from `pagehide` with `keepalive` (size-gated,
+because the browser *fails* rather than downgrades a keepalive request over its 64 KiB budget), and
+refuses an over-cap paste locally rather than uploading it to be refused. A sibling's change is adopted
+by re-reading, never merged — but not while the user is in the box or typed in it in the last five
+seconds, because this tab's own write is what announced the change and may not have landed yet. Two
+tabs typing at once is last-write-wins: the server holds one string, has no version number, and has no
+way to tell one tab from another. Merging two half-typed pastes is how a draft ends up containing both
+of them interleaved.
 
 ---
 
@@ -340,8 +381,8 @@ enforces and the other has to describe:
 | --- | --- |
 | `link-retry.js` | the walk, before it buys a clip page for a refused clip; the page, before it hands the walk a list |
 | `link-walk-limits.js` | the walk and the lookup enforce their page and time bounds; the status line quotes them |
-| `collection-limit.js` | the store cuts the grid off at 5,000; the page explains the dropped tail |
-| `grid-insert.js` | the store places new clips in the grid; the page reproduces the same order in its own copy, so the tiles don't jump as a paste arrives a run at a time |
+| `collection-limit.js` | the store cuts the queue and the done list off at 5,000 together; the page explains the dropped tail |
+| `grid-insert.js` | the store places new clips in the queue; the page reproduces the same order in its own copy, so the tiles don't jump as a paste arrives a run at a time |
 
 ---
 

@@ -73,22 +73,23 @@ browser, and the API is documented for `curl`. This is a browser defence, not au
 
 ---
 
-## The clip grid
+## The clip queue
 
-The clip grid the page shows is held on the server, so a reload keeps it, a second tab opens onto the
-same list, and a restart no longer empties it — it lives in `data/collection.json` (under `DATA_DIR`,
-which is `/data/state` in the container). There is one grid per server instance and no login: the app
-binds to loopback by default, so whoever can reach the port is already the same person.
+The queue the page works on is held in the server's memory, so a reload keeps it and a second tab opens
+onto the same list — and a restart empties it, because nothing about it is written to disk. There is one
+queue per server instance and no login: the app binds to loopback by default, so whoever can reach the
+port is already the same person. The links box's draft is held the same way, for the same reason.
 
-It used to be keyed to a random id in a `badge_client` cookie, so each browser had its own grid. That
-bought one thing — Chrome and Firefox on one machine didn't share a list — and cost a cookie, a
+It used to be keyed to a random id in a `badge_client` cookie, so each browser had its own list. That
+bought one thing — Chrome and Firefox on one machine didn't share — and cost a cookie, a
 per-client cap, an idle sweep, and the reasoning to keep them honest. With no login anywhere, the
-cookie was a second lock on a door the cross-site gate already holds shut.
+cookie was a second lock on a door the cross-site gate already holds shut. It also used to be a file in
+`DATA_DIR`, which is what made a queue outlive the machine it was meant for.
 
-The cross-site gate is what protects the grid now: a hostile page can't get a JSON `POST` or
+The cross-site gate is what protects the queue now: a hostile page can't get a JSON `POST` or
 `DELETE` through, so it can't change what's on screen. See the section above.
 
-What the grid is *not* is authentication. Anyone who can reach the port can read and write it, which
+What the queue is *not* is authentication. Anyone who can reach the port can read and write it, which
 is why the port is loopback-only by default. See below.
 
 ---
@@ -169,9 +170,9 @@ Worth stating plainly, so nobody is surprised:
   correct the moment it sits behind a TLS-terminating proxy.
 - **No rate limiting of its own clients.** The server polices its own concurrency toward Medal, not
   requests arriving at it.
-- **The grid is unauthenticated.** There is one grid, and anyone who can reach the port can read it,
-  overwrite it, or clear it. That's a nuisance on a shared machine, not a leak of anything secret —
-  the grid is a working list of clip links, and the clips themselves are public on Medal. It's another
+- **The queue is unauthenticated.** There is one queue, and anyone who can reach the port can read it,
+  change it, or clear it. That's a nuisance on a shared machine, not a leak of anything secret —
+  the queue is a working list of clip links, and the clips themselves are public on Medal. It's another
   reason the published port is the thing to keep at `127.0.0.1`.
 - **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
   addressable by id, and `GET /download` or `GET /profile` *without* an id names whichever job is
