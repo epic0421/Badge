@@ -43,6 +43,9 @@ export { MAX_CARDS };
 /** Where the singleton persists. The Compose files bind-mount this folder read-write. */
 export const COLLECTION_FILE = path.join(DATA_DIR, "collection.json");
 
+/** How many unreadable collection files to keep. See `preserveUnreadable`. */
+const MAX_CORRUPT_BACKUPS = 3;
+
 /**
  * The store.
  *
@@ -90,6 +93,11 @@ export function createCollectionStore({ file = null } = {}) {
    * Moves an unreadable collection file to a timestamped sibling, so the next write doesn't clobber
    * data we couldn't read. If the move itself fails (permissions, a vanished file), that's logged and
    * we still start empty — the grid is a convenience, and a failed rescue must not stop the server.
+   *
+   * Only the newest few rescues are kept. A grid that goes unreadable once (a disk that filled, a
+   * container killed mid-write) and then keeps starting empty produces one sibling per restart forever
+   * — and each is a full serialisation of a grid nobody can read, in the folder the user bind-mounted
+   * for their clips. The newest is the one worth looking at, so older ones go.
    */
   function preserveUnreadable(reason) {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -97,8 +105,35 @@ export function createCollectionStore({ file = null } = {}) {
     try {
       fs.renameSync(file, aside);
       log.warn("collection file was unreadable, moved aside", { file, aside, reason });
+      pruneUnreadable();
     } catch (error) {
       log.warn("could not move the unreadable collection file aside", { file, reason, error });
+    }
+  }
+
+  /**
+   * Deletes all but the newest `MAX_CORRUPT_BACKUPS` rescued files.
+   *
+   * Sorted by name rather than by mtime: the name carries the timestamp the rename used, so the sort
+   * is the same order the rescues happened in and doesn't depend on the filesystem keeping a
+   * modification time we could trust.
+   */
+  function pruneUnreadable() {
+    try {
+      const siblings = fs
+        .readdirSync(path.dirname(file))
+        .filter((name) => name.startsWith(`${path.basename(file)}.corrupt-`))
+        .sort();
+      const stale = siblings.slice(0, Math.max(0, siblings.length - MAX_CORRUPT_BACKUPS));
+      for (const name of stale) {
+        fs.rmSync(path.join(path.dirname(file), name), { force: true });
+      }
+      if (stale.length) {
+        log.info("pruned old collection backups", { file, pruned: stale.length, kept: siblings.length - stale.length });
+      }
+    } catch (error) {
+      // Housekeeping only. A folder we can't list is not a reason to lose the rescue we just made.
+      log.warn("could not prune the unreadable collection backups", { file, error });
     }
   }
 

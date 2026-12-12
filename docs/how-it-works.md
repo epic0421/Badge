@@ -287,6 +287,12 @@ a restart comes back to the same list rather than an empty one. It used to be ke
 cookie, which only separated two browsers on one machine; with no login anywhere and the port
 loopback-only by default, whoever can reach the port is already the same person.
 
+If that file can't be parsed — a container killed mid-write, a disk that filled — the server starts
+empty but first renames the unreadable bytes to a `collection.json.corrupt-<time>` sibling, so the
+next write can't destroy a grid it simply couldn't read. Only the newest three of those are kept: a
+grid that goes unreadable once and then keeps starting empty would otherwise leave one full
+serialisation of an unreadable grid per restart, forever, in the folder the user bind-mounted.
+
 The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the collection knows nothing about either.

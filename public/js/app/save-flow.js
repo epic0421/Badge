@@ -18,6 +18,7 @@
 // that depends on it, including the freeze the grid goes behind while a batch runs.
 
 import { state } from "./state.js";
+import { skipDownloaded, isDownloaded } from "./downloaded.js";
 import { startDownload, watchRunningDownload, clipFromCard, fetchRetryOffer } from "./download.js";
 import { markSaved } from "./collection.js";
 import { createProgress } from "./save-progress.js";
@@ -279,6 +280,26 @@ async function startSave(clips = selectedClips()) {
   await followSave(download, progress);
 }
 
+/**
+ * What to say when a Download press has nothing to take.
+ *
+ * Two different empties, and they need different advice. Nothing is ticked, so the fix is to tick
+ * something. Or things *are* ticked but "Skip downloaded" is holding every one of them back, so the
+ * fix is the checkbox in the header — and saying "tick at least one clip" to someone whose clips are
+ * all ticked is just wrong.
+ *
+ * The summary line already spells this out (see `updateSummary` in ../ui/render.js), so this is a
+ * safety net: the button is disabled whenever a save would take nothing, which means the click
+ * handler normally can't be reached at all. If those two ever drift apart, the sentence is still right.
+ */
+function emptySelectionMessage() {
+  const ticked = state.clips.filter((clip) => clip.selected !== false);
+  if (ticked.length && skipDownloaded() && ticked.every(isDownloaded)) {
+    return "Everything ticked is already downloaded. Untick Skip downloaded to download again.";
+  }
+  return "Tick at least one clip to download.";
+}
+
 async function onSaveClicked() {
   if (saveController) {
     saveController.cancel();
@@ -286,7 +307,7 @@ async function onSaveClicked() {
   }
 
   if (!selectedClips().length) {
-    setStatus("Tick at least one clip to download.");
+    setStatus(emptySelectionMessage());
     return;
   }
 

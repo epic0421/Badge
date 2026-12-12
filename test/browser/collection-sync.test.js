@@ -53,10 +53,12 @@ function harness(clips = [], options = {}) {
   state.clips = clips;
   const announced = [];
   const statuses = [];
+  const caps = [];
   let locked = false;
   const sync = createCollectionSync({
     announce: () => announced.push("collection"),
     setStatus: (text) => statuses.push(text),
+    setCapNotice: (dropped) => caps.push(Number(dropped) || 0),
     isLocked: () => locked,
     ...options,
   });
@@ -64,6 +66,7 @@ function harness(clips = [], options = {}) {
     sync,
     announced,
     statuses,
+    caps,
     lock: () => {
       locked = true;
     },
@@ -271,14 +274,12 @@ test("a write the server capped warns the user how many clips were lost", async 
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch({ respond: () => ({ ok: true, json: async () => ({ clips: [], dropped: 42 }) }) });
   t.after(http.restore);
-  const { sync, statuses } = harness([clip()]);
+  const { sync, caps } = harness([clip()]);
 
   sync.addClips([clip()], "end");
   await settle();
 
-  const warning = statuses.find((text) => text.includes("42"));
-  assert.ok(warning, `expected a warning naming the dropped count, got: ${JSON.stringify(statuses)}`);
-  assert.match(warning, /weren't saved/);
+  assert.deepEqual(caps, [42], "the cap notice names the dropped count");
 });
 
 test("a cap warning only follows an add", async (t) => {
@@ -287,10 +288,11 @@ test("a cap warning only follows an add", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch({ respond: () => ({ ok: true, json: async () => ({ clips: [], dropped: 42 }) }) });
   t.after(http.restore);
-  const { sync, statuses } = harness([clip()]);
+  const { sync, caps, statuses } = harness([clip()]);
 
   sync.removeClip(clip());
   await settle();
+  assert.deepEqual(caps, [], "a remove never touches the cap notice");
   assert.deepEqual(statuses, []);
 });
 

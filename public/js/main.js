@@ -42,6 +42,7 @@ const {
   setClipUrl,
   setLinksWaiting,
   setRetryButton,
+  setCapNotice,
   setSaveButtonMode,
   setAllSelected,
   setFetchButtonMode,
@@ -118,6 +119,7 @@ const tabBridge = createTabBridge({
 const grid = createCollectionSync({
   announce: () => tabBridge.announceCollection(),
   setStatus,
+  setCapNotice,
   isLocked: () => store.get("saving"),
 });
 
