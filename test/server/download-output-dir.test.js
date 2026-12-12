@@ -21,11 +21,13 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "badge-baddir-"));
 const BLOCKER = path.join(ROOT, "not-a-folder");
 fs.writeFileSync(BLOCKER, "a file where a folder needs to be");
 process.env.OUTPUT_DIR = path.join(BLOCKER, "downloads");
+// A throwaway data folder, so the batch reads a settings file of its own rather than the developer's.
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-baddir-data-"));
 
 const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
 
 const clipUrl = "https://cdn.medal.tv/mediac/aaa.mp4?auth=exp=1~hmac=abc";
-const clip = (over = {}) => ({ url: clipUrl, name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+const clip = (over = {}) => ({ url: clipUrl, title: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
 
 async function startServer() {
   const server = http.createServer((request, response) => {
@@ -67,7 +69,7 @@ test("a batch whose output folder can't be made fails the batch and says why", a
   const original = globalThis.fetch;
   globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 });
   try {
-    const started = await server.post([clip({ name: "one" }), clip({ name: "two" })]);
+    const started = await server.post([clip({ title: "one" }), clip({ title: "two" })]);
     assert.equal(started.statusCode, 202, "the batch is accepted; the failure is reported in its snapshot");
     const job = body(started.text).job;
 

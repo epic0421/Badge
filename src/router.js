@@ -59,6 +59,8 @@ export function createRoutes({
   handleLinksCancel,
   handleDraft,
   handleDraftStatus,
+  handleFilenameSettings,
+  handleFilenameSettingsStatus,
   handleCollection,
   serveStatic,
 }) {
@@ -105,6 +107,10 @@ export function createRoutes({
   // nothing to append to a draft and nothing to delete but writing "".
   add("GET", "/draft", { handler: handleDraftStatus });
   add("PUT", "/draft", { handler: handleDraft });
+  // The filename template, one per instance and the only thing written to disk. `PUT` for the same
+  // reason as the draft: it replaces the whole object, and the page sends it on a debounce.
+  add("GET", "/filename-settings", { handler: handleFilenameSettingsStatus });
+  add("PUT", "/filename-settings", { handler: handleFilenameSettings });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);

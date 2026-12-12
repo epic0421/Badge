@@ -9,8 +9,15 @@ import http from "node:http";
 // tests never touch the real ./downloads and can assert on exactly what landed on disk.
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-"));
 process.env.OUTPUT_DIR = OUT_DIR;
+// Same for the data folder: the filename settings are the one thing the server writes to disk, and
+// a batch reads them when it starts, so these tests need a settings file of their own rather than
+// the developer's real one.
+const SETTINGS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-data-"));
+process.env.DATA_DIR = SETTINGS_DIR;
 
 const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
+const { filenameSettings } = await import("../../src/settings/filename-settings.js");
+const { zonedParts } = await import("../../shared/timezone.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -66,8 +73,13 @@ function streamingResponse(chunks) {
   return new Response(stream, { status: 200 });
 }
 
-/** Runs handleDownload against a real socket, returning status, headers and the raw body. */
-function callDownload(payload, tzOffset, contentType = "application/json") {
+/**
+ * Runs handleDownload against a real socket, returning status, headers and the raw body.
+ *
+ * `timeZone` is the value of the `x-badge-tz` header — an IANA zone name, or undefined to send no
+ * header at all (which means "use the server's own zone").
+ */
+function callDownload(payload, timeZone, contentType = "application/json") {
   return new Promise((resolve, reject) => {
     const server = http.createServer((request, response) => {
       handleDownload(request, response).catch(reject);
@@ -75,7 +87,7 @@ function callDownload(payload, tzOffset, contentType = "application/json") {
     server.listen(0, "127.0.0.1", () => {
       const body = typeof payload === "string" ? payload : JSON.stringify(payload);
       const headers = { "content-type": contentType, "content-length": Buffer.byteLength(body) };
-      if (tzOffset !== undefined) headers["x-badge-tz"] = String(tzOffset);
+      if (timeZone !== undefined) headers["x-badge-tz"] = String(timeZone);
       const req = http.request(
         {
           host: "127.0.0.1",
@@ -104,7 +116,23 @@ function callDownload(payload, tzOffset, contentType = "application/json") {
   });
 }
 
-const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+/**
+ * A clip as the page sends it. There is no `name` field: the server builds each file's name when the
+ * batch starts, from the stored template and these fields (see `createJob` in
+ * ../../src/jobs/download-jobs.js), so a test that wants a clip called "a" gives it the title "a".
+ */
+const clip = (over = {}) => ({ url: clipUrl("aaa"), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+
+/**
+ * The template these tests name files with: the title on its own.
+ *
+ * Set once, at the top of the file, so every assertion below is about one part rather than about how
+ * five parts join up — that's shared/filename.test.js's job. It's written through the real store, so
+ * it lands in this test's own throwaway settings file and the batch reads it the same way a real
+ * batch does.
+ */
+const TITLE_ONLY = { order: ["game", "username", "title", "date", "time"], enabled: ["title"], dateFormat: "iso" };
+filenameSettings.set(TITLE_ONLY);
 
 /** The single JSON answer a route gives. */
 const body = (text) => JSON.parse(text);
@@ -116,8 +144,8 @@ const body = (text) => JSON.parse(text);
  * the same way the browser does. Polling is also what proves the point of the design — the answer
  * is complete on its own, so nothing is missed by asking on a timer.
  */
-async function runBatch(payload, tzOffset) {
-  const started = await callDownload(payload, tzOffset);
+async function runBatch(payload, timeZone) {
+  const started = await callDownload(payload, timeZone);
   assert.equal(started.statusCode, 202, `batch was refused: ${started.text}`);
   const job = body(started.text).job;
 
@@ -200,14 +228,16 @@ test("a successful download writes the file to disk and reports it in the snapsh
   const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
   const cdn = stubCdn(() => videoResponse(bytes));
   try {
-    const { started, snapshot } = await runBatch([clip({ name: "my clip" })]);
+    const { started, snapshot } = await runBatch([clip({ title: "my clip" })]);
     assert.match(started.job, /^[0-9a-f]{24}$/, "the POST names the batch it started");
     assert.deepEqual(
       { total: snapshot.total, done: snapshot.done, failed: snapshot.failed, running: snapshot.running },
       { total: 1, done: 1, failed: 0, running: false },
     );
 
-    const written = fs.readFileSync(batchFile("my clip.mp4"));
+    // The title's space became a hyphen on the way in — `clean` in shared/filename.js, the same code
+    // the panel's preview runs, so the name on disk is the name the user was shown.
+    const written = fs.readFileSync(batchFile("my-clip.mp4"));
     assert.deepEqual([...written], [...bytes]);
   } finally {
     cdn.restore();
@@ -227,7 +257,7 @@ test("the signal handed to the CDN is a real AbortSignal", async () => {
     return streamingResponse([bytes.slice(0, 3), bytes.slice(3)]);
   });
   try {
-    const { snapshot } = await runBatch([clip({ name: "streamed" })]);
+    const { snapshot } = await runBatch([clip({ title: "streamed" })]);
     assert.ok(sawSignal, "the CDN fetch should receive a signal");
     assert.equal(typeof sawSignal.addEventListener, "function", "signal must be a real AbortSignal");
     assert.ok(sawSignal instanceof AbortSignal, "signal must be an AbortSignal");
@@ -244,7 +274,7 @@ test("the saved file's modified time is the clip's original date", async () => {
   const cdn = stubCdn(() => videoResponse(new Uint8Array([9, 9, 9])));
   const date = "2019-03-04T05:06:07.000Z";
   try {
-    await runBatch([clip({ name: "dated", date })]);
+    await runBatch([clip({ title: "dated", date })]);
     const stat = fs.statSync(batchFile("dated.mp4"));
     assert.equal(stat.mtimeMs, new Date(date).getTime());
   } finally {
@@ -257,7 +287,7 @@ test("duplicate titles get unique names instead of overwriting", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    await runBatch([clip({ name: "same" }), clip({ name: "same" }), clip({ name: "same" })]);
+    await runBatch([clip({ title: "same" }), clip({ title: "same" }), clip({ title: "same" })]);
     const names = batchFiles();
     assert.deepEqual(names, ["same.mp4", "same_1.mp4", "same_2.mp4"]);
   } finally {
@@ -266,12 +296,72 @@ test("duplicate titles get unique names instead of overwriting", async () => {
   }
 });
 
+test("a batch names its files from the stored settings, with no page attached", async () => {
+  // The reason the settings moved to the server at all. A save runs on the server's clock and can
+  // finish with every tab closed, so the names have to be decided by something that's still there —
+  // which means this test asks for the batch and then never asks again: no `GET`, no snapshot, no
+  // page. The files on disk are the only evidence.
+  cleanup();
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  // A template the page could never have produced by accident: title and game, reversed order, dotted
+  // date. If the batch were naming files off anything but the stored settings, these names wouldn't
+  // match.
+  const stored = filenameSettings.set({
+    order: ["time", "date", "title", "username", "game"],
+    enabled: ["game", "date", "title"],
+    dateFormat: "dotted",
+  });
+  assert.ok(stored.ok, "the template has to be one the store accepts");
+  // And it really is on disk, in the data folder — which is what makes it survive a restart, and what
+  // the Docker mount is for.
+  assert.ok(
+    fs.existsSync(path.join(SETTINGS_DIR, "settings.json")),
+    "the settings must be persisted under DATA_DIR, not only held in memory",
+  );
+  try {
+    const started = await callDownload(
+      [clip({ title: "First", game: "minecraft", date: "2024-07-04T20:00:00.000Z" })],
+      "America/Los_Angeles",
+    );
+    assert.equal(started.statusCode, 202);
+
+    const names = await waitForFiles(2000);
+    // The pieces come out in the *order* the settings give, filtered to the enabled parts — so date,
+    // title, game here. The date and time are Los Angeles wall-clock (July, so UTC-7), not UTC's
+    // 20:00 and not the server's zone.
+    assert.deepEqual(names, ["04.07.2024_First_Minecraft.mp4"]);
+  } finally {
+    cdn.restore();
+    cleanup();
+    filenameSettings.set(TITLE_ONLY);
+  }
+});
+
+/**
+ * Waits for the batch to have written its files, without asking the server about it.
+ *
+ * Deliberately not a poll: the point of the test above is that nothing is attached, so the only way
+ * to learn the batch finished is to look at the folder it writes into.
+ */
+async function waitForFiles(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const dirs = fs.readdirSync(OUT_DIR, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    if (dirs.length === 1) {
+      const files = fs.readdirSync(path.join(OUT_DIR, dirs[0].name));
+      if (files.length) return files.sort();
+    }
+    if (Date.now() >= deadline) return fs.readdirSync(OUT_DIR).length ? batchFiles() : [];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 test("a batch is saved into one dated subfolder named for the fetch time", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
     const before = new Date();
-    await runBatch([clip({ name: "a" }), clip({ name: "b" })]);
+    await runBatch([clip({ title: "a" }), clip({ title: "b" })]);
     const dated = fs.readdirSync(OUT_DIR);
     assert.equal(dated.length, 1, "one dated folder per batch");
     // YYYY-MM-DD_HH.MM.SS — the same shape as the default filename's date and time.
@@ -288,44 +378,59 @@ test("a batch is saved into one dated subfolder named for the fetch time", async
   }
 });
 
-test("the folder stamp uses the client's UTC offset, not the server's zone", async () => {
+test("the folder stamp uses the client's zone, not the server's", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    // 480 == getTimezoneOffset() for UTC-8. The folder should be stamped with that user's wall
-    // clock — 8h behind the UTC instant — regardless of the server's own zone.
-    const offset = 480;
+    // Kiritimati is UTC+14 year-round, so it's the widest fixed offset a real populated zone has:
+    // its wall clock is 14 hours ahead of the UTC instant whatever the server's own zone happens to
+    // be. A minute offset could have said the same thing — but only for the half the year in which
+    // it was true, which is the whole reason the header carries a name.
+    const zone = "Pacific/Kiritimati";
     const before = new Date();
-    await runBatch([clip({ name: "a" })], offset);
+    await runBatch([clip({ title: "a" })], zone);
     const after = new Date();
 
     const folder = fs.readdirSync(OUT_DIR)[0];
     assert.match(folder, /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}$/);
-
-    // The stamp is read back as UTC, because fetchStamp emits UTC calendar fields once it has
-    // shifted the instant onto the user's wall clock. Parsing it as a *local* instant would make
-    // this assertion depend on the server's own TZ — which is exactly the coupling that let the
-    // double-shift slip through when the container stopped running in UTC.
-    const [y, mo, d] = folder.slice(0, 10).split("-").map(Number);
-    const [h, mi, s] = folder.slice(11).split(".").map(Number);
-    const stamped = Date.UTC(y, mo - 1, d, h, mi, s);
-    const lower = before.getTime() - offset * 60_000 - 1000;
-    const upper = after.getTime() - offset * 60_000 + 1000;
-    assert.ok(stamped >= lower && stamped <= upper, `stamp ${folder} not shifted by ${offset}m`);
+    // Built through the same helper the server uses, so this asserts on the *zone* rather than on an
+    // arithmetic offset — and reading the stamp back as a local instant would make the test depend on
+    // the server's own TZ, which is exactly the coupling that let a double-shift slip through before.
+    assert.ok(stampIn(before, zone) <= folder && folder <= stampIn(new Date(after.getTime() + 1000), zone), `stamp ${folder} is not ${zone}'s wall clock`);
   } finally {
     cdn.restore();
     cleanup();
   }
 });
 
-test("a hostile name cannot escape the output folder", async () => {
+test("a zone the server doesn't recognise names the batch in UTC rather than failing it", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    await runBatch([clip({ name: "../../../../etc/pwned" })]);
+    const before = new Date();
+    await runBatch([clip({ title: "a" })], "Not/AZone");
+    const after = new Date();
+
+    const folder = fs.readdirSync(OUT_DIR)[0];
+    // UTC, not the server's own zone and not a crash: a page that sent something silly still gets its
+    // clips, into a folder whose name is at least honest about the clock it came from.
+    assert.ok(stampIn(before, "UTC") <= folder && folder <= stampIn(new Date(after.getTime() + 1000), "UTC"), `stamp ${folder} is not UTC`);
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
+test("a hostile title cannot escape the output folder", async () => {
+  cleanup();
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    await runBatch([clip({ title: "../../../../etc/pwned" })]);
     // Nothing should have been written outside the batch's dated folder, and the clip lands as a
-    // bare basename inside it — the traversal dots must not carry through to the file name.
-    assert.deepEqual(batchFiles(), ["pwned.mp4"]);
+    // bare basename inside it. The traversal is now stripped by `clean` in shared/filename.js rather
+    // than by the writer, because the writer builds the name itself — which is the stronger position:
+    // there is no longer a client-supplied filename for it to be taken in by.
+    assert.deepEqual(batchFiles(), ["etcpwned.mp4"]);
     // OUT_DIR holds only the dated folder we made; no stray file escaped to the top level.
     assert.ok(fs.readdirSync(OUT_DIR, { withFileTypes: true }).every((e) => e.isDirectory()));
   } finally {
@@ -342,9 +447,9 @@ test("a clip that fails is reported and skipped; the batch continues", async () 
   });
   try {
     const { snapshot } = await runBatch([
-      clip({ name: "good1", url: clipUrl("good1") }),
-      clip({ name: "bad", url: clipUrl("bad") }),
-      clip({ name: "good2", url: clipUrl("good2") }),
+      clip({ title: "good1", url: clipUrl("good1") }),
+      clip({ title: "bad", url: clipUrl("bad") }),
+      clip({ title: "good2", url: clipUrl("good2") }),
     ]);
     assert.deepEqual(
       { total: snapshot.total, done: snapshot.done, failed: snapshot.failed, running: snapshot.running },
@@ -378,7 +483,7 @@ test("a stale url is retried once against the authoritative clip endpoint", asyn
   });
   try {
     const { snapshot } = await runBatch([
-      clip({ name: "recovered", url: clipUrl("stale"), link: "https://medal.tv/clips/stale" }),
+      clip({ title: "recovered", url: clipUrl("stale"), link: "https://medal.tv/clips/stale" }),
     ]);
     assert.equal(snapshot.done, 1, "the clip should recover and finish");
     assert.ok(fs.existsSync(batchFile("recovered.mp4")));
@@ -401,8 +506,8 @@ test("a clip the page never resolved is looked up here, not refused for the whol
   });
   try {
     const { started, snapshot } = await runBatch([
-      clip({ name: "unresolved", url: "", link: "https://medal.tv/clips/aaa" }),
-      clip({ name: "known", url: clipUrl("known") }),
+      clip({ title: "unresolved", url: "", link: "https://medal.tv/clips/aaa" }),
+      clip({ title: "known", url: clipUrl("known") }),
     ]);
     // Before, one empty url answered the whole request with a 400 and wrote nothing at all.
     assert.equal(started.total, 2, `batch was refused: ${JSON.stringify(started)}`);
@@ -426,7 +531,7 @@ test("a batch never files itself into a dated folder that already exists", async
       const stamp = localStamp(new Date());
       fs.mkdirSync(path.join(OUT_DIR, stamp), { recursive: true });
 
-      await runBatch([clip({ name: "a" })]);
+      await runBatch([clip({ title: "a" })]);
 
       const landed = fs
         .readdirSync(OUT_DIR, { withFileTypes: true })
@@ -448,6 +553,12 @@ test("a batch never files itself into a dated folder that already exists", async
   }
 });
 
+/** The batch folder's stamp for `date`, as it would read in `zone`. Fixed width, so strings compare. */
+function stampIn(date, zone) {
+  const p = zonedParts(date, zone);
+  return `${p.year}-${p.month}-${p.day}_${p.hour}.${p.minute}.${p.second}`;
+}
+
 /** Mirrors the server's folder stamp: local wall-clock time, dots between the time parts. */
 function localStamp(date) {
   const p = (n) => String(n).padStart(2, "0");
@@ -460,7 +571,7 @@ test("the legacy data=<json> form body is refused", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    const body = `data=${encodeURIComponent(JSON.stringify([clip({ name: "form" })]))}`;
+    const body = `data=${encodeURIComponent(JSON.stringify([clip({ title: "form" })]))}`;
     const result = await callDownload(body, undefined, "application/x-www-form-urlencoded");
     assert.equal(result.statusCode, 400);
     assert.equal(cdn.asked.length, 0, "a refused body must not reach the CDN");

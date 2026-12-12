@@ -1,0 +1,195 @@
+// The filename settings: one small object, held by the server, written to disk.
+//
+// They used to live in `localStorage`, which is what made the same clip name differently in two
+// browsers on one machine — and, once the batch runs on the server's clock, made the server unable
+// to say what a clip would be called at all. A save can now finish with every tab closed, so the
+// thing that decides the names has to be somewhere that's still there.
+//
+// So: one object, `{ order, enabled, dateFormat }`, one file, one instance. Unlike the queue and the
+// links box's draft — which are memory only, because losing a few minutes of work costs a re-paste —
+// these are a preference someone set deliberately and would have to work out again from scratch.
+// That's the whole test for what belongs here: a restart may empty the queue, but it shouldn't
+// quietly change what your files are called.
+//
+// The rules themselves (what a valid object is, and what a name looks like) live in
+// ../../shared/filename.js, because the panel has to preview the same name the server will write.
+// This file only owns *storage*: read it, check it, write it back without ever leaving a half-file.
+
+import fs from "node:fs";
+import path from "node:path";
+
+import { DATA_DIR } from "../config.js";
+import { createLogger } from "../log.js";
+import { DEFAULT_SETTINGS, validateSettings } from "../../shared/filename.js";
+
+const log = createLogger("settings");
+
+/** Where the singleton persists. The Compose files bind-mount this folder read-write. */
+export const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+
+/** How many unreadable settings files to keep. See `preserveUnreadable`. */
+const MAX_CORRUPT_BACKUPS = 3;
+
+/** The settings as they sit on disk, so a caller can't be handed the stored object to write into. */
+const copy = (settings) => ({
+  order: [...settings.order],
+  enabled: [...settings.enabled],
+  dateFormat: settings.dateFormat,
+});
+
+/**
+ * The store.
+ *
+ * @param {{ file?: string | null }} [options] `file` to persist to, or null for a purely in-memory
+ *   store (what the tests use when they only care about validation). A new instance re-reads the
+ *   file, which is what "survives a restart" means here.
+ */
+export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
+  /** The settings this instance serves. Always valid — nothing reaches here that didn't validate. */
+  let current = copy(DEFAULT_SETTINGS);
+
+  if (file) load();
+
+  /**
+   * Reads the file once, at boot.
+   *
+   * Three outcomes, and only the middle one is interesting: no file (a first run — keep the
+   * defaults), an unparseable file (a crash mid-write, a disk that filled — rescue it and keep the
+   * defaults), and a file that reads but isn't settings (a hand-edit that got away, or a future
+   * version's shape — keep the defaults and say so).
+   */
+  function load() {
+    let raw;
+    try {
+      raw = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      if (error?.code !== "ENOENT") log.warn("could not read the settings file, using the defaults", { file, error });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // The one case where the file holds settings we simply can't read. Starting with the defaults
+      // is right, but the first write would then overwrite it and destroy the only copy of what the
+      // user had — so move it aside first, both to keep it for a human and to make clear the
+      // settings didn't just vanish.
+      preserveUnreadable("not valid JSON");
+      return;
+    }
+
+    const checked = validateSettings(parsed);
+    if (!checked.ok) {
+      // Readable, so not data worth rescuing — but worth a line, because "my settings went back to
+      // the defaults" is otherwise indistinguishable from the file never having been written.
+      log.warn("the settings file was not a settings object, using the defaults", { file, reason: checked.message });
+      return;
+    }
+    current = checked.settings;
+  }
+
+  /**
+   * Moves an unreadable settings file to a timestamped sibling, so the next write doesn't clobber
+   * data we couldn't read. If the move itself fails (permissions, a vanished file) that's logged and
+   * we still start with the defaults — a preference file is not a reason the server can't start.
+   *
+   * Only the newest few rescues are kept. A file that goes unreadable once and then keeps starting
+   * with defaults produces one sibling per restart forever, in the folder the user bind-mounted for
+   * their clips. The newest is the one worth looking at, so older ones go.
+   */
+  function preserveUnreadable(reason) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const aside = `${file}.corrupt-${process.pid}-${stamp}`;
+    try {
+      fs.renameSync(file, aside);
+      log.warn("settings file was unreadable, moved aside", { file, aside, reason });
+      pruneUnreadable();
+    } catch (error) {
+      log.warn("could not move the unreadable settings file aside", { file, reason, error });
+    }
+  }
+
+  /**
+   * Deletes all but the newest `MAX_CORRUPT_BACKUPS` rescued files.
+   *
+   * Sorted by name rather than by mtime: the name carries the timestamp the rename used, so the sort
+   * is the order the rescues happened in and doesn't depend on the filesystem keeping a modification
+   * time we could trust.
+   */
+  function pruneUnreadable() {
+    try {
+      const siblings = fs
+        .readdirSync(path.dirname(file))
+        .filter((name) => name.startsWith(`${path.basename(file)}.corrupt-`))
+        .sort();
+      const stale = siblings.slice(0, Math.max(0, siblings.length - MAX_CORRUPT_BACKUPS));
+      for (const name of stale) fs.rmSync(path.join(path.dirname(file), name), { force: true });
+      if (stale.length) {
+        log.info("pruned old settings backups", { file, pruned: stale.length, kept: siblings.length - stale.length });
+      }
+    } catch (error) {
+      // Housekeeping only. A folder we can't list is not a reason to lose the rescue we just made.
+      log.warn("could not prune the unreadable settings backups", { file, error });
+    }
+  }
+
+  /**
+   * Serialises the settings to disk atomically: write a temp file, then rename over the target.
+   *
+   * Returns whether the write landed, so the route can be honest about what it stored. A rename
+   * within one directory is atomic on any filesystem Docker or a plain host will use, so a crash
+   * mid-write leaves either the old file or the new one — never the half-file that `load` would
+   * then have to rescue.
+   */
+  function writeSync() {
+    if (!file) return true;
+    const body = `${JSON.stringify(current)}\n`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, body, { mode: 0o600 });
+      fs.renameSync(tmp, file);
+      return true;
+    } catch (error) {
+      // The settings are a convenience, not a database: a failed write costs the user their
+      // preference on the next restart, not the clips they've already saved. Surface it, and keep
+      // serving from memory so this session still names files the way they asked.
+      log.error("could not save the filename settings", { file, error });
+      return false;
+    }
+  }
+
+  return {
+    /** The settings, as a copy — the stored object is never handed out to be written into. */
+    get() {
+      return copy(current);
+    },
+
+    /**
+     * Checks `raw`, and stores it if it's valid.
+     *
+     * Returns `{ ok, settings, message }`: `settings` is what the server now holds, and `message` is
+     * the sentence a `400` should carry. The write happens only after the check, so a refused body
+     * leaves the stored settings untouched — that's what lets the page put its panel back.
+     */
+    set(raw) {
+      const checked = validateSettings(raw);
+      if (!checked.ok) return { ok: false, message: checked.message, settings: copy(current) };
+
+      current = checked.settings;
+      const saved = writeSync();
+      log.info("filename settings saved", {
+        file: file ?? "(memory)",
+        order: current.order.join(","),
+        enabled: current.enabled.length,
+        dateFormat: current.dateFormat,
+        saved,
+      });
+      return { ok: true, settings: copy(current) };
+    },
+  };
+}
+
+/** The one store this instance serves. */
+export const filenameSettings = createFilenameSettingsStore();

@@ -27,6 +27,7 @@ import { readJsonBody, sendError, sendJson, resolveJobParam, BodyTooLargeError }
 import { MAX_CARD_BYTES } from "../collection/cards.js";
 import { MAX_CARDS } from "../collection/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
+import { isValidTimeZone } from "../../shared/timezone.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 // A save is a subset of the grid, so the largest batch the page can build is the largest grid it
@@ -83,7 +84,7 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  const { ok, job, reason } = startJob(clips, readTzOffset(request));
+  const { ok, job, reason } = startJob(clips, readTimeZone(request));
   if (!ok) {
     // A batch is already in flight, or this server is on its way out. Both are refusals, but a page
     // that shows "a download is already running" during a shutdown sends the user waiting for a
@@ -146,15 +147,25 @@ export async function handleDownloadCancel(request, response, url) {
 }
 
 /**
- * Reads the browser's UTC offset (its `getTimezoneOffset()`, in minutes) from the `x-badge-tz`
- * header, so the batch folder can be stamped in the user's wall-clock time even when this server
- * runs in another zone. Absent or non-numeric means "use the server's own time".
+ * Reads the browser's IANA zone name from the `x-badge-tz` header, so both the file names' date and
+ * time and the batch folder's stamp are in the user's wall-clock time even when this server runs in
+ * another zone. `Intl` supplies the name (`resolvedOptions().timeZone`), so it carries daylight
+ * saving — which a UTC offset in minutes could not, since one offset is a fact about one moment
+ * rather than about a place.
+ *
+ * Three answers, and they're deliberately different:
+ *   - a name this runtime recognises — that zone;
+ *   - a header that isn't a name (`480`, `UTC+8`, a probe) — `UTC`, because the client tried to say
+ *     something and said it wrongly, so guessing its zone from the server's clock would be a guess
+ *     about a place nobody named;
+ *   - no header at all — null, meaning "the server's own zone", which is what a scripted client that
+ *     has no opinion about zones gets.
  */
-function readTzOffset(request) {
+function readTimeZone(request) {
   const raw = request.headers?.["x-badge-tz"];
   const value = Array.isArray(raw) ? raw[0] : raw;
-  const offset = Number(value);
-  return Number.isFinite(offset) ? offset : undefined;
+  if (value === undefined || value === "") return null;
+  return isValidTimeZone(value) ? value.trim() : "UTC";
 }
 
 /**

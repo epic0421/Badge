@@ -64,8 +64,6 @@ export function sanitizeCard(raw) {
 
   return {
     title: text(raw.title, MAX_TITLE_CHARS),
-    // The page's own filename stem, so a restored card can preview the name it will be saved under.
-    name: text(raw.name, MAX_TITLE_CHARS),
     game: text(raw.game, 100),
     username: text(raw.username, 100),
     thumbnail: text(raw.thumbnail, MAX_URL_CHARS),

@@ -22,14 +22,17 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { OUTPUT_DIR, SAVE_CONCURRENCY_CLIPS } from "../config.js";
+import { OUTPUT_DIR, SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { writeClipToDisk } from "../cdn/stream.js";
 import { runPool } from "../utils/concurrency.js";
 import { realVideoUrl } from "../medal/clip-url.js";
 import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
+import { buildFilename } from "../../shared/filename.js";
+import { resolveTimeZone, zonedParts } from "../../shared/timezone.js";
 import { collectionStore } from "../collection/store.js";
+import { filenameSettings } from "../settings/filename-settings.js";
 import { createJobStore } from "./job-store.js";
 import { createLogger, redactUrl } from "../log.js";
 
@@ -54,17 +57,25 @@ let shuttingDown = false;
  * A job: the clips to fetch, the counters a page reads from its snapshot, and the clips currently
  * in flight. Nothing here is tied to a request — a job nobody ever asks about still runs to
  * completion, which is the entire point.
+ *
+ * `timeZone` is the requesting browser's IANA zone name (see `readTimeZone` in ../routes/download.js),
+ * or null for "this server's own zone". It decides both the file names' date and time and the batch
+ * folder's stamp, so a user in another zone from the container gets names and a folder in the time
+ * they'd read on their own clock.
  */
-function createJob(clips, tzOffset) {
+function createJob(clips, timeZone) {
   // Names are assigned serially up front so two clips sharing a title never race for the same
-  // file, and each is a bare basename so a hostile `name` can't escape the output folder.
+  // file, and each is a bare basename so a hostile clip field can't escape the output folder.
   const used = new Set();
   const job = store.createJob(crypto.randomBytes(12).toString("hex"));
   job.status = "running"; // "running" | "done" | "cancelled"
-  // Minutes behind UTC the requesting browser reported, so the batch folder is stamped in the
-  // user's wall-clock time even when this server runs in a different zone than they do.
-  job.tzOffset = Number.isFinite(tzOffset) ? clampTzOffset(tzOffset) : null;
-  job.tasks = clips.map((clip, index) => ({ clip, index, fileName: uniqueFileName(clip.name, used) }));
+  // Resolved once, here, rather than per clip: an unusable name falls back to UTC and every clip in
+  // the batch has to agree about which fallback it got.
+  job.timeZone = resolveTimeZone(timeZone, TIMEZONE);
+  // The template is read the moment the batch starts, not per clip: a batch that changed names
+  // halfway through would file some clips under settings the user never pressed Download with.
+  const settings = filenameSettings.get();
+  job.tasks = clips.map((clip, index) => ({ clip, index, fileName: uniqueFileName(buildFilename(clip, settings, job.timeZone), used) }));
   job.total = clips.length;
   job.done = 0;
   job.failed = 0;
@@ -92,7 +103,7 @@ export function findJob(id) {
  * answer the request that started the job: a caller that starts a job and replies in the same tick
  * can't be polled before the job exists.
  */
-export function startJob(clips, tzOffset) {
+export function startJob(clips, timeZone) {
   store.sweep();
 
   // A batch asked for during shutdown would never get to finish, so it's refused rather than
@@ -101,7 +112,7 @@ export function startJob(clips, tzOffset) {
   if (shuttingDown) return { ok: false, reason: "stopping" };
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
-  const job = store.add(createJob(clips, tzOffset));
+  const job = store.add(createJob(clips, timeZone));
   log.info("batch started", { job: job.id, clips: job.total });
   // Deliberately not awaited: the batch outlives the request that started it. runBatch never
   // rejects, so there's nothing here that can become an unhandled rejection.
@@ -197,7 +208,7 @@ async function runBatch(job) {
   const { signal } = job.controller;
   let dir;
   try {
-    dir = await batchOutputDir(job.tzOffset);
+    dir = await batchOutputDir(job.timeZone);
   } catch (error) {
     failBatch(job, error?.message || String(error));
     return;
@@ -238,8 +249,8 @@ async function runBatch(job) {
  *
  * Rejects when the folder can't be made, which `runBatch` turns into a failed batch.
  */
-async function batchOutputDir(tzOffset) {
-  const stamp = fetchStamp(new Date(), tzOffset);
+async function batchOutputDir(timeZone) {
+  const stamp = fetchStamp(new Date(), timeZone);
   for (let n = 0; ; n += 1) {
     const name = n === 0 ? stamp : `${stamp}_${n}`;
     const dir = path.join(OUTPUT_DIR, name);
@@ -266,28 +277,19 @@ async function batchOutputDir(tzOffset) {
 /**
  * `2026-12-07_02.55.13` — date and time, filename-safe, matching the default filename parts.
  *
- * `tzOffset` is the requesting browser's UTC offset in minutes (its `getTimezoneOffset()`, so
- * positive for zones behind UTC). When present, the instant is shifted into that zone and the parts
- * read as **UTC** — the shift has already moved the instant onto the user's wall clock, so reading
- * local fields would apply the server's own zone a second time. That double-shift is easy to miss
- * because it cancels out when the server runs in UTC; it surfaces the moment `process.env.TZ` is
- * something else (config.js sets it from the `TZ` setting), which is exactly the Docker default.
+ * `timeZone` is an IANA zone name — the requesting browser's, or this server's own when the caller
+ * didn't send one (see `readTimeZone` in ../routes/download.js). The fields are read through
+ * `Intl` in that zone, so the stamp is that zone's wall clock whatever `process.env.TZ` happens to
+ * be.
  *
- * Without an offset there's nothing to shift, so the server's own local time is used.
+ * It used to take a UTC offset in minutes and shift the instant, then read the shifted instant's
+ * **UTC** fields — a two-step that cancelled out only when the server ran in UTC, and that was wrong
+ * for half the year in any zone with daylight saving, because one offset is a fact about one moment
+ * rather than about a place.
  */
-function fetchStamp(date, tzOffset) {
-  const p = (n) => String(n).padStart(2, "0");
-  if (Number.isFinite(tzOffset)) {
-    const shifted = new Date(date.getTime() - tzOffset * 60_000);
-    return `${shifted.getUTCFullYear()}-${p(shifted.getUTCMonth() + 1)}-${p(shifted.getUTCDate())}_${p(shifted.getUTCHours())}.${p(shifted.getUTCMinutes())}.${p(shifted.getUTCSeconds())}`;
-  }
-  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}.${p(date.getMinutes())}.${p(date.getSeconds())}`;
-}
-
-/** Keeps a client-supplied UTC offset sane: whole minutes within the real range of zones. */
-function clampTzOffset(offset) {
-  const minutes = Math.round(offset);
-  return Math.max(-14 * 60, Math.min(14 * 60, minutes));
+function fetchStamp(date, timeZone) {
+  const p = zonedParts(date, resolveTimeZone(timeZone, TIMEZONE));
+  return `${p.year}-${p.month}-${p.day}_${p.hour}.${p.minute}.${p.second}`;
 }
 
 /**
@@ -303,7 +305,7 @@ async function runTask(job, task, dir) {
   const progress = makeProgressReporter(job, index, fileName);
   const { signal } = job.controller;
 
-  track(job, { index, name: clip.name, file: fileName, status: "start" });
+  track(job, { index, name: clip.title, file: fileName, status: "start" });
   log.debug("clip started", { job: job.id, index, file: fileName });
   const startedAt = Date.now();
   try {
@@ -343,7 +345,7 @@ async function runTask(job, task, dir) {
     // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
     // long batch, which is otherwise invisible from outside a container.
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
-    track(job, { index, name: clip.name, file: fileName, status: "done", bytes });
+    track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
   } catch (error) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
     // Aborting a job throws for every clip it had in flight; those aren't failures, they're clips
@@ -364,7 +366,7 @@ async function runTask(job, task, dir) {
         url: redactUrl(clip.url),
         error: error.message,
       });
-      track(job, { index, name: clip.name, file: fileName, status: "error", error: error.message });
+      track(job, { index, name: clip.title, file: fileName, status: "error", error: error.message });
     }
   }
 }
@@ -396,8 +398,6 @@ function cardFor(task) {
     index: task.index,
     file: task.fileName,
     title: text(clip.title, MAX_TITLE_CHARS),
-    // The page's own filename stem, so a restored card can preview the name it was saved under.
-    name: text(clip.name, MAX_TITLE_CHARS),
     game: text(clip.game, 100),
     username: text(clip.username, 100),
     thumbnail: text(clip.thumbnail, MAX_URL_CHARS),
@@ -481,16 +481,16 @@ function track(job, event) {
 }
 
 /**
- * Turns a clip title into a unique, safe `<base>.mp4` filename within the output folder. Only the
- * final path component of the title is used and all path separators and control characters are
- * stripped, so the result can never be a path that leaves the folder. `used` tracks names already
- * handed out in this batch so duplicates get a numeric suffix instead of overwriting each other.
+ * Turns a built stem into a unique, safe `<base>.mp4` filename within the output folder. Only the
+ * final path component is used and all path separators and control characters are stripped, so the
+ * result can never be a path that leaves the folder. `used` tracks names already handed out in this
+ * batch so duplicates get a numeric suffix instead of overwriting each other.
  *
  * The base is bounded in *bytes*, not characters: a path component may be at most 255 bytes of UTF-8
  * on Linux and macOS, and 120 CJK characters is 360 bytes. Trimming by character count let the final
- * rename fail with ENAMETOOLONG — after the clip had already been downloaded in full. The browser
- * trims to the same number before it asks, so this is the backstop for a scripted client that skips
- * the page.
+ * rename fail with ENAMETOOLONG — after the clip had already been downloaded in full.
+ * `buildFilename` already trims to the same number, so this is the backstop that keeps the promise
+ * whatever the stem's provenance turns out to be.
  */
 function uniqueFileName(name, used) {
   let base = String(name ?? "")

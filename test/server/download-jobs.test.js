@@ -21,6 +21,9 @@ process.env.SAVE_CONCURRENCY = "1";
 
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-"));
 process.env.OUTPUT_DIR = OUT_DIR;
+// The filename settings are the one thing the server writes to disk, and a batch reads them when it
+// starts — so point them at a throwaway file rather than the developer's real one.
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-data-"));
 
 const { handleDownload, handleDownloadStatus, handleDownloadCancel } = await import("../../src/routes/download.js");
 // The queue the save moves cards out of itself. It's the module singleton (the same one `runTask`
@@ -131,7 +134,17 @@ const brokenCdn = () => async (url, options) => {
   throw new Error("CDN responded 403");
 };
 
-const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+/**
+ * A clip as the page sends it. No `name`: the server builds each file's name when the batch starts,
+ * from the stored template and these fields, so a test that wants a file called "one.mp4" gives the
+ * clip the title "one" and leaves the store on the title-only template set below.
+ */
+const clip = (over = {}) => ({ url: clipUrl("aaa"), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+
+// The template these tests name files with: the title alone, so each assertion is about one thing.
+await import("../../src/settings/filename-settings.js").then(({ filenameSettings }) =>
+  filenameSettings.set({ order: ["game", "username", "title", "date", "time"], enabled: ["title"], dateFormat: "iso" }),
+);
 
 const body = (text) => JSON.parse(text);
 
@@ -200,7 +213,7 @@ async function withCdn(cdn, run) {
 
 test("a POST answers 202 with a snapshot naming the job, and the batch finishes on the server's clock", async () => {
   await withCdn(videoCdn(), async (server) => {
-    const { started, job } = await start(server, [clip({ name: "one" })]);
+    const { started, job } = await start(server, [clip({ title: "one" })]);
     assert.equal(started.total, 1);
     assert.equal(started.done, 0, "nothing has been fetched at the moment the caller is answered");
 
@@ -216,10 +229,10 @@ test("a POST answers 202 with a snapshot naming the job, and the batch finishes 
 test("a second batch is refused with 409 while one is running", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const { job } = await start(server, [clip({ name: "first" })]);
+    const { job } = await start(server, [clip({ title: "first" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
 
-    const refused = await server.post([clip({ name: "second" })]);
+    const refused = await server.post([clip({ title: "second" })]);
     assert.equal(refused.statusCode, 409);
     assert.match(refused.text, /GET \/download/, "the refusal points the caller at the batch that is running");
 
@@ -231,7 +244,7 @@ test("a second batch is refused with 409 while one is running", async () => {
 test("GET with no job answers the batch that's running", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const { job } = await start(server, [clip({ name: "running" })]);
+    const { job } = await start(server, [clip({ title: "running" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
 
     const answer = await server.get();
@@ -258,7 +271,7 @@ test("GET with no job says nothing is running, rather than 404ing", async () => 
 
 test("GET ?job= answers a finished job, so a page that comes back late is told how it ended", async () => {
   await withCdn(videoCdn(), async (server) => {
-    const { job } = await start(server, [clip({ name: "finished" })]);
+    const { job } = await start(server, [clip({ title: "finished" })]);
     await finish(server, job);
 
     const late = await server.get(job);
@@ -279,7 +292,7 @@ test("GET for an unknown or malformed job id is refused", async () => {
 test("DELETE stops the batch and reports the counts", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const { job } = await start(server, [clip({ name: "stopped" })]);
+    const { job } = await start(server, [clip({ title: "stopped" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
 
     const cancelled = await server.del(job);
@@ -302,7 +315,7 @@ test("DELETE of an unknown job is refused, and of a finished one says it's over"
     assert.equal((await server.del("not-a-job")).statusCode, 400);
     assert.equal((await server.del("000000000000000000000000")).statusCode, 404);
 
-    const { job } = await start(server, [clip({ name: "already" })]);
+    const { job } = await start(server, [clip({ title: "already" })]);
     await finish(server, job);
 
     const late = await server.del(job);
@@ -314,7 +327,7 @@ test("DELETE of an unknown job is refused, and of a finished one says it's over"
 test("DELETE without a job id is refused rather than stopping whatever is running", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const { job } = await start(server, [clip({ name: "mine" })]);
+    const { job } = await start(server, [clip({ title: "mine" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
 
     const answer = await server.del("");
@@ -330,7 +343,7 @@ test("a page that stops asking does not stop the job", async () => {
   // nothing to detach. The batch carries on and the file lands anyway.
   const gate = gateCdn(new Uint8Array([7, 7, 7]));
   await withCdn(gate.handler, async (server) => {
-    const { job } = await start(server, [clip({ name: "survivor" })]);
+    const { job } = await start(server, [clip({ title: "survivor" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
 
     gate.release();
@@ -346,8 +359,8 @@ test("a page arriving mid-batch is told the counts so far", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     const { job } = await start(server, [
-      clip({ name: "first", url: clipUrl("first") }),
-      clip({ name: "second", url: clipUrl("second") }),
+      clip({ title: "first", url: clipUrl("first") }),
+      clip({ title: "second", url: clipUrl("second") }),
     ]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the first clip to be in flight");
 
@@ -367,8 +380,8 @@ test("the snapshot carries the batch's own cards, so a late page can draw them",
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     const { started, job } = await start(server, [
-      clip({ name: "first", title: "My first clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t/1.png", link: "https://medal.tv/games/minecraft/clips/aaa", date: "2024-05-01T12:00:00.000Z", size: 43637588 }),
-      clip({ name: "second", title: "My second clip", url: clipUrl("bbb") }),
+      clip({ title: "My first clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t/1.png", link: "https://medal.tv/games/minecraft/clips/aaa", date: "2024-05-01T12:00:00.000Z", size: 43637588 }),
+      clip({ title: "My second clip", url: clipUrl("bbb") }),
     ]);
 
     // One card per clip, in the order the batch was asked for, each naming the file it will be
@@ -378,8 +391,9 @@ test("the snapshot carries the batch's own cards, so a late page can draw them",
     assert.deepEqual(
       snapshot.clips.map((card) => ({ index: card.index, file: card.file, title: card.title })),
       [
-        { index: 0, file: "first.mp4", title: "My first clip" },
-        { index: 1, file: "second.mp4", title: "My second clip" },
+        // The file name is the server's, built from the stored template — not something the page sent.
+        { index: 0, file: "My-first-clip.mp4", title: "My first clip" },
+        { index: 1, file: "My-second-clip.mp4", title: "My second clip" },
       ],
     );
 
@@ -402,14 +416,15 @@ test("the snapshot carries the batch's own cards, so a late page can draw them",
 test("a snapshot card never carries more than its own fields", async () => {
   await withCdn(videoCdn(), async (server) => {
     const { started, job } = await start(server, [
-      clip({ name: "odd", title: "x".repeat(900), thumbnail: "javascript:alert(1)", date: { evil: true }, size: -5, extra: "not asked for" }),
+      clip({ title: "x".repeat(900), thumbnail: "javascript:alert(1)", date: { evil: true }, size: -5, extra: "not asked for" }),
     ]);
     const [card] = started.clips;
 
     assert.deepEqual(
       Object.keys(card).sort(),
-      ["date", "file", "game", "index", "link", "name", "size", "thumbnail", "title", "url", "username"],
-      "a card is a fixed shape, not the stored clip echoed back",
+      ["date", "file", "game", "index", "link", "size", "thumbnail", "title", "url", "username"],
+      "a card is a fixed shape, not the stored clip echoed back — and it carries no `name`, because " +
+        "the name is now the server's to invent and `file` already says what it settled on",
     );
     assert.equal(card.title.length, 500, "an absurd title is trimmed rather than sent to every poller");
     assert.equal(card.thumbnail, "javascript:alert(1)", "the page refuses a non-http thumbnail itself");
@@ -427,7 +442,7 @@ test("a title too long for the filesystem still saves", async () => {
   // had already finished downloading.
   const title = "あ".repeat(200);
   await withCdn(videoCdn(), async (server) => {
-    const { job } = await start(server, [clip({ name: title })]);
+    const { job } = await start(server, [clip({ title })]);
     const final = await finish(server, job);
     assert.equal(final.done, 1);
 
@@ -440,7 +455,7 @@ test("a title too long for the filesystem still saves", async () => {
 
 test("a finished clip's card names the file it was saved as, so a page can mark it downloaded", async () => {
   await withCdn(videoCdn(), async (server) => {
-    const { job } = await start(server, [clip({ name: "keep-me", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, [clip({ title: "keep-me", link: "https://medal.tv/clips/aaa" })]);
     const final = await finish(server, job);
 
     // The card carries the name the writer actually used, not one re-derived from the page's
@@ -456,7 +471,7 @@ test("a finished clip's card names the file it was saved as, so a page can mark 
 test("a clip that never finished has no savedAs, so it isn't marked downloaded", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    const { started, job } = await start(server, [clip({ name: "in-flight" })]);
+    const { started, job } = await start(server, [clip({ title: "in-flight" })]);
     // Mid-batch, before the rename lands, the card must not claim the clip is saved — otherwise a
     // reload would mark an unsaved clip downloaded and skip it forever.
     assert.equal(started.clips[0].savedAs, undefined);
@@ -471,8 +486,8 @@ test("a running poll that has seen every card is sent an empty list, but keeps i
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     const { started, job } = await start(server, [
-      clip({ name: "first", url: clipUrl("first") }),
-      clip({ name: "second", url: clipUrl("second") }),
+      clip({ title: "first", url: clipUrl("first") }),
+      clip({ title: "second", url: clipUrl("second") }),
     ]);
     // The answer that started the batch carried both cards, so this is the list a page already holds.
     assert.equal(started.clips.length, 2);
@@ -500,8 +515,8 @@ test("a poll that sends no seen is handed the whole list, as a page that lost it
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     const { job } = await start(server, [
-      clip({ name: "first", url: clipUrl("first") }),
-      clip({ name: "second", url: clipUrl("second") }),
+      clip({ title: "first", url: clipUrl("first") }),
+      clip({ title: "second", url: clipUrl("second") }),
     ]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the first clip to be in flight");
 
@@ -519,8 +534,8 @@ test("a poll that sends no seen is handed the whole list, as a page that lost it
 test("a finished batch ignores seen and sends every card, so the saved marks survive", async () => {
   await withCdn(videoCdn(), async (server) => {
     const { job } = await start(server, [
-      clip({ name: "one", url: clipUrl("one"), link: "https://medal.tv/clips/one" }),
-      clip({ name: "two", url: clipUrl("two"), link: "https://medal.tv/clips/two" }),
+      clip({ title: "one", url: clipUrl("one"), link: "https://medal.tv/clips/one" }),
+      clip({ title: "two", url: clipUrl("two"), link: "https://medal.tv/clips/two" }),
     ]);
     await finish(server, job);
 
@@ -545,7 +560,7 @@ test("a finished save moves the clip from the queue to the done list, with no pa
       { link: "https://medal.tv/clips/zzz", title: "not in this batch", selected: true },
     ]);
 
-    const { job } = await start(server, [clip({ name: "one", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
     await finish(server, job);
 
     const saved = collectionStore.getDone().find((c) => c.link.endsWith("/clips/aaa"));
@@ -568,7 +583,7 @@ test("a clip the user removed from the queue mid-batch is not put back", async (
     collectionStore.reset();
     collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "one", selected: true }]);
 
-    const { job } = await start(server, [clip({ name: "one", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
     collectionStore.removeClips(["https://medal.tv/clips/aaa"]);
     await finish(server, job);
 
@@ -585,7 +600,7 @@ test("a failed clip stays in the queue", async () => {
     collectionStore.reset();
     collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "gone", selected: true }]);
 
-    const { job } = await start(server, [clip({ name: "gone", link: "https://medal.tv/clips/aaa", url: clipUrl("aaa") })]);
+    const { job } = await start(server, [clip({ title: "gone", link: "https://medal.tv/clips/aaa", url: clipUrl("aaa") })]);
     const final = await finish(server, job);
 
     assert.equal(final.failed, 1);
@@ -602,7 +617,7 @@ test("a cancelled save leaves the queue where it was", async () => {
     collectionStore.reset();
     collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
 
-    const { job } = await start(server, [clip({ name: "stopped", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, [clip({ title: "stopped", link: "https://medal.tv/clips/aaa" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
     await server.del(job);
     gate.release();
