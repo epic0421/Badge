@@ -123,9 +123,11 @@ test("the progress bar says what it's measuring", () => {
   // The link walk is the phase that needs it most: it can't use the status line, because a scrape
   // running behind it is already reporting its own count there.
   assert.match(FETCH_FLOW, /linkProgress\(total \? done \/ total : 0, `Looking up clip links \$\{done\} of about \$\{total\} · running on the server, safe to close this tab`\)/);
-  // …and the scrape leaves the caption empty rather than printing the sentence already on the line
-  // directly above the bar.
-  assert.match(FETCH_FLOW, /setProgress\("indeterminate"\);/);
+  // The scrape's caption doesn't restate the count on the line above it — it explains why a sliding
+  // bar over a visibly filling queue isn't a stall.
+  const scrape = FETCH_FLOW.slice(FETCH_FLOW.indexOf('function reportScrapeProgress('));
+  assert.match(scrape, /setProgress\("indeterminate", "Medal's pages are still arriving[^"]*"\)/);
+  assert.doesNotMatch(scrape, /setProgress\("indeterminate"\);/, "…so the bar is never left with a bare sliding track");
 });
 
 test("the bar's buttons are the actions for the state the page is in", () => {
