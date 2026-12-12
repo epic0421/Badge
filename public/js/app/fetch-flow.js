@@ -168,12 +168,15 @@ function reportScrapeProgress(snapshot, prefix) {
   // The bar runs for the whole fetch, not just the link walk: while we're still scraping we don't
   // know the total, so it slides on its own (indeterminate) under the live count.
   //
-  // The scrape deliberately leaves the bar's caption empty rather than repeating this sentence: the
-  // status line sits directly above the bar, so a second copy of it would be the same words twice on
-  // one screen. The caption earns its place in the link walk, which can't use the status line.
+  // The caption doesn't repeat the count above it — it explains the bar. A sliding bar over a queue
+  // that is visibly filling is the one thing on this screen that looks like a stall, and it isn't:
+  // Medal's feed has no length, so there's nothing to measure against until the last page answers.
+  // Saying that is worth more here than restating a number the line above already carries.
   // A save owns the bar while it's running, and a link walk (which knows its total) owns it once
   // one is going, so the scrape only paints the bar when neither of those has claimed it.
-  if (!saveOwnsGrid() && !linkHandle) setProgress("indeterminate");
+  if (!saveOwnsGrid() && !linkHandle) {
+    setProgress("indeterminate", "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet");
+  }
 }
 
 /**
