@@ -18,12 +18,13 @@
 import { state } from "./app/state.js";
 import { createStore } from "./lib/store.js";
 import { createDraftSync } from "./app/draft.js";
+import { createFilenameSettingsSync, LEGACY_STORAGE_KEY } from "./app/filename-settings.js";
 import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredLists } from "./app/collection.js";
 import { createFetchFlow } from "./app/fetch-flow.js";
 import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
 import { createRenderer } from "./ui/render.js";
-import { setFilenameLock } from "./ui/filename-panel.js";
+import { initFilenamePanel, setFilenameLock } from "./ui/filename-panel.js";
 
 // The page's controls, found once here. `createRenderer` owns the element handles, the card map, the
 // current page and the filter — all of which used to be module state that importing the file created.
@@ -107,6 +108,10 @@ const tabBridge = createTabBridge({
   // A sibling changed the links box. Whether this tab adopts is the draft sync's call, not this one's:
   // a box the user is typing in is not overwritten, however the change arrived.
   onDraft: () => draft.adopt(),
+  // A sibling changed the filename template. Unlike the links box there's nothing to protect here:
+  // the panel is a renderer of the server's settings and has no half-finished edit of its own, so
+  // this tab just re-reads and repaints.
+  onFilename: () => void filenameSettings.adopt(),
 });
 
 // When the writes happen, and what happens when the server refuses one, lives in app/collection.js
@@ -131,6 +136,22 @@ const draft = createDraftSync({
   },
   setStatus,
 });
+
+// The filename template, same arrangement: the read, the debounced write, and the rule about putting
+// the panel back when the server refuses all live in app/filename-settings.js. The panel itself
+// (ui/filename-panel.js) is handed this sync at boot and repaints whenever `onChanged` fires — which
+// is boot, a sibling tab's change, or a write the server sent back.
+const filenameSettings = createFilenameSettingsSync({
+  announce: () => tabBridge.announceFilename(),
+  onChanged: () => initFilenamePanel(filenameSettings),
+  setStatus,
+});
+
+// Painted once from the defaults before anything is read. The markup is already in the default state,
+// so this costs nothing visible; what it buys is that the panel is wired to the sync — and so
+// `setFilenameLock` has something to repaint — from the first frame rather than from whenever the
+// first `GET` lands.
+initFilenamePanel(filenameSettings);
 
 // The renderer reports *what changed*; this decides which operation that is. Only three of the
 // renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
@@ -447,6 +468,9 @@ window.addEventListener("pageshow", (event) => {
   // Another tab may have changed the links box while this one sat frozen. Whether this tab adopts is
   // the draft sync's call — a box the user is standing in is not overwritten.
   void draft.adopt();
+  // Same question for the filename template, and no reason to hesitate: the panel has no half-finished
+  // edit of its own, so this tab just re-reads and repaints.
+  void filenameSettings.adopt();
   save.refreshJobWatches();
 });
 
@@ -465,6 +489,7 @@ boot();
 
 async function boot() {
   await draft.adopt();
+  await loadFilenameSettings();
   autoGrowLinks();
   // The store's subscriber already ran once at boot and synced everything, but it did so before the
   // remembered draft was put back in the box — and the Fetch button's disabled state depends on the
@@ -472,6 +497,27 @@ async function boot() {
   syncFetchButton();
   render();
   resumeRunningJobs();
+}
+
+/**
+ * Reads the filename template from the server, and carries it over from `localStorage` if that's the
+ * only place it exists.
+ *
+ * The read has to come first: the migration's one question is "does the server already hold a
+ * template?", and only the read can answer it. The migration then runs before the first render of the
+ * panel matters — it repaints through the sync either way — and it is awaited so a page that started a
+ * download a second after loading names its files with the template the user had already chosen rather
+ * than with the defaults.
+ *
+ * A server we can't reach is not an error worth a message: the panel is already showing the defaults,
+ * and the settings line will say so if the user goes on to change something.
+ */
+async function loadFilenameSettings() {
+  await filenameSettings.adopt();
+  await filenameSettings.migrate({
+    read: () => localStorage.getItem(LEGACY_STORAGE_KEY),
+    remove: () => localStorage.removeItem(LEGACY_STORAGE_KEY),
+  });
 }
 
 /**

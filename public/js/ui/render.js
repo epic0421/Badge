@@ -10,7 +10,7 @@
 // instance the page has, but the shape is what makes the file testable and keeps its state from
 // leaking into every importer.
 
-import { titleCase } from "../lib/filename.js";
+import { titleCase } from "@shared/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
 import { MAX_CARDS } from "@shared/collection-limit.js";

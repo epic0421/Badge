@@ -2,41 +2,74 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 
 import { PUBLIC_DIR } from "../../src/config.js";
 import { NONCE_MARKER } from "../../src/http/static.js";
-import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT } from "../../public/js/lib/filename.js";
+import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT, DEFAULT_SETTINGS } from "../../shared/filename.js";
 
 // index.html carries the filename panel's tiles and date-format options as static markup, so the
 // panel is the right height on the very first paint. Two things follow, and both are tested here:
 //
-//   1. The markup has to match lib/filename.js's defaults. If a part or a format is added there and
-//      not here, the panel is short by a tile until the module loads and the page jumps.
-//   2. The inline script that applies the *saved* settings has to accept and reject saved state the
-//      same way lib/filename.js's load() does, or a reload briefly shows a panel the module then
-//      changes under the user.
+//   1. The markup has to match shared/filename.js's defaults. If a part or a format is added there
+//      and not here, the panel is short by a tile until the module loads and the page jumps.
+//   2. The markup must be *exactly* the defaults, because it's now the only thing the page paints
+//      before the server's settings land. It used to be corrected by an inline script that read
+//      `localStorage`; that script is gone, and the server's answer replaces it.
+//
+// The one piece of saved state the page still applies before first paint is whether the panel is
+// open — a per-browser look-and-feel choice that has nothing to do with what files are called.
 
 const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 
-/** The inline (no-src) script that applies saved filename settings before first paint. */
-function bootScript() {
-  // The nonce attribute is the literal marker on disk; serveStatic() substitutes a real one.
-  const scripts = [...HTML.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-  const boot = scripts.find((s) => s.includes("medal.filenameParts"));
-  assert.ok(boot, "expected an inline filename boot script in index.html");
-  return boot;
+/** The inline (no-src) scripts, in document order, as [attributes, body]. */
+function inlineScripts() {
+  return [...HTML.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+    .filter(([, attrs]) => !attrs.includes("src="))
+    .map(([, attrs, body]) => ({ attrs, body }));
 }
 
 test("every inline script carries the nonce marker, and nothing else does", () => {
   // The importmap is inline too, so CSP blocks it without a nonce — which surfaces as the module
   // failing to resolve "@shared/…", not as an obvious import-map error.
-  const inline = [...HTML.matchAll(/<script([^>]*)>/g)].filter(([, attrs]) => !attrs.includes("src="));
-  assert.equal(inline.length, 3, "index.html should hold the importmap plus two inline scripts");
-  for (const [, attrs] of inline) {
+  const inline = inlineScripts();
+  assert.equal(inline.length, 2, "index.html should hold the importmap plus the panel-open script");
+  for (const { attrs } of inline) {
     assert.match(attrs.trim(), /nonce="%%CSP_NONCE%%"/, "every inline script must be nonce-marked");
   }
-  assert.equal(HTML.split(NONCE_MARKER).length - 1, 3, "the marker must appear once per inline script, nowhere else");
+  assert.equal(HTML.split(NONCE_MARKER).length - 1, 2, "the marker must appear once per inline script, nowhere else");
+});
+
+test("the only saved state applied before first paint is whether the panel is open", () => {
+  // The settings used to be restored here too, which is what made two browsers name the same clip
+  // differently. Nothing may read them before the server has been asked.
+  const open = inlineScripts().find(({ body }) => body.includes("advanced-open"));
+  assert.ok(open, "expected the panel-open script");
+  assert.match(open.body, /localStorage\.getItem\("medal\.advancedOpen"\)/);
+  assert.doesNotMatch(open.body, /filenameParts/, "the filename settings must not come from localStorage");
+  assert.doesNotMatch(
+    open.body,
+    /filename-list|filename-date-format|filename-reset/,
+    "the panel's contents are painted by the module, not by the head",
+  );
+
+  // And the old key is nowhere else in the markup either.
+  assert.doesNotMatch(HTML, /medal\.filenameParts/);
+});
+
+test("the markup starts in the default state", () => {
+  // The markup is what a first paint shows, so it has to be the same thing the server answers with
+  // when nothing is stored — otherwise a first run paints one panel and then changes it.
+  const tiles = [...HTML.matchAll(/<div class="part([^"]*)" data-part="(\w+)"[^>]*aria-checked="(\w+)"/g)];
+  assert.equal(tiles.length, DEFAULT_ORDER.length, "one tile per part");
+  for (const [, extra, , checked] of tiles) {
+    assert.equal(extra, "", "no tile starts switched off");
+    assert.equal(checked, "true", "no tile starts excluded");
+  }
+  assert.equal(
+    /<option value="(\w+)"/.exec(HTML.slice(HTML.indexOf('id="filename-date-format"')))?.[1],
+    DEFAULT_DATE_FORMAT,
+    "the first option, and so the selected one, must be the default format",
+  );
 });
 
 test("the tiles in index.html are the parts in default order, all on", () => {
@@ -58,7 +91,7 @@ test("the tiles in index.html are the parts in default order, all on", () => {
   }
 });
 
-test("the date-format options in index.html are the formats in lib/filename.js", () => {
+test("the date-format options in index.html are the formats in shared/filename.js", () => {
   const block = HTML.slice(HTML.indexOf('id="filename-date-format"'));
   const options = [...block.slice(0, block.indexOf("</select>")).matchAll(/<option value="(\w+)">([^<]+)<\/option>/g)];
   assert.deepEqual(
@@ -72,113 +105,17 @@ test("the date-format options in index.html are the formats in lib/filename.js",
   assert.equal(options[0][2], DATE_FORMATS[DEFAULT_DATE_FORMAT].label, "the first option must be the default");
 });
 
-/** Minimal DOM stub — just enough surface for the boot script to run headless. */
-function runBoot(savedParts) {
-  class El {
-    constructor(tag) {
-      this.tag = tag;
-      this.children = [];
-      this.dataset = {};
-      this.attrs = {};
-      this.textContent = "";
-      this.value = "";
-      this.disabled = false;
-      const on = new Set();
-      this.classList = {
-        contains: (name) => on.has(name),
-        add: (name) => on.add(name),
-        remove: (name) => on.delete(name),
-        toggle: (name, enabled) => (enabled ? on.add(name) : on.delete(name)),
-        _set: on,
-      };
-    }
-    // In the real DOM this *moves* an existing child to the end, which is how the script reorders.
-    appendChild(child) {
-      this.children = this.children.filter((existing) => existing !== child);
-      this.children.push(child);
-      return child;
-    }
-    querySelector() {
-      return { textContent: this.dataset.part };
-    }
-    setAttribute(key, value) {
-      this.attrs[key] = value;
-    }
-  }
+test("the markup holds no second copy of the settings' defaults", () => {
+  // The defaults are shared/filename.js's, and both ends render from them. A word duplicated in the
+  // markup is a default that eventually disagrees with the one the server uses — and the
+  // disagreement shows up as a preview that doesn't match the file.
+  assert.deepEqual(DEFAULT_ORDER, Object.keys(PARTS));
+  assert.deepEqual([...DEFAULT_SETTINGS.enabled], DEFAULT_ORDER);
+  assert.equal(DEFAULT_SETTINGS.dateFormat, DEFAULT_DATE_FORMAT);
 
-  const list = new El("div");
-  list.children = DEFAULT_ORDER.map((part) => {
-    const tile = new El("div");
-    tile.dataset.part = part;
-    return tile;
-  });
-  const select = new El("select");
-  select.options = Object.keys(DATE_FORMATS).map((value) => ({ value }));
-  select.value = DEFAULT_DATE_FORMAT;
-
-  const byId = {
-    "filename-list": list,
-    "filename-date-format": select,
-    "filename-reset": new El("button"),
-    "filename-toggle": new El("button"),
-  };
-  vm.runInNewContext(bootScript(), {
-    document: {
-      getElementById: (id) => byId[id] || null,
-      documentElement: { classList: { contains: () => false } },
-    },
-    localStorage: { getItem: () => (savedParts === undefined ? null : JSON.stringify(savedParts)) },
-    Array,
-    JSON,
-    Object,
-    String,
-  });
-  return { els: byId, list, select };
-}
-
-const tileOrder = (list) => list.children.map((tile) => tile.dataset.part);
-const offParts = (list) => list.children.filter((tile) => tile.classList.contains("off")).map((tile) => tile.dataset.part);
-
-test("a fresh load leaves the markup exactly as written", () => {
-  const { list, select, els } = runBoot(undefined);
-  assert.deepEqual(tileOrder(list), DEFAULT_ORDER);
-  assert.deepEqual(offParts(list), []);
-  assert.equal(select.value, DEFAULT_DATE_FORMAT);
-  assert.equal(select.disabled, false);
-  assert.equal(els["filename-reset"].disabled, true, "Reset is pointless on the defaults");
-});
-
-test("a saved order and excluded parts are applied before first paint", () => {
-  const saved = { order: ["time", "date", "title", "username", "game"], enabled: ["time", "title", "game"], dateFormat: "dmy" };
-  const { list, select, els } = runBoot(saved);
-  assert.deepEqual(tileOrder(list), saved.order);
-  assert.deepEqual(offParts(list), ["date", "username"]);
-  assert.equal(select.value, "dmy");
-  assert.equal(select.disabled, true, "the date format is dead while the date part is out");
-  assert.equal(els["filename-reset"].disabled, false);
-});
-
-test("saved state that isn't a complete permutation is ignored, not half-applied", () => {
-  // A duplicated part and a missing one. lib/filename.js's load() rejects this, so the boot script
-  // must too — otherwise a reload shows an order the module immediately replaces.
-  const { list, select } = runBoot({ order: ["game", "username", "title", "date", "date"], enabled: ["game"], dateFormat: "iso" });
-  assert.deepEqual(tileOrder(list), DEFAULT_ORDER, "the bad order must not apply");
-  assert.deepEqual(offParts(list), DEFAULT_ORDER.filter((part) => part !== "game"), "the valid enabled list still applies");
-  assert.equal(select.value, "iso");
-});
-
-test("an unknown saved format is ignored", () => {
-  const { select } = runBoot({ dateFormat: "beep" });
-  assert.equal(select.value, DEFAULT_DATE_FORMAT);
-});
-
-test("the boot script carries no copy of the labels or the format names", () => {
-  const boot = bootScript();
-  const copied = [
-    ...Object.values(PARTS).map((part) => part.label),
-    ...Object.values(DATE_FORMATS).map((format) => format.label),
-  ];
-  for (const text of copied) {
-    assert.equal(boot.includes(`"${text}"`), false, `${text} must come from the markup, not the script`);
+  // The head script is the only inline code, and it carries no part names at all.
+  const head = inlineScripts().map(({ body }) => body).join("\n");
+  for (const part of DEFAULT_ORDER) {
+    assert.equal(head.includes(`"${part}"`), false, `${part} must not be named by the head script`);
   }
 });
