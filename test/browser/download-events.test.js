@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
+import { localTimeZone } from "../../shared/timezone.js";
 
 // A snapshot is the whole state of a batch, so these tests are about what a page does with one
 // answer and with the ones that follow it: what it reports when the batch belongs to another tab,
@@ -410,10 +411,11 @@ test("a save names the browser's zone, by name", async () => {
     const headers = api.seen[0].headers ?? {};
     const zone = headers["x-badge-tz"];
     assert.equal(typeof zone, "string", "the zone must travel as a header");
-    // An IANA name has a slash or is one of the few legacy single-word zones; a minute offset never
-    // looks like either.
-    assert.match(zone, /\//);
+    // Not a slash check: a runtime genuinely in UTC answers "UTC", which is a real zone name and has
+    // no slash. What matters is that it's the zone's *name* — so it can't be the minute figure the
+    // header used to carry, and the server's own validation accepts it.
     assert.doesNotMatch(zone, /^[-+]?\d+$/, "not a minute offset");
+    assert.equal(zone, localTimeZone(), "the header carries this runtime's zone name");
     // And it's a zone this runtime actually recognises — the same check the server runs.
     assert.ok(
       (() => {
