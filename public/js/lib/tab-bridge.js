@@ -1,10 +1,11 @@
 // @ts-check
-// Tells this browser's other tabs that the grid changed, so they re-read it.
+// Tells this browser's other tabs that something they can see changed, so they re-read it.
 //
-// The grid lives on the server (see ../../../src/collection/store.js), which is what makes a reload
-// and a duplicated tab draw the same clips. But the server has no way to speak *back* to the tabs
-// that didn't make the request: a tick in one tab reaches the store and stops there, and every other
-// tab would show a grid that's a step behind until it next loaded.
+// The queue and the links-box draft both live on the server (see ../../../src/collection/store.js and
+// ../../../src/routes/draft.js), which is what makes a reload and a duplicated tab show the same
+// thing. But the server has no way to speak *back* to the tabs that didn't make the request: a tick in
+// one tab reaches the store and stops there, and every other tab would show a queue that's a step
+// behind until it next loaded.
 //
 // `BroadcastChannel` is the half that makes a change instant. It's scoped to one origin in one
 // browser, so it reaches the tabs that share this page's grid right now. Both halves are needed: the
@@ -25,16 +26,27 @@ export const TAB_CHANNEL = "badge.tabs";
  *   channel?: string,
  *   broadcast?: (new (name: string) => BroadcastChannel) | undefined,
  *   onCollection?: () => void,
+ *   onDraft?: () => void,
  * }} [options]
  */
-export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {} } = {}) {
+export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {}, onDraft = () => {} } = {}) {
   /** @type {BroadcastChannel | null} */
   let bus = null;
+
+  /** The one thing both announcements do. */
+  function announce(type) {
+    try {
+      bus?.postMessage({ type });
+    } catch {
+      // A channel that has stopped (a torn-down context) costs this announcement, nothing more.
+    }
+  }
   if (broadcast) {
     try {
       bus = new broadcast(channel);
       bus.onmessage = (event) => {
         if (event?.data?.type === "collection") onCollection();
+        if (event?.data?.type === "draft") onDraft();
       };
     } catch {
       // A channel that can't be opened only costs this tab its siblings; it still talks to the
@@ -44,13 +56,20 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
   }
 
   return {
-    /** Says "the grid changed, come and look" — to this browser's tabs only. */
+    /** Says "the queue changed, come and look" — to this browser's tabs only. */
     announceCollection() {
-      try {
-        bus?.postMessage({ type: "collection" });
-      } catch {
-        // A channel that has stopped (a torn-down context) costs this announcement, nothing more.
-      }
+      announce("collection");
+    },
+    /**
+     * Says "the links box changed, come and look" — to this browser's tabs only.
+     *
+     * A separate message type from a queue change, because the two are adopted by different code and
+     * one of them has to be polite about it: a tab will happily replace a queue it isn't editing, but
+     * it must not replace text the user is in the middle of typing (see `adoptDraft` in
+     * ../app/draft.js).
+     */
+    announceDraft() {
+      announce("draft");
     },
     close() {
       try {

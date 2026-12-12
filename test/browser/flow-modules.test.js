@@ -50,13 +50,11 @@ test("the save flow loads with no DOM and exposes the page's controls", () => {
   assert.equal(store.get("saving"), false, "a fresh flow is not mid-save");
   for (const fn of [
     "onSaveClicked",
-    "onRetryFailedClicked",
     "startSave",
     "resumeSave",
     "startJobWatch",
     "stopJobWatch",
     "refreshJobWatches",
-    "refreshRetry",
   ]) {
     assert.equal(typeof save[fn], "function", `${fn} must be callable`);
   }

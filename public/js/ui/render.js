@@ -14,7 +14,6 @@ import { titleCase } from "../lib/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
 import { MAX_CARDS } from "@shared/collection-limit.js";
-import { isDownloaded, downloadable, skipDownloaded } from "../app/downloaded.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
 import { formatBytes, formatDate, formatDateTime } from "../lib/format.js";
@@ -53,11 +52,13 @@ export function createRenderer({ state }) {
     cancelIcon: document.getElementById("cancel-icon"),
     clearButton: document.getElementById("clear-button"),
     clearCollectionButton: document.getElementById("clear-collection-button"),
-    retryFailedButton: document.getElementById("retry-failed"),
     selectAllWrap: document.getElementById("select-all-wrap"),
     selectAll: document.getElementById("select-all"),
-    skipDownloadedWrap: document.getElementById("skip-downloaded-wrap"),
-    skipDownloadedBox: document.getElementById("skip-downloaded"),
+    doneSection: document.getElementById("done-section"),
+    doneToggle: document.getElementById("done-toggle"),
+    doneBody: document.getElementById("done-body"),
+    doneCount: document.getElementById("done-count"),
+    doneList: document.getElementById("done-list"),
     progressBar: document.getElementById("progress"),
     progressFill: document.getElementById("progress-fill"),
     progressText: document.getElementById("progress-text"),
@@ -93,25 +94,6 @@ export function createRenderer({ state }) {
     notice.hidden = false;
     notice.textContent =
       `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`;
-  }
-
-  /**
-   * Shows or hides the "Retry N failed" button.
-   *
-   * `count` is the number of clips worth trying again; anything falsy hides the button. It lives beside
-   * the status line rather than inside it because `setStatus` overwrites the status text wholesale, which
-   * would wipe out a button placed there.
-   */
-  function setRetryButton(count) {
-    const button = elements.retryFailedButton;
-    if (!button) return;
-    if (!count) {
-      button.hidden = true;
-      button.textContent = "";
-      return;
-    }
-    button.hidden = false;
-    button.textContent = `Retry ${count} failed`;
   }
 
   /**
@@ -225,9 +207,6 @@ export function createRenderer({ state }) {
 
   let busy = false; // a bulk save is running: individual buttons are locked
   let saveMode = "save"; // "save" | "cancel": what the main button currently does
-  // Whether downloaded clips are held out of the next save. Cached from the preference at load so a
-  // grid of thousands doesn't read web storage per card; `refreshDownloadedState` keeps it in step.
-  let skip = skipDownloaded();
 
   // Pagination: only the current page's cards live in the DOM, so a 1,000-clip
   // profile doesn't build 1,000 nodes at once. Selection is stored on the clips
@@ -241,28 +220,32 @@ export function createRenderer({ state }) {
     // While a bulk job runs, each card's own controls are locked. The download itself is the
     // browser's (a native download), so there's nothing per-card to paint beyond that lock.
     card.removeButton.disabled = busy;
-    card.checkbox.disabled = boxDisabled(clip);
-    card.checkbox.checked = boxChecked(clip);
-    card.cardEl.classList.toggle("downloaded", isDownloaded(clip));
-    card.cardEl.classList.toggle("selected", boxChecked(clip));
+    card.checkbox.disabled = busy;
+    card.checkbox.checked = clip.selected !== false;
+    // A clip the last batch couldn't write. It's still in the queue — "retry" is pressing Download
+    // again — so this is the only thing that distinguishes it from a clip nobody has tried.
+    card.cardEl.classList.toggle("failed", clip.failed === true);
+    card.cardEl.classList.toggle("selected", clip.selected !== false);
+    paintOutcome(card, clip);
   }
 
-  // A downloaded clip held out of the next save (skip on) shows its box unchecked and disabled: it
-  // won't be downloaded, so a ticked box would be a lie. Its `selected` field is left alone — untick
-  // the skip and the box lights back up with whatever it was, so a re-download is one click away.
-  const boxDisabled = (clip) => busy || (isDownloaded(clip) && skip);
-  const boxChecked = (clip) => (isDownloaded(clip) && skip ? false : clip.selected !== false);
-
   /**
-   * Repaints every card and re-syncs the header after "Skip downloaded" flips.
+   * Paints what the batch has done to this clip: a "Failed" badge with the reason, or a "Saved" one
+   * with the name the server wrote.
    *
-   * The new value is handed in rather than re-read per card: the flip touches every downloaded card's
-   * checkbox, and a five-thousand-card grid shouldn't pay five thousand web-storage reads to find out.
+   * Both are built once and hidden rather than added and removed, because a batch flips a clip from
+   * one to the other (it failed, the user pressed Download again, it worked) and a card that grows and
+   * shrinks its own meta row makes the grid jump about under the progress bar.
    */
-  function refreshDownloadedState(skipNow) {
-    skip = skipNow;
-    for (const clip of cards.keys()) paintCard(clip);
-    syncSelection();
+  function paintOutcome(card, clip) {
+    const failed = clip.failed === true;
+    card.failedChip.hidden = !failed;
+    card.failedChip.title = clip.failedMessage || "The last download couldn\u2019t save this clip.";
+    card.failedLine.hidden = !(failed && clip.failedMessage);
+    if (!card.failedLine.hidden) card.failedLine.textContent = clip.failedMessage;
+
+    card.savedChip.hidden = !clip.savedAs;
+    card.savedChip.title = clip.savedAs ? `Saved as ${clip.savedAs}` : "";
   }
 
   /**
@@ -342,6 +325,10 @@ export function createRenderer({ state }) {
     busy = value;
     for (const clip of cards.keys()) paintCard(clip);
     syncSelection();
+    // The done list's buttons too: "Download again" starts a batch, so it's the same lock, and
+    // leaving it live would let a second save be started from under a progress bar.
+    doneDirty = true;
+    renderDone();
   }
 
   function createClipCard(clip) {
@@ -371,8 +358,8 @@ export function createRenderer({ state }) {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.className = "select";
-    checkbox.checked = boxChecked(clip);
-    checkbox.disabled = boxDisabled(clip);
+    checkbox.checked = clip.selected !== false;
+    checkbox.disabled = busy;
     checkbox.setAttribute("aria-label", `Select ${clip.title}`);
 
     // Single place that flips selection so the checkbox and clicking the tile stay in sync.
@@ -385,11 +372,9 @@ export function createRenderer({ state }) {
     };
     checkbox.onchange = () => setSelected(checkbox.checked);
 
-    // Clicking anywhere on the tile toggles selection, except on its own controls. A downloaded clip
-    // held out of the next save is inert — its box is disabled, and the tile shouldn't do the one
-    // thing the box refuses to.
+    // Clicking anywhere on the tile toggles selection, except on its own controls.
     card.onclick = (event) => {
-      if (busy || boxDisabled(clip) || event.target === checkbox || event.target.closest(".remove")) return;
+      if (busy || event.target === checkbox || event.target.closest(".remove")) return;
       setSelected(!checkbox.checked);
     };
 
@@ -399,13 +384,11 @@ export function createRenderer({ state }) {
     const meta = makeElement("div", "card-meta");
     if (clip.game) meta.append(makeElement("span", "chip game", titleCase(clip.game)));
     if (clip.username) meta.append(makeElement("span", "chip", clip.username));
-    // A clip already on disk says so, so the user can see what a second "Download" would skip. The
-    // title is the file it was written as — the one fact about the save nothing else can recover.
-    if (isDownloaded(clip)) {
-      const badge = makeElement("span", "chip downloaded", "Downloaded");
-      badge.title = `Saved as ${clip.savedAs}`;
-      meta.append(badge);
-    }
+    // A clip the last batch couldn't write, and a clip this batch has already written. Both are
+    // always built and hidden until they apply — see `paintOutcome`.
+    const failedChip = makeElement("span", "chip failed", "Failed");
+    const savedChip = makeElement("span", "chip downloaded", "Saved");
+    meta.append(failedChip, savedChip);
 
     const sizeEl = makeElement("span", "clip-size", clip.sizeBytes ? formatBytes(clip.sizeBytes) : "");
     const dateEl = makeElement("span", "clip-date", formatDate(clip.date));
@@ -438,6 +421,13 @@ export function createRenderer({ state }) {
 
     const body = makeElement("div", "card-body");
     body.append(makeTitle(clip), meta, foot);
+    // What the last batch actually said about this clip, on its own line under the foot rather than
+    // squeezed into it: the foot is already a size, a date and a link state, and a failure worth
+    // reading is a failure worth a line. Clamped to two lines by CSS, because the server caps the
+    // message at 200 characters and a card shouldn't grow to fit one.
+    const failedLine = makeElement("p", "clip-failed");
+    failedLine.hidden = true;
+    body.append(failedLine);
 
     card.append(thumbWrap, body);
 
@@ -448,6 +438,9 @@ export function createRenderer({ state }) {
       thumbnail,
       sizeEl,
       linkEl,
+      failedChip,
+      savedChip,
+      failedLine,
     });
     paintCard(clip); // reflect the busy lock on the fresh card
     return card;
@@ -455,22 +448,25 @@ export function createRenderer({ state }) {
 
   /** "N clips · total size" line, counting only the selected clips (and only sizes we've probed). */
   function updateSummary() {
-    const total = state.clips.length;
+    // The server caps the queue and the done list together, so that's the number the ceiling is
+    // measured against — a page that only counted the queue would keep adding long after the server
+    // had started dropping clips.
+    const total = state.clips.length + state.done.length;
     // The cap notice outlives the status line, so this is where it gets taken away: once the grid is
     // back under the ceiling, whatever the user removed has made the warning stale. It's only hidden on
     // that condition — never on a passing render — so it can't be erased by the next thing the page
     // draws, which is the whole reason it isn't a status message. Checked before the empty-grid return
     // below, because clearing the collection is one of the ways the grid drops under the cap.
     if (total < MAX_CARDS) setCapNotice(0);
-    if (total === 0) {
-      elements.summaryText.textContent = "Nothing added yet";
+    if (state.clips.length === 0) {
+      elements.summaryText.textContent = state.done.length ? "Nothing queued \u2014 see what\u2019s done below" : "Nothing added yet";
       return;
     }
 
-    // The clips a save would actually take: what's ticked, minus the downloaded ones while the skip is
-    // on. This is the number the "Download" button counts, so the two have to agree.
-    const selected = state.clips.filter((clip) => clip.selected !== false);
-    const chosen = downloadable(selected, skip);
+    // The clips a save would take: the ones on the queue the user has left ticked. This is the number
+    // the "Download" button counts, so the two have to agree.
+    const queued = state.clips.length;
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
     const count = chosen.length;
 
     // Sum only the sizes we've actually probed (an unknown size counts as 0).
@@ -482,26 +478,19 @@ export function createRenderer({ state }) {
     // once every clip is probed the numbers are final, so the line always settles.
     const plus = state.clips.some((clip) => !clip.sizeProbed) ? "+" : "";
 
-    // "N/M" reads as "N of M clips will be saved", where M is everything on the grid. The downloaded
-    // count is spelled out so the gap between N and M isn't a mystery.
-    const downloaded = state.clips.filter(isDownloaded).length;
-    const downloadedNote = skip && downloaded ? ` · ${downloaded} already downloaded` : "";
-    const countText = `${count}/${total} clip${total === 1 ? "" : "s"}`;
-    // When the skip is the *whole* reason there's nothing to download, say so. Without this the line
-    // reads "0/12 clips", the Download button sits disabled, and the only control that explains why is
-    // a checkbox up in the header the user hasn't looked at. It's deliberately narrow: it needs
-    // something ticked (`selected.length`) and every ticked clip held back by the skip
-    // (`chosen === 0`), so a grid where the user simply unticked everything keeps the plain count —
-    // "tick something" is the right advice for that, and this sentence would be wrong.
-    const skipNote =
-      skip && selected.length > 0 && count === 0
-        ? " — everything ticked is already downloaded, so untick Skip downloaded to save it again"
-        : "";
+    // "N/M" reads as "N of M clips will be saved", where M is everything on the queue.
+    const countText = `${count}/${queued} clip${queued === 1 ? "" : "s"}`;
+    // Clips the last batch couldn't write, spelled out because they're the one thing about the queue
+    // a count can't show: a failed clip looks exactly like a clip nobody has tried, and it may be on
+    // another page. Naming the number is what makes "press Download again" something the user knows to
+    // do without hunting for the tile.
+    const failed = state.clips.filter((clip) => clip.failed === true).length;
+    const failedNote = failed ? ` · ${failed} failed` : "";
     if (totalSize === 0) {
       // Nothing probed yet — just the selection count.
-      elements.summaryText.textContent = `${countText}${downloadedNote}${skipNote}`;
+      elements.summaryText.textContent = `${countText}${failedNote}`;
     } else {
-      elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${downloadedNote}${skipNote}`;
+      elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${failedNote}`;
     }
   }
 
@@ -509,40 +498,33 @@ export function createRenderer({ state }) {
   // While a save runs (cancel mode) the button is owned by setSaveButtonMode, so we skip it.
   function syncSelection() {
     const total = state.clips.length;
-    const selected = state.clips.filter((clip) => clip.selected !== false);
+    // The same set the summary line counts, so the number on the button and the number in the line
+    // can't drift apart.
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
 
     // The select-all box describes the clips on screen, because that's the only thing it can act
     // on — ticking it while filtered must not silently change hidden clips. The summary line and
     // the save button still describe the whole collection, since hidden clips do get downloaded.
-    // It reads the *displayed* box state, so downloaded clips held out of the next save don't leave
-    // the box stuck indeterminate over a page of tiles that all look unchecked.
     const visible = visibleClips();
-    const selectable = visible.filter((clip) => !boxDisabled(clip));
-    const visibleSelected = selectable.filter((clip) => clip.selected !== false).length;
+    const visibleSelected = visible.filter((clip) => clip.selected !== false).length;
 
     updateSummary();
     elements.selectAllWrap.hidden = total === 0;
-    // The skip box only earns its place once something on the grid has actually been saved — before
-    // that it's a control with nothing to do. Its checked state mirrors the preference so a second tab
-    // (or a reload) shows the same setting the first one chose.
-    const downloadedCount = state.clips.filter(isDownloaded).length;
-    elements.skipDownloadedWrap.hidden = downloadedCount === 0;
-    elements.skipDownloadedBox.checked = skip;
     // The clear-collection button only makes sense once there's a collection to clear, so it
     // appears and disappears with the select-all box.
-    elements.clearCollectionButton.hidden = total === 0;
-    elements.selectAll.checked = selectable.length > 0 && visibleSelected === selectable.length;
-    elements.selectAll.indeterminate = visibleSelected > 0 && visibleSelected < selectable.length;
+    elements.clearCollectionButton.hidden = total === 0 && state.done.length === 0;
+    elements.selectAll.checked = visible.length > 0 && visibleSelected === visible.length;
+    elements.selectAll.indeterminate = visibleSelected > 0 && visibleSelected < visible.length;
     elements.selectAll.disabled = busy; // selections are frozen while a save runs
 
     if (saveMode === "cancel") return;
 
-    // The button counts what a save would take — ticked clips minus the downloaded ones the skip holds
-    // back — so it agrees with the summary line rather than offering to re-save what's already on disk.
-    const chosen = downloadable(selected, skip).length;
-    const all = chosen === total;
-    elements.saveLabel.textContent = all ? "Download all" : `Download ${chosen} selected`;
-    elements.saveButton.disabled = chosen === 0 || busy;
+    // The button counts what a save would take — the ticked clips on the queue — so it agrees with the
+    // summary line. A saved clip isn't in that count because it isn't on the queue any more; getting it
+    // back is "Download again" on the done list, not a tick.
+    const all = chosen.length === total;
+    elements.saveLabel.textContent = all ? "Download all" : `Download ${chosen.length}`;
+    elements.saveButton.disabled = chosen.length === 0 || busy;
   }
 
   // Show the main button as "Save" or "Cancel" (used while a bulk save is running).
@@ -578,14 +560,11 @@ export function createRenderer({ state }) {
 
   /** Select or deselect every clip currently visible (driven by the header "Select all" box). */
   function setAllSelected(selected) {
-    // Ticking "Select all" while "Skip downloaded" is on leaves the downloaded clips alone — the box
-    // means "everything I don't already have". Unticking still clears everything, so nothing is left
-    // selected behind the scenes.
-    const changed = visibleClips().filter((clip) => !selected || !boxDisabled(clip));
+    const changed = visibleClips();
     for (const clip of changed) clip.selected = selected;
     for (const [clip, card] of cards) {
-      card.checkbox.checked = boxChecked(clip);
-      card.cardEl.classList.toggle("selected", boxChecked(clip));
+      card.checkbox.checked = clip.selected !== false;
+      card.cardEl.classList.toggle("selected", clip.selected !== false);
     }
     syncSelection();
     // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one
@@ -650,6 +629,111 @@ export function createRenderer({ state }) {
     elements.filterClear.hidden = true;
   }
 
+  // ---- Done this session ----
+  //
+  // The record of what this server has saved, drawn from `state.done`. It's a list rather than a
+  // second grid on purpose: no filter, no ticking, no paging. The queue above is what the user works
+  // on; this is what they consult, and the only thing they do to it is take a clip out of it.
+  //
+  // The rows are built only while the section is open. A session that saved two thousand clips would
+  // otherwise build two thousand nodes to display one line of text — and unlike the queue, this list
+  // is never the thing the user is mid-way through working with, so it can afford to be lazy.
+  const DONE_ROWS = 200;
+  let doneOpen = false;
+  /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
+  let doneDirty = true;
+
+  /**
+   * Called when the user acts on a saved clip: `"requeue"` puts it back in the queue, `"remove"`
+   * forgets it. Both are the server's to do — the done list is its list — so this file only owns the
+   * buttons that ask.
+   */
+  let doneAction = () => {};
+
+  function onDoneAction(listener) {
+    doneAction = listener;
+  }
+
+  function renderDone() {
+    const total = state.done.length;
+    elements.doneSection.hidden = total === 0;
+    if (total === 0) {
+      // An emptied list is collapsed again, so a clear doesn't leave a big open hole where the last
+      // session's saves were listed — and reopening it later can't show rows from before the clear.
+      if (doneOpen) setDoneOpen(false);
+      doneDirty = true;
+      elements.doneCount.textContent = "";
+      return;
+    }
+    elements.doneCount.textContent = `(${total.toLocaleString("en-US")})`;
+    if (!doneOpen) {
+      doneDirty = true;
+      return;
+    }
+    if (!doneDirty) return;
+    doneDirty = false;
+
+    // Newest first: the clip saved a moment ago is the one the user would want back, and the server
+    // keeps the list oldest-first, so the tail is the head here.
+    const shown = state.done.slice(-DONE_ROWS).slice().reverse();
+    const fragment = document.createDocumentFragment();
+    for (const clip of shown) fragment.append(makeDoneRow(clip));
+    if (total > shown.length) {
+      const more = makeElement(
+        "li",
+        "done-item done-more",
+        `…and ${(total - shown.length).toLocaleString("en-US")} saved before these.`,
+      );
+      fragment.append(more);
+    }
+    elements.doneList.replaceChildren(fragment);
+  }
+
+  function makeDoneRow(clip) {
+    const row = makeElement("li", "done-item");
+    const title = makeElement("span", "done-item-title", clip.title || clip.link);
+    title.title = clip.title || clip.link;
+    row.append(title);
+
+    // The name the server actually wrote, which is the one fact about the save nothing else can
+    // recover — the page's template may have changed since, and a batch de-dups collisions with `_2`
+    // suffixes that only the writer saw.
+    if (clip.savedAs) {
+      const file = makeElement("span", "done-item-file", clip.savedAs);
+      file.title = `Saved as ${clip.savedAs}`;
+      row.append(file);
+    }
+
+    const actions = makeElement("span", "done-item-actions");
+    const again = makeElement("button", "done-again", "Download again");
+    again.type = "button";
+    again.disabled = busy;
+    again.title = "Put this clip back in the queue, so the next Download press takes it";
+    again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
+    again.onclick = () => doneAction("requeue", clip);
+
+    const remove = makeElement("button", "done-remove", "remove");
+    remove.type = "button";
+    remove.disabled = busy;
+    remove.title = "Take this clip off the list. The file stays on disk.";
+    remove.setAttribute("aria-label", `Remove ${clip.title || "this clip"} from the done list`);
+    remove.onclick = () => doneAction("remove", clip);
+
+    actions.append(again, remove);
+    row.append(actions);
+    return row;
+  }
+
+  function setDoneOpen(open) {
+    doneOpen = open;
+    elements.doneSection.classList.toggle("open", open);
+    elements.doneToggle.setAttribute("aria-expanded", String(open));
+    elements.doneBody.hidden = !open;
+    renderDone();
+  }
+
+  elements.doneToggle.onclick = () => setDoneOpen(!doneOpen);
+
   /** Redraw the current page of clips from state. */
   function render() {
     cards.clear();
@@ -678,6 +762,10 @@ export function createRenderer({ state }) {
     updateFilterStatus(visible.length, total);
     renderPager(visible.length, pageCount, start, pageClips.length);
     syncSelection();
+    // The done list is drawn from `state.done` on every pass. It's cheap when closed (a length and a
+    // count) and only rebuilds rows when something actually changed, so a filter keystroke or a page
+    // turn doesn't rebuild a list the user isn't looking at.
+    renderDone();
   }
 
   /** Compact page list: first, last, current ±1, with "…" for the gaps. */
@@ -754,12 +842,20 @@ export function createRenderer({ state }) {
       hint.append("Clear the filter above to see all ", String(total), " clip", total === 1 ? "" : "s", ".");
       return;
     }
-    title.textContent = "Nothing here yet";
+    title.textContent = "Nothing queued";
     hint.replaceChildren();
     hint.append("Drop your links above and press ");
     const bold = document.createElement("b");
     bold.textContent = "Fetch clips";
     hint.append(bold, " to get started.");
+    // The queue being empty isn't the same as nothing having happened: a session that has saved clips
+    // left them in the done list below, and without a pointer the page reads as a fresh start.
+    if (state.done.length) {
+      hint.append(" Anything you've saved is in ");
+      const done = document.createElement("b");
+      done.textContent = "Done this session";
+      hint.append(done, " below.");
+    }
   }
 
   elements.pagerPrev.onclick = () => applyPage(page - 1, true);
@@ -769,10 +865,8 @@ export function createRenderer({ state }) {
     elements,
     render,
     setStatus,
-    setRetryButton,
     setCapNotice,
     setProgress,
-    refreshDownloadedState,
     setLinksWaiting,
     setClipUrl,
     setClipSize,
@@ -784,5 +878,8 @@ export function createRenderer({ state }) {
     resetPage,
     onCollectionChange,
     onLinkAskAgain,
+    onDoneAction,
+    renderDone,
+    setDoneOpen,
   };
 }

@@ -292,24 +292,11 @@ function counts(snapshot) {
     status: snapshot.cancelled ? "cancelled" : "done",
     ok,
     failed,
-    // The clips this batch wrote, as { link, savedAs, savedAt }. The page keeps these on its cards so
-    // a reload — or a second tab — can show them as downloaded and leave them out of the next batch.
-    // They come from the snapshot's own cards, the one place the server's chosen filename (with its
-    // `_2` de-dup suffixes) is visible to the page.
-    saved: savedMarks(snapshot),
     // Only a batch that never ran carries this — the output folder couldn't be created. The counts
     // alone would read as "every clip failed for its own reason", which is a much less useful thing
     // to tell someone than the one thing they can go and fix.
     ...(snapshot.error ? { message: String(snapshot.error) } : {}),
   };
-}
-
-/** The clips a snapshot reports as written, keyed by link for the page to stamp its own cards with. */
-function savedMarks(snapshot) {
-  if (!Array.isArray(snapshot.clips)) return [];
-  return snapshot.clips
-    .filter((card) => card.savedAs && card.link)
-    .map((card) => ({ link: card.link, savedAs: card.savedAs, savedAt: card.savedAt ?? "" }));
 }
 
 /**
@@ -381,42 +368,17 @@ export function clipFromCard(card) {
     sizeProbed: card.probed === true || (card.size ?? 0) > 0,
     linkFailed: card.linkFailed === true,
     ...(card.linkFailed && card.linkFailedAt ? { linkFailedAt: card.linkFailedAt } : {}),
-    // The file this clip was saved as, and when — present only on a clip a save has written. They
-    // come back because "already downloaded" is a fact about the past that nothing on the page can
-    // re-derive: the name depends on the template the save used, not the one showing now.
+    // The file this clip was saved as, and when — present only on a clip in the done list. They come
+    // back because "already saved" is a fact about the past that nothing on the page can re-derive:
+    // the name depends on the template that save used, not the one showing now.
     ...(card.savedAs ? { savedAs: card.savedAs, savedAt: card.savedAt ?? "" } : {}),
+    // Whether the last batch to try this clip couldn't write it, and what it said. A failed clip stays
+    // in the queue, so without these a reload shows it as just another clip nobody has tried — and a
+    // second tab never learns the batch happened at all.
+    ...(card.failed ? { failed: true, failedAt: card.failedAt ?? "", failedMessage: card.failedMessage ?? "" } : {}),
     // A save job's work list is by definition the clips the user chose, so a card from one is always
     // selected — those cards carry no `selected` field. A stored collection card does, and it's the
     // user's own ticking that has to come back.
     selected: card.selected !== false,
-  };
-}
-
-/**
- * Asks the server what the last finished batch owes another go for.
- *
- * The list is the server's, not this page's: a batch runs on the server's clock and can finish with
- * every tab closed, so the record of what it failed to write has to live where the batch did. A
- * page-side list died with the tab, which meant a reload lost both the "Retry N failed" button and
- * the only note of which clips were owed a second attempt.
- *
- * The answer comes back as cards, and is turned into clip records here — the same `clipFromCard` a
- * restored grid uses, because a retry is saved by the same code path as an ordinary download and
- * needs the same shape (`url`, `name`, `date`, `sizeBytes`, …).
- *
- * `permanent` is how many of the batch's failures were left out because Medal refused their link and
- * nothing has won one since. They're a number for the status line, not clips to offer: asking again
- * is a guaranteed second failure.
- *
- * Returns `null` when the server couldn't be reached — which is not the same as "nothing to retry",
- * and the caller must not clear a button it can't confirm is wrong.
- */
-export async function fetchRetryOffer({ fetchImpl = (url, init) => fetch(url, init) } = {}) {
-  const answer = await requestJson(fetchImpl, "/retry");
-  if (!answer || answer.notFound || answer.value === undefined) return null;
-  const { clips, permanent } = answer.value;
-  return {
-    clips: (Array.isArray(clips) ? clips : []).map(clipFromCard),
-    permanent: Number(permanent) || 0,
   };
 }

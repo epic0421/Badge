@@ -46,7 +46,11 @@ fakeChannel.instances = [];
 function makeBridge() {
   fakeChannel.instances.length = 0;
   const seen = [];
-  const bridge = createTabBridge({ broadcast: fakeChannel(), onCollection: () => seen.push("collection") });
+  const bridge = createTabBridge({
+    broadcast: fakeChannel(),
+    onCollection: () => seen.push("collection"),
+    onDraft: () => seen.push("draft"),
+  });
   const bus = fakeChannel.instances[0];
   assert.equal(bus.name, TAB_CHANNEL, "the channel is the one every tab of this origin shares");
   return { bridge, bus, seen };
@@ -56,6 +60,18 @@ test("a sibling's announcement reaches the callback", () => {
   const { bus, seen } = makeBridge();
   bus.emit({ type: "collection" });
   assert.deepEqual(seen, ["collection"]);
+});
+
+test("a sibling's draft change reaches the draft callback", () => {
+  // The links box is server-held now, so a second tab only learns the text changed when this says so —
+  // and it has to be a message of its own, because the two are adopted by different code and a queue
+  // change says nothing about the box.
+  const { bridge, bus, seen } = makeBridge();
+  bridge.announceDraft();
+  assert.deepEqual(bus.posted, [{ type: "draft" }]);
+
+  bus.emit({ type: "draft" });
+  assert.deepEqual(seen, ["draft"], "a queue change isn't a draft change, and vice versa");
 });
 
 test("anything else a sibling posts is ignored", () => {
@@ -120,4 +136,47 @@ test("a page restored from the back/forward cache re-reads the server", () => {
   assert.match(body, /refreshJobWatches\(\);/);
   // Attaching a second save watch to the batch this page is still following would draw two bars.
   assert.doesNotMatch(body, /resumeSave\(|resumeRunningJobs\(/);
+});
+
+// ---- the links box's draft ----
+
+test("a sibling's draft change is adopted, not merged", () => {
+  const bridge = /const tabBridge = createTabBridge\(\{[\s\S]*?\n\}\);/.exec(MAIN);
+  assert.ok(bridge, "expected the bridge to be built here");
+  assert.match(bridge[0], /onDraft: \(\) => draft\.adopt\(\)/, "the tab asks the server, it doesn't apply the change itself");
+});
+
+test("the draft is read before the Fetch button is enabled", () => {
+  // A box that paints itself a frame after the page has decided it's empty is a Fetch button that's
+  // disabled over text the user can see. One order, and it's the one where the button is never wrong.
+  const boot = /async function boot\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(boot, "expected the boot sequence");
+  const body = boot[0];
+  assert.match(body, /await draft\.adopt\(\);/, "awaited, not fired and forgotten");
+  assert.ok(
+    body.indexOf("await draft.adopt()") < body.indexOf("syncFetchButton()"),
+    "the box is filled before the button is asked whether it's empty",
+  );
+});
+
+test("typing in the box is remembered on the server", () => {
+  const input = /linksBox\.addEventListener\(\s*"input"[\s\S]*?\n\}\);/.exec(MAIN);
+  assert.ok(input, "expected the box's input handler");
+  assert.match(input[0], /draft\.typed\(\);/);
+});
+
+test("the last edit is sent as the page goes away", () => {
+  const pagehide = /addEventListener\(\s*"pagehide"[\s\S]*?\n\}\);/.exec(MAIN);
+  assert.match(pagehide[0], /draft\.flushOnLeave\(\);/, "the debounce hasn't fired yet, and a reload is what a draft exists to survive");
+});
+
+test("Clear text empties the server's draft, Fetch doesn't", () => {
+  // Fetch leaves the box alone on purpose, so a paste can be re-fetched after a filter or a partial
+  // download; the one button that touches the draft is the one whose whole job is emptying it.
+  const clear = /function onClearTextClicked\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(clear, "expected the clear handler");
+  assert.match(clear[0], /draft\.setText\(""\);/);
+
+  const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
+  assert.doesNotMatch(FETCH_FLOW, /\bdraft\b/, "the fetch flow has no business touching the links box's text");
 });

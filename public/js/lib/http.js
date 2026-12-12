@@ -1,12 +1,23 @@
 // @ts-check
-// One small shape for "ask the server something and read its answer", shared by the poller and the
-// two job starters.
+// One small shape for "ask the server something and read its answer", shared by the poller, the two
+// job starters and the two writers that have to survive a page going away.
 //
 // The point isn't to wrap `fetch`; it's that the three cases a page has to tell apart are easy to
 // confuse when each call site spells them out again. A server that answered with an error message,
 // a server that said "I've never heard of that job", and a request that never got an answer at all
 // need three different things drawn on screen, and reading them off `response.ok` at each call site
 // is how one of them ends up reported as another.
+
+/**
+ * The largest body the browser will still finish after the page is gone.
+ *
+ * The real budget is 64 KiB per origin, shared by every keepalive request the page has outstanding,
+ * and the browser *fails* (it does not downgrade) a request over it — so the margin is for the headers
+ * and for a second write racing the first. Both writers here are made of small operations or a
+ * moderate paste, so nearly everything fits; what doesn't is sent without the flag rather than not at
+ * all, because a request that might arrive beats one that's guaranteed to be dropped.
+ */
+export const KEEPALIVE_BODY_BUDGET_BYTES = 60_000;
 
 /**
  * Fetches `url` and reads the answer.
@@ -35,8 +46,7 @@
  * @param {RequestInit} [init]
  * @returns {Promise<JsonAnswer | null>}
  */
-export async function requestJson(fetchImpl, url, init) {
-  /** @type {Response} */
+export async function requestJson(fetchImpl, url, init) {  /** @type {Response} */
   let response;
   try {
     response = await fetchImpl(url, init);

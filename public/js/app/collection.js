@@ -1,19 +1,26 @@
-// The grid, as the server holds it.
+// The queue, as the server holds it.
 //
-// The page asks the server for its clip list (see ../../../src/collection/store.js), which means a
-// reload, a duplicated tab, and a tab opened hours later all draw the same grid without anything
-// being copied between them — and the page stops being the place a clip list can be lost.
+// The page asks the server for its clip lists (see ../../../src/collection/store.js), which means a
+// reload, a duplicated tab, and a tab opened hours later all draw the same queue and the same done
+// list without anything being copied between them — and the page stops being the place a clip list
+// can be lost.
 //
-// There is one grid per server instance: the app has no login and binds to loopback by default, so
+// There is one queue per server instance: the app has no login and binds to loopback by default, so
 // whoever can reach the port is the same person.
 //
-// The page never sends the grid. It sends *operations* on it — add these clips, remove those, tick
-// these, record these sizes — and each one answers with the grid the server now holds. That's what
-// lets any tab write at any moment without a lock or a version number: an operation can only change
-// the fields it names, so a tab whose view is a minute out of date can't undo a "Downloaded" mark or
-// a link a job paid for. A whole-grid write would need the server to guess whether a card it didn't
-// receive means "removed" or "hasn't heard yet", and that guess is what used to need a pile of
+// The page never sends the queue. It sends *operations* on it — add these clips, remove those, tick
+// these, record these sizes, put this saved clip back — and each one answers with what the server now
+// holds. That's what lets any tab write at any moment without a lock or a version number: an
+// operation can only change the fields it names, so a tab whose view is a minute out of date can't
+// undo a link a job paid for. A whole-queue write would need the server to guess whether a card it
+// didn't receive means "removed" or "hasn't heard yet", and that guess is what used to need a pile of
 // carry-across rules to be safe.
+//
+// Two of the facts about a clip are *not* the page's to write: `savedAs`/`savedAt` (which file a save
+// wrote, and when) and `failed`/`failedMessage` (whether the last batch could write it). The save
+// records both itself, as each file lands or fails, because a batch runs on the server's clock and can
+// finish with every tab closed. So `cardForClip` below doesn't send them, and a page that has them
+// only ever got them from the server.
 //
 // Membership changes (an add, a remove, a tick) go straight away: they're small, they're what the
 // user just did, and there's nothing to gain from batching them. Sizes are the one thing batched,
@@ -34,6 +41,7 @@ import { state } from "./state.js";
 import { makeFilename } from "../lib/filename.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipFromCard } from "./download.js";
+import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
 
 /**
@@ -43,8 +51,11 @@ import { clipKey } from "../../../shared/medal-links.js";
  * `sizeProbed` and `linkFailed` are sent because they're the two facts a page can't cheaply rediscover.
  * Sizes cost a CDN round trip each, and a disguised clip's link costs a whole clip page — so a reload
  * that lost them would re-pay for both, and would show a "still counting" plus sign over sizes it
- * already had. `savedAs`/`savedAt` are sent for the same reason: they record something that already
- * happened, and nothing on the page can work out afterwards whether a clip was saved.
+ * already had.
+ *
+ * What's *not* here is what the save owns: `savedAs`/`savedAt` and `failed`/`failedMessage`. A page
+ * that echoed those back would be claiming a fact it only ever heard from the server, and the one
+ * place it could be wrong is the moment it matters — mid-batch, from a snapshot it joined late.
  */
 export function cardForClip(clip) {
   return {
@@ -64,15 +75,12 @@ export function cardForClip(clip) {
     // When Medal refused, so a reload knows whether the refusal is still inside the wait (see
     // ../../../shared/link-retry.js). Absent on a clip that was never refused.
     ...(clip.linkFailed && clip.linkFailedAt ? { linkFailedAt: clip.linkFailedAt } : {}),
-    // The file this clip was saved as, and when — absent until a save has written it.
-    ...(clip.savedAs ? { savedAs: clip.savedAs } : {}),
-    ...(clip.savedAt ? { savedAt: clip.savedAt } : {}),
   };
 }
 
-// The browser's shared keepalive budget per origin is 64 KiB; the margin is for the headers and for
-// the fact that the budget is shared with any other keepalive request the page has outstanding.
-export const KEEPALIVE_BODY_BUDGET_BYTES = 60_000;
+// The keepalive budget lives with the fetch helper (../lib/http.js) now that the links-box draft
+// flushes on the same rule the grid's writes do. Re-exported for the tests that read it from here.
+export { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 
 /**
  * Sends one operation and reads back the grid it produced.
@@ -110,6 +118,7 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
   return {
     ok: true,
     clips: Array.isArray(parsed?.clips) ? parsed.clips : null,
+    done: Array.isArray(parsed?.done) ? parsed.done : null,
     added: Number(parsed?.added) || 0,
     dropped: Number(parsed?.dropped) || 0,
     removed: Number(parsed?.removed) || 0,
@@ -117,102 +126,83 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
 }
 
 /**
- * Stamps the clips a finished batch wrote onto the grid, and returns the ones it changed.
- *
- * `marks` is the batch's saved list (`{ link, savedAs, savedAt }`, from the download outcome); `clips`
- * is the grid to stamp. Matching is by clip id rather than whole link, because the page and the batch
- * can hold different spellings of the same clip's page — a locale prefix, a `/games/…` path — and a
- * clip that was saved must be recognised as saved whichever spelling arrived.
- *
- * A mark whose clip isn't on the grid is ignored: the grid is whatever the user is looking at, and a
- * clip they've since removed isn't this page's to re-add.
- */
-export function markSaved(clips, marks) {
-  if (!marks?.length) return [];
-  const byKey = new Map();
-  for (const mark of marks) {
-    const key = clipKey(mark.link);
-    if (key && !byKey.has(key)) byKey.set(key, mark);
-  }
-
-  const changed = [];
-  for (const clip of clips) {
-    const mark = byKey.get(clipKey(clip.link));
-    if (!mark || clip.savedAs === mark.savedAs) continue;
-    clip.savedAs = mark.savedAs;
-    clip.savedAt = mark.savedAt;
-    changed.push(clip);
-  }
-  return changed;
-}
-
 /**
- * Lays the server's cards over `clips`, and returns the grid to show.
+ * Lays the server's two lists over the page's, and returns both to show.
  *
- * Membership and order follow `cards` exactly — a clip the server doesn't list was removed, by this
- * tab or another — but a clip both sides have keeps *its own object*, with its identity intact. That
- * matters because the size pump and the link walk hold references to the clip objects they're working
- * on, and swapping those out for look-alikes would leave a probe writing its answer into an object
- * nothing is displaying any more.
+ * Membership and order follow the server's cards exactly — a clip the server doesn't list in a given
+ * list isn't in it, whatever this tab thought — but a clip both sides have keeps *its own object*,
+ * with its identity intact. That matters because the size pump and the link walk hold references to
+ * the clip objects they're working on, and swapping those out for look-alikes would leave a probe
+ * writing its answer into an object nothing is displaying any more.
  *
- * Fields are copied rather than the object replaced, with two exceptions, both following the same
- * rule: a value this page has and the server's copy doesn't is kept. That's how a video link
- * resolved a moment before a sibling's write landed survives without re-paying a whole clip page for
- * it, and it's how re-adopting the grid can't drop a "Downloaded" badge the user is already looking
- * at. A download mark the server *does* carry always wins, though — it's the authoritative record,
- * written by the save itself (see `stampSaved` in ../../../src/collection/store.js), so a stale tab
- * re-reading the grid picks up a mark it never learned about rather than keeping its own blank.
+ * The pool both lists are matched against is the page's *two* lists together, which is what lets a
+ * clip move between them without being rebuilt: a save that moved a clip from the queue to the done
+ * list, or a "Download again" that moved it back, lands on the same object the page was already
+ * drawing. Rebuilding it would drop the size the pump is about to write into it.
+ *
+ * Fields are copied rather than the object replaced, with one exception following one rule: a value
+ * this page has and the server's copy doesn't is kept. That's how a video link resolved a moment
+ * before a sibling's write landed survives without re-paying a whole clip page for it. Everything the
+ * save owns — `savedAs`/`savedAt`, `failed`/`failedMessage` — always follows the server, because the
+ * save wrote it and this page only ever heard about it second-hand.
  */
-export function mergeStoredCards(clips, cards) {
+export function mergeStoredLists(queue, done, cards) {
   const known = new Map();
-  for (const clip of clips) {
+  for (const clip of [...queue, ...done]) {
     const key = clipKey(clip.link);
     if (key && !known.has(key)) known.set(key, clip);
   }
 
-  const merged = [];
-  for (const card of cards) {
-    const fresh = clipFromCard(card);
-    const clip = known.get(clipKey(fresh.link));
-    if (!clip) {
-      merged.push(fresh);
-      continue;
-    }
-    if (fresh.url || !clip.url) clip.url = fresh.url;
-    clip.title = fresh.title;
-    clip.name = fresh.name;
-    clip.game = fresh.game;
-    clip.username = fresh.username;
-    clip.thumbnail = fresh.thumbnail;
-    clip.date = fresh.date;
-    clip.sizeBytes = fresh.sizeBytes;
-    clip.sizeProbed = fresh.sizeProbed;
-    clip.linkFailed = fresh.linkFailed;
-    clip.linkFailedAt = fresh.linkFailedAt ?? "";
-    clip.selected = fresh.selected;
-    if (fresh.savedAs) {
-      clip.savedAs = fresh.savedAs;
-      clip.savedAt = fresh.savedAt;
-    }
-    merged.push(clip);
-  }
+  const merge = (list) =>
+    (Array.isArray(list) ? list : []).map((card) => {
+      const fresh = clipFromCard(card);
+      const clip = known.get(clipKey(fresh.link));
+      if (!clip) return fresh;
+      if (fresh.url || !clip.url) clip.url = fresh.url;
+      clip.title = fresh.title;
+      clip.name = fresh.name;
+      clip.game = fresh.game;
+      clip.username = fresh.username;
+      clip.thumbnail = fresh.thumbnail;
+      clip.date = fresh.date;
+      clip.sizeBytes = fresh.sizeBytes;
+      clip.sizeProbed = fresh.sizeProbed;
+      clip.linkFailed = fresh.linkFailed;
+      clip.linkFailedAt = fresh.linkFailedAt ?? "";
+      clip.selected = fresh.selected;
+      clip.savedAs = fresh.savedAs ?? "";
+      clip.savedAt = fresh.savedAt ?? "";
+      clip.failed = fresh.failed === true;
+      clip.failedAt = fresh.failedAt ?? "";
+      clip.failedMessage = fresh.failedMessage ?? "";
+      return clip;
+    });
 
-  return merged;
+  return { clips: merge(cards?.clips), done: merge(cards?.done) };
 }
 
-/** The stored grid, or null when the grid is empty or the server couldn't be reached. */
+/**
+ * Both lists as the server holds them, as `{ clips, done }`, or null when the server couldn't be
+ * reached.
+ *
+ * A server that answers with only `clips` — an older build — is treated as answering with an empty
+ * done list rather than as a failure: the queue is the part worth insisting on, and a page that
+ * refused to draw a queue it had been handed would be a worse outcome than a done list that looks
+ * empty for a reload.
+ */
 export async function loadCollection({ signal } = {}) {
   try {
     const response = await fetch("/collection", { signal });
     if (!response.ok) return null;
     const body = await response.json();
-    return Array.isArray(body.clips) ? body.clips : null;
+    if (!Array.isArray(body.clips)) return null;
+    return { clips: body.clips, done: Array.isArray(body.done) ? body.done : [] };
   } catch {
     return null;
   }
 }
 
-/** Empties the grid. */
+/** Empties both lists. */
 export async function clearStoredCollection({ signal } = {}) {
   try {
     const response = await fetch("/collection", { method: "DELETE", signal });
@@ -411,6 +401,18 @@ export function createCollectionSync({
     if (clips.length) send({ op: "select", updates: clips.map(selectionUpdate) });
   };
 
+  /**
+   * Puts a saved clip back in the queue — the whole of "Download again".
+   *
+   * It goes through the same ordered queue as an add or a remove, which matters here in a way it
+   * doesn't for a tick: a requeue and a later remove of the same clip have to reach the server that
+   * way round, or the clip the user just took off the list comes back.
+   */
+  const requeueClip = (clip) => {
+    const link = clip?.link ?? "";
+    if (link) send({ op: "requeue", link });
+  };
+
   function armSizes() {
     if (sizeTimer !== null || !sizes.size) return;
     const now = Date.now();
@@ -533,6 +535,7 @@ export function createCollectionSync({
   return {
     addClips,
     removeClip,
+    requeueClip,
     persistSelection,
     reportSizes,
     flushPending,

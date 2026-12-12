@@ -192,6 +192,17 @@
 }
 .clip-link-retry:hover { color: var(--text); }
 
+.clip-failed {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--danger);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 /* Empty state: reserves the height of one card row so the panel doesn't collapse when clips are cleared. */
 .empty {
   margin-top: 1.1rem;
@@ -210,3 +221,87 @@
 .empty-title { margin: 0.7rem 0 0.15rem; font-size: 0.95rem; font-weight: 600; color: var(--text-dim); }
 .empty-hint { margin: 0; font-size: 0.85rem; }
 .empty b { color: var(--text-dim); font-weight: 600; }
+
+/* A clip the last batch tried and couldn't write. It stays in the queue — "retry" is pressing
+   Download again — so the card has to say so itself: a red badge, and a foot line naming what went
+   wrong. The border is the only thing that separates it from a clip nobody has tried yet at a glance,
+   which is the whole point of the mark. */
+.card.failed { border-color: rgba(255, 107, 107, 0.45); }
+.chip.failed { color: var(--danger-strong); border-color: rgba(255, 107, 107, 0.35); background: var(--danger-ink); }
+
+/* "Done this session": the record of what this server has written, collapsed by default so it costs
+   nothing to have. It sits under the queue and the pager rather than beside them, because the queue is
+   what the user works on and this is what they consult. */
+.done { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 0.6rem; }
+.done-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.35rem 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  text-align: left;
+}
+.done-toggle:hover { color: var(--text); }
+.done-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.done-toggle .chevron { transition: transform 0.18s ease; flex: none; }
+.done.open .done-toggle .chevron { transform: rotate(90deg); }
+.done-toggle-label { font-weight: 600; color: var(--text); }
+.done-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.done-hint { margin: 0.2rem 0 0.7rem; font-size: 0.8rem; color: var(--text-faint); }
+.done-hint b { color: var(--text-dim); font-weight: 600; }
+.done-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.done-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.done-item-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+.done-item-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.done-item-actions { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; flex: none; }
+.done-again {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.done-again:hover { color: var(--text); border-color: var(--text-faint); }
+.done-again:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.done-again:disabled { cursor: not-allowed; opacity: 0.5; }
+.done-remove {
+  font-size: 0.78rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.done-remove:hover { color: var(--text); }

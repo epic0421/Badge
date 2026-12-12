@@ -17,9 +17,8 @@
 
 import { state } from "./app/state.js";
 import { createStore } from "./lib/store.js";
-import { loadLinksDraft, saveLinksDraft } from "./lib/links-draft.js";
-import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredCards } from "./app/collection.js";
-import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloaded.js";
+import { createDraftSync } from "./app/draft.js";
+import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredLists } from "./app/collection.js";
 import { createFetchFlow } from "./app/fetch-flow.js";
 import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
@@ -41,26 +40,27 @@ const {
   setClipSize,
   setClipUrl,
   setLinksWaiting,
-  setRetryButton,
   setCapNotice,
   setSaveButtonMode,
   setAllSelected,
   setFetchButtonMode,
-  refreshDownloadedState,
   resetPage,
   resetFilter,
   onCollectionChange,
   onLinkAskAgain,
+  onDoneAction,
 } = renderer;
 
-const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll, skipDownloadedBox } = elements;
+const { linksBox, fetchButton, saveButton, clearButton, clearCollectionButton, selectAll } = elements;
 
 /**
- * The clips a save would take: what the user has ticked, minus the ones already on disk while
- * "Skip downloaded" is on. This is the list `startSave` sends, and the count the summary and the
- * button show, so all three agree on what "Download" means.
+ * The clips a save would take: the ones on the queue the user has left ticked.
+ *
+ * This is the list `startSave` sends, and the count the summary and the button show, so all three
+ * agree on what "Download" means. A clip that has been saved isn't in it, because a saved clip isn't
+ * on the queue any more — getting one back is "Download again" on the done list, which puts it here.
  */
-const selectedClips = () => downloadable(state.clips.filter((clip) => clip.selected !== false), skipDownloaded());
+const selectedClips = () => state.clips.filter((clip) => clip.selected !== false);
 
 // ---- The page's flags ----
 //
@@ -83,34 +83,30 @@ const store = createStore({
   saving: false,
 });
 
-// ---- The collection, as the server holds it ----
+// ---- The queue and the draft, as the server holds them ----
 //
-// The grid lives on the server, one per instance (see ../../../src/collection/store.js). That's what
-// makes a reload, a duplicated tab, and a tab opened hours later all draw the same clips without
-// anything being copied between them — and it's what lets the page be a renderer of server state
-// rather than the one place a clip list can be lost.
+// Both live on the server, one per instance (see ../../../src/collection/store.js and
+// ../../../src/routes/draft.js). That's what makes a reload, a duplicated tab, and a tab opened hours
+// later all draw the same queue and show the same typed text without anything being copied between
+// them — and it's what lets the page be a renderer of server state rather than the one place either
+// can be lost.
 //
-// Three writes, matching the three things a person actually does: "this is the grid" (a debounced
-// `PUT`), "this clip is ticked" (a `PATCH` carrying only the changed clips), and — only as the page is
-// being torn down — "these few cards changed" (a `PATCH` carrying whole cards, small enough that the
-// browser will still finish it). Ticking a box on a thousand-clip profile must not cost a
-// thousand-card upload, and a refresh must not lose the last half-second of sizes.
+// The queue is changed by *operations* — add these clips, tick these, record these sizes, put this
+// saved clip back — and never by a page handing over a whole queue, so a tab whose view is a minute
+// out of date can't undo a link a job paid for. The draft is changed by replacing the whole string,
+// which is the only thing that makes sense of a text box.
 //
 // `BroadcastChannel` carries the announcement to this browser's other tabs, so a change lands
 // instantly rather than on their next load. The server is still the source of truth — the channel only
 // says "come and look" — so a tab that missed the message converges by asking.
 
 const tabBridge = createTabBridge({
-  // A sibling changed the grid. Re-read it rather than trying to apply their change here: two tabs
+  // A sibling changed the queue. Re-read it rather than trying to apply their change here: two tabs
   // inventing the same merge is how the two of them drift apart.
-  //
-  // The Retry offer comes along for the same reason: a sibling's "Clear collection" empties the grid
-  // *and* drops the server's offer, and a tab that only re-read the grid would be left offering to
-  // re-download clips it no longer shows.
-  onCollection: async () => {
-    await adoptStoredCollection();
-    save.refreshRetry();
-  },
+  onCollection: () => adoptStoredCollection(),
+  // A sibling changed the links box. Whether this tab adopts is the draft sync's call, not this one's:
+  // a box the user is typing in is not overwritten, however the change arrived.
+  onDraft: () => draft.adopt(),
 });
 
 // When the writes happen, and what happens when the server refuses one, lives in app/collection.js
@@ -123,6 +119,19 @@ const grid = createCollectionSync({
   isLocked: () => store.get("saving"),
 });
 
+// The links box's text, same arrangement: the debounce, the byte cap and the rule about not
+// overwriting a box the user is in all live in app/draft.js, and this is where the box itself is.
+const draft = createDraftSync({
+  box: linksBox,
+  announce: () => tabBridge.announceDraft(),
+  // Replacing the box's text from the server changes whether there's anything to fetch.
+  onChanged: () => {
+    autoGrowLinks();
+    syncFetchButton();
+  },
+  setStatus,
+});
+
 // The renderer reports *what changed*; this decides which operation that is. Only three of the
 // renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
 // Everything else it reports (a re-render, a filter, a re-read) is the page reacting to the server,
@@ -133,45 +142,49 @@ onCollectionChange((kind, changed) => {
 });
 
 /**
- * Draws the server's collection over the page.
+ * Draws the server's two lists over the page.
  *
- * Skipped while this tab is mid-fetch or mid-save: those own the grid, and replacing it underneath
+ * Skipped while this tab is mid-fetch or mid-save: those own the queue, and replacing it underneath
  * them would throw away work in progress. The check is repeated after the request for the same
  * reason — a fetch can start while we're waiting for the answer.
  *
- * Sizes and links are filled in behind the list exactly as after a fetch this page started, because
- * they're the same situation: cards that may still be missing a size or a disguised clip's link.
+ * Sizes and links are filled in behind the queue exactly as after a fetch this page started, because
+ * they're the same situation: cards that may still be missing a size or a disguised clip's link. Only
+ * the queue is asked about — a saved clip's size is already final, and re-probing one would be paying
+ * a CDN round trip for a number the done list is already showing.
  */
 async function adoptStoredCollection() {
   if (store.get("saving") || store.get("fetching")) return;
-  const cards = await loadCollection();
-  if (!cards || store.get("saving") || store.get("fetching")) return;
+  const lists = await loadCollection();
+  if (!lists || store.get("saving") || store.get("fetching")) return;
 
-  adoptStoredCards(cards);
+  adoptStoredLists(lists);
   resetPage();
   render();
 
-  // Everything the grid still owes, not the clips this page happens to be holding: the server knows
-  // which cards have no size, and a page that has just read the grid back is in no position to say.
+  // Everything the queue still owes, not the clips this page happens to be holding: the server knows
+  // which cards have no size, and a page that has just read the queue back is in no position to say.
   fetchFlow.probeAllSizes();
   fetchFlow.resolveMissingLinks();
 }
 
 /**
- * Lays the server's cards over the grid, keeping the clip objects the page already has.
+ * Lays the server's cards over both lists, keeping the clip objects the page already has.
  *
- * The merge itself lives in app/collection.js beside the grid's other rules; this is the page's half,
- * which is only about deciding *when* the grid may be replaced.
+ * The merge itself lives in app/collection.js beside the queue's other rules; this is the page's half,
+ * which is only about deciding *when* the queue may be replaced.
  */
-function adoptStoredCards(cards) {
-  state.clips = mergeStoredCards(state.clips, cards);
+function adoptStoredLists(lists) {
+  const merged = mergeStoredLists(state.clips, state.done, lists);
+  state.clips = merged.clips;
+  state.done = merged.done;
 }
 
 // ---- The two flows ----
 //
 // Everything "Fetch clips" starts (the metadata pass, the size pump, and following a profile scrape
 // and a link walk) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
-// the Retry offer, and the idle watch that notices another tab's batch) is in app/save-flow.js.
+// and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
 // They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`,
 // and because each was built from the other's name they had to be wired with lazy arrows that were
@@ -187,7 +200,6 @@ const ui = {
   setClipSize,
   setClipUrl,
   setLinksWaiting,
-  setRetryButton,
   setSaveButtonMode,
   render,
   resetPage,
@@ -267,12 +279,18 @@ function syncFetchButton() {
   fetchButton.disabled = saving || (!running && linksBox.value.trim() === "");
 }
 
-/** Empties the links box only. Disabled while anything is in flight, so it never races a job. */
+/**
+ * Empties the links box, and the server's copy of it.
+ *
+ * The write is immediate rather than debounced: a clear that waited 400 ms would leave a window in
+ * which a reload refilled the box, and a box the user has just emptied refilling itself reads as the
+ * button having failed. Setting `value` doesn't fire `input`, so nothing else would have noticed.
+ *
+ * This is the only button that touches the draft. "Fetch clips" deliberately leaves the box alone, so
+ * a paste can be re-fetched after a filter or a partial download.
+ */
 function onClearTextClicked() {
-  linksBox.value = "";
-  // Setting the value doesn't fire `input`, so the remembered draft has to be cleared here too —
-  // otherwise "Clear text" empties the box and a reload quietly refills it.
-  saveLinksDraft("");
+  void draft.setText("");
   // The box grew to fit the links that were just cleared; without this it stays at that height.
   autoGrowLinks();
   setStatus("Cleared the links box.");
@@ -299,50 +317,59 @@ async function doClearCollection() {
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
   // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
   fetchFlow.stopEverything();
+  // Both lists, because "Clear collection" says collection and means the whole thing: the queue the
+  // user is working on *and* the record of what this server has saved. The files stay on disk either
+  // way — this forgets the list, not the downloads. The links box is left alone; that's "Clear text".
   state.clips = [];
-  // The last batch's failures belonged to clips that are now gone, so the Retry button has nothing
-  // honest left to offer. The server drops its offer as part of the clear below (see the DELETE
-  // branch in src/routes/collection.js), and the re-read after it is what takes the button off this
-  // page — a clear is the one action that empties the grid without a new batch to supersede them.
-  setRetryButton(0);
+  state.done = [];
+  // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
+  // would put them back on the server's queue.
+  grid.stopPending();
   // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
-  // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
-  // would put them back on the server's grid.
-  grid.stopPending();
-  // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
-  // would have a sibling re-read a grid the server hasn't cleared yet and repopulate it; and if the
-  // clear fails outright, the others must not be told about a clear that didn't happen.
+  //
+  // Wait for the server to confirm both lists are empty before telling the other tabs. Announcing
+  // first would have a sibling re-read a queue the server hasn't cleared yet and repopulate it; and
+  // if the clear fails outright, the others must not be told about a clear that didn't happen.
   const cleared = await clearStoredCollection();
-  // The server dropped its Retry offer with the grid, so this re-read is what puts the button back in
-  // agreement with the server rather than with this tab's guess.
-  if (cleared) {
-    tabBridge.announceCollection();
-    await save.refreshRetry();
-  }
+  if (cleared) tabBridge.announceCollection();
   resetFilter();
   resetPage();
   render();
   setStatus(cleared ? "Cleared your collection." : "Couldn't clear your collection — the server didn't confirm it.");
 }
 
+/**
+ * What the done list's two buttons do.
+ *
+ * "Download again" is a `requeue`: the clip leaves the done list and joins the queue, so the next
+ * Download press takes it with whatever else is waiting. There's no separate retry path because there
+ * was never a separate retry list. "remove" takes the clip out of both lists — the file stays on disk,
+ * and a clip the user has deleted from the list is not this server's to keep counting against the cap.
+ *
+ * Both go through the write scheduler rather than fetching directly, so they're ordered against the
+ * adds and removes already owed: a requeue followed by a remove has to reach the server that way
+ * round, or the clip the user just took off the list comes back.
+ */
+onDoneAction((kind, clip) => {
+  if (kind === "requeue") grid.requeueClip(clip);
+  else if (kind === "remove") grid.removeClip(clip);
+  else return;
+  // The write is awaited before the page re-reads, and the scheduler announces the change to the
+  // other tabs as it lands (see `drain` in app/collection.js). Adopting first would read back the
+  // lists as they were a moment ago and paint the clip the user just took off the list straight back
+  // onto it.
+  void grid.flushPending().then(() => adoptStoredCollection());
+});
+
 // ---- Page setup ----
 
 fetchButton.onclick = fetchFlow.onFetchClicked;
 saveButton.onclick = save.onSaveClicked;
-elements.retryFailedButton.onclick = save.onRetryFailedClicked;
 clearButton.onclick = onClearTextClicked;
 clearCollectionButton.onclick = onClearCollectionClicked;
 selectAll.onchange = () => setAllSelected(selectAll.checked);
-
-// Flipping the skip box changes which clips are selectable, so the whole grid is repainted with the
-// new value handed in (one read, not one per card). It's a preference, so it's remembered.
-skipDownloadedBox.onchange = () => {
-  const value = skipDownloadedBox.checked;
-  setSkipDownloaded(value);
-  refreshDownloadedState(value);
-};
 
 /** The links box grows and shrinks to fit exactly what's typed or pasted — it never scrolls. */
 function autoGrowLinks() {
@@ -353,9 +380,10 @@ function autoGrowLinks() {
 linksBox.addEventListener("input", () => {
   autoGrowLinks();
   syncFetchButton();
-  // Typed or pasted text is remembered as it goes, so a reload — or a second tab — finds the same
-  // draft. Only "Clear" empties it, because Fetch deliberately leaves the box alone.
-  saveLinksDraft(linksBox.value);
+  // Typed or pasted text is remembered on the server as it goes (debounced), so a reload — or a
+  // second tab, or a second browser — finds the same draft. Only "Clear text" empties it, because
+  // Fetch deliberately leaves the box alone.
+  draft.typed();
 });
 
 // ---- Leaving the page ----
@@ -386,6 +414,10 @@ window.addEventListener("pagehide", (event) => {
   // downgrades) a keepalive request over its 64 KiB budget. An operation is a handful of clips, so
   // it nearly always fits — which is another reason the page doesn't send grids.
   grid.flushOnLeave();
+  // The same for the links box: the debounce means the last few seconds of typing may not have gone
+  // out yet, and a reload is exactly the thing a draft exists to survive. Size-gated inside the
+  // helper, because the browser *fails* (not downgrades) a keepalive request over its 64 KiB budget.
+  void draft.flushOnLeave();
   // The BroadcastChannel is this tab's only handle on its siblings, and a tab that's gone away has no
   // business holding one: an unclosed channel keeps the tab's message port alive in the browser until
   // the document is collected, which is exactly the thing that makes a "torn down" page linger.
@@ -412,27 +444,35 @@ window.addEventListener("pagehide", (event) => {
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   adoptStoredCollection();
-  // A batch may have finished while the page sat frozen, and its failures are the one thing about it
-  // the page can't work out for itself.
-  save.refreshRetry();
+  // Another tab may have changed the links box while this one sat frozen. Whether this tab adopts is
+  // the draft sync's call — a box the user is standing in is not overwritten.
+  void draft.adopt();
   save.refreshJobWatches();
 });
 
 // ---- Boot ----
 
 // The box comes back with whatever was typed into it last, because pasted links are the user's own
-// text and nothing on the server can be re-derived from it. The grid is the other thing that comes
+// text and nothing on the server can be re-derived from them. The queue is the other thing that comes
 // back, and it comes back from the server: `resumeRunningJobs` below draws a batch's own clip list
-// when a save is in flight, and the stored collection otherwise.
-linksBox.value = loadLinksDraft();
-autoGrowLinks();
+// when a save is in flight, and the queue and done list otherwise.
+//
+// The draft is awaited, and asked for *before* the Fetch button is enabled. A box that paints itself
+// a moment after the page has decided it's empty is a Fetch button that's disabled over text the user
+// can see — and the reverse, a button live a frame before the text arrives, is the same bug wearing a
+// different face. One order, and it's the one where the button is never wrong about the box.
+boot();
 
-// The store's subscriber already ran once at boot and synced everything, but it did so before the
-// remembered draft was put back in the box — and the Fetch button's disabled state depends on the
-// box being empty. So this one is asked again, now that it isn't.
-syncFetchButton();
-render();
-resumeRunningJobs();
+async function boot() {
+  await draft.adopt();
+  autoGrowLinks();
+  // The store's subscriber already ran once at boot and synced everything, but it did so before the
+  // remembered draft was put back in the box — and the Fetch button's disabled state depends on the
+  // box being empty. So this one is asked again, now that it isn't.
+  syncFetchButton();
+  render();
+  resumeRunningJobs();
+}
 
 /**
  * Picks up whatever the server is still doing, and what it was asked to remember.
@@ -448,14 +488,13 @@ resumeRunningJobs();
  * an error. The two are independent: a scrape can be running while a save is, and neither is the
  * other's business.
  *
- * The stored collection is asked for *first*, and the job probes start only once it has landed.
- * That order is the whole reason they can coexist: a scrape adds clips to whatever grid is on the
- * page, so a page that probes first and adopts later would fill the grid with a profile's clips and
- * then have them overwritten by the stored collection. Adopting first means a scrape's clips land
- * *on top of* the collection, which is what the user sees when they add a profile to a list they
- * already had.
+ * The stored queue is asked for *first*, and the job probes start only once it has landed. That order
+ * is the whole reason they can coexist: a scrape adds clips to whatever queue is on the page, so a
+ * page that probes first and adopts later would fill the queue with a profile's clips and then have
+ * them overwritten by the stored one. Adopting first means a scrape's clips land *on top of* the
+ * queue, which is what the user sees when they add a profile to a list they already had.
  *
- * A save is the exception and is left alone: a batch replaces the grid with its own work list,
+ * A save is the exception and is left alone: a batch replaces the queue with its own work list,
  * because the tiles under a progress bar have to be the clips it's counting.
  */
 async function resumeRunningJobs() {
@@ -463,10 +502,6 @@ async function resumeRunningJobs() {
   // server is unreachable — `loadCollection` swallows the failure — so a dead server costs a failed
   // request, not a page that never asks about its jobs.
   await adoptStoredCollection();
-  // A batch may have finished while this tab was closed, and its failures are the one thing about it
-  // that a page can't re-derive from anything else — so the Retry button is asked for here, on the way
-  // back, rather than only after a batch this page happened to watch.
-  save.refreshRetry();
   // Only now. The idle watch asks its first question the instant it starts, and a save it found
   // would attach mid-adoption and have the two overwrite each other's grid.
   save.startJobWatch();

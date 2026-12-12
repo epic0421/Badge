@@ -27,9 +27,25 @@
  * @property {boolean} [needsUrl] Internal: a disguised clip whose link is still owed.
  * @property {boolean} [selected] False means the user unticked it; anything else is selected.
  * @property {string} [name] The page's own filename stem, for previewing the saved name.
+ * @property {string} [savedAs] The file a save actually wrote this clip as, once it has. Present only
+ *   on a clip in the done list, and unrecoverable afterwards: the name depends on the template that
+ *   batch used, and on the `_2` suffixes it needed for collisions.
+ * @property {string} [savedAt] When that file landed, as a UTC ISO string.
+ * @property {boolean} [failed] True when the last batch to try this clip couldn't write it. A failed
+ *   clip stays in the queue, so this is the only thing that tells a reload it has already been tried.
+ * @property {string} [failedAt] When it last failed, as a UTC ISO string.
+ * @property {string} [failedMessage] What the failure said, capped by the server at 200 characters.
  */
 
-/** @type {{ clips: Clip[] }} */
+/**
+ * The two lists the server holds: the queue the page works on, and the clips this server has saved.
+ *
+ * Both are replaced wholesale rather than mutated — the page is a renderer of server state, and an
+ * array a caller has to splice is an array two places can disagree about.
+ *
+ * @type {{ clips: Clip[], done: Clip[] }}
+ */
 export const state = {
   clips: [],
+  done: [],
 };
