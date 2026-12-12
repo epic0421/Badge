@@ -10,13 +10,15 @@
 // identically, so the server has no way to tell them apart. The tab-local claim below is the only
 // evidence, which is why this needs a module rather than a field on the job.
 //
-// Two kinds of job are claimed this way — a profile scrape and a link walk — under separate keys. A
-// tab can own one and merely watch the other at the same time, so sharing a single key would let
-// whichever started second erase the first. Hence the key is an argument rather than a constant.
+// Three kinds of job are claimed this way — a profile scrape, a link walk and a pasted-link lookup —
+// under separate keys. A tab can own one and merely watch the others at the same time, so sharing a
+// single key would let whichever started second erase the first. Hence the key is an argument rather
+// than a constant. (A size pass isn't claimed at all: nothing on the page can cancel it.)
 
 /** The storage key each kind of job is claimed under. */
 export const SCRAPE_JOB_KEY = "medal.ownedProfileJob";
 export const LINK_JOB_KEY = "medal.ownedLinkJob";
+export const LOOKUP_JOB_KEY = "medal.ownedLookupJob";
 
 /**
  * The job of one kind that this *tab* started, remembered across a reload.

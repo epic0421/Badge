@@ -34,6 +34,8 @@ import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { collectionStore, MAX_CARDS } from "../collection/store.js";
 import { MAX_CARD_BYTES } from "../collection/cards.js";
 import { cancelRunningJobs } from "../jobs/link-jobs.js";
+import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
+import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a collection it was told it could have: a 5 000-card grid measures
@@ -103,15 +105,23 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
       }
 
       case "DELETE": {
-        store.clear();
-        // A walk is only ever worth its clip pages while the grid it writes into still holds those
-        // clips. Once the user has emptied it, every page still to be fetched is spent on a card that
-        // no longer exists, so the clear stops the walks rather than leaving them to notice.
-        //
-        // It has to be the server that does this. A page only cancels a walk it *owns*, and the tab
-        // that started one may be closed, or may be a second tab that never sees this clear at all.
-        // `cancelJob` logs each walk it stops, so there's nothing to add here beyond calling it.
+        // Cancelled *before* the grid is emptied, and both halves are synchronous, so nothing can land
+        // in between: a job whose write was already in flight has its clips cleared with everything
+        // else, and one that wakes up afterwards finds itself cancelled and writes nothing. Emptying
+        // the grid first would leave that window open, and a scrape that happened to finish inside it
+        // would put a deleted clip back on a grid the user had just emptied.
         cancelRunningJobs();
+        cancelRunningLookupJobs();
+        cancelRunningSizeJobs();
+        store.clear();
+        // A job is only ever worth its requests while the grid it writes into still holds those
+        // clips. Once the user has emptied it, every clip page, Medal page and CDN probe still to be
+        // made is spent on a card that no longer exists, so the clear stops the jobs rather than
+        // leaving them to notice.
+        //
+        // It has to be the server that does this. A page only cancels a job it *owns*, and the tab
+        // that started one may be closed, or may be a second tab that never sees this clear at all.
+        // Each module logs the jobs it stops, so there's nothing to add here beyond calling them.
         return sendJson(response, { clips: [] });
       }
 

@@ -10,16 +10,15 @@ The architecture, and the interesting problems Medal presents.
 flowchart LR
     UI["Browser<br/>public/js/main.js"]
     R["router.js"]
-    J["src/jobs<br/>profile + links + download"]
+    J["src/jobs<br/>profile + lookup + sizes<br/>+ links + download"]
     M["src/medal"]
     C["src/cdn"]
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
-    UI -->|"POST /metadata,<br/>/sizes"| R
-    UI -->|"POST / GET / DELETE<br/>/profile, /links, /download"| R
+    UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
     UI -->|"GET / POST / DELETE<br/>/collection"| R
-    UI -.->|"every 1.5s: GET /download, /profile, /links<br/>for a snapshot of the job"| R
+    UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
@@ -37,9 +36,10 @@ everything slow.** Medal's API needs a guest token, its pages need scraping, its
 cross-origin requests, and a browser only keeps six HTTP/1.1 connections to one host — so every
 fan-out happens server-side.
 
-The two long jobs (a profile read, a save) sit in `src/jobs/` rather than in their routes, because
-they run on the server's clock and outlive the request that started them. See
-[Jobs](api.md#jobs).
+The five long jobs (a profile read, a paste of clip links, a size pass, a link walk, a save) sit in
+`src/jobs/` rather than in their routes, because they run on the server's clock and outlive the request
+that started them. That's what lets a tab close halfway through any of them and find the work still
+there — each job writes its answers into the stored grid as it learns them. See [Jobs](api.md#jobs).
 
 ---
 
@@ -194,10 +194,10 @@ page link and retried once before being skipped.
 
 ## How a page learns what's happening
 
-Both long jobs answer one question the same way: **a page asks, and the answer is complete on its
-own.** `POST /profile`, `POST /links` and `POST /download` start the work and reply `202` with a JSON
-snapshot; `GET` on the same path replies with that same snapshot again, as often as the page likes.
-Nothing is pushed, and no connection is held open.
+Every long job answers one question the same way: **a page asks, and the answer is complete on its
+own.** `POST /profile`, `POST /lookup`, `POST /sizes`, `POST /links` and `POST /download` start the work
+and reply `202` with a JSON snapshot; `GET` on the same path replies with that same snapshot again, as
+often as the page likes. Nothing is pushed, and no connection is held open.
 
 ```mermaid
 sequenceDiagram
@@ -245,23 +245,22 @@ counts — is the only thing that tells the page the job is over. Stopping the p
 `DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
 stream; under polling it leaves the page locked around a bar that can never move.
 
-`GET /profile` and `GET /links` also take `?seen=N`: the page passes back the count it was last given
-and only the rest comes back, so a thousand-clip profile isn't re-serialised to every open tab on
-every poll. It's an optimisation and nothing else — leave it off and the reply is the same list from
-the beginning, which is what a page that has lost its grid has to be sent.
+`GET /profile`, `GET /lookup`, `GET /sizes` and `GET /links` also take `?seen=N`: the page passes back
+the count it was last given and only the rest comes back, so a thousand-clip profile isn't re-serialised
+to every open tab on every poll. It's an optimisation and nothing else — leave it off and the reply is
+the same list from the beginning, which is what a page that has lost its grid has to be sent.
 
-The two then part company, because the two jobs write to different places. A scrape's list *is* its
-answer, so once it's over the whole sorted list goes out regardless of `seen` — finishing is the
-moment the order becomes the one the collection is meant to read. A link walk's list is a copy of
-something already written elsewhere (each url is stamped into the stored collection as it lands), so
-its `seen` slicing never stops, and a page that comes back late can read the urls off `/collection`
-instead of polling at all.
+They then part company, because they write to different places. A profile scrape's list *is* its answer,
+so once it's over the whole sorted list goes out regardless of `seen` — finishing is the moment the
+order becomes the one the collection is meant to read. A lookup, a size pass and a link walk each write
+their answers into the stored collection as they land, so their `seen` slicing never stops, and a page
+that comes back late can read the clips, sizes or urls off `/collection` instead of polling at all.
 
-That difference is the reason the walk is a job at all. A disguised clip's url costs a whole clip page
-(~285 KB, ~7 a second), and the walk used to run inside the page, streaming from `POST /resolve` for as
-long as the tab stayed open — so a reload threw minutes of paid-for pages away and started buying the
-same ones again. On the server's clock it keeps going with nobody watching, and a page that arrives
-halfway through is told where it got to.
+That difference is the reason all three are jobs at all. A disguised clip's url costs a whole clip page
+(~285 KB, ~7 a second), a pasted link costs a Medal request, and a size costs a CDN round trip — and all
+three used to run inside the page, streaming for as long as the tab stayed open, so a reload threw
+minutes of paid-for requests away and started buying the same ones again. On the server's clock they
+keep going with nobody watching, and a page that arrives halfway through is told where they got to.
 
 ---
 
@@ -318,14 +317,15 @@ This matters because the two ends have to agree: the browser decides which links
 and the server re-parses the link it is handed to find the profile name. Any drift between them
 would show up as a profile being fetched as a clip.
 
-Three more files are shared for the same reason — each holds one number or one rule that one end
+Four more files are shared for the same reason — each holds one number or one rule that one end
 enforces and the other has to describe:
 
 | File | Who asks |
 | --- | --- |
 | `link-retry.js` | the walk, before it buys a clip page for a refused clip; the page, before it hands the walk a list |
-| `link-walk-limits.js` | the walk enforces its page and time bounds; the status line quotes them |
+| `link-walk-limits.js` | the walk and the lookup enforce their page and time bounds; the status line quotes them |
 | `collection-limit.js` | the store cuts the grid off at 5,000; the page explains the dropped tail |
+| `grid-insert.js` | the store places new clips in the grid; the page reproduces the same order in its own copy, so the tiles don't jump as a paste arrives a run at a time |
 
 ---
 

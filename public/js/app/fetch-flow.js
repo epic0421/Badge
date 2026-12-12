@@ -2,15 +2,15 @@
 //
 // Three buttons' worth of work sits behind "Fetch clips", and none of it finishes when the click
 // does. A profile read runs as a server job so a refresh doesn't throw away four hundred clips; the
-// sizes of a thousand clips are asked of the CDN in batches while the user is already looking at the
-// list; and most of a profile's clips are ones Medal disguises, each costing a whole clip page to
-// unlock, so those are chased in the background for minutes after the clips themselves appeared.
+// sizes of a thousand clips are asked of the CDN by a server job for the same reason; and most of a
+// profile's clips are ones Medal disguises, each costing a whole clip page to unlock, so those are
+// chased by a third server job, for minutes after the clips themselves appeared.
 //
-// So this module owns the page's *in-page* work — the metadata pass and the size pump — as distinct
-// from the three server jobs it follows: ./profile.js, ./download.js and ./links.js are the asking
-// half, and ../lib/job-poll.js is the loop. A scrape, a save and a link walk outlive the page; the
-// two passes that remain die with it, which is exactly why the departure handlers in ../main.js stop
-// those and nothing else.
+// So this module owns the page's *following* of four server jobs — ./profile.js, ./download.js,
+// ./links.js, ./lookup.js and ./sizes.js are the asking half, and ../lib/job-poll.js is the loop —
+// plus the one thing that genuinely is the page's: deciding what to do with each answer. A scrape, a
+// save, a link walk, a paste lookup and a size pass all outlive the page, which is why the departure
+// handlers in ../main.js stop nothing but this page's polls.
 //
 // The three talk to each other constantly — a link landing feeds the size pump, the size pump holds
 // its batch open while a link walk is still landing answers, the walk owns the progress bar the
@@ -32,13 +32,16 @@ import { createStore } from "../lib/store.js";
 import { parseLinks } from "../lib/links.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey, profileNameFrom } from "../../../shared/medal-links.js";
+import { insertAt } from "../../../shared/grid-insert.js";
 import { linkIsChasable } from "../../../shared/link-retry.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
-import { fetchClipInfo } from "./metadata.js";
-import { probeSizes } from "./download.js";
+import { MAX_CARDS } from "../../../shared/collection-limit.js";
+import { clipFromCard } from "./download.js";
 import { startProfileFetch, watchRunningProfile } from "./profile.js";
 import { startLinkFetch, watchRunningLinks } from "./links.js";
-import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY } from "../lib/job-claim.js";
+import { startLookup, watchRunningLookup } from "./lookup.js";
+import { startSizePass } from "./sizes.js";
+import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY, LOOKUP_JOB_KEY } from "../lib/job-claim.js";
 
 /**
  * The fetch side of the page: everything "Fetch clips" starts, and everything that has to be
@@ -46,8 +49,8 @@ import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY } from "../lib/jo
  *
  * Collaborators are the page's controls, which this module must not reach for itself:
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes*
- *                         `fetching` and `sizing`, and reads `saving` to know whether a save owns the
- *                         grid and the progress bar.
+ *                         `fetching`, and reads `saving` to know whether a save owns the grid and the
+ *                         progress bar.
  *   `grid`              — the grid's write scheduler (see ./collection.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setClipUrl`, `setLinksWaiting`, `render`,
@@ -84,30 +87,36 @@ const {
 
 // ---- The page's flags ----
 //
-// Both of the page's busy flags belong to this flow. They're recomputed from the handles below —
-// never tracked alongside them — because a flag that has to be remembered at every mutation is a
-// flag that eventually gets forgotten at one. `publishFlags` is cheap and only notifies on a real
-// change, so it's called wherever a handle changes rather than being rationed.
+// The flow's busy flag belongs to this module. It's recomputed from the handles below — never tracked
+// alongside them — because a flag that has to be remembered at every mutation is a flag that
+// eventually gets forgotten at one. `publishFlags` is cheap and only notifies on a real change, so
+// it's called wherever a handle changes rather than being rationed.
 const saveOwnsGrid = () => store.get("saving");
 
 function publishFlags() {
   store.set({
-    fetching: !!profileHandle || !!fetchController,
-    sizing: !!sizePump,
-    // The link walk is deliberately *not* folded into `fetching`, and has no flag of its own. It runs
-    // on the server's clock, so the page watching it is a viewer rather than a worker — and every
-    // reader of `fetching` is asking "does this work die if the tab closes?", which for a walk it
-    // doesn't. The one thing that does care that links are landing is the size pump, and it reads
-    // `activeLinkPasses` directly rather than going through a flag.
+    fetching: !!profileHandle || !!lookupHandle || fetchInFlight,
+    // Neither the link walk nor the size pass is folded into `fetching`, and neither has a flag of
+    // its own. Both run on the server's clock, so the page watching one is a viewer rather than a
+    // worker — and every reader of `fetching` is asking "does this work die if the tab closes?",
+    // which for a job it doesn't. The walk still owns the progress bar while it runs, and the size
+    // pass owns nothing on screen at all.
+    //
+    // A lookup *is* folded in, unlike the walk, because it adds clips: the Fetch button has to be the
+    // control that stops it, and a page that adopted the grid halfway through a paste would be
+    // reordering cards the paste is still placing.
   });
 }
 
 // ---- Fetching ----
 
-// The clip-metadata pass (for pasted links) needs its own handle: it's an ordinary request this
-// page either finishes or abandons. A profile scrape does not — it runs as a server job, so a
-// refresh leaves it running and the next load re-attaches (see `resumeRunningJobs` in ../main.js).
-let fetchController = null;
+// True while this page is working through one Fetch click — profiles, then the pasted-link lookup.
+// Neither handle covers the gap between them, and the flag is what keeps "Clear collection" disabled
+// and the grid from being re-adopted underneath a fetch that's halfway through.
+let fetchInFlight = false;
+// Set by the Cancel button. The fetch's own sequence checks it at each phase boundary, because a
+// profile-only paste has nothing downstream that would otherwise notice the click at all.
+let fetchCancelled = false;
 let profileHandle = null;
 // Whether the scrape behind `profileHandle` is this page's to stop. A scrape runs on the server's
 // clock, so several pages can watch one at a time: a second tab, or this tab after a reload. Only
@@ -143,10 +152,6 @@ function releaseScrape() {
     else handle.abandon();
   });
 }
-// Size probing needs a handle of its own: clearing the list, or starting another fetch, has to stop
-// the old pump from writing sizes into clips that are no longer displayed.
-let sizeController = null;
-
 /**
  * Keeps the status line honest while a scrape is being read.
  *
@@ -261,89 +266,281 @@ async function watchScrape(makeHandle, name = "", at = "start") {
 }
 // ---- Sizes ----
 //
-// A clip's file size isn't in Medal's API at all — it has to be asked of the CDN — so it's a
-// second job that runs after the clips themselves are known. Clips are queued as their links
-// land and drained a batch at a time, so the totals start climbing within seconds of a profile
+// A clip's file size isn't in Medal's API at all — it has to be asked of the CDN — so it's a second
+// job that runs after the clips themselves are known. Clips are measured as their links land and the
+// server drains the grid a clip at a time, so the totals start climbing within seconds of a profile
 // appearing rather than after every one of a thousand links has resolved.
 //
-// The pump stays open while links are still arriving and waits on the queue instead of exiting
-// the moment it runs dry: links land several a second, so a pump that quit between them would
-// end up asking for one size per HTTP request.
-const SIZE_BATCH = 150;
+// The page no longer keeps a queue. It asks the server for a pass, and the server answers for the
+// whole grid — which is what lets a tab that closes mid-probe leave the rest of the grid still owed
+// and the next tab (or none at all) finish it.
+//
+// The pass this page is following, if any. It's a viewer's handle: a size pass is not something the
+// user asked for by name, so the page can stop watching one but never stop one.
+let sizeHandle = null;
 
-let sizeQueue = [];
-let sizePump = null;
-let sizeWake = null;
-let sizeGeneration = 0;
-// How many link-resolution passes are running. The size pump holds its batch open while this is
-// non-zero, because more clips are on their way.
-let activeLinkPasses = 0;
-
-/** Queue a size probe for every clip in `clips` that has a link and doesn't have a size yet. */
+/**
+ * Asks the server to measure these clips, and follows the pass.
+ *
+ * `clips` is a narrow set — the handful whose links just landed — and only their links go over the
+ * wire. Anything the grid already has a size for is left out by the server, and anything the pass
+ * already queued is left out too, so calling this twice is free.
+ */
 function probeClipSizes(clips) {
-  const fresh = clips.filter((clip) => clip.url && !clip.sizeBytes && !clip.sizeQueued);
-  if (!fresh.length) return;
-  // Claimed up front so a clip queued twice can't be probed twice; `sizeProbed` stays the
-  // summary's signal for "this clip's size is final", which a queued clip's isn't yet.
-  for (const clip of fresh) clip.sizeQueued = true;
-  sizeQueue.push(...fresh);
+  const links = (Array.isArray(clips) ? clips : []).filter((clip) => clip?.url).map((clip) => clip.link);
+  if (!links.length) return;
 
-  sizeController ??= new AbortController();
-  sizePump ??= drainSizeQueue(sizeController.signal, sizeGeneration);
-  publishFlags();
-  // Only a full batch is worth a wake-up. Waking on every arrival would defeat the point: the
-  // pump would send one request per clip as they trickle in. The remainder is flushed when the
-  // last link walk finishes.
-  if (sizeQueue.length >= SIZE_BATCH) wakeSizePump();
+  // Already following one: hand it the new clips rather than starting a second pass over the clips
+  // the first is already probing. The server appends the ones it hasn't queued and answers with the
+  // same job, so a link that lands mid-pass costs one small request and no extra CDN answers.
+  if (sizeHandle) {
+    void sizeHandle.append(links);
+    return;
+  }
+  startSizePassFor(links);
 }
 
-function wakeSizePump() {
-  const wake = sizeWake;
-  sizeWake = null;
-  wake?.();
+/**
+ * Asks the server to measure everything the grid still owes, and follows the pass.
+ *
+ * This is the one a page calls after it has drawn a grid — a reload, an adoption, a resumed batch. It
+ * deliberately names no clips: the server knows which cards still owe a size, and a page that has just
+ * read the grid back is in no position to say. Sending the whole grid's links instead would be a
+ * multi-megabyte request to ask a question the server can answer for free.
+ */
+function probeAllSizes() {
+  if (sizeHandle) {
+    // A pass is already running. Re-asking with no links makes the server re-scan the grid for cards
+    // that became owed after it queued its targets, which is exactly the case worth covering.
+    void sizeHandle.append(null);
+    return;
+  }
+  startSizePassFor(null);
 }
 
-/** Sleep until there's something to probe, or nothing left to wait for. */
-function waitForSizes(signal) {
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      signal.removeEventListener("abort", done);
-      sizeWake = null;
-      resolve();
-    };
-    sizeWake = done;
-    signal.addEventListener("abort", done, { once: true });
+function startSizePassFor(links) {
+  const handle = startSizePass({ links, onSnapshot: reportSizePass });
+  sizeHandle = handle;
+  void handle.promise.then(() => {
+    if (sizeHandle !== handle) return;
+    sizeHandle = null;
   });
 }
 
-async function drainSizeQueue(signal, generation) {
-  try {
-    while (!signal.aborted && generation === sizeGeneration) {
-      // While links are still landing, hold out for a full batch: a request for a handful of
-      // sizes costs the same round trip as one for the whole batch. Once the last link walk has
-      // finished, whatever is left is everything there is, so send it.
-      while (activeLinkPasses && sizeQueue.length < SIZE_BATCH && !signal.aborted) {
-        await waitForSizes(signal);
-      }
-      if (!sizeQueue.length || signal.aborted) break;
-      const probed = sizeQueue.splice(0, SIZE_BATCH);
-      await probeSizes(probed, setClipSize, signal);
-      // Sizes are the grid's data too, so the server gets them. Only the clips this batch asked
-      // about, and only the answers it got — the scheduler batches them, so a thousand clips sized
-      // over a minute is a handful of writes rather than a thousand.
-      grid.reportSizes(probed);
-    }
-  } finally {
-    // Only the current pump may hand the slot back — a cleared-and-restarted queue means an
-    // older, aborted pump is unwinding and must not clobber the one that replaced it.
-    if (generation === sizeGeneration) {
-      sizePump = null;
-      sizeWake = null;
-      publishFlags();
-    }
+/**
+ * Paints a pass's answers onto the cards it measured.
+ *
+ * `sizes` is only what has arrived since this page last asked, so a page that has been watching pays
+ * for the answers it hasn't seen; a page that reloaded is handed the whole list and repaints from
+ * scratch. A clip the page isn't showing is skipped rather than resurrected.
+ */
+function reportSizePass(snapshot) {
+  const answers = Array.isArray(snapshot?.sizes) ? snapshot.sizes : [];
+  if (!answers.length) return;
+
+  let painted = false;
+  for (const answer of answers) {
+    if (!answer || typeof answer.link !== "string") continue;
+    const clip = clipForLink(answer.link);
+    if (!clip) continue;
+    setClipSize(clip, Number(answer.size) || 0);
+    painted = true;
   }
+  // The sizes are already the server's — the job stamped them as it measured them — so there's nothing
+  // to write back. A card whose size just appeared is worth a repaint of the summary, which
+  // `setClipSize` does on its own.
+  if (painted) render();
 }
+
+// ---- Pasted links ----
+//
+// A paste of clip links has to be scraped before it's a collection, and each link costs a Medal
+// request, so a big one takes minutes. It used to happen inside the page: `POST /metadata` streamed
+// records back and the page drew them, which meant a reload threw away every lookup already paid for
+// and started buying the same pages again. It now runs on the server's clock
+// (../../../src/jobs/lookup-jobs.js), and like the link walk it writes what it earns into the stored
+// grid the moment it learns it.
+//
+// So the page's half is a repaint. It draws the cards the job echoes, in the order the job placed
+// them, and never sends them back — which is the difference from a profile scrape, whose clips the
+// page *does* add: a scrape's clips are the page's to place, while a lookup's are already placed.
+let lookupHandle = null;
+let lookupOwned = false;
+
+// Which lookup this *tab* started, so a reload can claim it back and a second tab can't. See
+// lib/job-claim.js for why the server can't answer that question for a bare `GET`.
+const lookupClaim = createJobClaim(storage, LOOKUP_JOB_KEY);
+
+/**
+ * Draws the cards a lookup has just put on the grid, in the order it put them there.
+ *
+ * `cursor` is the last card this lookup placed, as a link, and it's what keeps a long paste in paste
+ * order: the paste lands in runs as the scrapes come back, and each run goes *behind* the last card of
+ * the run before it. Adding every run at the top instead would put the whole paste in reverse, handful
+ * by handful. The server applies the same rule to its own grid (see `insertAt` in
+ * ../../../shared/grid-insert.js), which is what keeps the tiles still as the paste arrives.
+ *
+ * Returns the new cursor alongside how many cards this page drew, which is not the same as how many
+ * the lookup added: a page that joined another tab's lookup is told those clips are duplicates, and a
+ * page that reloaded finds them already on the grid it just adopted.
+ */
+function adoptLookupCards(records, cursor) {
+  const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
+  const fresh = [];
+  for (const record of Array.isArray(records) ? records : []) {
+    // A refusal carries no card (there's nothing to draw), and a duplicate is a clip this page is
+    // already drawing. Both still advance the job's own counts, which is why they're reported at all.
+    if (!record?.clip) continue;
+    const clip = clipFromCard(record.clip);
+    const key = clipKey(clip.link);
+    if (!key || known.has(key)) continue;
+    known.add(key);
+    fresh.push(clip);
+  }
+  if (!fresh.length) return { added: 0, cursor };
+
+  state.clips = insertAt(state.clips, (clip) => clipKey(clip.link), fresh, { at: "start", after: cursor });
+  // A paste's clips arrive with their video link already in hand, so they can be sized straight away
+  // rather than waiting for the pass at the end of the fetch. The server folds them into the pass
+  // already running, so a long paste costs one growing queue rather than one pass per handful.
+  probeClipSizes(fresh);
+  return { added: fresh.length, cursor: fresh[fresh.length - 1].link };
+}
+
+/**
+ * The phrases a finished lookup owes the user beyond its headline count.
+ *
+ * `dropped` and `stopped === "count"` are different sentences and have to stay apart: one is the grid
+ * refusing to grow past its cap, the other is the lookup declining to scrape the rest of a paste that
+ * would never have fitted anyway. Collapsing them tells the user to delete clips when deleting clips
+ * wouldn't have bought anything.
+ */
+function lookupNotes(outcome) {
+  const notes = [];
+  const failed = Number(outcome?.failed) || 0;
+  const dropped = Number(outcome?.dropped) || 0;
+  if (failed) notes.push(`${failed} link${failed === 1 ? "" : "s"} couldn't be read`);
+  if (dropped) {
+    notes.push(`${dropped} couldn't be added — your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips`);
+  }
+  if (outcome?.stopped === "count") {
+    notes.push(`the lookup stopped at its ${MAX_CARDS.toLocaleString("en-US")}-link limit`);
+  } else if (outcome?.stopped === "time") {
+    notes.push(`the lookup stopped after its ${MAX_JOB_MS / 60_000}-minute limit`);
+  }
+  return notes;
+}
+
+/**
+ * Follows one lookup to the end, from whichever side of it this page is on.
+ *
+ * `makeHandle` starts one (`startLookup`) or joins the one already running (`watchRunningLookup`);
+ * everything after that is the same job, so it's the same code — draw the cards as they land, keep the
+ * count in the status line climbing, and hand back what the lookup ended with.
+ */
+async function followLookup(makeHandle) {
+  // The last card this lookup drew, as a link — the cursor the next handful goes behind (see
+  // `adoptLookupCards`).
+  let cursor = "";
+
+  const record = (snapshot) => {
+    const adopted = adoptLookupCards(snapshot.clips, cursor);
+    cursor = adopted.cursor;
+    // The collection is growing in front of the user, so the grid has to follow it.
+    if (adopted.added) render();
+    if (snapshot.running === false) return;
+    // The line only, never the bar: a scrape or a walk that's also running owns the bar and knows its
+    // own total, and a lookup's progress is the cards appearing rather than a bar moving.
+    const total = Number(snapshot.total) || 0;
+    const done = Number(snapshot.done) || 0;
+    setStatus(`Looking up ${done} of ${total} link${total === 1 ? "" : "s"}…`);
+  };
+
+  const lookup = makeHandle(record);
+  lookupHandle = lookup;
+  publishFlags();
+
+  const ready = await lookup.ready;
+  // A probe that found nothing running must not leave its handle behind: `isFetching()` reads the
+  // handle, and a page that looks busy while nothing is running declines to adopt its own collection.
+  if (ready.status !== "attached" && lookupHandle === lookup) lookupHandle = null;
+  lookupOwned = ownsJob(ready, lookupClaim.claimed());
+  publishFlags();
+  if (ready.status === "attached" && lookupOwned) lookupClaim.claim(ready.job);
+
+  const outcome = await lookup.promise;
+  if (lookupHandle === lookup) {
+    lookupHandle = null;
+    lookupOwned = false;
+    if (ready.status === "attached") lookupClaim.release(ready.job);
+    publishFlags();
+  }
+  return { outcome, ready };
+}
+
+/**
+ * Lets go of the lookup this page is following — and stops it on the server only when this page
+ * started it. A page that merely joined another tab's lookup stops following it instead, because the
+ * other tab is the one waiting on the result.
+ */
+function releaseLookup(message) {
+  const handle = lookupHandle;
+  lookupHandle = null;
+  lookupOwned = false;
+  if (!handle) return;
+
+  // Ownership is only knowable once `ready` has answered, because that's when the page learns whether
+  // it started the lookup or merely joined one. A release that races the start request therefore can't
+  // decide synchronously — so wait for the answer and act on the real ownership. Same reasoning as
+  // `releaseLinkWatch`.
+  Promise.resolve(handle.ready).then((ready) => {
+    const mine = ownsJob(ready, lookupClaim.claimed());
+    if (ready.status === "attached") lookupClaim.release(ready.job);
+    if (mine) handle.cancel();
+    else handle.abandon();
+  });
+
+  if (message) setStatus(message);
+}
+
+/**
+ * Picks up a lookup this tab started before it reloaded, or one another tab is running.
+ *
+ * Worth doing on every load: a paste that was scraped while this tab was shut is a paste whose clips
+ * are sitting on the server's grid, and the only way the page learns the lookup finished — or that it
+ * stopped at a limit, or that half the links couldn't be read — is by asking about it once.
+ */
+async function resumeLookup() {
+  // A page that started a lookup while the boot resume was still waiting on the collection already has
+  // the watch it needs, and a second one would draw the same cards twice.
+  if (lookupHandle) return;
+
+  const claimed = lookupClaim.claimed();
+  const { outcome, ready } = await followLookup((onSnapshot) => watchRunningLookup({ job: claimed, onSnapshot }));
+  // Nothing to report: the server had no lookup for this tab, which is the ordinary case on load. A
+  // watch that ended `gone`, `lost` or `detached` says nothing about the lookup either — the job is on
+  // the server's clock and is probably fine — so only a snapshot that closed it out is worth a word.
+  if (ready.status !== "attached" || outcome.status !== "finished") return;
+
+  resetPage();
+  render();
+  const added = Number(outcome.added) || 0;
+  const notes = lookupNotes(outcome);
+  if (outcome.cancelled) {
+    setStatus(`Stopped looking up those links — ${added} clip${added === 1 ? "" : "s"} added. ${notes.join(" ")}`.trim());
+    return;
+  }
+  // "Added N" leads, because that's the thing the user did — and it's the job's own count rather than a
+  // tally of the cards this page happened to be sent, because a page that reloaded mid-lookup has no
+  // memory of the ones it missed. Anything else goes after it as its own sentence.
+  const summary = added
+    ? `Added ${added} clip${added === 1 ? "" : "s"} to your collection.`
+    : notes.length
+      ? ""
+      : "Nothing new to add — those clips are already in your collection.";
+  setStatus([summary, notes.join(" ")].filter(Boolean).join(" "));
+}
+
 // ---- Clip links ----
 //
 // A profile read returns titles, thumbnails and clip links immediately, but most of a profile's
@@ -611,10 +808,6 @@ function resolveMissingLinks({ force = false } = {}) {
   linkHandle = handle;
   publishFlags();
 
-  // The walk is running now, and the size pump should keep its batch open: links are landing, so a
-  // size request that went out now would be asking about one clip instead of the hundred after it.
-  activeLinkPasses++;
-
   void handle.ready.then((ready) => {
     if (linkHandle !== handle) return;
     linkOwned = ownsJob(ready, linkClaim.claimed());
@@ -632,8 +825,6 @@ function resolveMissingLinks({ force = false } = {}) {
   });
 
   return handle.promise.then((outcome) => {
-    activeLinkPasses--;
-    wakeSizePump();
     if (linkHandle !== handle) return outcome;
     linkHandle = null;
     linkOwned = false;
@@ -666,9 +857,6 @@ function resumeLinks() {
   const handle = watchRunningLinks({ job: claimed, onSnapshot: reportLinks });
   linkHandle = handle;
   publishFlags();
-  // Links are landing, so the size pump should keep its batch open rather than send a request per
-  // clip — the same reason a fresh request above holds it.
-  activeLinkPasses++;
 
   void handle.ready.then((ready) => {
     if (linkHandle !== handle) return;
@@ -689,14 +877,12 @@ function resumeLinks() {
     // Skipped while a profile read is also running, because that read is reporting its own count on
     // the same line and two writers on one line is a line that flickers — the same reason the walk
     // itself only ever draws the bar.
-    if (!profileHandle && !fetchController) {
+    if (!profileHandle && !fetchInFlight) {
       setStatus(linkOwned ? "Getting clip links\u2026" : "Link lookup already running\u2026");
     }
   });
 
   return handle.promise.then((outcome) => {
-    activeLinkPasses--;
-    wakeSizePump();
     if (linkHandle !== handle) return outcome;
     linkHandle = null;
     linkOwned = false;
@@ -714,10 +900,11 @@ function resumeLinks() {
  * Insert `clips` into the list at `at`, skipping anything already there, and return the ones that
  * were genuinely new.
  *
- * Fetching a profile puts its clips at the front, so a profile read after a paste lands above
- * what was already showing; pasted clips go at the end. The returned clips are the caller's hook
- * for later finding exactly what it contributed — a profile scrape needs it to re-order its own
- * clips once the finished list arrives.
+ * A profile read puts its clips at the front, so a profile read after a paste lands above what was
+ * already showing — and so does a paste (see `adoptLookupCards`), which is what the docs have always
+ * said and what the grid does. The returned clips are the caller's hook for later finding exactly
+ * what it contributed — a profile scrape needs it to re-order its own clips once the finished list
+ * arrives.
  *
  * A clip with no video link is still accepted when the server says it can fetch one later
  * (`needsUrl`); a clip that came back blank is a link we couldn't read, and stays out.
@@ -729,11 +916,14 @@ function addClips(clips, at = "start") {
 
   // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
   for (const clip of fresh) clip.selected = clip.selected !== false;
-  state.clips = at === "start" ? [...fresh, ...state.clips] : [...state.clips, ...fresh];
-  // Every path that puts clips on the page comes through here — a paste, a profile scrape's live
-  // pages, and a page that re-attached to a scrape mid-flight — so this is the one place that has to
-  // tell the server about them. The server dedupes by clip, so a scrape that streams the same clip
-  // twice, or a second tab watching the same scrape, can't produce a second card.
+  // The same placement rule the server applies to its own copy of the grid, so the tiles don't jump
+  // as a scrape streams in. See shared/grid-insert.js.
+  state.clips = insertAt(state.clips, (clip) => clipKey(clip.link), fresh, { at });
+  // Every path that puts clips on the page comes through here — a profile scrape's live pages, and a
+  // page that re-attached to a scrape mid-flight — so this is the one place that has to tell the
+  // server about them. The server dedupes by clip, so a scrape that streams the same clip twice, or a
+  // second tab watching the same scrape, can't produce a second card. (A pasted-link lookup is the one
+  // path that doesn't: the job has already put its clips on the server's grid itself.)
   grid.addClips(fresh, at);
   return fresh;
 }
@@ -825,22 +1015,8 @@ async function fetchProfiles(profiles, at = "start") {
 }
 async function onFetchClicked() {
   // The button doubles as the cancel control while a fetch is running.
-  if (profileHandle || fetchController || linkHandle) {
-    // Only a scrape this page started can actually be stopped; on one it merely joined, the button
-    // detaches and the other page keeps its read.
-    const joinedOnly = !!profileHandle && !profileOwned;
-    const hadOwnWork = !!fetchController || (!!linkHandle && linkOwned);
-    releaseScrape();
-    fetchController?.abort();
-    // A walk this page only joined is left running — its urls are landing in the stored grid whether
-    // or not this tab is still looking at them, and another tab may be waiting on them.
-    if (linkHandle) releaseLinkWatch("Stopped following that link fetch — it's still running on the server.");
-    publishFlags();
-    // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
-    // really is still going and this page was never in a position to stop it.
-    if (joinedOnly && !hadOwnWork) {
-      setStatus("Stopped following that profile read — it's still running in the tab that started it.");
-    }
+  if (profileHandle || lookupHandle || linkHandle || fetchInFlight) {
+    stopFetch();
     return;
   }
 
@@ -860,15 +1036,15 @@ async function onFetchClicked() {
   // offer back.
   resetRetry();
 
-  fetchController = new AbortController();
-  const { signal } = fetchController;
+  fetchInFlight = true;
+  fetchCancelled = false;
   publishFlags();
 
   try {
     const notes = [];
     let added = 0;
     // Profiles first: they know where their clips belong, and clips they return are then
-    // recognised as duplicates by the clip pass below.
+    // recognised as duplicates by the clip lookup below.
     const profileResult = await fetchProfiles(parsed.profiles);
     notes.push(...profileResult.notes);
     added += profileResult.added;
@@ -879,7 +1055,7 @@ async function onFetchClicked() {
     // reading @name." with "Getting clip links…", so the cancel looks like it did nothing. The
     // report still goes out, because what the user did was stop something and they're owed to know
     // it stopped.
-    if (signal.aborted) {
+    if (fetchCancelled) {
       resetPage();
       render();
       setStatus(notes.join(" ") || "Fetch cancelled.");
@@ -887,11 +1063,24 @@ async function onFetchClicked() {
     }
 
     if (newClips.length) {
-      setStatus(`Fetching ${newClips.length} clip${newClips.length === 1 ? "" : "s"}…`);
-      const results = await fetchClipInfo(newClips, { signal });
-      added += addClips(results).length;
-      const notFound = results.filter((result) => !result.url).length;
-      if (notFound) notes.push(`${notFound} link${notFound === 1 ? "" : "s"} couldn't be read`);
+      setStatus(`Looking up ${newClips.length} clip${newClips.length === 1 ? "" : "s"}…`);
+      const { outcome } = await followLookup((onSnapshot) => startLookup(newClips, { onSnapshot }));
+      // The job's own counts, not a tally of what this page was sent: a page that reloaded mid-lookup
+      // has no memory of the clips it missed, and "Added N" is a sentence it still owes the user.
+      added += Number(outcome.added) || 0;
+      notes.push(...lookupNotes(outcome));
+      // Walking away from a lookup this page didn't start isn't a failure — the other page is still
+      // waiting on it, and its clips are landing in the stored grid either way.
+      if (outcome.status === "detached") notes.push("stopped following that lookup — it's still running on the server");
+    }
+
+    // Cancelled during the lookup: the tail below would take the progress bar back from the message the
+    // cancel just wrote, which is the same reason it's skipped after a cancelled scrape.
+    if (fetchCancelled) {
+      resetPage();
+      render();
+      setStatus(notes.join(" ") || "Fetch cancelled.");
+      return;
     }
 
     resetPage();
@@ -905,19 +1094,44 @@ async function onFetchClicked() {
         ? ""
         : "Nothing new to add — those clips are already in your collection.";
     setStatus([summary, notes.join(" ")].filter(Boolean).join(" "));
-    // Sizes and links fill in behind the list rather than before it, which is the whole point:
-    // the collection is visible straight away instead of after the slowest lookup. Pasted clip
-    // links arrive with their url already in hand, so they can be sized immediately; the links
-    // we're missing are chased in the background and sized as each one lands. Everything goes
-    // through one queue because two overlapping size probes would cancel each other out.
-    probeClipSizes(state.clips);
+    // Sizes and links fill in behind the list rather than before it, which is the whole point: the
+    // collection is visible straight away instead of after the slowest lookup. The lookup's clips are
+    // sized as they land (see `adoptLookupCards`); this catches up anything else the grid still owes —
+    // a profile's disguised clips, or clips a previous tab never got round to.
+    probeAllSizes();
     resolveMissingLinks();
-  } catch (error) {
-    if (error?.name === "AbortError") setStatus("Fetch cancelled.");
-    else setStatus(`Fetch failed: ${error?.message || error}`);
   } finally {
-    fetchController = null;
+    fetchInFlight = false;
     publishFlags();
+  }
+}
+
+/**
+ * Stops the fetch this page is watching, as far as this page is allowed to.
+ *
+ * Only work this tab started can actually be stopped; on work it merely joined, the page detaches and
+ * the other tab keeps it. That distinction is the whole reason the button sometimes leaves everything
+ * running: a scrape, a lookup and a walk all run on the server's clock, so a second tab's Cancel must
+ * not take away the read the first tab is waiting on.
+ */
+function stopFetch() {
+  // Remembered so the fetch's own sequence stops at its next checkpoint rather than carrying on into
+  // the next phase — a profile-only paste would otherwise report nothing had been cancelled at all.
+  fetchCancelled = true;
+  // A lookup this page only joined is left running for the same reason a scrape is: its clips are
+  // landing in the stored grid whether or not this tab is still looking at them.
+  const joinedOnly = !!profileHandle && !profileOwned;
+  const hadOwnWork = fetchInFlight || (!!linkHandle && linkOwned) || (!!lookupHandle && lookupOwned);
+  releaseScrape();
+  if (lookupHandle) releaseLookup();
+  // A walk this page only joined is left running — its urls are landing in the stored grid whether
+  // or not this tab is still looking at them, and another tab may be waiting on them.
+  if (linkHandle) releaseLinkWatch("Stopped following that link fetch — it's still running on the server.");
+  publishFlags();
+  // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
+  // really is still going and this page was never in a position to stop it.
+  if (joinedOnly && !hadOwnWork) {
+    setStatus("Stopped following that profile read — it's still running in the tab that started it.");
   }
 }
 /**
@@ -947,7 +1161,7 @@ async function resumeScrape() {
   if (ready.status !== "attached") return;
 
   // Sizes and links are filled in behind the list, exactly as after a fetch this page started.
-  probeClipSizes(state.clips);
+  probeAllSizes();
   resolveMissingLinks();
 
   if (outcome.status === "cancelled") {
@@ -967,48 +1181,56 @@ async function resumeScrape() {
     onFetchClicked,
     /** Picks up a scrape this tab started before it reloaded, or one another tab is running. */
     resumeScrape,
+    /** Picks up a pasted-link lookup this tab started before it reloaded, or one another tab is running. */
+    resumeLookup,
     /** Picks up a link walk this tab started before it reloaded, or one another tab is running. */
     resumeLinks,
     /** Lets go of the scrape, stopping it on the server only when this page started it. */
     releaseScrape,
     probeClipSizes,
+    /** Asks the server to size everything the grid still owes. See `probeAllSizes`. */
+    probeAllSizes,
     resolveMissingLinks,
     missingLinks,
     /** Clears one clip's refusal and asks Medal for its link again (see `askAgainLink`). */
     askAgainLink,
     /**
-     * Aborts the in-page work as the page goes away, leaving its state alone.
+     * Stops this page's polls as it goes away, leaving its state alone.
      *
-     * The scrape, the save and the link walk are not touched: they run on the server's clock and the
-     * next load re-attaches to them. Only the passes that die with the page are stopped here — and
-     * nothing is reset, because a page parked in the back/forward cache comes back to the queue it
-     * had.
+     * Nothing the fetch side starts is touched, because nothing it starts dies with the page any
+     * more: the scrape, the lookup, the walk and the size pass are all the server's jobs, and the next
+     * load re-attaches to them. Cancelling them here would undo the whole point of that — and a tab
+     * that merely joined another tab's job must not stop it by closing.
+     *
+     * So this only stops the *asking*: a poll that fires into a document that's already gone is a
+     * request for a snapshot nobody will draw. Nothing is reset, because a page parked in the
+     * back/forward cache comes back to the watches it had.
      */
     abortInFlight: () => {
-      fetchController?.abort();
-      sizeController?.abort();
+      profileHandle?.abandon();
+      lookupHandle?.abandon();
+      linkHandle?.abandon();
+      sizeHandle?.abandon();
     },
     /**
      * Stops everything the fetch side owns, for good.
      *
-     * "Clear collection" needs this rather than `abortInFlight`: the grid is going away, so a probe
-     * still in flight would write sizes into clip objects nothing is displaying, and a page must not
-     * keep drawing a walk's progress bar for clips that no longer exist. The queue is emptied and the
-     * generation bumped, which is what retires a pump that's still unwinding.
+     * "Clear collection" needs this rather than `abortInFlight`: the grid is going away, so a walk
+     * that carries on is spending clip pages on clips that no longer exist, and a page must not keep
+     * drawing a job's progress bar for a grid it isn't showing.
+     *
+     * A job this page only joined is left to the tab that asked for it — and in any case the server
+     * stops them all itself when the grid is cleared, because that's the only place that knows the
+     * grid is gone for every tab at once.
      */
     stopEverything: () => {
       releaseScrape();
-      fetchController?.abort();
-      // The walk is stopped rather than merely unwatched: its clips are about to be deleted, and a
-      // walk that carries on is spending clip pages on a grid that no longer exists. A walk this page
-      // only joined is left to the tab that asked for it.
+      releaseLookup();
       releaseLinkWatch();
-      activeLinkPasses = 0;
-      sizeController?.abort();
-      sizeController = null;
-      sizeQueue = [];
-      sizeGeneration++;
-      sizePump = null;
+      if (sizeHandle) {
+        sizeHandle.abandon();
+        sizeHandle = null;
+      }
       publishFlags();
     },
   };

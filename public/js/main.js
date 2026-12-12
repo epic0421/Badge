@@ -23,7 +23,6 @@ import { downloadable, skipDownloaded, setSkipDownloaded } from "./app/downloade
 import { createFetchFlow } from "./app/fetch-flow.js";
 import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
-import { installLeaveWarning } from "./lib/leave-guard.js";
 import { createRenderer } from "./ui/render.js";
 import { setFilenameLock } from "./ui/filename-panel.js";
 
@@ -81,7 +80,6 @@ const selectedClips = () => downloadable(state.clips.filter((clip) => clip.selec
 const store = createStore({
   fetching: false,
   saving: false,
-  sizing: false,
 });
 
 // ---- The collection, as the server holds it ----
@@ -144,7 +142,9 @@ async function adoptStoredCollection() {
   resetPage();
   render();
 
-  fetchFlow.probeClipSizes(state.clips);
+  // Everything the grid still owes, not the clips this page happens to be holding: the server knows
+  // which cards have no size, and a page that has just read the grid back is in no position to say.
+  fetchFlow.probeAllSizes();
   fetchFlow.resolveMissingLinks();
 }
 
@@ -204,7 +204,7 @@ const save = createSaveFlow({
   selectedClips,
   adoptStoredCollection,
   missingLinks: fetchFlow.missingLinks,
-  probeClipSizes: fetchFlow.probeClipSizes,
+  probeAllSizes: fetchFlow.probeAllSizes,
 });
 
 /**
@@ -346,23 +346,17 @@ linksBox.addEventListener("input", () => {
 
 // ---- Leaving the page ----
 //
-// A save, a profile scrape and a link walk all run on the server's clock, so leaving the page doesn't
-// stop them — it only detaches this page, and the next load picks them up again (see
-// `resumeRunningJobs` below). Cancelling them here would undo the whole point of that: a tab that
-// merely joined another tab's batch must not stop it by closing. What genuinely dies with the page is
-// the in-page work — the metadata pass and the size pump — so that's all this stops.
+// Everything long-running is a job on the server's clock now — the save, the profile read, the
+// pasted-link lookup, the link walk and the size pass — so leaving the page doesn't stop any of them.
+// It only detaches this page, and the next load picks them up again (see `resumeRunningJobs` below).
+// Cancelling them here would undo the whole point of that: a tab that merely joined another tab's job
+// must not stop it by closing.
 //
-// The prompt follows the same split, and it matters more than it looks: a save is the job that runs
-// for minutes, so "refreshing kills your download" is the impression a blanket prompt would leave,
-// and it would be wrong. While a save is in flight a refresh is free, and the page says nothing. The
-// collection is no reason to prompt either: the server holds it, so a refresh brings it back and the
-// prompt would be a click for a loss that doesn't happen.
-
-installLeaveWarning({
-  fetching: () => store.get("fetching"),
-  saving: () => store.get("saving"),
-  sizing: () => store.get("sizing"),
-});
+// So there is no "are you sure?" prompt any more, and there was a moment in this app's history where
+// one was right. It stopped being right the last time work moved to the server: every job outlives the
+// tab, the grid is the server's, and a refresh loses nothing — so the prompt was a click to warn about
+// a loss that had stopped happening. What's left to do on the way out is flush the writes that haven't
+// reached the server and stop the polls.
 
 window.addEventListener("pagehide", (event) => {
   // Only when the page is really going away (a refresh, a close, a navigation) — not when it's
@@ -457,6 +451,10 @@ async function resumeRunningJobs() {
   save.startJobWatch();
   save.resumeSave();
   fetchFlow.resumeScrape();
+  // A paste that was being scraped when this tab went away is a paste whose clips are already on the
+  // server's grid; this is how the page learns the lookup finished, and what it found while it was
+  // away. Before the walk, because a lookup's cards are ones the walk may then need links for.
+  fetchFlow.resumeLookup();
   // Last, and only after the adoption above has settled: a walk paints urls onto the cards the
   // adoption just drew, so following it first would have it answering about clips that aren't on the
   // page yet.

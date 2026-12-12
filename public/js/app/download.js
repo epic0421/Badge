@@ -14,7 +14,6 @@
 import { makeFilename } from "../lib/filename.js";
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
-import { readNdjson } from "../lib/ndjson.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey } from "../../../shared/medal-links.js";
 
@@ -443,56 +442,4 @@ export function clipFromCard(card) {
     // user's own ticking that has to come back.
     selected: card.selected !== false,
   };
-}
-
-/**
- * Ask the server for the sizes of many clips at once, calling `onSize(clip, bytes)` as each one
- * resolves.
- *
- * The browser will only hold a few HTTP/1.1 connections to us, so probing the CDN one clip at a
- * time from here crawls — and each probe pays for a browser→server→CDN round trip on top of that.
- * The server fans the probes out many-wide straight to the CDN and streams the answers back, which is
- * roughly ten times faster on a full profile.
- *
- * Resolves when every clip has been answered (0 = unknown), or early if `signal` aborts.
- */
-export async function probeSizes(clips, onSize, signal) {
-  const withUrl = clips.filter((clip) => clip.url);
-  if (!withUrl.length) return;
-
-  // Anything still unanswered when we finish gets reported as 0. The summary only drops its
-  // trailing "+" once every clip has been probed, so a clip we never hear about would hang
-  // the total open forever.
-  const unanswered = new Set(withUrl);
-  const answer = (clip, bytes) => {
-    if (!unanswered.delete(clip)) return;
-    onSize(clip, bytes);
-  };
-  const flushUnanswered = () => {
-    for (const clip of unanswered) onSize(clip, 0);
-    unanswered.clear();
-  };
-
-  let response;
-  try {
-    response = await fetch("/sizes", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ urls: withUrl.map((clip) => clip.url) }),
-      signal,
-    });
-  } catch {
-    flushUnanswered(); // Server went away; report everything as unknown.
-    return;
-  }
-  if (!response.ok || !response.body) {
-    flushUnanswered();
-    return;
-  }
-
-  await readNdjson(response, (result) => {
-    const clip = withUrl[result.i];
-    if (clip) answer(clip, Number(result.bytes) || 0);
-  });
-  flushUnanswered();
 }

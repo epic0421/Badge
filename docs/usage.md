@@ -31,6 +31,18 @@ New clips land on **top** of the collection, so the last thing you fetched is th
 you see. Within one Fetch, profiles come first (in the order you listed them) and then pasted
 clip links, and each profile's own clips stay newest-first.
 
+A paste of clip links is looked up on the server, one link at a time, and each clip joins the
+collection the moment it's known — so a long paste doesn't have to be sat through:
+
+```
+Looking up 412 of 932 links…
+```
+
+Closing the tab mid-way costs nothing. Reopen and the clips the lookup had already found are on the
+grid, the ones it hadn't got to are still being looked up, and the page tells you where it finished.
+**Fetch clips** doubles as the cancel control for a lookup this tab started; on one another tab
+started, it stops following it and leaves it running.
+
 Be considerate about rate limits when scripting against the server. Badge already works hard to
 respect Medal's — see [Guest sessions](how-it-works.md#guest-sessions) and
 [Disguised clips](how-it-works.md#disguised-clips) — but hammering it from a script undoes that
@@ -81,9 +93,12 @@ runs into its own limit (2,000 clips, or half an hour) says which, rather than l
 The `MB / MB` total under **Collection** is *selected / whole collection*, on disk. Medal
 reports no file sizes anywhere, so each one has to be probed from the CDN — and only once its
 video link is known. Sizes therefore ride along behind the links: as links land they're queued
-and probed in batches, and each answer streams back as it arrives. The total starts climbing
-straight away and settles shortly after the last link does. A `+` next to the total means some
-sizes are still on their way.
+and probed on the server, and each answer is written into the saved collection as it arrives. The
+total starts climbing straight away and settles shortly after the last link does. A `+` next to the
+total means some sizes are still on their way.
+
+Like everything else slow, the pass runs on the server's clock, so closing the tab mid-way doesn't
+cost the probes already made — reopen and the sizes are there, and the rest are still being measured.
 
 ---
 
@@ -213,15 +228,21 @@ The phrases worth knowing:
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the grid comes back with it.
-The same goes for a profile read. Reloading never stops either one; they run on the server's clock,
-and leaving the page only stops *asking* about them.
+The same goes for a profile read, a paste of links being looked up, a link walk and a size pass.
+Reloading never stops any of them; they run on the server's clock, and leaving the page only stops
+*asking* about them.
 
 So **you can refresh at any time** — the browser won't ask, and the next load finds the same grid
 waiting. The grid lives on the server, so a reload keeps it, a second tab opens onto it, and a tab you
-open an hour later still has it — even across a server restart, since it's saved to disk. The page only
-asks before leaving while something is genuinely in progress in *this* tab:
-a fetch of clip metadata and links, which runs in the page rather than on the server and so can't be
-resumed, or a save this tab started.
+open an hour later still has it — even across a server restart, since it's saved to disk.
+
+Nothing the page does any more is worth a "are you sure?" prompt, which is why there isn't one. Every
+slow thing — a profile read, a paste of links, a link walk, a size pass, a save — is a job on the
+server's clock that writes its results into the stored grid as it goes, so closing the tab mid-way
+loses nothing: reopen and the clips are there, the links are filled in, the sizes are counted, and the
+work that hadn't finished is still running. The page used to warn you about a metadata and link fetch
+that ran inside the tab and really did have to be paid for twice; that fetch is a server job now, so
+the prompt went with it.
 
 A second tab opened mid-download shows the same thing: the batch runs on the server, so the tab
 follows it and paints the clips it's saving rather than an empty page beside a moving progress bar.
@@ -232,8 +253,9 @@ ticked); when it finishes, the grid you had before comes back.
 
 Selection is part of the grid, so ticking a few clips and opening a new tab leaves them ticked, and
 **Clear collection** empties it for the whole browser rather than for the tab you pressed it in. It also
-stops a link walk that's running: once the clips are gone there's nothing for the walk to be useful to,
-and every clip page it still buys would be spent on a card you've just deleted.
+stops a link walk, a clip lookup or a size pass that's running: once the clips are gone there's nothing
+for them to be useful to, and every clip page, Medal page and CDN probe they still make would be spent
+on a card you've just deleted.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder

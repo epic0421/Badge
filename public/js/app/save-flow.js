@@ -39,7 +39,7 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *                         module's exports and always travel together.
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
- *   `missingLinks` / `probeClipSizes` — refilling a resumed batch's cards
+ *   `missingLinks` / `probeAllSizes` — refilling a resumed batch's cards
  */
 export function createSaveFlow({
   store,
@@ -48,7 +48,7 @@ export function createSaveFlow({
   selectedClips,
   adoptStoredCollection = async () => {},
   missingLinks = () => [],
-  probeClipSizes = () => {},
+  probeAllSizes = () => {},
 } = {}) {
 
 // The render controls, pulled out of `ui` so the body reads the same as when each was its own
@@ -435,7 +435,7 @@ function restoreCollection(cards) {
   state.clips = cards.map(clipFromCard);
   resetPage();
   render();
-  probeClipSizes(state.clips);
+  probeAllSizes();
 
   const stranded = missingLinks();
   setLinksWaiting(stranded, false);
