@@ -35,7 +35,6 @@ import { makeFilename } from "../lib/filename.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipFromCard } from "./download.js";
 import { clipKey } from "../../../shared/medal-links.js";
-import { MAX_CARDS } from "../../../shared/collection-limit.js";
 
 /**
  * The card form of a clip: what the server stores, and what `clipFromCard` in ../app/download.js
@@ -242,10 +241,6 @@ export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: cli
 /** One size record for a clip. `probed` with size 0 means "asked, and there's no answer", which is worth storing. */
 export const sizeUpdate = (clip) => ({ link: clip.link ?? "", size: clip.sizeBytes || 0, probed: clip.sizeProbed === true });
 
-/** The sentence a capped grid owes the user. */
-const droppedSentence = (dropped) =>
-  `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`;
-
 /**
  * The write scheduler for the grid the page is showing.
  *
@@ -254,11 +249,20 @@ const droppedSentence = (dropped) =>
  * back), the batched size report, and the retry-and-report behaviour when a write is refused.
  *
  * Collaborators come in as arguments so this can be driven from a test with no page:
- *   `announce`  — tell sibling tabs the grid changed (the tab bridge's `announceCollection`)
- *   `setStatus` — put a sentence in the status line when a write fails or the cap bites
- *   `isLocked`  — true while a save owns the grid, which blocks membership writes (see `addClips`)
+ *   `announce`     — tell sibling tabs the grid changed (the tab bridge's `announceCollection`)
+ *   `setStatus`    — put a sentence in the status line when a write fails
+ *   `setCapNotice` — show or hide the line saying the collection is over the ceiling (see
+ *                    `setCapNotice` in ../ui/render.js). Separate from the status line on purpose: the
+ *                    status line is a running commentary, and a lost-clips warning that disappears
+ *                    because a size probe happened to finish is a warning nobody read.
+ *   `isLocked`     — true while a save owns the grid, which blocks membership writes (see `addClips`)
  */
-export function createCollectionSync({ announce = () => {}, setStatus = () => {}, isLocked = () => false } = {}) {
+export function createCollectionSync({
+  announce = () => {},
+  setStatus = () => {},
+  setCapNotice = () => {},
+  isLocked = () => false,
+} = {}) {
   /**
    * Membership changes the server hasn't accepted yet, oldest first.
    *
@@ -334,8 +338,10 @@ export function createCollectionSync({ announce = () => {}, setStatus = () => {}
       attempts = 0;
       announce();
       // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a collection
-      // that quietly stops growing looks like the app is dropping clips at random.
-      if (op.op === "add" && answer.dropped) setStatus(droppedSentence(answer.dropped));
+      // that quietly stops growing looks like the app is dropping clips at random. It goes in the cap
+      // notice rather than the status line so it survives whatever the page says next, and it's the
+      // renderer that clears it once the grid is back under the ceiling.
+      if (op.op === "add" && answer.dropped) setCapNotice(answer.dropped);
     }
     sending = false;
   }

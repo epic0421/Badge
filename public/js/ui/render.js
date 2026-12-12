@@ -13,6 +13,7 @@
 import { titleCase } from "../lib/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
+import { MAX_CARDS } from "@shared/collection-limit.js";
 import { isDownloaded, downloadable, skipDownloaded } from "../app/downloaded.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
@@ -40,6 +41,7 @@ export function createRenderer({ state }) {
     pagerCurrent: document.getElementById("pager-current"),
     pagerInfo: document.getElementById("pager-info"),
     summaryText: document.getElementById("summary"),
+    capNotice: document.getElementById("cap-notice"),
     statusText: document.getElementById("status"),
     fetchButton: document.getElementById("fetch-button"),
     fetchLabel: document.getElementById("fetch-label"),
@@ -69,6 +71,28 @@ export function createRenderer({ state }) {
 
   function setStatus(message) {
     elements.statusText.textContent = message;
+  }
+
+  /**
+   * Shows or hides the line under the summary that says the collection hit its ceiling.
+   *
+   * `dropped` is how many clips the server refused to keep; anything falsy hides the line. It's a
+   * separate element rather than a `setStatus` call because the status line is a running commentary —
+   * the next thing the page says wipes it — and "you lost clips" is not the sort of thing that should
+   * vanish because a size probe finished. It stays up until the grid drops back under the cap, which
+   * `updateSummary` checks on every pass, so removing clips is what clears it.
+   */
+  function setCapNotice(dropped) {
+    const notice = elements.capNotice;
+    if (!notice) return;
+    if (!dropped) {
+      notice.hidden = true;
+      notice.textContent = "";
+      return;
+    }
+    notice.hidden = false;
+    notice.textContent =
+      `Your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`;
   }
 
   /**
@@ -432,6 +456,12 @@ export function createRenderer({ state }) {
   /** "N clips · total size" line, counting only the selected clips (and only sizes we've probed). */
   function updateSummary() {
     const total = state.clips.length;
+    // The cap notice outlives the status line, so this is where it gets taken away: once the grid is
+    // back under the ceiling, whatever the user removed has made the warning stale. It's only hidden on
+    // that condition — never on a passing render — so it can't be erased by the next thing the page
+    // draws, which is the whole reason it isn't a status message. Checked before the empty-grid return
+    // below, because clearing the collection is one of the ways the grid drops under the cap.
+    if (total < MAX_CARDS) setCapNotice(0);
     if (total === 0) {
       elements.summaryText.textContent = "Nothing added yet";
       return;
@@ -439,7 +469,8 @@ export function createRenderer({ state }) {
 
     // The clips a save would actually take: what's ticked, minus the downloaded ones while the skip is
     // on. This is the number the "Download" button counts, so the two have to agree.
-    const chosen = downloadable(state.clips.filter((clip) => clip.selected !== false), skip);
+    const selected = state.clips.filter((clip) => clip.selected !== false);
+    const chosen = downloadable(selected, skip);
     const count = chosen.length;
 
     // Sum only the sizes we've actually probed (an unknown size counts as 0).
@@ -456,11 +487,21 @@ export function createRenderer({ state }) {
     const downloaded = state.clips.filter(isDownloaded).length;
     const downloadedNote = skip && downloaded ? ` · ${downloaded} already downloaded` : "";
     const countText = `${count}/${total} clip${total === 1 ? "" : "s"}`;
+    // When the skip is the *whole* reason there's nothing to download, say so. Without this the line
+    // reads "0/12 clips", the Download button sits disabled, and the only control that explains why is
+    // a checkbox up in the header the user hasn't looked at. It's deliberately narrow: it needs
+    // something ticked (`selected.length`) and every ticked clip held back by the skip
+    // (`chosen === 0`), so a grid where the user simply unticked everything keeps the plain count —
+    // "tick something" is the right advice for that, and this sentence would be wrong.
+    const skipNote =
+      skip && selected.length > 0 && count === 0
+        ? " — everything ticked is already downloaded, so untick Skip downloaded to save it again"
+        : "";
     if (totalSize === 0) {
       // Nothing probed yet — just the selection count.
-      elements.summaryText.textContent = `${countText}${downloadedNote}`;
+      elements.summaryText.textContent = `${countText}${downloadedNote}${skipNote}`;
     } else {
-      elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${downloadedNote}`;
+      elements.summaryText.textContent = `${countText} · ${formatBytes(selectedSize)} / ${formatBytes(totalSize)}${plus}${downloadedNote}${skipNote}`;
     }
   }
 
@@ -729,6 +770,7 @@ export function createRenderer({ state }) {
     render,
     setStatus,
     setRetryButton,
+    setCapNotice,
     setProgress,
     refreshDownloadedState,
     setLinksWaiting,

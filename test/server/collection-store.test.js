@@ -511,6 +511,38 @@ test("an unparseable file is moved aside, not overwritten by the next write", (t
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((c) => c.link), ["https://medal.tv/c/2"]);
 });
 
+test("only the newest few unreadable files are kept", (t) => {
+  // A grid that goes unreadable once (a disk that filled, a container killed mid-write) and then keeps
+  // starting empty would otherwise leave one sibling per restart forever, each a full serialisation of
+  // a grid nobody can read, in the folder the user bind-mounted for their clips.
+  const { file } = fileStore(t);
+  const dir = path.dirname(file);
+  // Named the way `preserveUnreadable` names them, oldest first: the name carries the timestamp the
+  // rename used, which is what the pruning sorts by. Pre-made rather than produced by four restarts,
+  // because two rescues in the same millisecond would collide on one name.
+  const made = ["2024-01-01T00-00-00-000Z", "2024-01-02T00-00-00-000Z", "2024-01-03T00-00-00-000Z", "2024-01-04T00-00-00-000Z"].map(
+    (stamp) => {
+      const name = `collection.json.corrupt-1-${stamp}`;
+      fs.writeFileSync(path.join(dir, name), `junk from ${stamp}`);
+      return name;
+    },
+  );
+
+  fs.writeFileSync(file, "{ this is not json");
+  createCollectionStore({ file });
+
+  const kept = fs.readdirSync(dir).filter((name) => name.startsWith("collection.json.corrupt-")).sort();
+  assert.equal(kept.length, 3, "the new rescue pushed the oldest out");
+  assert.ok(!kept.includes(made[0]), "the oldest is the one that went");
+  assert.deepEqual(
+    kept.filter((name) => made.includes(name)),
+    made.slice(2),
+    "the ones that survive are the newest ones",
+  );
+  // The rescue that just happened is always kept — it's the one a human would want.
+  assert.ok(kept.some((name) => !made.includes(name)), "and the file just moved aside is among them");
+});
+
 test("a file that isn't a JSON array starts empty", (t) => {
   const { file } = fileStore(t);
   fs.writeFileSync(file, JSON.stringify({ clips: [] })); // an object, not the array we write

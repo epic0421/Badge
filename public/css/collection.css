@@ -4,6 +4,9 @@
 .collection-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .summary h2 { margin: 0; font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; }
 .summary-line { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
+/* The over-the-cap warning. It sits under the summary rather than in the status line because it has
+   to outlast everything else the page says — see `setCapNotice` in js/ui/render.js. */
+.cap-notice { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--danger); }
 .head-actions { display: flex; align-items: center; gap: 0.9rem; }
 .select-all { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-dim); cursor: pointer; user-select: none; }
 .select-all input {

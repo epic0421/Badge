@@ -183,6 +183,10 @@ the file by hand), untick **Skip downloaded** in the header: the downloaded card
 again and the save counts them. Ticking it back on returns them to skipped. Nothing is ever refused
 server-side — the toggle only decides what the page offers up.
 
+When that leaves *nothing* to download — every clip you've ticked is already on disk — the summary
+line says so instead of just reading "0/12 clips" over a disabled button. It only says it when
+something is ticked; untick a clip or two and the line goes back to the plain count.
+
 ### Retrying failed clips
 
 When a save finishes with failures, a **Retry N failed** button appears beside the status line. It
@@ -231,7 +235,14 @@ The phrases worth knowing:
 | `Saved 23 clips to the downloads folder — 1 failed.` | Finished, but 1 clip couldn't be fetched. A **Retry N failed** button offers the retryable ones back. |
 | `Saved 23 clips to the downloads folder — 2 failed, 1 of which has no downloadable link.` | 1 clip is worth retrying; the other Medal won't give us at all, so it's left out of the retry. |
 | `Tick at least one clip to download.` | Nothing was selected for the save. |
+| `Everything ticked is already downloaded. Untick Skip downloaded to download again.` | The clips *are* ticked — the skip is holding every one of them back. The same hint sits in the summary line, which is where you'll actually see it, since the button is disabled in that case. |
 | `A download is already running. Wait for it to finish, then save again.` | Another tab (or a batch this page lost) holds the one save slot, so your ticked clips were not fetched. |
+
+The one message that doesn't vanish is the collection's ceiling: `Your collection is over 5,000
+clips — the newest 42 weren't saved. Remove some to make room.` It sits under the **Collection**
+heading in red rather than in the status line, because the status line is a running commentary and a
+warning about lost clips shouldn't disappear because a size probe finished. It goes away on its own
+once the grid is back under 5,000.
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the grid comes back with it.
