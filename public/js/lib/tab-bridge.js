@@ -27,9 +27,10 @@ export const TAB_CHANNEL = "badge.tabs";
  *   broadcast?: (new (name: string) => BroadcastChannel) | undefined,
  *   onCollection?: () => void,
  *   onDraft?: () => void,
+ *   onFilename?: () => void,
  * }} [options]
  */
-export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {}, onDraft = () => {} } = {}) {
+export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {}, onDraft = () => {}, onFilename = () => {} } = {}) {
   /** @type {BroadcastChannel | null} */
   let bus = null;
 
@@ -47,6 +48,7 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
       bus.onmessage = (event) => {
         if (event?.data?.type === "collection") onCollection();
         if (event?.data?.type === "draft") onDraft();
+        if (event?.data?.type === "filename") onFilename();
       };
     } catch {
       // A channel that can't be opened only costs this tab its siblings; it still talks to the
@@ -70,6 +72,17 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
      */
     announceDraft() {
       announce("draft");
+    },
+    /**
+     * Says "the filename template changed, come and look" — to this browser's tabs only.
+     *
+     * A third type rather than a reuse of "collection", because the three are adopted by three
+     * different pieces of code and a tab that heard "something changed" would have to ask which.
+     * Unlike the draft, nothing here has to be polite: the panel holds no half-finished edit, so a
+     * sibling always adopts.
+     */
+    announceFilename() {
+      announce("filename");
     },
     close() {
       try {

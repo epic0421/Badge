@@ -50,6 +50,7 @@ function makeBridge() {
     broadcast: fakeChannel(),
     onCollection: () => seen.push("collection"),
     onDraft: () => seen.push("draft"),
+    onFilename: () => seen.push("filename"),
   });
   const bus = fakeChannel.instances[0];
   assert.equal(bus.name, TAB_CHANNEL, "the channel is the one every tab of this origin shares");
@@ -72,6 +73,18 @@ test("a sibling's draft change reaches the draft callback", () => {
 
   bus.emit({ type: "draft" });
   assert.deepEqual(seen, ["draft"], "a queue change isn't a draft change, and vice versa");
+});
+
+test("a sibling's filename change reaches the filename callback", () => {
+  // The filename template is server-held too, and it has to be its own message type: the three are
+  // adopted by three different pieces of code, and a tab that heard "something changed" would have to
+  // ask which.
+  const { bridge, bus, seen } = makeBridge();
+  bridge.announceFilename();
+  assert.deepEqual(bus.posted, [{ type: "filename" }]);
+
+  bus.emit({ type: "filename" });
+  assert.deepEqual(seen, ["filename"], "a queue change isn't a template change, and vice versa");
 });
 
 test("anything else a sibling posts is ignored", () => {
@@ -134,8 +147,50 @@ test("a page restored from the back/forward cache re-reads the server", () => {
   assert.match(body, /if\s*\(\s*!\s*event\.persisted\s*\)\s*return;/, "an ordinary load already resumes");
   assert.match(body, /adoptStoredCollection\(\);/);
   assert.match(body, /refreshJobWatches\(\);/);
+  // The template is server-held now, so a tab that froze while a sibling changed it has to re-read it
+  // too — and unlike the links box there's nothing to protect, so it adopts unconditionally.
+  assert.match(body, /filenameSettings\.adopt\(\);/);
   // Attaching a second save watch to the batch this page is still following would draw two bars.
   assert.doesNotMatch(body, /resumeSave\(|resumeRunningJobs\(/);
+});
+
+// ---- the filename template ----
+
+test("a sibling's filename change is adopted, not merged", () => {
+  const bridge = /const tabBridge = createTabBridge\(\{[\s\S]*?\n\}\);/.exec(MAIN);
+  assert.ok(bridge, "expected the bridge to be built here");
+  assert.match(
+    bridge[0],
+    /onFilename: \(\) => void filenameSettings\.adopt\(\)/,
+    "the tab asks the server, it doesn't apply the change itself",
+  );
+});
+
+test("the template is read from the server before the page renders", () => {
+  // A panel that paints the defaults and is then quietly repainted with the server's settings is a
+  // panel the user may have already dragged — so the read is awaited, in boot, like the draft's.
+  const boot = /async function boot\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(boot, "expected the boot sequence");
+  const body = boot[0];
+  assert.match(body, /await loadFilenameSettings\(\);/);
+  assert.ok(
+    body.indexOf("await loadFilenameSettings()") < body.indexOf("render();"),
+    "the settings land before the page is drawn, not a frame after",
+  );
+});
+
+test("the old localStorage copy is migrated once, and only onto an empty server", () => {
+  const load = /async function loadFilenameSettings\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(load, "expected the settings boot helper");
+  const body = load[0];
+  assert.match(body, /await filenameSettings\.adopt\(\);[\s\S]*await filenameSettings\.migrate\(/, "the read answers the migration's question, so it comes first");
+  assert.match(body, /localStorage\.getItem\(LEGACY_STORAGE_KEY\)/);
+  assert.match(body, /localStorage\.removeItem\(LEGACY_STORAGE_KEY\)/);
+
+  // The key itself is named once, in the sync module, so a second reader of it can't creep back in.
+  const SYNC = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "filename-settings.js"), "utf8");
+  assert.match(SYNC, /export const LEGACY_STORAGE_KEY = "medal\.filenameParts"/);
+  assert.doesNotMatch(MAIN, /medal\.filenameParts/);
 });
 
 // ---- the links box's draft ----

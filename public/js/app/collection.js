@@ -38,7 +38,6 @@
 // from a test without a page.
 
 import { state } from "./state.js";
-import { makeFilename } from "../lib/filename.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipFromCard } from "./download.js";
 import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
@@ -56,12 +55,15 @@ import { clipKey } from "../../../shared/medal-links.js";
  * What's *not* here is what the save owns: `savedAs`/`savedAt` and `failed`/`failedMessage`. A page
  * that echoed those back would be claiming a fact it only ever heard from the server, and the one
  * place it could be wrong is the moment it matters — mid-batch, from a snapshot it joined late.
+ *
+ * Nor is there a filename. The page used to build one and store it so a restored card could preview
+ * the name it *would* get; now the server builds names when a batch starts, so a stored name would
+ * be a guess about settings that may have changed since, and `savedAs` already carries the one name
+ * that's real.
  */
 export function cardForClip(clip) {
   return {
     title: clip.title ?? "",
-    // The page's own filename stem, so a restored card previews the name it will be saved under.
-    name: makeFilename(clip),
     game: clip.game ?? "",
     username: clip.username ?? "",
     thumbnail: clip.thumbnail ?? "",
@@ -160,7 +162,6 @@ export function mergeStoredLists(queue, done, cards) {
       if (!clip) return fresh;
       if (fresh.url || !clip.url) clip.url = fresh.url;
       clip.title = fresh.title;
-      clip.name = fresh.name;
       clip.game = fresh.game;
       clip.username = fresh.username;
       clip.thumbnail = fresh.thumbnail;

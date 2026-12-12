@@ -26,7 +26,6 @@
  * @property {boolean} [linkWaiting] Internal: shown as "getting link…".
  * @property {boolean} [needsUrl] Internal: a disguised clip whose link is still owed.
  * @property {boolean} [selected] False means the user unticked it; anything else is selected.
- * @property {string} [name] The page's own filename stem, for previewing the saved name.
  * @property {string} [savedAs] The file a save actually wrote this clip as, once it has. Present only
  *   on a clip in the done list, and unrecoverable afterwards: the name depends on the template that
  *   batch used, and on the `_2` suffixes it needed for collisions.

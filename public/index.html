@@ -74,11 +74,12 @@
         <p class="filename-intro">Drag the tiles to reorder a file name, or click one to leave it out. At least one part stays on.</p>
         <!--
           The tiles and the format options are written out rather than built by a script, in the
-          default order with everything on. ui/filename-panel.js replaces them with the saved order
-          as soon as it loads, but having them here means the panel is the right height on the very
-          first paint: a reload with the panel open doesn't fill in and shove the sections below it
-          down. A saved order or a part left out is corrected a few milliseconds later, which is a
-          visible change, not a jump.
+          default order with everything on — which is exactly what the server answers with before
+          anyone has changed anything, so a first run paints the panel correctly and never changes it.
+          Having them here at all is what keeps the panel the right height on the very first paint: a
+          reload with the panel open doesn't fill in and shove the sections below it down. When the
+          settings *have* been changed, ui/filename-panel.js redraws the tiles once the server's
+          answer lands — a visible change a few milliseconds later, not a jump.
         -->
         <div id="filename-list" class="filename-list">
           <div class="part" data-part="game" draggable="true" tabindex="0" role="switch" aria-checked="true" aria-label="Game included"><span class="part-grip" aria-hidden="true"></span><span class="part-label">Game</span></div>
@@ -105,92 +106,6 @@
         </div>
       </div>
     </section>
-    <script nonce="%%CSP_NONCE%%">
-      // Apply the saved filename settings to the markup above, before first paint.
-      //
-      // The tiles and the format options are already in the document, so this script no longer
-      // builds anything or repeats any labels — it only reorders, greys out and selects what is
-      // already there. That is the whole reason they are markup: an earlier copy of this script
-      // rebuilt the panel from a duplicate of lib/filename.js's labels and date formats, and a
-      // test existed solely to keep the two copies agreeing.
-      //
-      // The preview is the one thing left to the module, because computing it means running the
-      // real filename code. It is a line of text inside a row that is already laid out, so it
-      // appears without moving anything.
-      (function () {
-        var list = document.getElementById("filename-list");
-        var select = document.getElementById("filename-date-format");
-        var reset = document.getElementById("filename-reset");
-        var toggle = document.getElementById("filename-toggle");
-        if (!list || !select) return;
-
-        // The markup *is* the default: written out in default order, everything on, first option
-        // selected. Reading it back here means there is no second copy of the defaults to drift.
-        var tiles = Array.prototype.slice.call(list.children);
-        var defaultOrder = tiles.map(function (tile) { return tile.dataset.part; });
-        var defaultFormat = select.value;
-
-        var saved;
-        try {
-          saved = JSON.parse(localStorage.getItem("medal.filenameParts"));
-        } catch (e) {}
-
-        var order = defaultOrder;
-        var enabled = defaultOrder.slice();
-        var format = defaultFormat;
-
-        if (saved && typeof saved === "object") {
-          // Same validity rules as lib/filename.js's load(): a saved value that isn't a complete
-          // permutation of the parts is ignored rather than half-applied.
-          if (
-            Array.isArray(saved.order) &&
-            saved.order.length === defaultOrder.length &&
-            defaultOrder.every(function (part) { return saved.order.indexOf(part) !== -1; })
-          ) {
-            order = saved.order;
-          }
-          if (
-            Array.isArray(saved.enabled) &&
-            saved.enabled.length &&
-            saved.enabled.every(function (part) { return defaultOrder.indexOf(part) !== -1; })
-          ) {
-            enabled = saved.enabled;
-          }
-          if (typeof saved.dateFormat === "string" &&
-              Array.prototype.some.call(select.options, function (o) { return o.value === saved.dateFormat; })) {
-            format = saved.dateFormat;
-          }
-        }
-
-        order.forEach(function (part) {
-          var tile = tiles.filter(function (t) { return t.dataset.part === part; })[0];
-          var on = enabled.indexOf(part) !== -1;
-          tile.classList.toggle("off", !on);
-          tile.setAttribute("aria-checked", String(on));
-          tile.setAttribute("aria-label", tile.querySelector(".part-label").textContent + (on ? " included" : " excluded"));
-          list.appendChild(tile);
-        });
-
-        select.value = format;
-        // The dropdown only matters while the date part is in the name, so it is born grayed out
-        // when the date is left out rather than flashing live until the module disables it.
-        select.disabled = enabled.indexOf("date") === -1;
-
-        if (reset) {
-          var isDefault =
-            order.join() === defaultOrder.join() &&
-            enabled.length === defaultOrder.length &&
-            format === defaultFormat;
-          reset.disabled = isDefault;
-        }
-
-        // The <head> script opened the panel from storage before this markup was parsed; the
-        // toggle's aria-expanded has to be told, since it was written with the panel closed.
-        if (toggle) {
-          toggle.setAttribute("aria-expanded", String(document.documentElement.classList.contains("advanced-open")));
-        }
-      })();
-    </script>
 
     <section class="panel collection" aria-label="Your clips">
       <div class="collection-head">

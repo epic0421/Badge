@@ -23,7 +23,7 @@ function stubFetch(routes) {
   const calls = new Map();
   globalThis.fetch = async (url, options = {}) => {
     const method = (options.method || "get").toUpperCase();
-    seen.push({ method, url, body: options.body });
+    seen.push({ method, url, body: options.body, headers: options.headers });
     // Matched on the path alone: a poll names the job it's asking about, and which job that is is
     // the poller's business rather than the test's.
     const key = `${method} ${url.split("?")[0]}`;
@@ -65,7 +65,7 @@ function steppingTimer(limit = 10) {
   };
 }
 
-const CLIPS = [{ link: "https://medal.tv/clips/abc", name: "A clip", url: "https://cdn.medal.tv/a.mp4" }];
+const CLIPS = [{ link: "https://medal.tv/clips/abc", title: "A clip", url: "https://cdn.medal.tv/a.mp4" }];
 
 const running = (over = {}) => ({ job: "j1", total: 4, done: 1, failed: 0, running: true, active: [], clips: [], ...over });
 
@@ -400,6 +400,51 @@ test("a save request carries the fields a mirrored card is drawn from", async ()
   }
 });
 
+test("a save names the browser's zone, by name", async () => {
+  // The header used to carry `getTimezoneOffset()`'s minutes, which is a fact about one moment: it
+  // was an hour out for half the year in every zone that changes its clocks. The server needs the
+  // zone itself so it can name a July clip and a December clip correctly.
+  const api = stubFetch({ "POST /download": json(running({ job: "j6", total: 1 })) });
+  try {
+    await startDownload(CLIPS, { timer: frozenTimer() });
+    const headers = api.seen[0].headers ?? {};
+    const zone = headers["x-badge-tz"];
+    assert.equal(typeof zone, "string", "the zone must travel as a header");
+    // An IANA name has a slash or is one of the few legacy single-word zones; a minute offset never
+    // looks like either.
+    assert.match(zone, /\//);
+    assert.doesNotMatch(zone, /^[-+]?\d+$/, "not a minute offset");
+    // And it's a zone this runtime actually recognises — the same check the server runs.
+    assert.ok(
+      (() => {
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: zone });
+          return true;
+        } catch {
+          return false;
+        }
+      })(),
+      `${zone} is not a zone the server would accept`,
+    );
+  } finally {
+    api.restore();
+  }
+});
+
+test("a save sends no filename, because the server builds it", async () => {
+  // The page used to name every clip and hand the name over. It can't any more: the batch may finish
+  // with this tab closed, so the settings that decide the name have to be the server's.
+  const api = stubFetch({ "POST /download": json(running({ job: "j7", total: 1 })) });
+  try {
+    await startDownload(CLIPS, { timer: frozenTimer() });
+    const sent = JSON.parse(api.seen[0].body)[0];
+    assert.equal(sent.name, undefined, "no name in the body");
+    assert.equal(sent.title, "A clip", "the title still travels, for the mirrored cards");
+  } finally {
+    api.restore();
+  }
+});
+
 // ---- clipFromCard ----
 
 test("a snapshot card becomes a clip record the page can render", () => {
@@ -418,6 +463,9 @@ test("a snapshot card becomes a clip record the page can render", () => {
   });
 
   assert.equal(clip.title, "My clip");
+  // A card that still carries the old `name` field — one stored before the names moved to the server,
+  // or a scripted client — has it dropped rather than carried onto the clip.
+  assert.equal(clip.name, undefined);
   assert.equal(clip.game, "minecraft");
   assert.equal(clip.username, "TestUser");
   assert.equal(clip.thumbnail, "https://cdn.medal.tv/t.png");
@@ -462,7 +510,6 @@ test("a card missing fields still becomes a usable clip", () => {
   const clip = clipFromCard({ index: 0, file: "a.mp4" });
   assert.deepEqual(clip, {
     title: "",
-    name: "",
     game: "",
     username: "",
     thumbnail: "",

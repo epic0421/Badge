@@ -1,22 +1,25 @@
 // The "Advanced" panel: drag tiles to reorder a saved file's name, click one to include/exclude it,
 // and pick a date format.
+//
+// The panel renders and edits the settings the *server* holds (see ../../../src/settings/
+// filename-settings.js and ../app/filename-settings.js). It holds no settings of its own: every tile,
+// the dropdown and the preview are drawn from `settings.get()`, and every edit goes through
+// `settings.change()` — which is what makes a failed write able to put the panel back.
+//
+// The name itself is built by shared/filename.js, the same module the batch uses, so the preview is
+// the name rather than an approximation of it.
 
 import {
-  PARTS,
   DATE_FORMATS,
   DEFAULT_ORDER,
-  DEFAULT_DATE_FORMAT,
-  getOrder,
-  isEnabled,
-  enabledCount,
-  getDateFormat,
-  movePart,
-  isBeforeMidpoint,
-  togglePart,
-  setDateFormat,
-  resetParts,
-  makeFilename,
-} from "../lib/filename.js";
+  DEFAULT_SETTINGS,
+  PARTS,
+  buildFilename,
+  withDateFormat,
+  withMovedPart,
+  withToggledPart,
+} from "@shared/filename.js";
+import { localTimeZone } from "@shared/timezone.js";
 
 const panel = document.getElementById("filename-panel");
 const toggleButton = document.getElementById("filename-toggle");
@@ -26,61 +29,82 @@ const preview = document.getElementById("filename-preview");
 const resetButton = document.getElementById("filename-reset");
 const formatSelect = document.getElementById("filename-date-format");
 
+/**
+ * The settings, as the server holds them. Owned by ../app/filename-settings.js; this module only
+ * draws them and asks for changes. Wired in by `initFilenamePanel`, because the sync needs the page's
+ * status line and tab bridge, which this module has no business reaching for.
+ */
+let settings = null;
+
 // Locked while a bulk save runs, so names can't change mid-download.
 let locked = false;
 
-// The preview uses the time the page loaded, so it looks like a real clip but stays put rather
-// than ticking. It's the one part of the panel the boot script in index.html leaves to us, because
-// painting it there would mean duplicating this module's filename code.
-const PAGE_LOAD_DATE = new Date().toISOString();
-const sampleClip = () => ({
+/**
+ * The preview is built from a clip that never changes, so it looks like a real clip but stays put
+ * rather than ticking. Its date is fixed too: a preview that moved with the clock would look like a
+ * name the server might produce without being one it would.
+ */
+const SAMPLE_CLIP = {
   game: "Minecraft",
   username: "username",
   title: "Best clip title ever",
-  date: PAGE_LOAD_DATE,
-});
+  date: "2026-01-17T14:05:33",
+};
 
 function renderList() {
-  list.replaceChildren(...getOrder().map((part) => {
-    const on = isEnabled(part);
+  const { order, enabled } = settings.get();
+  const on = new Set(enabled);
 
-    const tile = document.createElement("div");
-    tile.className = "part" + (on ? "" : " off");
-    tile.draggable = !locked;
-    tile.tabIndex = locked ? -1 : 0;
-    tile.dataset.part = part;
-    tile.setAttribute("role", "switch");
-    tile.setAttribute("aria-checked", String(on));
-    tile.setAttribute("aria-label", `${PARTS[part].label} ${on ? "included" : "excluded"}`);
+  list.replaceChildren(
+    ...order.map((part) => {
+      const included = on.has(part);
 
-    const grip = document.createElement("span");
-    grip.className = "part-grip";
-    grip.setAttribute("aria-hidden", "true");
+      const tile = document.createElement("div");
+      tile.className = "part" + (included ? "" : " off");
+      tile.draggable = !locked;
+      tile.tabIndex = locked ? -1 : 0;
+      tile.dataset.part = part;
+      tile.setAttribute("role", "switch");
+      tile.setAttribute("aria-checked", String(included));
+      tile.setAttribute("aria-label", `${PARTS[part].label} ${included ? "included" : "excluded"}`);
 
-    const label = document.createElement("span");
-    label.className = "part-label";
-    label.textContent = PARTS[part].label;
+      const grip = document.createElement("span");
+      grip.className = "part-grip";
+      grip.setAttribute("aria-hidden", "true");
 
-    tile.append(grip, label);
-    addHandlers(tile, part);
-    return tile;
-  }));
+      const label = document.createElement("span");
+      label.className = "part-label";
+      label.textContent = PARTS[part].label;
+
+      tile.append(grip, label);
+      addHandlers(tile, part);
+      return tile;
+    }),
+  );
 }
 
 function renderFormat() {
-  formatSelect.value = getDateFormat();
+  const { dateFormat, enabled } = settings.get();
+  formatSelect.value = dateFormat;
   // The date format only matters while the date part is in the name, so freeze the dropdown
   // when the date is excluded — otherwise it looks live but changing it does nothing.
-  formatSelect.disabled = locked || !isEnabled("date");
+  formatSelect.disabled = locked || !enabled.includes("date");
 }
 
 function renderPreview() {
-  preview.textContent = `${makeFilename(sampleClip())}.mp4`;
+  const current = settings.get();
+  // The zone the server will name files in — ours, since the batch carries it in `x-badge-tz`. Same
+  // module and same zone as the writer, which is the whole reason the preview can be trusted.
+  preview.textContent = `${buildFilename(SAMPLE_CLIP, current, localTimeZone())}.mp4`;
+
+  // Reset is dead weight when the panel is already showing the defaults — and before the first read
+  // lands, because "is this mine or the server's?" isn't a question this tab can answer yet.
   const isDefault =
-    JSON.stringify(getOrder()) === JSON.stringify(DEFAULT_ORDER) &&
-    enabledCount() === Object.keys(PARTS).length &&
-    getDateFormat() === DEFAULT_DATE_FORMAT;
-  resetButton.disabled = locked || isDefault;
+    settings.isLoaded() &&
+    current.order.join() === DEFAULT_ORDER.join() &&
+    current.enabled.length === DEFAULT_ORDER.length &&
+    current.dateFormat === DEFAULT_SETTINGS.dateFormat;
+  resetButton.disabled = locked || !settings.isLoaded() || isDefault;
 }
 
 function commit() {
@@ -93,13 +117,14 @@ function commit() {
 function addHandlers(tile, part) {
   tile.addEventListener("click", () => {
     if (locked) return;
-    if (!togglePart(part)) {
+    const next = withToggledPart(settings.get(), part);
+    if (!next) {
       tile.classList.remove("nope");
       void tile.offsetWidth; // restart the shake
       tile.classList.add("nope");
       return;
     }
-    commit();
+    settings.change(next);
   });
 
   tile.addEventListener("keydown", (event) => {
@@ -109,7 +134,7 @@ function addHandlers(tile, part) {
       tile.click();
       return;
     }
-    const order = getOrder();
+    const { order } = settings.get();
     const index = order.indexOf(part);
     let to = -1;
     if (event.key === "ArrowLeft") to = index - 1;
@@ -118,8 +143,7 @@ function addHandlers(tile, part) {
 
     event.preventDefault();
     if (to < 0 || to >= order.length) return;
-    movePart(part, order[to], to < index);
-    commit();
+    settings.change(withMovedPart(settings.get(), part, order[to], to < index));
     list.querySelector(`[data-part="${part}"]`)?.focus();
   });
 
@@ -145,13 +169,19 @@ function addHandlers(tile, part) {
   tile.addEventListener("drop", (event) => {
     event.preventDefault();
     if (locked || !dragging || dragging === part) return;
-    movePart(dragging, part, isBeforeMidpoint(event, tile));
-    commit();
+    settings.change(withMovedPart(settings.get(), dragging, part, isBeforeMidpoint(event, tile)));
   });
 }
 
 function clearDropMarkers() {
   for (const el of list.children) el.classList.remove("drop-before", "drop-after");
+}
+
+// Tiles sit in a row, so "before" means dropping on the left half of the target. Measured from the
+// tile's own box rather than `offsetX`, which is relative to whatever the cursor is over — the grip
+// or the label inside the tile — so half the tile reported the wrong side.
+function isBeforeMidpoint(event, tile) {
+  return event.clientX - tile.getBoundingClientRect().left < tile.offsetWidth / 2;
 }
 
 let dragging = null;
@@ -166,6 +196,14 @@ formatSelect.replaceChildren(
   }),
 );
 
+// The panel's open/closed state is restored in `<head>`, before this markup exists, so the button can
+// be born `aria-expanded="false"` over a panel that's already expanded. The class is the fact and the
+// attribute is a report of it, so the report is corrected as soon as the button can be reached.
+function syncToggleAria() {
+  toggleButton.setAttribute("aria-expanded", String(document.documentElement.classList.contains("advanced-open")));
+}
+syncToggleAria();
+
 toggleButton.onclick = () => {
   const open = !document.documentElement.classList.contains("advanced-open");
   document.documentElement.classList.toggle("advanced-open", open);
@@ -177,25 +215,38 @@ toggleButton.onclick = () => {
   }
 };
 formatSelect.onchange = () => {
-  setDateFormat(formatSelect.value);
-  commit();
+  const next = withDateFormat(settings.get(), formatSelect.value);
+  if (next) settings.change(next);
 };
 resetButton.onclick = () => {
-  resetParts();
-  commit();
+  // Straight away rather than on the debounce: a reset that waited would leave a window in which a
+  // reload — or a second tab — still found the old template, and a panel that had just been reset
+  // refilling itself reads as the button having failed.
+  void settings.set({ ...DEFAULT_SETTINGS, order: [...DEFAULT_ORDER], enabled: [...DEFAULT_ORDER] });
 };
 
-// Called by main.js to freeze/unfreeze the whole panel while a bulk save runs, so
-// filenames can't change mid-download (which would mix formats within one batch).
+/**
+ * Hands the panel the settings sync, and paints it for the first time.
+ *
+ * Called by main.js once the sync exists, and again by it whenever the server's copy changes (boot, a
+ * sibling tab, a write the server refused) — the sync calls `onChanged`, which lands here.
+ */
+export function initFilenamePanel(sync) {
+  settings = sync;
+  commit();
+}
+
+/**
+ * Called by main.js to freeze/unfreeze the whole panel while a bulk save runs, so
+ * filenames can't change mid-download (which would mix formats within one batch).
+ */
 export function setFilenameLock(value) {
   if (locked === value) return;
   locked = value;
   panel.classList.toggle("locked", locked);
+  // Before the sync arrives there's nothing to draw, and the markup is already the defaults.
+  if (!settings) return;
   renderList();
   renderFormat();
   renderPreview();
 }
-
-renderList();
-renderFormat();
-renderPreview();

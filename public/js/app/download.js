@@ -11,9 +11,10 @@
 // clips are not added to the batch in flight, and the page says so rather than reporting that tab's
 // clips were saved.
 
-import { makeFilename } from "../lib/filename.js";
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
+// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
+import { localTimeZone } from "../../../shared/timezone.js";
 
 /**
  * Asks the server to download the given clips into its output folder, reporting progress as it goes.
@@ -44,9 +45,11 @@ export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fe
       method: "post",
       headers: {
         "content-type": "application/json",
-        // Tell the server our UTC offset (minutes, getTimezoneOffset's sign) so it stamps the
-        // batch folder with our wall-clock time even when the server itself runs in UTC.
-        "x-badge-tz": String(new Date().getTimezoneOffset()),
+        // Tell the server our zone by name, so it stamps the batch folder — and every file's date
+        // and time — with our wall-clock time even when the server itself runs in UTC. A name rather
+        // than a UTC offset because an offset is a fact about one moment: it was an hour out for half
+        // the year in every zone that changes its clocks.
+        "x-badge-tz": localTimeZone(),
       },
       body: JSON.stringify(buildDownloadEntries(clips)),
     });
@@ -317,17 +320,19 @@ export function progressLabel(finished, total, active) {
 /**
  * Turns the selected clips into the compact per-clip records the /download route expects.
  *
- * `title`, `game`, `username` and `thumbnail` are not used by the download itself — the server only
- * needs the link and a filename. They're sent because the job echoes them back in its snapshot (see
- * `cardFor` in src/jobs/download-jobs.js), which is what lets a tab that joined mid-batch draw the
- * cards the progress bar is counting instead of a bar with nothing under it. Without them a mirrored
- * grid would be a list of blank tiles.
+ * There is no filename here, and there used to be one. The server builds each name when the batch
+ * starts, from the settings it stores (see `createJob` in src/jobs/download-jobs.js) — which is what
+ * lets a save that outlives its tab be named by the template the user chose rather than by a page
+ * that has gone away. The page's preview and that writer are the same code, in shared/filename.js.
+ *
+ * `title`, `game`, `username` and `thumbnail` are not used to name anything either — they're sent
+ * because the job echoes them back in its snapshot (see `cardFor` in src/jobs/download-jobs.js),
+ * which is what lets a tab that joined mid-batch draw the cards the progress bar is counting instead
+ * of a bar with nothing under it. Without them a mirrored grid would be a list of blank tiles.
  */
 function buildDownloadEntries(clips) {
   return clips.map((clip) => ({
     url: clip.url || "",
-    // The server sanitises this, appends .mp4, and de-duplicates within the batch.
-    name: makeFilename(clip),
     date: clip.date,
     size: clip.sizeBytes || 0,
     link: clip.link || "",
@@ -355,7 +360,6 @@ function buildDownloadEntries(clips) {
 export function clipFromCard(card) {
   return {
     title: card.title ?? "",
-    name: card.name ?? "",
     game: card.game ?? "",
     username: card.username ?? "",
     thumbnail: card.thumbnail ?? "",
