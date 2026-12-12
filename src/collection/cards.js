@@ -18,20 +18,23 @@ export const MAX_DATE_CHARS = 64;
 // A saved file's name. The writer bounds it well under this (a path component is at most 255 bytes),
 // so this is the cap that stops a scripted client stuffing the field, not a real limit.
 export const MAX_FILENAME_CHARS = 300;
+// One line of a failure, shown on the card. Long enough for any sentence the server writes about a
+// clip, short enough that a card can show it without the tile growing.
+export const MAX_FAILURE_CHARS = 200;
 
 /**
  * The ceiling a card carrying real Medal data occupies once serialised.
  *
  * The routes that accept a whole collection derive their body limit from this, so the cap on *cards*
  * and the cap on *bytes* can't drift apart — and if they drift the wrong way, the store is accepting
- * cards the route refuses to receive, which is a collection the page loses with nothing to show for
- * it. Measured: a card from a real profile is 761 bytes, and the widest one a genuine clip can
- * produce — a 500-character CJK title (three bytes a character on the wire) beside a signed CDN url,
- * a saved file name at the 255-byte path-component limit, and a saved-at stamp — is under 2 560. A
- * scripted client can push a card past 9 KB by filling every url field, but that isn't what a page
- * sends, and the routes are entitled to refuse it.
+ * cards the route refuses to receive, which a queue the page loses with nothing to show for it.
+ * Measured: a card from a real profile is 761 bytes, and the widest one a genuine clip can produce —
+ * a 500-character CJK title (three bytes a character on the wire) beside a signed CDN url, a saved
+ * file name at the 255-byte path-component limit, a saved-at stamp, and a failure mark with its
+ * message — is under 2 650. A scripted client can push a card past 9 KB by filling every url field,
+ * but that isn't what a page sends, and the routes are entitled to refuse it.
  */
-export const MAX_CARD_BYTES = 2_560;
+export const MAX_CARD_BYTES = 2_816;
 
 /** Truncates rather than rejects: a title over the cap is a long title, not an attack. */
 export function text(value, max) {
@@ -85,11 +88,20 @@ export function sanitizeCard(raw) {
     // than a boolean: it's what lets a walk leave a refused clip alone for a while without giving up
     // on it forever. Absent on a card that has never been refused.
     linkFailedAt: text(raw.linkFailedAt, MAX_DATE_CHARS),
-    // The file this clip was last saved as, and when. Both are only present once a save has written
-    // it, and they're stored so a reload — or a second tab — can show the clip as downloaded and
-    // leave it out of the next batch. `savedAs` is the name the server actually wrote (it de-dups
-    // collisions with `_2`), so it can't be re-derived from the page's template.
+    // The file this clip was last saved as, and when. Both are only present on a card in the done
+    // list: a clip leaves the queue the moment its file lands, and `savedAs` is the name the server
+    // actually wrote (it de-dups collisions with `_2`), so it can't be re-derived from the page's
+    // template.
     savedAs: text(raw.savedAs, MAX_FILENAME_CHARS),
     savedAt: text(raw.savedAt, MAX_DATE_CHARS),
+    // True when the last batch to try this clip couldn't write it. A failed clip stays in the queue —
+    // "retry" is pressing Download again — so the *fact* has to sit on the card or the page has
+    // nothing to mark it with after a reload, and a second tab has nothing at all.
+    failed: raw.failed === true,
+    // When it last failed, and what the failure said. The time tells a user the mark isn't from last
+    // week's attempt, and the message is the one thing about a failure they can act on ("no
+    // downloadable link" and "the CDN hung" want different answers).
+    failedAt: text(raw.failedAt, MAX_DATE_CHARS),
+    failedMessage: text(raw.failedMessage, MAX_FAILURE_CHARS),
   };
 }

@@ -1,25 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 
 import { MAX_CARDS, createCollectionStore } from "../../src/collection/store.js";
 
-// The grid changes by *operations*, and this file is where that's pinned. Each one touches only the
+// The queue changes by *operations*, and this file is where that's pinned. Each one touches only the
 // fields it's named for, which is what makes a write from a stale tab safe: a page that has never
 // heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
-// The stale-tab cases are at the bottom, and they're the reason there is no whole-grid write.
+// The stale-tab cases are near the bottom, and they're the reason there is no whole-queue write.
+//
+// Nothing here touches a file, because nothing here writes one: the queue, the done list and the
+// saved-clip ids are process memory, and the last block pins what a restart means.
 
 const card = (link, extra = {}) => ({ link, title: link.split("/").pop(), ...extra });
-
-/** A store backed by a throwaway file, so persistence is exercised for real. */
-function fileStore(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-collection-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "collection.json");
-  return { file, store: createCollectionStore({ file }) };
-}
 
 const links = (store) => store.get().map((c) => c.link);
 
@@ -102,12 +94,28 @@ test("adding past the card cap keeps what fits and reports the rest", () => {
   assert.equal(kept[0].link, "https://medal.tv/c/0", "losing the tail of a list beats losing the list");
 });
 
-test("a full grid reports every new clip as dropped", () => {
+test("a full queue reports every new clip as dropped", () => {
   const store = createCollectionStore();
   store.addClips(Array.from({ length: MAX_CARDS }, (_, i) => card(`https://medal.tv/c/${i}`)));
 
   const { added, dropped } = store.addClips([card("https://medal.tv/c/extra")]);
   assert.equal(added, 0);
+  assert.equal(dropped, 1);
+});
+
+test("the cap counts the done list as well as the queue", () => {
+  // A queue capped on its own would let a session that saved 5 000 clips accept 5 000 more, and the
+  // page's "the newest N weren't saved" would be describing a total the server never agreed to hold.
+  const store = createCollectionStore();
+  const half = Math.floor(MAX_CARDS / 2);
+  // `/clips/<id>` spellings, because a save matches by clip id and `markSaved` has to find them.
+  store.addClips(Array.from({ length: MAX_CARDS }, (_, i) => card(`https://medal.tv/clips/c${i}`)));
+  for (let i = 0; i < half; i += 1) store.markSaved(`https://medal.tv/clips/c${i}`, `${i}.mp4`, "t");
+  assert.equal(store.get().length, MAX_CARDS - half);
+  assert.equal(store.getDone().length, half);
+
+  const { added, dropped } = store.addClips([card("https://medal.tv/clips/extra")]);
+  assert.equal(added, 0, "there is no room left, even though the queue itself is half empty");
   assert.equal(dropped, 1);
 });
 
@@ -123,16 +131,18 @@ test("an add sanitises the cards it's given", () => {
   assert.ok(cards[0].title.length < 10_000, "an operation is not a way around the card limits");
 });
 
-test("a saved clip's savedAs and savedAt survive the round trip", () => {
+test("a requeued clip comes back with no savedAs, and a queued clip never had one", () => {
+  // "Download again" moves the card back into the queue, and the old save's name goes with it: the
+  // next batch picks its own, and a stale one on a queued card would read as "already on disk under
+  // this name" for a file the next save may not write.
   const store = createCollectionStore();
-  const { cards } = store.addClips([card("https://medal.tv/c/1", { savedAs: "My Clip.mp4", savedAt: "2026-01-01T00:00:00.000Z" })]);
-  assert.equal(cards[0].savedAs, "My Clip.mp4");
-  assert.equal(cards[0].savedAt, "2026-01-01T00:00:00.000Z");
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-01-01T00:00:00.000Z");
+  assert.equal(store.getDone()[0].savedAs, "abc.mp4");
 
-  // A card that was never saved carries them as empty, so a page can tell the two apart.
-  store.addClips([card("https://medal.tv/c/2")]);
-  assert.equal(store.get()[1].savedAs, "");
-  assert.equal(store.get()[1].savedAt, "");
+  store.requeue("https://medal.tv/clips/abc");
+  assert.equal(store.get()[0].savedAs, "");
+  assert.equal(store.get()[0].savedAt, "");
 });
 
 // ---- removeClips ----
@@ -174,6 +184,21 @@ test("an empty or missing remove list leaves the grid alone", () => {
   assert.equal(store.get().length, 1);
 });
 
+test("removing a clip takes it out of the done list too", () => {
+  // "Remove this clip" means the same thing whichever list it's in. Leaving a hidden copy behind in
+  // the done list would be a clip the user deleted that still counts against the cap and still shows
+  // up the next time they expand it.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/keep")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  assert.equal(store.getDone().length, 1);
+
+  const { removed } = store.removeClips(["https://medal.tv/clips/abc"]);
+  assert.equal(removed, 1);
+  assert.deepEqual(store.getDone(), []);
+  assert.deepEqual(links(store), ["https://medal.tv/clips/keep"]);
+});
+
 // ---- setSelection ----
 
 test("ticking clips changes only the tick", () => {
@@ -195,13 +220,24 @@ test("ticking clips changes only the tick", () => {
   assert.equal(cards[0].size, 4096, "a tick never touches anything else about the clip");
 });
 
-test("ticking a clip that isn't on the grid is ignored, not added", () => {
+test("ticking a clip that isn't in the queue is ignored, not added", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/c/1")]);
 
   const { cards, changed } = store.setSelection([{ link: "https://medal.tv/c/ghost", selected: true }]);
   assert.equal(changed, 0);
   assert.equal(cards.length, 1, "selection is a property of a clip that's already there");
+});
+
+test("ticking a done clip does nothing", () => {
+  // A done clip isn't in the next download, so there's nothing for its tick to mean — it gets its own
+  // "Download again" instead.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+  assert.equal(store.setSelection([{ link: "https://medal.tv/clips/abc", selected: false }]).changed, 0);
+  assert.equal(store.getDone()[0].selected, true);
 });
 
 test("ticking nothing at all leaves the grid alone", () => {
@@ -216,14 +252,24 @@ test("ticking nothing at all leaves the grid alone", () => {
 
 test("recording a size changes only the size", () => {
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/c/1", { savedAs: "keep.mp4", selected: false })]);
+  store.addClips([card("https://medal.tv/c/1", { selected: false })]);
 
   const { cards, stamped } = store.stampSizes([{ link: "https://medal.tv/c/1", size: 250, probed: true }]);
   assert.equal(stamped, 1);
   assert.equal(cards[0].size, 250);
   assert.equal(cards[0].probed, true);
-  assert.equal(cards[0].savedAs, "keep.mp4", "a size report can't erase a download mark");
-  assert.equal(cards[0].selected, false, "or a tick");
+  assert.equal(cards[0].selected, false, "a size report can't touch a tick");
+});
+
+test("a size learned about a done clip still lands", () => {
+  // The size job doesn't know or care which list a clip is in, and throwing away a size it paid a CDN
+  // round trip for would mean paying for it again.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+  assert.equal(store.stampSizes([{ link: "https://medal.tv/clips/abc", size: 900, probed: true }]).stamped, 1);
+  assert.equal(store.getDone()[0].size, 900);
 });
 
 test("a probed size of zero is stored, because it's an answer", () => {
@@ -257,12 +303,27 @@ test("a size for a clip that isn't on the grid is ignored", () => {
 
 // ---- clear ----
 
-test("clearing empties the grid, and clearing twice is not an error", () => {
+test("clearing empties both lists, and clearing twice is not an error", () => {
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/c/1")]);
+  store.addClips([card("https://medal.tv/clips/1"), card("https://medal.tv/clips/2")]);
+  store.markSaved("https://medal.tv/clips/1", "1.mp4", "t");
   assert.equal(store.clear(), true);
   assert.deepEqual(store.get(), []);
+  assert.deepEqual(store.getDone(), []);
   assert.equal(store.clear(), false);
+});
+
+test("clearing lets the same clip be queued again", () => {
+  // The saved ids go with the done list. A clear is "throw all this away", and a clip the user
+  // deliberately deleted and re-fetched is theirs to queue again — the saved-id rule exists to stop a
+  // *re-fetch* duplicating a clip they still have on the grid, not to veto a clip they just cleared.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
+
+  store.clear();
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
 });
 
 // ---- the stale tab ----
@@ -273,15 +334,17 @@ test("clearing empties the grid, and clearing twice is not an error", () => {
 // stamped, or a disguised clip's url a link walk paid a whole clip page for. That's what this block
 // pins, and it's the reason there is no whole-grid write to get wrong.
 
-test("an add from a stale tab can't undo a download mark", () => {
+test("an add from a stale tab can't put a saved clip back in the queue", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
-  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
 
-  // The stale tab names the same clip, with no mark, because it left before the save finished.
-  store.addClips([card("https://medal.tv/clips/abc")]);
-  assert.equal(store.get()[0].savedAs, "abc.mp4");
-  assert.equal(store.get()[0].savedAt, "2026-12-11T01:00:00.000Z");
+  // The stale tab names the same clip, with no mark, because it left before the save finished. The
+  // clip is known (it's in the done list, and its id is saved), so it can't arrive a second time.
+  const { added } = store.addClips([card("https://medal.tv/clips/abc")]);
+  assert.equal(added, 0);
+  assert.deepEqual(store.get(), [], "the queue stays empty");
+  assert.equal(store.getDone()[0].savedAs, "abc.mp4", "and the done card keeps its name");
 });
 
 test("an add from a stale tab can't undo a resolved url", () => {
@@ -293,40 +356,38 @@ test("an add from a stale tab can't undo a resolved url", () => {
   assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4?auth=x");
 });
 
-test("an add from a stale tab can't undo either of them across the two spellings of a link", () => {
-  // Stored under the page's short spelling, stamped by the save's and the walk's long ones.
+test("a save and a walk agree with the page across the two spellings of a link", () => {
+  // Stored under the page's short spelling, written to by the save's and the walk's long ones. Clip
+  // id, not link string, is the match key for both.
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
-  store.stampSaved("https://medal.tv/games/fifa/clips/abc", "abc.mp4", "t");
   store.stampUrl("https://medal.tv/games/fifa/clips/abc", "https://cdn.medal.tv/abc.mp4");
+  store.markSaved("https://medal.tv/games/fifa/clips/abc", "abc.mp4", "t");
 
-  store.addClips([card("https://medal.tv/clips/abc")]);
-  assert.equal(store.get()[0].savedAs, "abc.mp4", "clip id, not link string, is the match key");
-  assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
+  assert.equal(store.getDone()[0].savedAs, "abc.mp4");
+  assert.equal(store.getDone()[0].url, "https://cdn.medal.tv/abc.mp4");
 });
 
-test("a tick from a stale tab can't undo a download mark or a url", () => {
+test("a tick from a stale tab can't undo a resolved url", () => {
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/clips/abc", { savedAs: "abc.mp4" })]);
+  store.addClips([card("https://medal.tv/clips/abc")]);
   store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
 
   store.setSelection([{ link: "https://medal.tv/clips/abc", selected: false }]);
   const [one] = store.get();
   assert.equal(one.selected, false, "the tick it asked for did land");
-  assert.equal(one.savedAs, "abc.mp4");
   assert.equal(one.url, "https://cdn.medal.tv/abc.mp4");
 });
 
-test("a size report from a stale tab can't undo a mark, a url or a tick", () => {
+test("a size report from a stale tab can't undo a url or a tick", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/abc", { size: 100, selected: false })]);
-  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
   store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
 
   store.stampSizes([{ link: "https://medal.tv/clips/abc", size: 250, probed: true }]);
   const [one] = store.get();
   assert.equal(one.size, 250, "the size it asked to write did land");
-  assert.equal(one.savedAs, "abc.mp4");
   assert.equal(one.url, "https://cdn.medal.tv/abc.mp4");
   assert.equal(one.selected, false);
 });
@@ -353,56 +414,161 @@ test("a stale tab can't grow the grid past the cap by re-adding what's already t
   assert.equal(store.get().length, MAX_CARDS);
 });
 
-// ---- stampSaved ----
+// ---- markSaved ----
 
-test("stamping a clip by link marks its card as saved", () => {
+test("a saved clip leaves the queue and lands in the done list", () => {
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/games/rl/clips/abc", { title: "Goal" })]);
+  store.addClips([card("https://medal.tv/games/rl/clips/abc", { title: "Goal" }), card("https://medal.tv/clips/next")]);
 
-  const stamped = store.stampSaved("https://medal.tv/clips/abc", "Goal.mp4", "2026-12-11T01:00:00.000Z");
-  assert.equal(stamped, 1);
+  const moved = store.markSaved("https://medal.tv/clips/abc", "Goal.mp4", "2026-12-11T01:00:00.000Z");
+  assert.equal(moved.link, "https://medal.tv/games/rl/clips/abc", "the caller gets the card it moved");
+  assert.deepEqual(links(store), ["https://medal.tv/clips/next"], "the queue is what's left");
   assert.deepEqual(
-    [store.get()[0].savedAs, store.get()[0].savedAt],
+    [store.getDone()[0].savedAs, store.getDone()[0].savedAt],
     ["Goal.mp4", "2026-12-11T01:00:00.000Z"],
-    "the mark lands on the card the user is looking at",
+    "the name the server wrote is recorded on the done card",
   );
 });
 
-test("stamping matches by clip id, so the two spellings of a link agree", () => {
-  // The grid holds the /games/… spelling; the save reports the bare /clips/… one. Both key to the
+test("marking saved matches by clip id, so the two spellings of a link agree", () => {
+  // The queue holds the /games/… spelling; the save reports the bare /clips/… one. Both key to the
   // same clip, and matching by id is the whole point — matching by link string would miss.
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/games/rl/clips/abc")]);
 
-  assert.equal(store.stampSaved("https://medal.tv/clips/abc", "a.mp4", "t"), 1);
-  assert.equal(store.get()[0].savedAs, "a.mp4");
+  assert.ok(store.markSaved("https://medal.tv/clips/abc", "a.mp4", "t"));
+  assert.equal(store.getDone()[0].link, "https://medal.tv/games/rl/clips/abc");
 });
 
-test("stamping a clip that isn't on the grid is ignored", () => {
-  // A save can name a clip the user removed from the grid while the batch ran. The grid is what's
-  // on screen, so a mark for a clip that isn't there has nowhere to go — and must not throw.
+test("a clip removed from the queue while the batch ran is ignored", () => {
+  // The user can unclip a card mid-batch. A clip they've thrown away is not this server's to put back,
+  // and the file it wrote is still on disk — so the id is remembered, but no card appears.
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/keep")]);
 
-  assert.equal(store.stampSaved("https://medal.tv/clips/gone", "x.mp4", "t"), 0);
+  assert.equal(store.markSaved("https://medal.tv/clips/gone", "x.mp4", "t"), null);
+  assert.deepEqual(store.getDone(), []);
   assert.equal(store.get()[0].savedAs, "", "the untouched card stays untouched");
+
+  // And the id being known means a re-fetch of that profile doesn't hand it back as a new clip.
+  assert.equal(store.addClips([card("https://medal.tv/clips/gone")]).added, 0);
 });
 
-test("stamping a link with no clip id does nothing", () => {
+test("marking a link with no clip id does nothing", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/u/Minism")]);
-  assert.equal(store.stampSaved("https://medal.tv/u/Minism", "x.mp4", "t"), 0);
+  assert.equal(store.markSaved("https://medal.tv/u/Minism", "x.mp4", "t"), null);
 });
 
-test("a stamp survives a restart", (t) => {
-  const { file, store } = fileStore(t);
+test("a clip that has been saved is never queued again, even after it leaves the done list", () => {
+  // The saved-id outlives the card. "Download again" moves a clip back to the queue, and a profile
+  // re-fetch that landed in that moment must not slip a second copy in behind the user's back.
+  const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
-  store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
-  store.flush();
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.removeClips(["https://medal.tv/clips/abc"]);
+  assert.deepEqual(store.getDone(), []);
 
-  const reopened = createCollectionStore({ file });
-  assert.equal(reopened.get()[0].savedAs, "abc.mp4", "the mark was written, not just held in memory");
-  assert.equal(reopened.get()[0].savedAt, "2026-12-11T01:00:00.000Z");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
+});
+
+// ---- markFailed ----
+
+test("a failed clip is marked where it sits, in the queue", () => {
+  // "Retry" is pressing Download again, so a failure has to leave the clip in the queue *and* say it
+  // failed — otherwise a reload shows it as just another clip nobody has tried.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/aaa"), card("https://medal.tv/clips/bbb")]);
+
+  assert.equal(store.markFailed("https://medal.tv/clips/aaa", "Couldn't find a video link.", "2026-12-11T01:00:00.000Z"), 1);
+  const [one, other] = store.get();
+  assert.equal(one.failed, true);
+  assert.equal(one.failedAt, "2026-12-11T01:00:00.000Z");
+  assert.equal(one.failedMessage, "Couldn't find a video link.");
+  assert.equal(other.failed, false, "the clip that didn't fail isn't marked");
+});
+
+test("marking failed matches by clip id, so the two spellings of a link agree", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/games/rl/clips/aaa")]);
+
+  assert.equal(store.markFailed("https://medal.tv/clips/aaa", "boom", "t"), 1);
+  assert.equal(store.get()[0].failed, true);
+});
+
+test("marking a clip that isn't in the queue is ignored", () => {
+  // A save can name a clip the user removed while the batch ran, and a done clip can't fail again.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/aaa")]);
+  store.markSaved("https://medal.tv/clips/aaa", "aaa.mp4", "t");
+
+  assert.equal(store.markFailed("https://medal.tv/clips/aaa", "boom", "t"), 0);
+  assert.equal(store.markFailed("https://medal.tv/clips/gone", "boom", "t"), 0);
+  assert.equal(store.getDone()[0].failed, false, "a saved clip keeps no failure mark");
+});
+
+test("marking a link with no clip id does nothing", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/u/Minism")]);
+  assert.equal(store.markFailed("https://medal.tv/u/Minism", "boom", "t"), 0);
+});
+
+test("saving a clip clears its failure mark", () => {
+  // The usual shape of a retry: it failed, the user pressed Download again, and it worked. A "failed"
+  // badge sitting beside a saved clip would be a verdict on a batch that has since been undone.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/aaa")]);
+  store.markFailed("https://medal.tv/clips/aaa", "boom", "t");
+
+  store.markSaved("https://medal.tv/clips/aaa", "aaa.mp4", "t");
+  const [saved] = store.getDone();
+  assert.equal(saved.savedAs, "aaa.mp4");
+  assert.equal(saved.failed, false);
+  assert.equal(saved.failedAt, "");
+  assert.equal(saved.failedMessage, "");
+});
+
+test("downloading a done clip again clears its failure mark too", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/aaa")]);
+  store.markFailed("https://medal.tv/clips/aaa", "boom", "t");
+  store.markSaved("https://medal.tv/clips/aaa", "aaa.mp4", "t");
+  store.requeue("https://medal.tv/clips/aaa");
+
+  const [queued] = store.get();
+  assert.equal(queued.failed, false, "it's back in the queue to be tried again, not still failed");
+});
+
+// ---- requeue ----
+
+test("downloading a done clip again moves it back into the queue", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/old"), card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+  const { cards, requeued } = store.requeue("https://medal.tv/clips/abc");
+  assert.equal(requeued, true);
+  assert.deepEqual(store.getDone(), []);
+  assert.deepEqual(cards.map((c) => c.link), ["https://medal.tv/clips/abc", "https://medal.tv/clips/old"], "it joins the newest clips");
+});
+
+test("requeue matches by clip, so either spelling of the link works", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/games/rl/clips/abc")]);
+  store.markSaved("https://medal.tv/games/rl/clips/abc", "abc.mp4", "t");
+
+  assert.equal(store.requeue("https://medal.tv/clips/abc").requeued, true);
+  assert.equal(store.get().length, 1);
+});
+
+test("requeueing a clip that isn't done is a no-op", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+
+  assert.equal(store.requeue("https://medal.tv/clips/abc").requeued, false, "it's already in the queue");
+  assert.equal(store.requeue("https://medal.tv/clips/ghost").requeued, false);
+  assert.equal(store.requeue("").requeued, false);
+  assert.equal(store.get().length, 1, "and the queue is untouched");
 });
 
 // ---- stampUrl ----
@@ -441,130 +607,29 @@ test("stamping an empty url does nothing", () => {
   assert.equal(store.get()[0].url, "");
 });
 
-test("a stamped url survives a restart", (t) => {
-  const { file, store } = fileStore(t);
-  store.addClips([card("https://medal.tv/clips/abc")]);
-  store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
-  store.flush();
+// ---- nothing is written to disk ----
 
-  const reopened = createCollectionStore({ file });
-  assert.equal(reopened.get()[0].url, "https://cdn.medal.tv/abc.mp4", "the url was written, not just held in memory");
+test("a new store starts empty, which is what a restart means", () => {
+  // The queue, the done list and the saved ids are process memory. A restart costs the user a re-fetch
+  // — one request for a profile — and buys back the whole file, atomic-write, corrupt-rescue and
+  // shutdown-flush side of the store. This test is the whole of the persistence contract.
+  const first = createCollectionStore();
+  first.addClips([card("https://medal.tv/clips/abc")]);
+  first.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  first.addClips([card("https://medal.tv/clips/def")]);
+
+  const afterRestart = createCollectionStore();
+  assert.deepEqual(afterRestart.get(), []);
+  assert.deepEqual(afterRestart.getDone(), []);
+  // ...and with the saved ids gone, the same clip is simply new again.
+  assert.equal(afterRestart.addClips([card("https://medal.tv/clips/abc")]).added, 1);
 });
 
-// ---- persistence ----
-
-test("a flush writes the grid, and a new store reads it back", (t) => {
-  const { file, store } = fileStore(t);
-  store.addClips([card("https://medal.tv/c/1", { size: 500 }), card("https://medal.tv/c/2", { selected: false })]);
-  store.flush();
-
-  assert.ok(fs.existsSync(file), "the file is created on the first write");
-  const reopened = createCollectionStore({ file });
-  assert.deepEqual(
-    reopened.get().map((c) => [c.link, c.size, c.selected]),
-    [
-      ["https://medal.tv/c/1", 500, true],
-      ["https://medal.tv/c/2", 0, false],
-    ],
-    "display state round-trips through the file",
-  );
-});
-
-test("a clear is persisted, so a restart doesn't resurrect a cleared grid", (t) => {
-  const { file, store } = fileStore(t);
-  store.addClips([card("https://medal.tv/c/1")]);
-  store.flush();
-  store.clear();
-  store.flush();
-
-  assert.deepEqual(createCollectionStore({ file }).get(), []);
-});
-
-test("a corrupt file starts empty rather than throwing", (t) => {
-  const { file, store } = fileStore(t);
-  store.addClips([card("https://medal.tv/c/1")]);
-  store.flush();
-  fs.writeFileSync(file, "{ this is not json");
-
-  assert.deepEqual(createCollectionStore({ file }).get(), [], "a half-written file is treated as empty");
-});
-
-test("an unparseable file is moved aside, not overwritten by the next write", (t) => {
-  const { file } = fileStore(t);
-  const junk = "{ this is not json, but it is data";
-  fs.writeFileSync(file, junk);
-
-  const store = createCollectionStore({ file });
-  assert.deepEqual(store.get(), [], "and the grid starts empty");
-
-  // The unreadable bytes are kept under a sibling name, so a human can look at them and the next
-  // write can't destroy them.
-  const dir = path.dirname(file);
-  const aside = fs.readdirSync(dir).filter((name) => name.startsWith("collection.json.corrupt-"));
-  assert.equal(aside.length, 1, "the corrupt file was renamed aside");
-  assert.equal(fs.readFileSync(path.join(dir, aside[0]), "utf8"), junk, "with its contents intact");
-  assert.ok(!fs.existsSync(file), "the original path is free for the next write");
-
-  // A subsequent write lands at the real path, not the rescued one.
-  store.addClips([card("https://medal.tv/c/2")]);
-  store.flush();
-  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).map((c) => c.link), ["https://medal.tv/c/2"]);
-});
-
-test("only the newest few unreadable files are kept", (t) => {
-  // A grid that goes unreadable once (a disk that filled, a container killed mid-write) and then keeps
-  // starting empty would otherwise leave one sibling per restart forever, each a full serialisation of
-  // a grid nobody can read, in the folder the user bind-mounted for their clips.
-  const { file } = fileStore(t);
-  const dir = path.dirname(file);
-  // Named the way `preserveUnreadable` names them, oldest first: the name carries the timestamp the
-  // rename used, which is what the pruning sorts by. Pre-made rather than produced by four restarts,
-  // because two rescues in the same millisecond would collide on one name.
-  const made = ["2024-01-01T00-00-00-000Z", "2024-01-02T00-00-00-000Z", "2024-01-03T00-00-00-000Z", "2024-01-04T00-00-00-000Z"].map(
-    (stamp) => {
-      const name = `collection.json.corrupt-1-${stamp}`;
-      fs.writeFileSync(path.join(dir, name), `junk from ${stamp}`);
-      return name;
-    },
-  );
-
-  fs.writeFileSync(file, "{ this is not json");
-  createCollectionStore({ file });
-
-  const kept = fs.readdirSync(dir).filter((name) => name.startsWith("collection.json.corrupt-")).sort();
-  assert.equal(kept.length, 3, "the new rescue pushed the oldest out");
-  assert.ok(!kept.includes(made[0]), "the oldest is the one that went");
-  assert.deepEqual(
-    kept.filter((name) => made.includes(name)),
-    made.slice(2),
-    "the ones that survive are the newest ones",
-  );
-  // The rescue that just happened is always kept — it's the one a human would want.
-  assert.ok(kept.some((name) => !made.includes(name)), "and the file just moved aside is among them");
-});
-
-test("a file that isn't a JSON array starts empty", (t) => {
-  const { file } = fileStore(t);
-  fs.writeFileSync(file, JSON.stringify({ clips: [] })); // an object, not the array we write
-  assert.deepEqual(createCollectionStore({ file }).get(), []);
-});
-
-test("a write failure is swallowed, not thrown, so the grid keeps serving", (t) => {
-  // Point the store at a path whose parent can't be made a directory: a file where a folder must be.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-collection-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "blocker"), "not a directory");
-  const store = createCollectionStore({ file: path.join(dir, "blocker", "collection.json") });
-
-  store.addClips([card("https://medal.tv/c/1")]);
-  assert.doesNotThrow(() => store.flush(), "a failed disk write must not take the request down with it");
-  assert.equal(store.get().length, 1, "the in-memory grid is still authoritative");
-});
-
-test("an in-memory store never touches the disk", () => {
+test("the store has no flush and takes no file", () => {
+  // Pinned so a future "just persist it" change has to go through here rather than quietly reappear.
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/c/1")]);
-  assert.doesNotThrow(() => store.flush(), "flush with no file is a no-op");
+  assert.equal(store.flush, undefined);
+  assert.equal("reset" in store, true, "reset stays as the test hook");
 });
 
 // ---- The refusal mark ----
@@ -630,17 +695,6 @@ test("clearing leaves a card that has a url alone", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]);
   assert.equal(store.clearLinkFailed(["https://medal.tv/clips/abc"]), 0);
-});
-
-test("a refusal mark survives a restart", (t) => {
-  const { file, store } = fileStore(t);
-  store.addClips([card("https://medal.tv/clips/abc")]);
-  store.stampLinkFailed("https://medal.tv/clips/abc", "2026-03-01T12:00:00.000Z");
-  store.flush();
-
-  const reopened = createCollectionStore({ file });
-  assert.equal(reopened.get()[0].linkFailed, true);
-  assert.equal(reopened.get()[0].linkFailedAt, "2026-03-01T12:00:00.000Z", "the age is the useful half");
 });
 
 test("an add carries the refusal the page sent it", () => {

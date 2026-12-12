@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { MAX_CARD_BYTES, MAX_TITLE_CHARS, MAX_URL_CHARS, sanitizeCard } from "../../src/collection/cards.js";
+import {
+  MAX_CARD_BYTES,
+  MAX_FAILURE_CHARS,
+  MAX_TITLE_CHARS,
+  MAX_URL_CHARS,
+  sanitizeCard,
+} from "../../src/collection/cards.js";
 import { MAX_CARDS } from "../../src/collection/store.js";
 
 // The cap on cards and the cap on bytes are read by the same two routes, and they used to be two
@@ -25,6 +31,13 @@ const cardWith = (title) =>
     selected: true,
     probed: true,
     linkFailed: false,
+    // The widest real state a card can be in: saved *and* carrying a failure mark from an earlier
+    // batch, since a clip that failed then succeeded keeps both histories on one tile.
+    savedAs: "x".repeat(255),
+    savedAt: "2024-05-01T14:05:33.000Z",
+    failed: true,
+    failedAt: "2024-05-01T14:05:33.000Z",
+    failedMessage: "y".repeat(MAX_FAILURE_CHARS),
   });
 
 const wireBytes = (card) => Buffer.byteLength(JSON.stringify(card));

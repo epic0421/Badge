@@ -143,7 +143,7 @@ test("clearing the collection stops a running walk", async () => {
 
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
 
     assert.equal(findJob(job.id).state, "cancelled", "the walk was stopped, not left to notice");
     assert.equal(runningJob(), null);
@@ -188,13 +188,13 @@ test("a walk this tab only joined is stopped too, which is the case no page can 
   }
 });
 
-test("a clear with no walk running is still just an empty grid", async () => {
+test("a clear with no walk running is still just an empty queue", async () => {
   const server = await startServer();
   reset("a");
   try {
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
     assert.equal(runningJob(), null);
   } finally {
     await server.close();
