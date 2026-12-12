@@ -43,13 +43,27 @@ test("the queue's controls live in one bar at the top of the section", () => {
   assert.match(INDEX, /<div class="action-bar-wrap">\s*<div id="action-bar" class="action-bar">/);
   // Everything the bar is meant to hold is inside it, not scattered back through the panel.
   const bar = INDEX.slice(INDEX.indexOf('<div id="action-bar"'), INDEX.indexOf('<div id="filters"'));
-  for (const id of ["queue-heading", "summary", "status", "download-button", "cancel-lookup-button", "more-button", "progress", "template-line"]) {
+  for (const id of ["queue-heading", "summary", "status", "clear-queue-button", "download-button", "cancel-lookup-button", "progress", "progress-caption", "template-line"]) {
     assert.ok(bar.includes(`id="${id}"`), `#${id} belongs in the action bar`);
   }
   // "Select all" is the list header's, not the bar's: it labels a column.
   assert.doesNotMatch(bar, /id="select-all"/);
   // The old homes are gone rather than duplicated.
   assert.doesNotMatch(INDEX, /class="head-actions"|id="status-mirror"|id="cap-notice"/);
+});
+
+test("Clear queue is a button beside Download, not an item behind a menu", () => {
+  // It used to hide under a three-dot "more" menu whose only item it was: two presses and a guess to
+  // do the one queue-wide action besides the download itself.
+  const controls = INDEX.slice(INDEX.indexOf('<div class="action-bar-controls">'), INDEX.indexOf('id="progress"'));
+  assert.ok(
+    controls.indexOf('id="clear-queue-button"') < controls.indexOf('id="download-button"'),
+    "Clear queue sits to the left of the button that starts the work",
+  );
+  assert.match(INDEX, /<button id="clear-queue-button" class="btn ghost" type="button">/);
+  // The menu it came out of is gone outright, rather than left empty beside the button.
+  assert.doesNotMatch(INDEX, /id="more-button"|id="more-menu"|class="more-wrap"/);
+  assert.doesNotMatch(RENDER, /setMenu|moreButton|moreMenu/, "and the renderer has no menu left to open");
 });
 
 test("the bar is written before the rows, and sticks to the top", () => {
@@ -67,6 +81,16 @@ test("the bar is written before the rows, and sticks to the top", () => {
   assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*background:\s*var\(--bg\);/s);
 });
 
+test("the sticky wrapper keeps the panel's rounded top corners", () => {
+  // The wrapper is page-coloured and pulled out to the panel's edges with a negative margin, so
+  // without a radius of its own it paints a square block of `--bg` across the round top corners of
+  // the panel it sits in — which is exactly what it looked like.
+  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*border-radius:\s*calc\(var\(--radius\) - 1px\) calc\(var\(--radius\) - 1px\) 0 0;/s);
+  // The radius only clips if something clips it. `clip` rather than `hidden` because `hidden` makes a
+  // scroll container, which would trap a row's focus ring.
+  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*overflow:\s*clip;/s);
+});
+
 test("the bar holds one status line, and only that line is announced", () => {
   // The bar is a running commentary in a fixed place. Making the whole thing live would read the
   // heading, the summary and the button label aloud on every poll.
@@ -81,30 +105,43 @@ test("the progress bar sits inside the bar, under the buttons", () => {
   // A batch runs while you're looking at the far end of a long queue; a bar you have to scroll up for
   // is a bar you watch by scrolling back and forth.
   assert.match(COLLECTION_CSS, /\.action-bar \.progress \{[^}]*grid-column: 1 \/ -1;/s);
-  assert.match(INDEX, /<div id="progress" class="progress" hidden>\s*<div class="progress-track">\s*<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/);
+  assert.match(
+    INDEX,
+    /<div id="progress" class="progress" hidden>\s*<p id="progress-caption" class="progress-caption"><\/p>\s*<div class="progress-line">\s*<div class="progress-track">\s*<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/,
+  );
+});
+
+test("the progress bar says what it's measuring", () => {
+  // The caption used to be dropped on the floor by setProgress, on the theory the status line above
+  // would carry it. It didn't reliably: the status line is a running commentary, so a finished size
+  // probe or a filter hint would leave a bare percentage over a queue the user no longer understood.
+  assert.match(RENDER, /function setProgress\(fraction, caption = ""\) \{/);
+  assert.match(RENDER, /elements\.progressCaption\.textContent = caption \?\? "";/);
+  // Hiding the bar clears the caption with it, or the next job inherits the last one's sentence.
+  const hide = RENDER.slice(RENDER.indexOf("function setProgress("), RENDER.indexOf("// ---- small DOM helpers ----"));
+  assert.match(hide, /elements\.progressBar\.hidden = true;\s*elements\.progressCaption\.textContent = "";/);
+  // The link walk is the phase that needs it most: it can't use the status line, because a scrape
+  // running behind it is already reporting its own count there.
+  assert.match(FETCH_FLOW, /linkProgress\(total \? done \/ total : 0, `Looking up clip links \$\{done\} of about \$\{total\} · running on the server, safe to close this tab`\)/);
+  // …and the scrape leaves the caption empty rather than printing the sentence already on the line
+  // directly above the bar.
+  assert.match(FETCH_FLOW, /setProgress\("indeterminate"\);/);
 });
 
 test("the bar's buttons are the actions for the state the page is in", () => {
-  // Idle → "Download N"; downloading → "Cancel download". One button that changes what it is, rather
-  // than two buttons where one is always dead.
+  // Idle → "Download N clips"; downloading → "Cancel download". One button that changes what it is,
+  // rather than two buttons where one is always dead.
   assert.match(RENDER, /function setSaveButtonMode\(mode\) \{/);
   assert.match(RENDER, /elements\.downloadLabel\.textContent = "Cancel download";/);
   assert.match(RENDER, /elements\.downloadButton\.classList\.toggle\("danger-outline", cancel\);/);
   // The count on the button is the count a press would take, so the two can't disagree.
-  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1" : `Download \$\{chosen\.length\}`;/);
-  // A lookup gets its own control, in the bar rather than beside the box (which is collapsed while a
-  // job runs), because the bar is where the count the job is changing is shown.
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`;/);
+  // A lookup gets its own control, in the bar rather than beside the box, because the bar is where the
+  // count the job is changing is shown.
   assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
-});
-
-test("the more menu holds Clear queue, and closes on Escape and outside click", () => {
-  assert.match(INDEX, /id="more-button"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-controls="more-menu"/);
-  assert.match(INDEX, /id="more-menu" class="menu" role="menu" hidden>\s*<button id="clear-queue-button" class="menu-item" type="button" role="menuitem">Clear queue<\/button>/);
-  assert.match(RENDER, /function setMenu\(open\) \{[\s\S]*elements\.clearQueueButton\.focus\(\);/);
-  assert.match(RENDER, /if \(event\.key === "Escape"\) \{\n\s*event\.stopPropagation\(\);\n\s*setMenu\(false\);\n\s*elements\.moreButton\.focus\(\);/);
-  assert.match(RENDER, /document\.addEventListener\("pointerdown", \(event\) => \{\n\s*if \(menuOpen && !event\.target\.closest\("\.more-wrap"\)\) setMenu\(false\);/);
-  // Arrow keys, because `role="menu"` promises them.
-  assert.match(RENDER, /if \(event\.key !== "ArrowDown" && event\.key !== "ArrowUp"\) return;/);
+  // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
+  // still writing into it.
+  assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching;/);
 });
 
 // ---- the rows ----
@@ -137,6 +174,16 @@ test("the header row labels the columns, and its checkbox speaks for the whole q
   // say what it actually covers.
   assert.match(RENDER, /elements\.selectAll\.setAttribute\("aria-label", `Select all \$\{total\.toLocaleString\("en-US"\)\} clips in the queue`\);/);
   assert.match(RENDER, /elements\.selectAll\.indeterminate = chosen\.length > 0 && chosen\.length < total;/);
+});
+
+test("Size and State read left, like the columns before them", () => {
+  // The header's cells are grid items in their own right, so they need the flex treatment the rows'
+  // cells get — otherwise `justify-content` on them does nothing at all, which is how the old rule
+  // survived while doing nothing.
+  assert.match(COLLECTION_CSS, /\.list-head > \.cell \{ display: flex;/);
+  assert.match(COLLECTION_CSS, /\.list-head > \.cell-size,\n\.list-head > \.cell-state \{ justify-content: flex-start; \}/);
+  // The numbers underneath stay right-aligned so they still compare by magnitude.
+  assert.match(COLLECTION_CSS, /\.row > \.cell-size \{ justify-content: flex-end; \}/);
 });
 
 test("a row's controls are 44px to hit and always visible", () => {
@@ -266,14 +313,29 @@ test("the finished card is a state, not a celebration", () => {
 
 // ---- the settings drawer ----
 
-test("the drawer and its backdrop clear the sticky bar and the menu", () => {
+test("the drawer and its backdrop clear the sticky bar", () => {
   const bar = zIndex(COLLECTION_CSS, ".action-bar-wrap");
-  const menu = zIndex(CONTROLS_CSS, ".menu");
   const backdrop = zIndex(FILENAME_CSS, ".drawer-backdrop");
   const drawer = zIndex(FILENAME_CSS, ".drawer");
-  assert.ok(bar !== null && menu !== null, "the bar and the menu both need a stacking level");
-  assert.ok(backdrop > menu && backdrop > bar, "a bar showing through the dimming is a bar you can still click");
+  assert.ok(bar !== null, "the bar needs a stacking level");
+  assert.ok(backdrop > bar, "a bar showing through the dimming is a bar you can still click");
   assert.ok(drawer > backdrop, "the drawer is above its own backdrop");
+});
+
+test("the drawer slides in and out without the dialog logic changing", () => {
+  // The animation is CSS's, not the dialog's: `settings-drawer.js` still opens and closes by flipping
+  // `hidden`, which is what keeps the drawer out of the tab order and the accessibility tree while
+  // it's shut. Trading `hidden` for a class to make the transition easier would quietly undo that.
+  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transform: translateX\(100%\);[^}]*transition: transform [^;]*,\s*display [^;]*allow-discrete;/s);
+  assert.match(FILENAME_CSS, /\.drawer:not\(\[hidden\]\) \{ transform: translateX\(0\); \}/);
+  // `@starting-style` is what gives the browser a "before" value to animate from out of `display:
+  // none`; without it the drawer simply appears. `allow-discrete` is what keeps it painted long
+  // enough to slide *out*.
+  assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer:not\(\[hidden\]\) \{ transform: translateX\(100%\); \}/);
+  assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer-backdrop:not\(\[hidden\]\) \{ opacity: 0; \}/);
+  // A slide is motion, and motion is the thing `prefers-reduced-motion` exists to stop.
+  const reduced = FILENAME_CSS.slice(FILENAME_CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.drawer,\s*\.drawer-backdrop \{ transition: none; \}/);
 });
 
 test("the drawer behaves like a dialog rather than a fixed div", () => {
@@ -353,4 +415,23 @@ test("revealGrid leaves the page alone when there's nothing to reveal or nowhere
   assert.match(fn, /if \(elements\.clipsList\.hidden\) return;/);
   assert.match(fn, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
   assert.match(fn, /behavior: smooth \? "smooth" : "auto"/);
+});
+
+// ---- the links box stays put ----
+
+test("a running job leaves the links box alone", () => {
+  // The box used to fold into a single "Add more links / Paste links" row for the duration of a fetch
+  // or a save, on the theory it was dead weight while the queue filled itself. It wasn't: the box is
+  // where the *next* paste goes while the current job is still running, and folding it meant hunting
+  // for a button to do something you could see you wanted to do.
+  assert.doesNotMatch(INDEX, /id="add-collapsed"|id="expand-add-button"/);
+  assert.doesNotMatch(CONTROLS_CSS, /\.add-collapsed/, "and the collapsed row's styles went with it");
+  assert.doesNotMatch(RENDER, /addCollapsed|expandAddButton/, "…and so did the renderer's handles");
+
+  // The panel has two shapes left, and neither of them is a job.
+  assert.match(RENDER, /function setAddMode\(mode\) \{\n\s*const large = mode === "large";/);
+  assert.match(RENDER, /elements\.addFull\.hidden = false;/);
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  assert.doesNotMatch(main, /setAddMode\("collapsed"\)/);
+  assert.match(main, /function syncAddMode\(\) \{\n\s*setAddMode\(/);
 });

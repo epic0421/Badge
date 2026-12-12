@@ -73,11 +73,9 @@ export function createRenderer({ state }) {
     linksBox: document.getElementById("links"),
     addPanel: document.getElementById("add-panel"),
     addFull: document.getElementById("add-full"),
-    addCollapsed: document.getElementById("add-collapsed"),
     addButton: document.getElementById("add-button"),
     addLabel: document.getElementById("add-label"),
     clearTextButton: document.getElementById("clear-text-button"),
-    expandAddButton: document.getElementById("expand-add-button"),
 
     errorBanner: document.getElementById("error-banner"),
     errorBannerText: document.getElementById("error-banner-text"),
@@ -91,10 +89,9 @@ export function createRenderer({ state }) {
     downloadIcon: document.getElementById("download-icon"),
     cancelIcon: document.getElementById("cancel-icon"),
     cancelLookupButton: document.getElementById("cancel-lookup-button"),
-    moreButton: document.getElementById("more-button"),
-    moreMenu: document.getElementById("more-menu"),
     clearQueueButton: document.getElementById("clear-queue-button"),
     progressBar: document.getElementById("progress"),
+    progressCaption: document.getElementById("progress-caption"),
     progressFill: document.getElementById("progress-fill"),
     progressPercent: document.getElementById("progress-percent"),
     templateLine: document.getElementById("template-line"),
@@ -209,16 +206,21 @@ export function createRenderer({ state }) {
   }
 
   /**
-   * Shows the progress bar.
+   * Shows the progress bar, and says what it's measuring.
    *
    * `fraction` is 0..1 for a determinate bar, the string "indeterminate" for a bar that slides on its
-   * own (a phase with no known total), or null to hide it. `text` is accepted for the callers that
-   * still pass a caption; the bar itself only shows a percentage, because the sentence beside it is
-   * the status line's job and two writers on one line is a line that flickers.
+   * own (a phase with no known total), or null to hide it.
+   *
+   * `caption` is the sentence the bar belongs to — "Reading @Minism… 312 clips so far", "Looking up
+   * links 40 of about 210". It used to be dropped on the floor here, on the theory that the status
+   * line above would say it; in practice the status line is a running commentary that a finished size
+   * probe or a filter hint overwrites, which left a percentage with nothing to explain it. The caption
+   * is the bar's own line, and only whoever holds the bar writes it.
    */
-  function setProgress(fraction, text) {
+  function setProgress(fraction, caption = "") {
     if (fraction === null) {
       elements.progressBar.hidden = true;
+      elements.progressCaption.textContent = "";
       elements.progressFill.classList.remove("progress-fill--indeterminate");
       elements.progressFill.style.width = "0%";
       elements.progressFill.setAttribute("aria-valuenow", "0");
@@ -227,10 +229,12 @@ export function createRenderer({ state }) {
     }
 
     elements.progressBar.hidden = false;
+    elements.progressCaption.textContent = caption ?? "";
     if (fraction === "indeterminate") {
       elements.progressFill.classList.add("progress-fill--indeterminate");
       elements.progressFill.style.width = "";
       elements.progressFill.setAttribute("aria-valuenow", "0");
+      // A sliding bar has no number to show, so the caption carries the whole update.
       elements.progressPercent.textContent = "";
       return;
     }
@@ -352,10 +356,6 @@ export function createRenderer({ state }) {
   // queue the user is working on.
   let page = 0;
   let donePage = 0;
-
-  // True once the user has pressed "Paste links" on the collapsed add panel. A job starting must not
-  // fold the box back up on them mid-paste, so `setAddMode` respects this rather than the job.
-  let expanded = false;
 
   /**
    * Builds one row, for either list.
@@ -615,8 +615,10 @@ export function createRenderer({ state }) {
     if (counts.failed) parts.push(`${counts.failed} failed`);
     elements.summaryText.textContent = queued ? parts.join(" · ") : state.done.length ? "Nothing queued" : "";
 
-    // The number on the button is the number a press would take, so the two can't disagree.
-    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1" : `Download ${chosen.length}`;
+    // The number on the button is the number a press would take, so the two can't disagree. It says
+    // what the number counts, because "Download 279" on its own reads as a version number as easily
+    // as a count.
+    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`;
     renderChips(counts);
   }
 
@@ -701,9 +703,8 @@ export function createRenderer({ state }) {
    * The bar's second button: "Cancel lookup", shown only while a paste is being looked up or a
    * profile is being read.
    *
-   * It lives in the bar rather than beside the links box because the box is collapsed while a job
-   * runs — so a control for a job you can watch filling the list belongs where the list is, next to
-   * the count it's changing.
+   * It lives in the bar rather than beside the links box because the bar is where the count the job is
+   * changing is shown, and that's the number a decision to stop is made against.
    */
   function setLookupButtonMode(mode) {
     elements.cancelLookupButton.hidden = mode !== "cancel";
@@ -713,22 +714,17 @@ export function createRenderer({ state }) {
    * The add panel's shape.
    *
    * "large" when there's nothing on either list (the box is the page, so it's the size of the page),
-   * "collapsed" while a job is running (the box is dead weight while the queue fills itself), "full"
-   * otherwise.
+   * "full" otherwise. A running job used to fold the box into a single line so the queue would stay
+   * where it was; that traded the one place a second paste goes for the duration of the job, which is
+   * exactly when a queue is long enough to want another batch queued behind it.
    */
   function setAddMode(mode) {
     const large = mode === "large";
     elements.addPanel.classList.toggle("large", large);
-    // A job running collapses the box, but a user who has just pressed "Paste links" is not
-    // re-collapsed by the next poll — they asked for the box, and taking it back mid-paste is worse
-    // than a box that's open while a job runs.
-    const collapsed = mode === "collapsed" && !expanded;
-    elements.addCollapsed.hidden = !collapsed;
-    elements.addFull.hidden = collapsed;
+    elements.addFull.hidden = false;
     // Five rows when the box is the biggest thing on the page, two when there's a queue under it to
     // read. `rows` is a property, not an attribute, so it costs no style and no reflow of anything else.
     elements.linksBox.rows = large ? 5 : 2;
-    if (collapsed && !expanded) elements.linksBox.blur?.();
   }
 
   /**
@@ -1001,49 +997,6 @@ export function createRenderer({ state }) {
   elements.donePagerPrev.onclick = () => applyDonePage(donePage - 1);
   elements.donePagerNext.onclick = () => applyDonePage(donePage + 1);
 
-  // ---- the "more" menu ----
-
-  let menuOpen = false;
-
-  function setMenu(open) {
-    menuOpen = open;
-    elements.moreMenu.hidden = !open;
-    elements.moreButton.setAttribute("aria-expanded", String(open));
-    if (open) elements.clearQueueButton.focus();
-  }
-
-  elements.moreButton.onclick = () => setMenu(!menuOpen);
-  elements.moreMenu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      setMenu(false);
-      elements.moreButton.focus();
-      return;
-    }
-    // One item today, but a menu that ignores the arrow keys is a menu that breaks the first time a
-    // second item is added — and the keys are what the `role="menu"` name promises.
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = [...elements.moreMenu.querySelectorAll(".menu-item")];
-    if (!items.length) return;
-    const at = items.indexOf(document.activeElement);
-    const next = event.key === "ArrowDown" ? at + 1 : at - 1;
-    items[(next + items.length) % items.length].focus();
-  });
-  document.addEventListener("pointerdown", (event) => {
-    if (menuOpen && !event.target.closest(".more-wrap")) setMenu(false);
-  });
-
-  // ---- the add panel's collapsed row ----
-
-  elements.expandAddButton.onclick = () => {
-    expanded = true;
-    elements.expandAddButton.setAttribute("aria-expanded", "true");
-    elements.addCollapsed.hidden = true;
-    elements.addFull.hidden = false;
-    elements.linksBox.focus();
-  };
-
   // ---- drawing everything ----
 
   /** Redraw the current page of the queue from state. */
@@ -1162,7 +1115,6 @@ export function createRenderer({ state }) {
     onDoneAction,
     renderDone,
     setDoneOpen,
-    setMenu,
     failureSentence,
     PAGE_SIZE,
   };

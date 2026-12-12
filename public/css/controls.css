@@ -48,15 +48,11 @@ textarea::-webkit-scrollbar { height: 10px; }
 textarea::-webkit-scrollbar-track { background: transparent; }
 textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3px solid var(--bg); border-radius: 999px; }
 
-/* The add panel's three looks share one panel: full, large (both lists empty) and collapsed (a job
-   running). The collapsed row is one line tall so the queue stays where it was. */
+/* The add panel's two looks share one panel: full, and large (both lists empty). */
 .add-panel { padding: 1rem 1.25rem; }
 .add-full { display: flex; flex-direction: column; }
 .add-panel.large .add-full { gap: 0.75rem; }
 .add-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; margin-top: 0.75rem; flex-wrap: wrap; }
-.add-collapsed { display: flex; align-items: center; gap: 0.75rem; min-height: 2.2rem; }
-.add-collapsed-text { color: var(--text-dim); font-size: 0.9rem; }
-.add-collapsed .btn { margin-left: auto; }
 
 /* Buttons */
 .btn {
@@ -89,7 +85,7 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
 /* Icon-only below 640px (see responsive.css); the label is always in the accessible name. */
 .btn.icon-label .button-label { white-space: nowrap; }
 
-/* A square icon button — the drawer's close, the banner's dismiss, the bar's "more". */
+/* A square icon button — the drawer's close and the banner's dismiss. */
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -105,7 +101,6 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
   cursor: pointer;
 }
 .icon-button:hover { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
-.icon-button[aria-expanded="true"] { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
 
 /* A button that reads as a link — "Change this in Settings". */
 .link-button {
@@ -143,38 +138,6 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
 }
 .select:hover:not(:disabled) { border-color: var(--text-dim); background-color: var(--surface-hover); }
 .select:disabled { cursor: not-allowed; color: var(--text-dim); background-color: var(--surface); border-color: var(--border); opacity: 0.7; }
-
-/* The "more" menu. It's anchored to the button rather than the page, so it can't land somewhere the
-   button isn't. */
-.more-wrap { position: relative; }
-.menu {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0;
-  z-index: 20;
-  min-width: 12rem;
-  padding: 0.3rem;
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-float);
-}
-.menu-item {
-  display: block;
-  width: 100%;
-  padding: 0.6rem 0.7rem;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 0.9rem;
-  text-align: left;
-  cursor: pointer;
-}
-.menu-item:hover:not(:disabled),
-.menu-item:focus-visible { background: var(--surface-hover); outline-offset: -2px; }
-.menu-item:disabled { color: var(--text-dim); cursor: not-allowed; }
 
 /* The page's one error surface. Anything that has to outlive the next sentence the page says goes
    here rather than into the status line, which is a running commentary. */

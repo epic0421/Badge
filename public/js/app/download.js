@@ -13,6 +13,7 @@
 
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
+import { formatBytes } from "../lib/format.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { localTimeZone } from "../../../shared/timezone.js";
 
@@ -303,18 +304,28 @@ function counts(snapshot) {
 }
 
 /**
- * The caption under the progress bar. `active` is the clips in flight right now; naming the first
- * keeps the line from flickering as clips start and stop.
+ * The caption under the progress bar.
+ *
+ * It deliberately says something the status line above it doesn't. The status line counts the *batch*
+ * ("Downloading 37 of 528 · 1.8 GB of 14.2 GB"), which is the number you glance at; the bar's own
+ * line names the *file being written right now* and how far into it the bytes have got — the thing
+ * you look at when a bar seems to have stopped. Naming the first in-flight clip rather than all of
+ * them keeps the line from flickering as clips start and stop.
  *
  * `file`, not `name`: a clip that has just started carries both the raw title (`name`) and the saved
  * filename (`file`, always ending `.mp4`), but one that's reporting bytes carries only `file`.
  * Preferring the title therefore makes the caption change the moment bytes start flowing — the
  * filename is what the clip is actually saved as, and it's the one field present on every entry.
+ *
+ * The byte clause is printed only when the CDN has answered with a size. A clip that has just started
+ * has no `total` yet, and "0 B of 0 B" is a worse guess than saying nothing.
  */
 export function progressLabel(finished, total, active) {
-  return active.length
-    ? `Downloading ${finished}/${total} — ${active[0].file || active[0].name}`
-    : `Downloaded ${finished}/${total}`;
+  if (!active.length) return `Downloaded ${finished}/${total}`;
+  const task = active[0];
+  const name = task.file || task.name || "the next clip";
+  const bytes = task.total > 0 ? ` · ${formatBytes(task.bytes || 0)} of ${formatBytes(task.total)}` : "";
+  return `Downloading ${finished}/${total} — ${name}${bytes}`;
 }
 
 /**

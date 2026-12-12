@@ -167,9 +167,13 @@ function reportScrapeProgress(snapshot, prefix) {
   setStatus(caption);
   // The bar runs for the whole fetch, not just the link walk: while we're still scraping we don't
   // know the total, so it slides on its own (indeterminate) under the live count.
+  //
+  // The scrape deliberately leaves the bar's caption empty rather than repeating this sentence: the
+  // status line sits directly above the bar, so a second copy of it would be the same words twice on
+  // one screen. The caption earns its place in the link walk, which can't use the status line.
   // A save owns the bar while it's running, and a link walk (which knows its total) owns it once
   // one is going, so the scrape only paints the bar when neither of those has claimed it.
-  if (!saveOwnsGrid() && !linkHandle) setProgress("indeterminate", caption);
+  if (!saveOwnsGrid() && !linkHandle) setProgress("indeterminate");
 }
 
 /**
@@ -687,7 +691,9 @@ function reportLinks(snapshot) {
   // reported when it ends.
   const total = Number(snapshot.total) || 0;
   const done = Number(snapshot.done) || 0;
-  linkProgress(total ? done / total : 0, `Getting clip links ${done}/${total}`);
+  // The bar's caption spells the numbers out rather than writing them as `40/210`: it sits under a
+  // sentence about a profile read, and two different shorthand counts in one place is a puzzle.
+  linkProgress(total ? done / total : 0, `Looking up clip links ${done} of about ${total} · running on the server, safe to close this tab`);
 }
 
 /**

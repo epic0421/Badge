@@ -80,7 +80,19 @@ test("the caption names the .mp4 filename rather than the title", () => {
   assert.equal(progressLabel(0, 4, [start]), "Downloading 0/4 — Minecraft_EpicOOF.mp4");
 
   const progress = { index: 0, file: "Minecraft_EpicOOF.mp4", status: "progress", bytes: 1024, total: 4096 };
-  assert.equal(progressLabel(0, 4, [progress]), "Downloading 0/4 — Minecraft_EpicOOF.mp4");
+  assert.equal(progressLabel(0, 4, [progress]), "Downloading 0/4 — Minecraft_EpicOOF.mp4 · 1.0 KB of 4.0 KB");
+});
+
+test("the caption says how far into the file being written the bytes have got", () => {
+  // The status line above counts the batch and its bytes; the bar's own line is where the *current
+  // file's* byte count belongs, because that's what you check when a bar looks like it's stopped.
+  const task = { index: 0, file: "a.mp4", bytes: 5 * 1024 * 1024, total: 20 * 1024 * 1024 };
+  assert.equal(progressLabel(2, 9, [task]), "Downloading 2/9 — a.mp4 · 5.0 MB of 20 MB");
+});
+
+test("the caption leaves the bytes out until the CDN has answered with a size", () => {
+  // A clip that has only just started has no `total`. "0 B of 0 B" is a worse guess than silence.
+  assert.doesNotMatch(progressLabel(0, 1, [{ index: 0, file: "a.mp4", bytes: 0 }]), /0 B/);
 });
 
 test("a clip with no filename falls back to its title", () => {
