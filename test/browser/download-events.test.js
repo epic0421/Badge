@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { clipFromCard, fetchRetryOffer, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
+import { clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
 
 // A snapshot is the whole state of a batch, so these tests are about what a page does with one
 // answer and with the ones that follow it: what it reports when the batch belongs to another tab,
@@ -140,7 +140,7 @@ test("a reload that arrives after the batch already finished reports the outcome
     assert.equal(ready.status, "attached");
     // `running: false` is what tells the page not to lock itself around a batch that's already over.
     assert.equal(ready.running, false);
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
   } finally {
     api.restore();
   }
@@ -154,15 +154,18 @@ test("the batch's counts come from the server, not from what this page happened 
   });
   try {
     const download = watchRunningDownload({ timer: steppingTimer() });
-    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1, saved: [] });
+    assert.deepEqual(await download.promise, { status: "done", ok: 3, failed: 1 });
   } finally {
     api.restore();
   }
 });
 
-test("the outcome carries the clips the batch wrote, so the page can mark them downloaded", async () => {
-  // The saved list is read off the snapshot's own cards — the one place the server's chosen filename
-  // (with its `_2` de-dup suffixes) is visible to the page. A clip with no `savedAs` isn't listed.
+test("the outcome carries no saved list, because the server moves the clips itself", async () => {
+  // The page used to read the batch's saved clips off the snapshot and stamp its own cards with them.
+  // It can't be the one to say a clip has been saved: the server moves the card out of the queue and
+  // into the done list as each file lands, so a page that also moved it would be a second copy of the
+  // same decision, and the two disagree the moment a tab is closed mid-batch. The counts are the
+  // snapshot's business; which list a clip is in is the queue's.
   const api = stubFetch({
     "GET /download": json(
       running({
@@ -172,7 +175,7 @@ test("the outcome carries the clips the batch wrote, so the page can mark them d
         clips: [
           { index: 0, link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
           { index: 1, link: "https://medal.tv/clips/bbb", savedAs: "Clip Two_2.mp4", savedAt: "2026-01-01T00:00:05.000Z" },
-          { index: 2, link: "https://medal.tv/clips/ccc" }, // failed: never written
+          { index: 2, link: "https://medal.tv/clips/ccc", failed: true, failedMessage: "CDN responded 403" },
         ],
       }),
     ),
@@ -180,20 +183,18 @@ test("the outcome carries the clips the batch wrote, so the page can mark them d
   try {
     const download = watchRunningDownload({ timer: frozenTimer() });
     const outcome = await download.promise;
-    assert.deepEqual(outcome.saved, [
-      { link: "https://medal.tv/clips/aaa", savedAs: "Clip One.mp4", savedAt: "2026-01-01T00:00:00.000Z" },
-      { link: "https://medal.tv/clips/bbb", savedAs: "Clip Two_2.mp4", savedAt: "2026-01-01T00:00:05.000Z" },
-    ]);
+    assert.equal(outcome.ok, 2, "the counts still come through");
+    assert.equal("saved" in outcome, false, "the saved list is not the outcome's business");
   } finally {
     api.restore();
   }
 });
 
-test("a finished batch's snapshots carry no retry list, because the server keeps it", async () => {
+test("a finished batch's snapshots carry no retry list, because the server keeps the queue", async () => {
   // The clips a batch failed to write used to be read off the snapshots this page happened to be
   // watching — which meant a tab that reloaded mid-batch, or one that was closed before the batch
-  // ended, had no retry to offer. The server answers that question now (see GET /retry), so the
-  // snapshot carries counts and saved marks and nothing else.
+  // ended, had nothing to show. A failed clip stays in the queue now, marked, so the server's queue is
+  // the answer and the snapshot carries counts and marks and nothing else.
   const api = stubFetch({
     "GET /download": json(
       running({
@@ -221,7 +222,7 @@ test("a cancelled batch is reported as cancelled", async () => {
   const api = stubFetch({ "GET /download": json(running({ done: 2, failed: 0, running: false, cancelled: true })) });
   try {
     const download = watchRunningDownload({ timer: frozenTimer() });
-    assert.deepEqual(await download.promise, { status: "cancelled", ok: 2, failed: 0, saved: [] });
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 2, failed: 0 });
   } finally {
     api.restore();
   }
@@ -337,7 +338,7 @@ test("cancel leaves the watch running so the page learns the batch stopped", asy
     const download = watchRunningDownload({ timer: steppingTimer() });
     await download.ready;
     await download.cancel();
-    assert.deepEqual(await download.promise, { status: "cancelled", ok: 1, failed: 0, saved: [] });
+    assert.deepEqual(await download.promise, { status: "cancelled", ok: 1, failed: 0 });
     assert.ok(
       api.seen.some((call) => call.method === "GET" && call.url.includes("job=j9")),
       "the batch is still asked about after the cancel",
@@ -473,46 +474,4 @@ test("a card missing fields still becomes a usable clip", () => {
     linkFailed: false,
     selected: true,
   });
-});
-
-// ---- fetchRetryOffer ----
-
-test("the Retry offer comes from the server, as clip records the save path can use", async () => {
-  // The page saves a retry with the same code path as an ordinary download, so the server's cards
-  // have to come back as the clip records that path reads (`url`, `name`, `sizeBytes`, …) rather than
-  // as stored cards.
-  const api = stubFetch({
-    "GET /retry": json({
-      clips: [{ link: "https://medal.tv/clips/ccc", url: "cdn/c", title: "Clip Three", size: 2048, probed: true }],
-      permanent: 0,
-      job: "j1",
-    }),
-  });
-  try {
-    const offer = await fetchRetryOffer();
-    assert.deepEqual(api.seen.map((call) => `${call.method} ${call.url}`), ["GET /retry"]);
-    assert.equal(offer.permanent, 0);
-    assert.equal(offer.clips.length, 1);
-    assert.deepEqual(offer.clips[0], clipFromCard({ link: "https://medal.tv/clips/ccc", url: "cdn/c", title: "Clip Three", size: 2048, probed: true }));
-  } finally {
-    api.restore();
-  }
-});
-
-test("an empty offer is an answer, not a failure", async () => {
-  // "Nothing to retry" and "couldn't ask" are different things to the page: the first hides the
-  // button, the second must leave it alone.
-  const api = stubFetch({ "GET /retry": json({ clips: [], permanent: 0, job: "" }) });
-  try {
-    const offer = await fetchRetryOffer();
-    assert.deepEqual(offer, { clips: [], permanent: 0 });
-  } finally {
-    api.restore();
-  }
-});
-
-test("a server that can't be reached is not reported as 'nothing to retry'", async () => {
-  // `fetchRetryOffer` returns null, not an empty offer, so the caller leaves the button as it is
-  // rather than hiding an offer the server may still be holding.
-  assert.equal(await fetchRetryOffer({ fetchImpl: async () => { throw new Error("offline"); } }), null);
 });

@@ -3,10 +3,14 @@
 // A save runs on the server's clock (see ../../../src/jobs/download-jobs.js), which is what makes
 // this file mostly about *watching*. The page asks for a batch, is handed its id, and then polls; a
 // refresh, a closed tab, or a second tab costs nothing beyond a re-attach, and a batch that finishes
-// with every tab closed still records its download marks (see `stampSaved` in
-// ../../../src/collection/store.js). So the interesting parts here are the page's *state* around a
-// batch — what the buttons say, who's allowed to stop it, and which clips the last batch failed to
-// write — rather than the transfer itself.
+// with every tab closed still moves its own clips out of the queue and into the done list (see
+// `markSaved` in ../../../src/collection/store.js). So the interesting parts here are the page's
+// *state* around a batch — what the buttons say, who's allowed to stop it, and which clips the batch
+// has written or failed — rather than the transfer itself.
+//
+// There is no retry list and no retry button, because there is nothing to retry *separately*: a clip
+// a batch couldn't write stays in the queue, marked, and pressing Download again takes it with
+// whatever else is waiting.
 //
 // One batch runs at a time, because every save shares the server's single CDN socket pool. That's
 // why a second tab's request is refused rather than queued, and why the page's Save button is the
@@ -18,9 +22,7 @@
 // that depends on it, including the freeze the grid goes behind while a batch runs.
 
 import { state } from "./state.js";
-import { skipDownloaded, isDownloaded } from "./downloaded.js";
-import { startDownload, watchRunningDownload, clipFromCard, fetchRetryOffer } from "./download.js";
-import { markSaved } from "./collection.js";
+import { startDownload, watchRunningDownload, clipFromCard } from "./download.js";
 import { createProgress } from "./save-progress.js";
 import { watchServerJobs } from "../lib/job-watch.js";
 
@@ -35,9 +37,9 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *                         `linksFrozen` (whose freeze it inherits when a batch ends).
  *   `grid`              — the grid's write scheduler (see ./collection.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
- *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setRetryButton`,
- *                         `setSaveButtonMode`, `render`, `resetPage`. One object because they're one
- *                         module's exports and always travel together.
+ *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setSaveButtonMode`,
+ *                         `render`, `resetPage`. One object because they're one module's exports and
+ *                         always travel together.
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
  *   `missingLinks` / `probeAllSizes` — refilling a resumed batch's cards
@@ -59,7 +61,6 @@ const {
   setProgress = () => {},
   setClipSize = () => {},
   setLinksWaiting = () => {},
-  setRetryButton = () => {},
   setSaveButtonMode = () => {},
   render = () => {},
   resetPage = () => {},
@@ -92,12 +93,6 @@ let saveHandle = null;
 // one progress bar from two polls. Declared up here rather than beside `resumeSave` because the boot
 // sequence in ../main.js reaches the probe before this file's own definitions are all read.
 let saveResumeInFlight = false;
-
-// The clips the last batch to finish failed to write, as this page last read them off the server.
-// The list itself is the server's (see `retryOffer` in ../../../src/jobs/download-jobs.js) — this is
-// only the page's copy of the most recent answer, so the button can be drawn without a round trip on
-// every click. It's re-read whenever a batch ends, which is the only moment the answer changes.
-let retryClips = [];
 
 /**
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
@@ -136,14 +131,6 @@ async function followSave(download, progress) {
   const ready = await download.ready;
   // Anything that doesn't end up locking the page has no watch left to refresh.
   if (ready.status !== "attached" && saveHandle === download) saveHandle = null;
-
-  // The server took this batch, so it supersedes the last one's failures and the Retry button stops
-  // offering a set that's no longer current. Only now — a "busy" or an error below leaves the set (and
-  // the button) untouched, because those clips were never saved and are still worth another go.
-  if (ready.status === "attached") {
-    retryClips = [];
-    setRetryButton(0);
-  }
 
   if (ready.status === "gone") {
     // The batch is finished and the server has forgotten it. Nothing to report — the files are
@@ -192,17 +179,6 @@ async function drainSave(download, progress, { locked }) {
   // rather than left showing a finished batch's tiles.
   if (locked) await adoptStoredCollection();
 
-  // Whatever the batch wrote is now marked on the grid, so this tab shows those clips as downloaded
-  // without waiting for a reload. The *server* stamped them itself as each file landed (see
-  // `stampSaved` in src/collection/store.js), which is why nothing is written back here: the page is
-  // painting an answer it already has. Stamped after the adopt above, because that replaces the grid;
-  // stamping before it would be thrown away. The repaint is what turns the marks into a badge and
-  // takes the saved clips out of the count.
-  if (outcome.saved?.length) {
-    const changed = markSaved(state.clips, outcome.saved);
-    if (changed.length) render();
-  }
-
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");
     return;
@@ -224,31 +200,14 @@ async function drainSave(download, progress, { locked }) {
     return;
   }
   if (outcome.status === "cancelled") {
-    // A cancelled batch stopped early, so its un-saved clips may never have been reached — offering
-    // them as "failed" would be wrong, so the server recorded nothing and this re-read comes back
-    // empty. Re-read rather than hidden by hand, so the button is the server's answer either way.
-    await refreshRetry();
     setStatus(`Stopped — ${ok} saved, ${bad} failed before you cancelled.`);
     return;
   }
 
-  // A finished batch attempted every clip, so its failures can be offered back. The list is asked for
-  // rather than tallied from the snapshots this page happened to be watching: the batch ran on the
-  // server's clock, and the clips it owes another go for are the same whether this tab saw them fail,
-  // reloaded halfway through, or was closed before the batch ended at all.
-  const offer = await refreshRetry();
-  // Failures Medal caused and nothing can undo — it refused the clip's link, and the link walk hasn't
-  // won one since. Asking again is a guaranteed second failure, so they're named instead of offered.
-  const permanent = offer?.permanent ?? 0;
-
   const saved = `Saved ${ok} clip${ok === 1 ? "" : "s"} to the downloads folder`;
-  if (!bad) {
-    setStatus(`${saved}.`);
-  } else if (permanent) {
-    setStatus(`${saved} — ${bad} failed, ${permanent} of ${permanent === 1 ? "which has" : "which have"} no downloadable link.`);
-  } else {
-    setStatus(`${saved} — ${bad} failed.`);
-  }
+  // A failed clip is still in the queue, so the sentence points at it rather than offering a button
+  // that no longer exists: the user presses Download again, and the clip is where they left it.
+  setStatus(bad ? `${saved} \u2014 ${bad} failed, and ${bad === 1 ? "is" : "are"} still in the queue.` : `${saved}.`);
 }
 
 async function startSave(clips = selectedClips()) {
@@ -256,13 +215,6 @@ async function startSave(clips = selectedClips()) {
     setStatus("Tick at least one clip to download.");
     return;
   }
-
-  // The last batch's failures are *not* discarded here. A save can be refused — the server answers
-  // "busy" when another batch is already running, or an error when it can't be reached — and on those
-  // paths nothing was saved, so the clips the Retry button offers are still exactly the ones worth
-  // trying again. Clearing them before the request would drop them on a refusal that changed nothing.
-  // The server drops its own offer at the same moment it accepts a batch (see `startJob`), and this
-  // page's copy goes in `followSave`, once the server has actually taken this batch.
 
   // Whatever was waiting to be written goes now, and *before* the batch starts: the save owns the
   // grid from here on, so a tick made seconds before pressing Download would otherwise never reach
@@ -283,21 +235,14 @@ async function startSave(clips = selectedClips()) {
 /**
  * What to say when a Download press has nothing to take.
  *
- * Two different empties, and they need different advice. Nothing is ticked, so the fix is to tick
- * something. Or things *are* ticked but "Skip downloaded" is holding every one of them back, so the
- * fix is the checkbox in the header — and saying "tick at least one clip" to someone whose clips are
- * all ticked is just wrong.
- *
- * The summary line already spells this out (see `updateSummary` in ../ui/render.js), so this is a
- * safety net: the button is disabled whenever a save would take nothing, which means the click
- * handler normally can't be reached at all. If those two ever drift apart, the sentence is still right.
+ * The button is disabled whenever a save would take nothing, so this is normally unreachable — it's a
+ * safety net for the moment the button and this sentence ever disagree, which is why it says the one
+ * thing that's always true rather than guessing at why.
  */
 function emptySelectionMessage() {
-  const ticked = state.clips.filter((clip) => clip.selected !== false);
-  if (ticked.length && skipDownloaded() && ticked.every(isDownloaded)) {
-    return "Everything ticked is already downloaded. Untick Skip downloaded to download again.";
-  }
-  return "Tick at least one clip to download.";
+  return state.clips.length
+    ? "Tick at least one clip to download."
+    : "Nothing is queued. Fetch a profile or paste some links first.";
 }
 
 async function onSaveClicked() {
@@ -314,41 +259,6 @@ async function onSaveClicked() {
   startSave();
 }
 
-/**
- * Saves exactly the clips the last batch failed to write (minus the ones that can never succeed).
- *
- * It reuses the ordinary save path with an explicit clip list rather than the current selection, so a
- * retry doesn't disturb what the user has ticked. If another batch is already running, `startSave`
- * reports it and leaves the retry set in place — the button stays so the user can try again once the
- * other batch finishes.
- */
-function onRetryFailedClicked() {
-  if (saveController) return;
-  if (!retryClips.length) {
-    setRetryButton(0);
-    return;
-  }
-  startSave(retryClips);
-}
-
-/**
- * Re-reads the Retry offer from the server and puts it on the button.
- *
- * Called after every batch, and at load: those are the moments the answer can have changed underneath
- * the page. It's a question rather than a tally because the batch it describes is the server's — a
- * page that reloaded mid-batch, or never existed while it ran, has no snapshots of its own to count.
- *
- * Returns the answer, so the caller can name the clips that can't succeed in its own status line, or
- * `null` when the server didn't answer. A server that can't be reached is not a server saying "there's
- * nothing to retry", so in that case the button is left exactly as it was.
- */
-async function refreshRetry() {
-  const offer = await fetchRetryOffer();
-  if (!offer) return null;
-  retryClips = offer.clips;
-  setRetryButton(offer.clips.length);
-  return offer;
-}
 // The resume above runs once, at load, so a tab that was already open when another tab started a
 // save would never hear about it. This closes that gap: an idle tab asks whether a save is running,
 // and goes and looks when the answer says it is. See lib/job-watch.js for why that's a poll rather
@@ -485,10 +395,7 @@ function restoreCollection(cards) {
   for (const clip of stranded) setClipSize(clip, 0);
 }
   return {
-    /** Re-reads the server's Retry offer and redraws the button. Called at load and after each batch. */
-    refreshRetry,
     onSaveClicked,
-    onRetryFailedClicked,
     /** Starts a batch over `clips` (default: the current selection). */
     startSave,
     /** Picks up a batch the server is still running. Called at load, and whenever the idle watch looks. */
