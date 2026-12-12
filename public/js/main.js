@@ -47,6 +47,7 @@ const {
   setFetchButtonMode,
   resetPage,
   resetFilter,
+  revealGrid,
   onCollectionChange,
   onLinkAskAgain,
   onDoneAction,
@@ -224,6 +225,7 @@ const ui = {
   setSaveButtonMode,
   render,
   resetPage,
+  revealGrid,
 };
 
 const fetchFlow = createFetchFlow({

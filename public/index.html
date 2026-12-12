@@ -33,9 +33,9 @@
 
 <body>
   <div class="app">
-    <img class="hero-logo" src="/favicon.svg" width="96" height="96" alt="Badge" />
     <header class="masthead">
       <div class="brand">
+        <img class="hero-logo" src="/favicon.svg" width="44" height="44" alt="Badge" />
         <h1>Badge</h1>
       </div>
       <p class="tagline">Grab your Medal.tv clips in one go — batch downloads, no watermarks, straight from your browser.</p>
@@ -109,32 +109,8 @@
 
     <section class="panel collection" aria-label="Your clips">
       <div class="collection-head">
-        <div class="summary">
-          <h2>Collection</h2>
-          <p id="summary" class="summary-line">Nothing added yet</p>
-          <p id="cap-notice" class="cap-notice" role="status" aria-live="polite" hidden></p>
-        </div>
-        <div class="head-actions">
-          <label id="select-all-wrap" class="select-all" hidden>
-            <input type="checkbox" id="select-all">
-            <span>Select all</span>
-          </label>
-          <button id="clear-collection-button" class="btn ghost" hidden>Clear collection</button>
-          <button id="save-button" class="btn primary" disabled>
-            <svg id="save-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
-            </svg>
-            <svg id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-            </svg>
-            <span id="save-label">Download all</span>
-          </button>
-        </div>
-      </div>
-
-      <div id="progress" class="progress" hidden>
-        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
-        <small id="progress-text" class="progress-text"></small>
+        <h2>Collection</h2>
+        <p id="cap-notice" class="cap-notice" role="status" aria-live="polite" hidden></p>
       </div>
 
       <div id="filter-bar" class="filter-bar" hidden>
@@ -164,6 +140,15 @@
         <p class="empty-hint" id="empty-hint">Drop your links above and press <b>Fetch clips</b> to get started.</p>
       </div>
 
+      <!--
+        The queue's live commentary, mirrored here from the line beside "Fetch clips". It's a mirror
+        rather than a move: that one stays where it is because it belongs with the button that starts
+        the work, and it keeps the `role="status"` so a screen reader still hears the sentence once.
+        This copy is `aria-hidden` and purely visual — it exists because the grid is a screen or eight
+        long, and "Getting clip links 412/932" is worth nothing if it's off the top of the page.
+      -->
+      <p id="status-mirror" class="status-mirror" aria-hidden="true"></p>
+
       <nav id="pager" class="pager" aria-label="Clip pages" hidden>
         <button id="pager-prev" class="pager-nav" type="button" aria-label="Previous page">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
@@ -177,6 +162,54 @@
         </button>
       </nav>
       <p id="pager-info" class="pager-info" hidden></p>
+
+      <!--
+        The queue's controls, in one bar that stays pinned to the bottom of the viewport while the
+        grid is taller than the screen (see `.action-bar` in css/collection.css).
+
+        It sits *after* the pager rather than at the top of the panel because that's what `bottom: 0`
+        sticky needs: an element only sticks once its own place in the flow has scrolled below the
+        fold, so a bar written above the grid would never move. The trade is that on a one-page
+        collection it reads as being under the pager — which is where a footer of actions belongs
+        anyway — and on a long one it never leaves the bottom edge.
+
+        It sits *before* "Done this session" so that scrolling into the record releases it: the bar
+        belongs to the queue, and once the queue is off the top of the screen and the record is what
+        you're reading, a pinned Download button is just something in the way.
+
+        The summary line lives here rather than in the heading for the same reason: "12/40 clips ·
+        1.2 GB / 4.0 GB · 3 failed" is the number you re-read after every tick, and a tick happens
+        at the far end of a long grid.
+      -->
+      <div id="action-bar" class="action-bar">
+        <!--
+          The save's progress lives inside the bar rather than at the top of the panel, because a
+          batch runs while you're looking at the far end of a long grid and a bar you have to scroll
+          up for is a bar you watch by scrolling back and forth. Here it shares the pinned strip with
+          the button that turns into "Cancel", which is the pair worth reading together.
+        -->
+        <div id="progress" class="progress" hidden>
+          <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+          <small id="progress-text" class="progress-text"></small>
+        </div>
+        <p id="summary" class="summary-line">Nothing added yet</p>
+        <div class="action-bar-controls">
+          <label id="select-all-wrap" class="select-all" hidden>
+            <input type="checkbox" id="select-all">
+            <span>Select all</span>
+          </label>
+          <button id="clear-collection-button" class="btn ghost" hidden>Clear collection</button>
+          <button id="save-button" class="btn primary" disabled>
+            <svg id="save-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
+            </svg>
+            <svg id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+            </svg>
+            <span id="save-label">Download all</span>
+          </button>
+        </div>
+      </div>
 
       <!--
         What this server has saved, collapsed by default. It's a list rather than a second grid on
@@ -196,6 +229,7 @@
           <ul id="done-list" class="done-list"></ul>
         </div>
       </section>
+
     </section>
 
     <footer class="foot">
