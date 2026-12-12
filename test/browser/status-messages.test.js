@@ -8,21 +8,23 @@ import { createSaveFlow } from "../../public/js/app/save-flow.js";
 import { createStore } from "../../public/js/lib/store.js";
 import { state } from "../../public/js/app/state.js";
 
-// Two status lines that used to be wrong, both about telling the user something they could act on.
+// What the page says, and where it says it.
 //
-// 1. "Tick at least one clip to download" was the only answer a Download press gave when there was
-//    nothing to take — including the case where the queue was simply empty, which is a different
-//    problem with different advice. The click handler now says the one thing that's true in each case,
-//    and keeps the old wording for the case it was ever right for.
+// The page used to report in five places: a status line beside the Fetch button, a status line
+// mirrored at the foot of the collection, a cap notice, progress text, and one-off hints. Two of them
+// were wrong in the same way — a message that has to outlive the next sentence was being written into
+// a line whose whole job is the next sentence — and the rest were wrong in the way that anything
+// duplicated in two places is wrong: they eventually disagreed.
 //
-// 2. The "over 5,000 clips" warning went out through `setStatus`, so the next sentence the page wrote
-//    erased it — usually a size probe finishing a second later. It has its own element now, and the
-//    renderer only takes it away once the grid is back under the ceiling.
+// So there is now exactly one status line, inside the sticky bar, and one banner for the problems that
+// have to survive. What's pinned down here is that split, and the two sentences that were the original
+// bug: the Download press with nothing to take, and the over-the-cap warning.
 //
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
 // its half is checked against the source, the way ./collection-sync.test.js checks main.js.
 
 const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
 const COLLECTION = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 
@@ -104,7 +106,7 @@ test("a Download press with an empty queue says to add clips first", async (t) =
 });
 
 test("a clip the user asked for again is not held back", async (t) => {
-  // Nothing on a card says "already downloaded" any more: a clip that saved has left the queue, and
+  // Nothing on a row says "already downloaded" any more: a clip that saved has left the queue, and
   // one the user pulled back with "Download again" is a clip they want again.
   const { save, statuses } = harness(t, { clips: [clip({ savedAs: "clip.mp4" })] });
   await save.onSaveClicked();
@@ -118,16 +120,24 @@ test("a clip the user asked for again is not held back", async (t) => {
 test("the summary line counts the failed clips still in the queue", () => {
   // Failed clips no longer have a list of their own, so the summary is the only standing answer to
   // "did that batch work?". Without it, a queue that's half failures looks exactly like a queue that's
-  // waiting its turn — and the failures may be on another page of the grid entirely.
-  assert.match(RENDER, /const failed = state\.clips\.filter\(\(clip\) => clip\.failed === true\)\.length;/);
-  assert.match(RENDER, /const failedNote = failed \? ` · \$\{failed\} failed` : "";/);
+  // waiting its turn — and the failures may be on another page of the list entirely.
+  assert.match(RENDER, /const counts = stateCounts\(\);/);
+  assert.match(RENDER, /if \(counts\.failed\) parts\.push\(`\$\{counts\.failed\} failed`\);/);
+  // The size is left out while any clip is still being counted, because a total that's about to grow
+  // is not a total.
+  assert.match(RENDER, /const counting = state\.clips\.some\(\(clip\) => !clip\.sizeProbed\);/);
 });
 
 test("the Download button names what a press would take", () => {
-  // "Download all" when everything on the queue is ticked, "Download 3" when three of them are. The
-  // count is the queue's, never the done list's — pressing the button must never re-fetch a saved clip.
-  assert.match(RENDER, /const all = chosen\.length === total;/);
-  assert.match(RENDER, /elements\.saveLabel\.textContent = all \? "Download all" : `Download \$\{chosen\.length\}`;/);
+  // Always a number, because "Download all" over a filtered view was a button that lied: the press
+  // took the whole queue while the screen showed a tenth of it.
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1" : `Download \$\{chosen\.length\}`;/);
+  assert.doesNotMatch(RENDER, /"Download all"/);
+  // And when a filter is hiding clips a press would still take, the status line says so rather than
+  // letting the number look wrong. Two sentences, because "everything ticked, view narrowed" and
+  // "some clips unticked" are different facts, and neither one guesses at the cause.
+  assert.match(RENDER, /Download will take all \$\{total\.toLocaleString\("en-US"\)\} clips in the queue, not just the \$\{shown\} you can see\./);
+  assert.match(RENDER, /Download will take the \$\{chosen\.length\.toLocaleString\("en-US"\)\} ticked clips in the queue — this view shows \$\{shown\}\./);
 });
 
 test("there is no retry button and no skip-downloaded preference", () => {
@@ -137,24 +147,40 @@ test("there is no retry button and no skip-downloaded preference", () => {
   assert.doesNotMatch(INDEX, /id="retry-failed"|id="skip-downloaded"/);
 });
 
-// ---- The over-the-cap warning outlives the status line ----
+// ---- one status line, one banner ----
 
-test("the cap warning has its own element, not the status line", () => {
-  assert.match(INDEX, /<p id="cap-notice" class="cap-notice" role="status" aria-live="polite" hidden><\/p>/);
-  // The write scheduler shows it; it no longer writes into the status line, which is a running
-  // commentary that the next sentence overwrites.
-  assert.match(COLLECTION, /if \(op\.op === "add" && answer\.dropped\) setCapNotice\(answer\.dropped\);/);
-  assert.doesNotMatch(COLLECTION, /setStatus\(droppedSentence/, "the status line is no longer where it goes");
+test("there is one status line, and nothing else on the page is a live region", () => {
+  assert.match(INDEX, /<p id="status" class="status" role="status" aria-live="polite"><\/p>/);
+  // The mirror at the foot of the collection, and the cap notice beside the links box, are both gone.
+  assert.doesNotMatch(INDEX, /id="status-mirror"|id="cap-notice"/);
+  // The drawer's "Saved" note is the one exception, and it has to be: while the drawer is open the
+  // status line is behind a backdrop, so a confirmation the user can't see isn't a confirmation.
+  assert.match(INDEX, /id="drawer-saved" class="drawer-saved" aria-live="polite"/);
+  // Exactly two, and they're the two above: a third live region means a screen reader hearing the
+  // same change twice, or hearing a heading it didn't ask about.
+  assert.deepEqual(
+    [...INDEX.matchAll(/aria-live="polite"/g)].length,
+    2,
+    "the status line and the drawer's Saved note are the only live regions",
+  );
 });
 
-test("the cap warning is only cleared once the grid is back under the ceiling", () => {
+test("the cap warning lives in the banner, not the status line", () => {
+  // It used to go out through `setStatus`, so the next sentence the page wrote erased it — usually a
+  // size probe finishing a second later.
+  assert.match(COLLECTION, /if \(op\.op === "add" && answer\.dropped\) setCapNotice\(answer\.dropped\);/);
+  assert.doesNotMatch(COLLECTION, /setStatus\(droppedSentence/, "the status line is no longer where it goes");
+  assert.match(RENDER, /function setCapNotice\(dropped\) \{[\s\S]*reportProblem\(\n\s*"cap",/);
+});
+
+test("the cap warning is only cleared once the list is back under the ceiling", () => {
   // Hiding it on any render would erase it again as soon as anything repainted, which is the bug.
   assert.match(RENDER, /if \(total < MAX_CARDS\) setCapNotice\(0\);/, "it goes away when the grid drops under the cap");
-  // And that check runs before the empty-grid early return, so clearing the collection clears it too.
+  // And that check runs before the empty-list return, so clearing the collection clears it too.
   const summary = RENDER.slice(RENDER.indexOf("function updateSummary()"));
   assert.ok(
-    summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf('elements.summaryText.textContent = state.done.length'),
-    "the check precedes the empty-grid return",
+    summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf('elements.summaryText.textContent = queued'),
+    "the check precedes the summary being written",
   );
 });
 
@@ -162,6 +188,34 @@ test("the ceiling counts the queue and the done list together", () => {
   // The server caps the two lists as one, so a page that only counted the queue would keep adding
   // long past the point where the server has started dropping clips.
   assert.match(RENDER, /const total = state\.clips\.length \+ state\.done\.length;/);
+});
+
+test("problems are keyed, so two independent ones can't clear each other", () => {
+  // A write that didn't land and a queue over the ceiling are both true at once. A single boolean
+  // "show the banner" would let whichever resolved first hide the one that's still true.
+  assert.match(RENDER, /const problems = new Map\(\);/);
+  assert.match(RENDER, /function reportProblem\(key, message\) \{[\s\S]*problems\.set\(key, message\);/);
+  assert.match(RENDER, /function resolveProblem\(key\) \{\n\s*if \(!problems\.delete\(key\)\) return;/);
+  assert.match(RENDER, /const first = problems\.values\(\)\.next\(\)\.value;/);
+  // The banner is `role="alert"` and dismissible, and dismissing it doesn't forget the problem — it
+  // just stops showing it until the next one arrives.
+  assert.match(INDEX, /<div id="error-banner" class="banner" role="alert" hidden>/);
+  assert.match(INDEX, /id="error-banner-dismiss" class="icon-button" type="button" aria-label="Dismiss"/);
+  assert.match(RENDER, /elements\.errorBannerDismiss\.onclick = \(\) => \{\n\s*dismissed = true;/);
+});
+
+test("a write the server refused goes to the banner as well as the status line", () => {
+  // "Your collection isn't saved yet" is still true a minute later, and it's exactly the sort of
+  // thing the next sentence — usually a size probe finishing — used to erase.
+  assert.match(MAIN, /setStatus: reportWriteFailure,/);
+  assert.match(MAIN, /function reportWriteFailure\(message\) \{\n\s*setStatus\(message\);\n\s*reportProblem\("writes", message\);/);
+  // A successful read of the collection is the evidence the problem has gone.
+  assert.match(MAIN, /resolveProblem\("writes"\);/);
+  // Same for the draft and the settings: both report through the banner, and the settings' problem is
+  // resolved by the next write the server accepts.
+  assert.match(MAIN, /reportProblem\("draft", message\);/);
+  assert.match(MAIN, /reportProblem\("settings", message\);/);
+  assert.match(MAIN, /resolveProblem\("settings"\);/);
 });
 
 // ---- the done list ----
@@ -187,32 +241,37 @@ test("every element the renderer asks for exists in the markup", () => {
 });
 
 test("a saved clip's only actions are to take it again or forget it", () => {
-  // No tick, no filter, no paging: the queue owns all of that. "Download again" is the whole reason the
-  // list is interactive, and it's spelled out because "requeue" means nothing to a user.
-  assert.match(RENDER, /makeElement\("button", "done-again", "Download again"\)/);
-  assert.match(RENDER, /makeElement\("button", "done-remove", "remove"\)/);
-  const block = RENDER.slice(RENDER.indexOf("// ---- Done this session ----"), RENDER.indexOf("/** Redraw the current page of clips"));
-  assert.ok(block.length > 500, "the done list is its own block in the renderer");
-  assert.doesNotMatch(block, /checkbox|selectAll|filterTerms|PAGE_SIZE/, "none of the queue's machinery leaks into the record");
+  // No tick box: the done list shares the queue's row builder, and the difference between the two is
+  // exactly two cells. "Download again" is spelled out because "requeue" means nothing to a user.
+  assert.match(RENDER, /const again = makeElement\("button", "row-again", "Download again"\);/);
+  assert.match(RENDER, /again\.onclick = \(\) => doneAction\("requeue", clip\);/);
+  assert.match(RENDER, /mode === "done" \? `Remove \$\{clip\.title \|\| "this clip"\} from the done list` : `Remove \$\{clip\.title \|\| "this clip"\} from the queue`/);
+  // The second dim line is the name the file actually got, not the game/uploader line.
+  assert.match(RENDER, /if \(mode === "done"\) return clip\.savedAs \|\| "";/);
 });
 
 // ---- a failed clip in the queue ----
 
-test("a failed clip says so on its own tile, not only in the summary", () => {
-  // The summary's "· 3 failed" tells you there's a problem; the tile tells you *which* one. Both are
-  // needed because the failed clips may be on another page of the grid, and a user who can't see which
+test("a failed clip says so on its own row, not only in the summary", () => {
+  // The summary's "· 3 failed" tells you there's a problem; the row tells you *which* one. Both are
+  // needed because the failed clips may be on another page of the list, and a user who can't see which
   // clips failed has no way to know whether pressing Download again is worth the wait.
-  assert.match(RENDER, /card\.cardEl\.classList\.toggle\("failed", clip\.failed === true\);/);
-  assert.match(RENDER, /card\.failedChip\.hidden = !failed;/);
+  assert.match(RENDER, /entry\.row\.classList\.toggle\("failed", state === "failed"\);/);
+  assert.match(RENDER, /entry\.badge\.className = `badge badge-\$\{state\}`;/);
   // The message itself is shown when the server had one, because "it failed" is not an explanation.
-  assert.match(RENDER, /card\.failedLine\.hidden = !\(failed && clip\.failedMessage\);/);
-  assert.match(RENDER, /makeElement\("p", "clip-failed"\)/, "the line is a real element, not just a class on the tile");
+  assert.match(RENDER, /entry\.reason\.hidden = !reason;/);
+  assert.match(RENDER, /const reason = makeElement\("span", "row-reason"\);/);
+  // The raw server text is kept in the title, so the friendly sentence is a translation rather than a
+  // replacement.
+  assert.match(RENDER, /entry\.reason\.setAttribute\("title", clip\.failedMessage \|\| reason\);/);
 });
 
-test("the failure treatment is in the stylesheet the page loads", () => {
+test("the row treatment is in the stylesheet the page loads", () => {
   const CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "collection.css"), "utf8");
-  assert.match(CSS, /\.card\.failed\b/);
-  assert.match(CSS, /\.chip\.failed\b/);
-  assert.match(CSS, /\.clip-failed\b/);
-  assert.match(CSS, /\.done-list\b/);
+  assert.match(CSS, /\.row\.failed\b/);
+  assert.match(CSS, /\.badge-failed\b/);
+  assert.match(CSS, /\.row-reason\b/);
+  assert.match(CSS, /\.chip-failed\b/);
+  assert.match(CSS, /\.bulk-bar\b/);
+  assert.match(CSS, /\.finished\b/);
 });

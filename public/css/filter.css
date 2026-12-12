@@ -1,51 +1,43 @@
-/* Title filter (lives inside the Collection panel). */
+/* The queue's filter: the search box and the row of state chips beside it. The chips themselves are
+   styled in collection.css, next to the badges they select for. */
 
-/* The filter box and the count under it are one block so the count can't drift away from the
-   input it describes. */
-.filter-bar { margin-top: 1.1rem; }
 .filter-row { position: relative; display: flex; align-items: center; }
 .filter-icon {
   position: absolute;
   left: 0.7rem;
   display: grid;
   place-items: center;
-  color: var(--text-faint);
+  color: var(--text-dim);
   pointer-events: none; /* clicks belong to the input underneath */
 }
 .filter-input {
   width: 100%;
+  min-height: var(--tap);
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: 999px; /* a pill reads as "search" before you read the placeholder */
-  padding: 0.6rem 2.2rem 0.6rem 2.1rem;
+  padding: 0.5rem 2.4rem 0.5rem 2.1rem;
   font: inherit;
   font-size: 0.9rem;
 }
-.filter-input::placeholder { color: var(--text-faint); }
+.filter-input::placeholder { color: var(--text-dim); }
 .filter-input:focus { outline: none; border-color: var(--accent); }
 .filter-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-/* The clear button sits over the input's right edge, so it has to win clicks from the text
-   field it overlaps. */
+/* The clear button sits over the input's right edge, so it has to win clicks from the text field it
+   overlaps. Its hit area is 44px wide even though the mark inside it is 14px. */
 .filter-clear {
   position: absolute;
-  right: 0.55rem;
-  width: 22px;
-  height: 22px;
+  right: 0.3rem;
+  width: 44px;
+  height: 40px;
   display: grid;
   place-items: center;
   border: 0;
   border-radius: 999px;
   padding: 0;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--text-dim);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
 }
 .filter-clear:hover { background: var(--surface-hover); color: var(--text); }
-.filter-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
-/* The count under the box. Mirrors `.status` so the two read as the same kind of thing, and
-   collapses to nothing when there's no filter to describe. */
-.filter-status { margin: 0.5rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
-.filter-status:empty { display: none; }

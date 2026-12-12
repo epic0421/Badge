@@ -1,10 +1,10 @@
 // GET /filename-settings  ->  the stored settings
 // PUT /filename-settings  ->  replace them, and answer with what's now stored
 //
-// The Advanced panel's whole state, on the server rather than in one browser's `localStorage`. That
+// The Settings drawer's whole state, on the server rather than in one browser's `localStorage`. That
 // is what makes a second tab, a second browser and a server restart all show the same names — and
 // what lets a batch that outlives its tab be named by the settings the user actually chose, since
-// the panel's preview and the batch's writer read the same one object.
+// the drawer's preview and the batch's writer read the same one object.
 //
 // `PUT` rather than `POST` because it replaces the whole thing: there's no merging parts, and no
 // useful way to ask for part of a template. That also makes the write idempotent, which matters

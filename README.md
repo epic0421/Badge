@@ -40,7 +40,7 @@ lockdown. [Deployment](docs/deployment.md) covers both, plus tags, ports and hos
 Downloaded clips are written to the `downloads` folder inside `docker`. Each download batch lands in
 its own subfolder named for the moment you fetched it, in your own timezone (like
 `2026-12-07_03.08.09`), and inside it each clip is its own `.mp4` file whose modified date is the
-date the clip was recorded. What the files are called is up to you — the **Advanced** panel picks the
+date the clip was recorded. What the files are called is up to you — the **Settings** drawer picks the
 parts, the order and the date format, and the server stores that choice and does the naming, so a
 batch keeps naming files the way you set it even after you close the tab.
 

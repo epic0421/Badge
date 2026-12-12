@@ -12,8 +12,8 @@ const CSP_STRICT = contentSecurityPolicy(null);
 /**
  * The one file that is edited on its way out, and the marker it carries.
  *
- * index.html has three inline tags (the import map and two boot scripts), so its CSP needs a nonce
- * that matches them; the nonce is minted per response, so it can't be in the file on disk.
+ * index.html has one inline tag (the import map), so its CSP needs a nonce that matches it; the
+ * nonce is minted per response, so it can't be in the file on disk.
  * Everything else is streamed untouched.
  *
  * Compared by resolved path, not by suffix or content-type: a file someone drops into public/ must
@@ -135,8 +135,8 @@ export function serveStatic(request, response, pathname) {
 
   const stat = fs.statSync(filePath);
   // The page's body depends on a per-response nonce, so the file's own etag doesn't describe what
-  // we send. Revalidating it would let a browser keep an old body and re-run its inline boot scripts
-  // against a nonce the CSP doesn't list — the panel would silently stop applying saved settings. So
+  // we send. Revalidating it would let a browser keep an old body and run its inline import map
+  // against a nonce the CSP doesn't list — the page would silently stop booting. So
   // this one file always gets a fresh body.
   const rewritten = filePath === NONCE_FILE;
   const etag = etagFor(stat);

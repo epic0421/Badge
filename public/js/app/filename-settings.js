@@ -61,11 +61,15 @@ const same = (a, b) =>
  *   `announce`  — tell sibling tabs the settings changed (the tab bridge's `announceFilename`)
  *   `onChanged` — called after the settings have been replaced (boot, a sibling, a failed write), so
  *                 the panel can repaint from what the server holds
+ *   `onSaved`   — called after the server has *accepted* a write, so the drawer can say "Saved". It's
+ *                 separate from `onChanged` because a repaint also happens when a write is refused,
+ *                 and congratulating the user for that would be the worst possible timing.
  *   `setStatus` — put a sentence in the status line when the server refuses
  */
 export function createFilenameSettingsSync({
   announce = () => {},
   onChanged = () => {},
+  onSaved = () => {},
   setStatus = () => {},
   fetchImpl = (url, init) => fetch(url, init),
 } = {}) {
@@ -184,6 +188,7 @@ export function createFilenameSettingsSync({
       onChanged();
     }
     announce();
+    onSaved();
     return true;
   }
 

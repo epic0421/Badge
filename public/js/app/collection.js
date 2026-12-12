@@ -391,6 +391,18 @@ export function createCollectionSync({
   };
 
   /**
+   * Takes a whole set of clips off the grid in one operation.
+   *
+   * The server's `remove` already takes a list and filters both lists by clip key, so "Remove all
+   * failed" is one request rather than a queue of them — and one request is one thing that can fail,
+   * rather than a hundred of which thirty-seven did.
+   */
+  const removeClips = (clips) => {
+    const links = [...new Set(clips.map((clip) => clip?.link ?? "").filter(Boolean))];
+    if (links.length) send({ op: "remove", links });
+  };
+
+  /**
    * Persists a selection change on its own, without re-sending anything else.
    *
    * A tick is a change to the grid like any other, so siblings hear about it too. They can't be told
@@ -536,6 +548,7 @@ export function createCollectionSync({
   return {
     addClips,
     removeClip,
+    removeClips,
     requeueClip,
     persistSelection,
     reportSizes,

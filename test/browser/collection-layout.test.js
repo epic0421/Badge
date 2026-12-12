@@ -5,188 +5,342 @@ import path from "node:path";
 
 import { PUBLIC_DIR } from "../../src/config.js";
 
-// The layout defects a browser audit turned up, and what each one now depends on.
+// The layout the page is now built to, and the things about it that are easy to undo.
 //
-// None of this is about how the page looks; it's about where things are and whether a thumb or a
-// keyboard can reach them:
+// The page used to be a card grid with its controls pinned to the *bottom* edge. Both halves of that
+// were wrong in ways a browser audit caught: a card grid shows about four clips per screenful, so a
+// 500-clip queue was 125 scrolls; and a bar stuck to the bottom of a list that's taller than the
+// viewport is only reachable when you've already scrolled to the end of the thing it controls.
 //
-// 1. The summary, the progress bar and the Download button were all at the *top* of the collection
-//    panel. On a queue longer than a screen — the normal case for a profile — every tick of a running
-//    save happened off the bottom of the viewport, so watching progress meant scrolling back and forth.
-//    They now live in a bar pinned to the bottom edge while the queue is on screen.
-//
-// 2. The status line sat beside **Fetch clips**, above the fold, so "Added 167 clips" arrived somewhere
-//    you'd already scrolled away from. It's mirrored at the foot of the collection.
-//
-// 3. `.remove` was revealed by `.card:hover` with no `hover: hover` guard and hidden with `opacity: 0`.
-//    On a touchscreen that left a permanently invisible but permanently tappable square in the corner of
-//    every card, and it stayed in the tab order while looking like nothing at all.
-//
-// 4. The card's link state shared one row with the size and the date, so a refusal — a sentence —
-//    wrapped against two tabular figures and read as three unrelated numbers.
+// So: rows (twelve to a page), and one sticky bar at the *top* of the queue section. What's pinned
+// down here is the parts of that which a later edit can quietly break — the shared row template, the
+// two independent pagers, the drawer clearing the bar's stacking context, and the phone row.
 //
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
-// its half is checked against the source, the way ./status-messages.test.js does it.
+// its half is checked against the source, the way ./collection-sync.test.js checks main.js.
 
 const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+const DRAWER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "settings-drawer.js"), "utf8");
 const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 const COLLECTION_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "collection.css"), "utf8");
+const CONTROLS_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "controls.css"), "utf8");
+const FILENAME_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "filename.css"), "utf8");
 const RESPONSIVE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "responsive.css"), "utf8");
 const BASE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "base.css"), "utf8");
 
-// Reads a custom property out of responsive.css the way the cascade would: the base value from
-// base.css, overridden by every media block whose condition the window satisfies, in source order.
-function steps(css, prop) {
-  const re = /@media \((min|max)-width: (\d+)px\)[^{]*\{([\s\S]*?)\n\}/g;
-  const out = [];
-  for (const m of css.matchAll(re)) {
-    const value = new RegExp(`${prop}:\\s*([\\d.]+)rem`).exec(m[3]);
-    if (value) out.push({ when: m[1], px: Number(m[2]), rem: Number(value[1]) });
-  }
-  return out;
+/** The z-index a selector is given in `css`, or null if it sets none. */
+function zIndex(css, selector) {
+  const block = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
+  if (!block) return null;
+  const value = /z-index:\s*(\d+)/.exec(block[1]);
+  return value ? Number(value[1]) : null;
 }
 
-function pick(list, vw, fallback) {
-  let rem = fallback;
-  for (const s of list) {
-    if (s.when === "max" ? vw <= s.px : vw >= s.px) rem = s.rem;
-  }
-  return rem * 16;
-}
+// ---- the sticky action bar ----
 
-// ---- the pinned action bar ----
-
-test("the queue's controls live in one bar, after the grid", () => {
-  assert.match(INDEX, /<div id="action-bar" class="action-bar">/);
-  // Everything the bar is meant to hold is inside it, not back at the top of the panel.
-  const bar = INDEX.slice(INDEX.indexOf('<div id="action-bar"'), INDEX.indexOf("</div>\n      <section id=\"done-section\""));
-  for (const id of ["progress", "summary", "select-all", "clear-collection-button", "save-button"]) {
+test("the queue's controls live in one bar at the top of the section", () => {
+  assert.match(INDEX, /<div class="action-bar-wrap">\s*<div id="action-bar" class="action-bar">/);
+  // Everything the bar is meant to hold is inside it, not scattered back through the panel.
+  const bar = INDEX.slice(INDEX.indexOf('<div id="action-bar"'), INDEX.indexOf('<div id="filters"'));
+  for (const id of ["queue-heading", "summary", "status", "download-button", "cancel-lookup-button", "more-button", "progress", "template-line"]) {
     assert.ok(bar.includes(`id="${id}"`), `#${id} belongs in the action bar`);
   }
-  // The old home for the summary and the buttons is gone, not merely duplicated.
-  assert.doesNotMatch(INDEX, /class="head-actions"/, "the heading row no longer carries the actions");
+  // "Select all" is the list header's, not the bar's: it labels a column.
+  assert.doesNotMatch(bar, /id="select-all"/);
+  // The old homes are gone rather than duplicated.
+  assert.doesNotMatch(INDEX, /class="head-actions"|id="status-mirror"|id="cap-notice"/);
 });
 
-test("the bar is written after the grid and before the done list", () => {
-  // `position: sticky; bottom: 0` only engages once the element's own place in the flow has scrolled
-  // below the fold, so a bar written above the grid would never move.
-  const grid = INDEX.indexOf('id="clips"');
-  const pager = INDEX.indexOf('id="pager"');
+test("the bar is written before the rows, and sticks to the top", () => {
+  // `position: sticky; top: 0` engages the moment the element's own place in the flow reaches the top
+  // of the viewport, so a bar written *after* the list would never move — that was the old layout.
   const bar = INDEX.indexOf('id="action-bar"');
+  const rows = INDEX.indexOf('id="clips"');
   const done = INDEX.indexOf('id="done-section"');
-  assert.ok(grid < bar, "the bar follows the grid, or it can never stick");
-  assert.ok(pager < bar, "…and follows the pager, so it reads as the queue's footer");
-  // Being *before* the record is what lets go of it: once the queue is off the top of the screen and
-  // you're reading what got saved, a pinned Download button is only something in the way.
-  assert.ok(bar < done, "the bar precedes the done list so scrolling into the record releases it");
+  assert.ok(bar < rows, "the bar precedes the rows, or it can never stick");
+  assert.ok(bar < done, "…and precedes the record, so the queue's controls stay with the queue");
+
+  // The wrapper is what sticks and what carries the page-coloured background, so rows pass under a
+  // surface rather than through a gap in the panel.
+  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
+  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*background:\s*var\(--bg\);/s);
 });
 
-test("the bar floats off the bottom edge, and hides itself when there's nothing to act on", () => {
-  assert.match(COLLECTION_CSS, /\.action-bar\s*\{[^}]*position:\s*sticky;[^}]*bottom:\s*1rem;/s);
-  // A stuck sticky element is pinned by its *border box*, so the offset is what holds it off the
-  // viewport and the margin is what reserves its space in the flow. Only having one of the two shows
-  // up as either a bar flush against the bottom edge or a row of cards sitting underneath it.
-  assert.match(COLLECTION_CSS, /\.action-bar\s*\{[^}]*margin-bottom:\s*1rem;/s);
-  assert.match(COLLECTION_CSS, /\.action-bar\s*\{[^}]*box-shadow:\s*var\(--shadow-float\);/s);
-  // An empty collection gets a pinned strip holding one disabled button and a line that repeats the
-  // empty state already showing under it.
-  assert.match(RENDER, /elements\.actionBar\.hidden = total === 0 && state\.done\.length === 0;/);
+test("the bar holds one status line, and only that line is announced", () => {
+  // The bar is a running commentary in a fixed place. Making the whole thing live would read the
+  // heading, the summary and the button label aloud on every poll.
+  assert.match(INDEX, /id="status"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.doesNotMatch(INDEX, /class="action-bar"[^>]*aria-live|id="summary"[^>]*aria-live/);
+  // One writer, one element.
+  const setStatus = RENDER.slice(RENDER.indexOf("function setStatus("), RENDER.indexOf("// ---- the error banner ----"));
+  assert.match(setStatus, /elements\.statusText\.textContent = message \?\? "";/);
 });
 
-test("the progress bar shares the pinned strip with the button that becomes Cancel", () => {
-  // A batch runs while you're looking at the far end of a long grid; a bar you have to scroll up for is
-  // a bar you watch by scrolling back and forth.
-  assert.match(COLLECTION_CSS, /\.action-bar \.progress\s*\{[^}]*order:\s*-1;[^}]*flex-basis:\s*100%/s);
-  assert.match(COLLECTION_CSS, /\.action-bar \.progress\[hidden\]\s*\{\s*display:\s*none;/);
+test("the progress bar sits inside the bar, under the buttons", () => {
+  // A batch runs while you're looking at the far end of a long queue; a bar you have to scroll up for
+  // is a bar you watch by scrolling back and forth.
+  assert.match(COLLECTION_CSS, /\.action-bar \.progress \{[^}]*grid-column: 1 \/ -1;/s);
+  assert.match(INDEX, /<div id="progress" class="progress" hidden>\s*<div class="progress-track">\s*<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/);
 });
 
-// ---- the status line, in two places ----
-
-test("a status message reaches both ends of the page", () => {
-  assert.match(INDEX, /<p id="status-mirror" class="status-mirror" aria-hidden="true"><\/p>/);
-  // One writer, so the two can't drift apart.
-  const setStatus = RENDER.slice(RENDER.indexOf("function setStatus("), RENDER.indexOf("function setCapNotice("));
-  assert.match(setStatus, /elements\.statusText\.textContent = message;/);
-  assert.match(setStatus, /elements\.statusMirror\.textContent = message;/);
+test("the bar's buttons are the actions for the state the page is in", () => {
+  // Idle → "Download N"; downloading → "Cancel download". One button that changes what it is, rather
+  // than two buttons where one is always dead.
+  assert.match(RENDER, /function setSaveButtonMode\(mode\) \{/);
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = "Cancel download";/);
+  assert.match(RENDER, /elements\.downloadButton\.classList\.toggle\("danger-outline", cancel\);/);
+  // The count on the button is the count a press would take, so the two can't disagree.
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1" : `Download \$\{chosen\.length\}`;/);
+  // A lookup gets its own control, in the bar rather than beside the box (which is collapsed while a
+  // job runs), because the bar is where the count the job is changing is shown.
+  assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
 });
 
-test("only one of them is announced", () => {
-  // The mirror exists so a message about a queue you're scrolled to the bottom of doesn't arrive above
-  // the fold. Announcing the same sentence twice would be worse than the problem.
-  assert.match(INDEX, /id="status"[^>]*role="status"/);
-  assert.match(INDEX, /id="status-mirror"[^>]*aria-hidden="true"/);
+test("the more menu holds Clear queue, and closes on Escape and outside click", () => {
+  assert.match(INDEX, /id="more-button"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-controls="more-menu"/);
+  assert.match(INDEX, /id="more-menu" class="menu" role="menu" hidden>\s*<button id="clear-queue-button" class="menu-item" type="button" role="menuitem">Clear queue<\/button>/);
+  assert.match(RENDER, /function setMenu\(open\) \{[\s\S]*elements\.clearQueueButton\.focus\(\);/);
+  assert.match(RENDER, /if \(event\.key === "Escape"\) \{\n\s*event\.stopPropagation\(\);\n\s*setMenu\(false\);\n\s*elements\.moreButton\.focus\(\);/);
+  assert.match(RENDER, /document\.addEventListener\("pointerdown", \(event\) => \{\n\s*if \(menuOpen && !event\.target\.closest\("\.more-wrap"\)\) setMenu\(false\);/);
+  // Arrow keys, because `role="menu"` promises them.
+  assert.match(RENDER, /if \(event\.key !== "ArrowDown" && event\.key !== "ArrowUp"\) return;/);
 });
 
-// ---- the card's corner controls ----
+// ---- the rows ----
 
-test("the corner controls are 40px to hit and 24px to look at", () => {
-  const shared = COLLECTION_CSS.slice(
-    COLLECTION_CSS.indexOf(".select,\n.remove {"),
-    COLLECTION_CSS.indexOf(".select::before,"),
+test("both lists share one row template, so their columns line up", () => {
+  // The done list leaves the tick column empty rather than dropping it. Dropping a column would make
+  // the two lists' rows sit at different x's, which reads as two unrelated tables.
+  const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS);
+  assert.ok(shared, "the header and the rows must share one grid template");
+  assert.equal(shared[1].trim(), "2.5rem 76px minmax(0, 1fr) 5.5rem 7.5rem auto");
+  // …and one builder, because two copies of the markup is how a change lands on one list only.
+  assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
+  assert.match(RENDER, /elements\.clipsList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "queue"\)\)\);/);
+  assert.match(RENDER, /elements\.doneList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "done"\)\)\);/);
+  assert.doesNotMatch(RENDER, /function createClipCard|function renderCard/, "the card grid is gone, not merely unused");
+});
+
+test("there is no cards-versus-rows toggle anywhere", () => {
+  assert.doesNotMatch(INDEX, /view-toggle|layout-toggle|data-view=/);
+  assert.doesNotMatch(RENDER, /viewMode|setView|cardsOnly|rowsOnly/);
+  assert.doesNotMatch(BASE_CSS + COLLECTION_CSS, /\.clips\s*\{/, "the card grid's container is gone from the CSS too");
+});
+
+test("the header row labels the columns, and its checkbox speaks for the whole queue", () => {
+  const head = INDEX.slice(INDEX.indexOf('<div id="list-head"'), INDEX.indexOf('<div id="clips"'));
+  for (const label of ["Clip", "Title", "Size", "State"]) {
+    assert.ok(head.includes(`>${label}<`), `the header should name the ${label} column`);
+  }
+  // "Select all" over a 540-clip queue that's showing twelve of them is a control whose label has to
+  // say what it actually covers.
+  assert.match(RENDER, /elements\.selectAll\.setAttribute\("aria-label", `Select all \$\{total\.toLocaleString\("en-US"\)\} clips in the queue`\);/);
+  assert.match(RENDER, /elements\.selectAll\.indeterminate = chosen\.length > 0 && chosen\.length < total;/);
+});
+
+test("a row's controls are 44px to hit and always visible", () => {
+  // The old card hid its remove button behind `:hover` with `opacity: 0`, which on a touchscreen left
+  // an invisible square that was still tappable and still in the tab order.
+  assert.match(COLLECTION_CSS, /\.row-action \{[^}]*width: var\(--tap\);[^}]*height: var\(--tap\);/s);
+  assert.doesNotMatch(COLLECTION_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
+  assert.doesNotMatch(COLLECTION_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
+  // Focus is visible on everything, from one rule.
+  assert.match(BASE_CSS, /:focus-visible \{ outline: 2px solid var\(--accent\); outline-offset: 2px; \}/);
+});
+
+test("every state badge carries words, so colour is never the only signal", () => {
+  assert.match(RENDER, /if \(state === "downloading"\) \{[\s\S]*return percent === null \? "Downloading" : `Downloading \$\{percent\}%`;/);
+  for (const text of ['return "Failed";', 'return "Done";', 'return "Waiting for link";', 'return "Queued";']) {
+    assert.ok(RENDER.includes(text), `the badge needs ${text}`);
+  }
+  // And the phone's inline copy of the badge is painted from the same string.
+  assert.match(RENDER, /entry\.inlineBadge\.textContent = text;/);
+});
+
+test("a downloading row carries its own bar, and no row is rebuilt to move one", () => {
+  assert.match(RENDER, /const progress = makeElement\("div", "row-progress"\);/);
+  assert.match(COLLECTION_CSS, /\.row-progress\s*\{[^}]*position:\s*absolute;/s);
+  // A poll that only changes a number repaints the parts it changed. Rebuilding twelve rows every
+  // second and a half would drop the checkbox a user is aiming at.
+  assert.match(RENDER, /function paintRow\(clip, entry = rows\.get\(clip\)\) \{/);
+  assert.match(RENDER, /function repaintRows\(\) \{\n\s*for \(const \[clip, entry\] of rows\) paintRow\(clip, entry\);/);
+});
+
+test("user-supplied text reaches the page as text, never as markup", () => {
+  // A clip title is Medal's text. `innerHTML` there is an XSS hole, and a template string that
+  // interpolates one into markup is the same hole with more steps.
+  // Comments come out first: the file explains, in prose, why `innerHTML` isn't used, and that
+  // sentence must not read as a use of it.
+  assert.doesNotMatch(RENDER.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML/);
+  assert.match(RENDER, /const title = makeElement\("span", "row-title"\);[\s\S]*title\.textContent = clip\.title \|\| clip\.link \|\| "Untitled clip";/);
+  // Truncated lines carry the whole text in a title attribute, set rather than interpolated.
+  assert.match(RENDER, /title\.setAttribute\("title", clip\.title \|\| clip\.link \|\| ""\);/);
+  assert.match(RENDER, /entry\.sub\.setAttribute\("title", sub\);/);
+});
+
+test("a failed row says why in a sentence the page wrote, not the server's log line", () => {
+  assert.match(RENDER, /const reason = state === "failed" \? failureSentence\(clip\.failedMessage\) : "";/);
+  for (const copy of ["Link expired. Retry later.", "Needs a Medal login.", "Network timeout. Retry.", "Clip removed by its owner. Retrying will not help."]) {
+    assert.ok(RENDER.includes(`"${copy}"`), `FAILURE_COPY should map to ${copy}`);
+  }
+  // Anything unrecognised is passed through rather than replaced by something vaguer.
+  assert.match(RENDER, /export function failureSentence\(message\) \{[\s\S]*return text;/);
+});
+
+// ---- the two pagers ----
+
+test("both lists page by twelve, each with its own counter", () => {
+  assert.match(RENDER, /const PAGE_SIZE = 12;/);
+  // Two counters, because turning a page in the record must not move the queue the user is working on.
+  assert.match(RENDER, /let page = 0;\n\s*let donePage = 0;/);
+  assert.match(RENDER, /elements\.donePagerPrev\.onclick = \(\) => applyDonePage\(donePage - 1\);/);
+  assert.match(RENDER, /elements\.donePagerNext\.onclick = \(\) => applyDonePage\(donePage \+ 1\);/);
+  // renderDone() bails out when the rows already match state.done, so moving the page has to mark them
+  // stale itself. Without that, Prev and Next moved a counter nothing read and the rows sat still.
+  assert.match(
+    RENDER,
+    /function applyDonePage\(n\) \{[\s\S]*?\n\s*doneDirty = true;\n\s*renderDone\(\);\n\s*\}/,
+    "applyDonePage must set doneDirty before repainting, or the done pager's buttons do nothing",
   );
-  assert.match(shared, /width:\s*40px;/);
-  assert.match(shared, /height:\s*40px;/);
-  // The pill you actually see is drawn on ::before, inset from the hit area.
-  assert.match(COLLECTION_CSS, /\.select::before,\n\.remove::before\s*\{[^}]*inset:\s*8px;/s);
+  // The queue's pager never touches the done list's page, or vice versa.
+  const queuePager = RENDER.slice(RENDER.indexOf("elements.pagerPrev.onclick"), RENDER.indexOf("/** The line under the bar"));
+  assert.doesNotMatch(queuePager, /donePage/);
+  const donePager = RENDER.slice(RENDER.indexOf("elements.donePagerPrev.onclick"), RENDER.indexOf("// ---- the \"more\" menu ----"));
+  assert.doesNotMatch(donePager, /[^d]page [-+]= 1/);
 });
 
-test("remove is hidden by visibility, not opacity", () => {
-  // `opacity: 0` leaves the square clickable and in the tab order while looking like nothing.
-  // `.remove` appears twice: the 40px box it shares with `.select`, and the rule that hides it. Check
-  // the blocks rather than slicing, so the assertion doesn't depend on which comes first. Comments come
-  // out first — the hiding rule's comment explains why `opacity: 0` *wasn't* used, and that's not a use.
-  const css = COLLECTION_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
-  const blocks = [...css.matchAll(/(?:^|\n)\.remove \{([^}]*)\}/g)].map((m) => m[1]);
-  assert.ok(blocks.length >= 2, "there should be a shared box and a hiding rule");
-  assert.ok(
-    blocks.some((b) => /visibility:\s*hidden;/.test(b)),
-    "the control is hidden by visibility, so it also leaves the tab order",
-  );
-  assert.doesNotMatch(blocks.join(""), /opacity:\s*0/, "an invisible-but-clickable 40px square is a trap");
+test("a pager hides when everything fits, and says what it's showing", () => {
+  assert.match(RENDER, /function renderPager\(nav, info, prev, next, shown, total, current\) \{\n\s*const show = total > PAGE_SIZE;\n\s*nav\.hidden = !show;/);
+  assert.match(RENDER, /info\.textContent = `Showing \$\{from \+ 1\} to \$\{from \+ shown\} of \$\{total\.toLocaleString\("en-US"\)\}`;/);
+  assert.match(RENDER, /prev\.disabled = current === 0;\n\s*next\.disabled = current >= Math\.ceil\(total \/ PAGE_SIZE\) - 1;/);
+  assert.match(INDEX, /<nav id="done-pager" class="pager" aria-label="Done list pages" hidden>/);
 });
 
-test("the hover reveal only applies where hover exists", () => {
-  // On a touchscreen there is no hover to wait for, so the control is simply always shown there.
-  assert.match(COLLECTION_CSS, /@media \(hover: hover\) \{[^}]*\.card:hover \.remove \{ visibility: visible;/s);
-  assert.match(COLLECTION_CSS, /@media \(hover: none\) \{\s*\.remove \{ visibility: visible;/s);
+test("a narrower view resets to the first page", () => {
+  // The page you were on may not exist any more once the list has shrunk.
+  assert.match(RENDER, /function onFilterChanged\(\) \{[\s\S]*page = 0; \/\/ a narrower list means the page you were on may not exist any more/);
+  assert.match(RENDER, /button\.onclick = \(\) => \{\n\s*chip = key;\n\s*page = 0;/);
 });
 
-test("a keyboard user can see what they're on", () => {
-  // Focus reveals it even on a touch device where it's already shown — hence a separate rule rather
-  // than a nested one.
-  assert.match(COLLECTION_CSS, /\.remove:focus-visible \{ visibility: visible;/);
-  assert.match(COLLECTION_CSS, /\.remove:focus-visible::before \{ outline: 2px solid var\(--accent\);/);
-  assert.match(COLLECTION_CSS, /\.select:focus-visible::before \{ outline: 2px solid var\(--accent\);/);
+// ---- the chips, the bulk bar and the finished card ----
+
+test("the state chips carry counts and are buttons with aria-pressed", () => {
+  assert.match(RENDER, /const CHIPS = \[\n\s*\{ key: "all", label: "All" \},[\s\S]*\{ key: "waiting", label: "Waiting for link" \},\n\s*\];/);
+  assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(chip === key\)\);/);
+  // The counts come from the same pass that draws the badges, so a chip can't disagree with a row —
+  // and no new request is involved.
+  assert.match(RENDER, /function stateCounts\(\) \{[\s\S]*for \(const clip of state\.clips\) counts\[clipState\(clip\)\] \+= 1;/);
+  assert.match(RENDER, /function matchesChip\(clip\) \{\n\s*return chip === "all" \|\| clipState\(clip\) === chip;/);
 });
 
-// ---- the card's status row ----
-
-test("a clip's link state gets a row of its own, and the row collapses when there's nothing to say", () => {
-  // A refusal is a sentence; the size and the date beside it are two tabular figures. On a narrow card
-  // they wrapped into a stack that read as three unrelated numbers.
-  assert.match(RENDER, /const statusRow = makeElement\("div", "card-status"\);/);
-  assert.match(RENDER, /statusRow\.append\(linkEl\);/);
-  assert.match(RENDER, /body\.append\(makeTitle\(clip\), meta, foot, statusRow\);/);
-  assert.match(COLLECTION_CSS, /\.card-status\[hidden\]\s*\{\s*display:\s*none;/);
-  assert.match(RENDER, /linkEl\.parentElement\.hidden = linkEl\.classList\.contains\("ready"\);/);
+test("the Failed chip brings up a bulk bar that acts on every failure, not just this page", () => {
+  assert.match(RENDER, /const show = chip === "failed" && failed\.length > 0;/);
+  assert.match(RENDER, /const failedClips = \(\) => state\.clips\.filter\(\(clip\) => clip\.failed === true\);/);
+  assert.match(INDEX, /<div id="bulk-bar" class="bulk-bar" hidden>\s*<p id="bulk-text" class="bulk-text"><\/p>/);
+  // The page can't tell a failure that would succeed on a retry from one that never will, so the
+  // sentence says only what it knows. See the note in renderBulkBar.
+  assert.match(RENDER, /elements\.bulkText\.textContent = `\$\{failed\.length\} clip\$\{failed\.length === 1 \? "" : "s"\} failed\.`;/);
 });
 
-test("the row is painted only once it exists", () => {
-  // `paintLinkState` collapses the row it lives in, and it can only do that once it can see its parent.
-  // Painting before `statusRow` is built left every healthy card carrying an empty flex row — a line of
-  // height for a clip with nothing to report, and cards in one row that didn't line up.
-  const card = RENDER.slice(RENDER.indexOf("function createClipCard("), RENDER.indexOf("function updateSummary("));
-  const made = card.indexOf('makeElement("span", "clip-link-state"');
-  const appended = card.indexOf("statusRow.append(linkEl)");
-  const painted = card.indexOf("paintLinkState(linkEl, clip)");
-  assert.ok(made < appended && appended < painted, "build, append, then paint");
+test("removing every failure is one operation, not a queue of them", () => {
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8"), /const removeClips = \(clips\) => \{[\s\S]*send\(\{ op: "remove", links \}\);/);
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /grid\.removeClips\(failed\);/);
 });
 
-// ---- bringing the grid into view ----
+test("the finished card is a state, not a celebration", () => {
+  assert.match(INDEX, /<div id="finished" class="finished" hidden>/);
+  // Same surface as every other panel — a green success card would be the loudest thing on the page
+  // for the one state that needs no action.
+  const block = /\.finished \{([^}]*)\}/.exec(COLLECTION_CSS)[1];
+  // A neutral surface and a neutral border — the same pair every other panel and row is drawn with.
+  assert.match(block, /background:\s*var\(--surface-2\);/);
+  assert.match(block, /border:\s*1px solid var\(--border-strong\);/);
+  assert.doesNotMatch(block, /accent|danger|--warn/, "a tinted card would be the loudest thing on the page");
+  // "Nothing left to do" means nothing *ticked*, not an empty queue.
+  assert.match(RENDER, /const show = state\.done\.length > 0 && chosen\.length === 0;/);
+  // Only the numbers the page actually has.
+  assert.match(RENDER, /if \(failed\.length\) parts\.push\(`\$\{failed\.length\} failed`\);/);
+  assert.match(RENDER, /if \(size\) parts\.push\(`\$\{formatBytes\(size\)\} in total`\);/);
+});
 
-test("a fetch brings the grid back into view; a boot-time pickup does not", () => {
-  // You pressed Fetch, so the page should show you what arrived. Reopening onto a walk another tab
+// ---- the settings drawer ----
+
+test("the drawer and its backdrop clear the sticky bar and the menu", () => {
+  const bar = zIndex(COLLECTION_CSS, ".action-bar-wrap");
+  const menu = zIndex(CONTROLS_CSS, ".menu");
+  const backdrop = zIndex(FILENAME_CSS, ".drawer-backdrop");
+  const drawer = zIndex(FILENAME_CSS, ".drawer");
+  assert.ok(bar !== null && menu !== null, "the bar and the menu both need a stacking level");
+  assert.ok(backdrop > menu && backdrop > bar, "a bar showing through the dimming is a bar you can still click");
+  assert.ok(drawer > backdrop, "the drawer is above its own backdrop");
+});
+
+test("the drawer behaves like a dialog rather than a fixed div", () => {
+  assert.match(INDEX, /<div id="settings-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>/);
+  assert.match(INDEX, /<button id="drawer-close" class="icon-button" type="button" aria-label="Close settings"/);
+  // Focus in, focus back out, Escape closes, Tab can't walk out, page can't scroll.
+  assert.match(DRAWER, /lastFocus = opener \?\? document\.activeElement;/);
+  assert.match(DRAWER, /\(focusables\(\)\[0\] \?\? closeButton\)\.focus\(\);/);
+  assert.match(DRAWER, /if \(lastFocus\?\.isConnected\) lastFocus\.focus\(\);/);
+  assert.match(DRAWER, /if \(event\.key === "Escape"\) \{\n\s*event\.preventDefault\(\);\n\s*close\(\);/);
+  assert.match(DRAWER, /if \(event\.key !== "Tab"\) return;/);
+  assert.match(DRAWER, /documentElement\.classList\.add\("drawer-open"\);/);
+  assert.match(DRAWER, /documentElement\.classList\.remove\("drawer-open"\);/);
+  assert.match(DRAWER, /backdrop\.onclick = close;/);
+  // The bar's "Change this in Settings" opens the same dialog the masthead's button does.
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  assert.match(main, /openers: \[document\.getElementById\("settings-button"\), templateEditButton\]/);
+});
+
+test("the drawer is 440px on desktop and the whole screen on a phone", () => {
+  assert.match(FILENAME_CSS, /\.drawer \{\n\s*position: fixed;\n\s*top: 0;\n\s*right: 0;[^}]*width: 440px;/s);
+  assert.match(FILENAME_CSS, /\.drawer-backdrop \{[^}]*background: rgba\(0, 0, 0, 0\.6\);/s);
+  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
+  assert.match(phone, /\.drawer \{ width: 100%; height: 100%; border-left: 0; \}/);
+  // Its heading stays reachable while the file-name list scrolls under it.
+  assert.match(FILENAME_CSS, /\.drawer-head \{\n\s*position: sticky;\n\s*top: 0;/s);
+});
+
+// ---- the phone layout ----
+
+test("the phone row is checkbox, text, remove — with the badge and size moved into the text", () => {
+  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
+  assert.match(phone, /\.list-head,\n\s*\.row \{ grid-template-columns: 2\.5rem minmax\(0, 1fr\) auto; \}/);
+  const hidden = /\.list-head \.cell-thumb,\n\s*\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-thumb,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
+  assert.ok(hidden, "the thumbnail, size and state columns are dropped below 640px — in both lists");
+  assert.match(phone, /\.row-inline \{ display: flex; \}/);
+  // The inline line only exists below 640px, and is hidden by an explicit rule above it rather than
+  // by never being painted.
+  assert.match(RESPONSIVE_CSS, /\.row-inline \{ display: none; align-items: center; gap: 0\.5rem; \}/);
+  assert.match(RESPONSIVE_CSS, /@media \(min-width: 641px\) \{\n\s*\.row-inline \{ display: none !important; \}/);
+});
+
+test("the phone keeps the bar sticky, the primary action full-width, and the chips on one line", () => {
+  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
+  // The wrapper still sticks — it's the bar's contents that change, not its position.
+  assert.doesNotMatch(phone, /\.action-bar-wrap \{[^}]*position: static/s);
+  assert.match(phone, /\.action-bar-controls \.btn\.primary,\n\s*\.action-bar-controls \.btn\.danger-outline \{ flex: 1; min-width: 0; \}/);
+  // A wrapped label doubles the button's height, and the bar is pinned.
+  assert.match(phone, /\.action-bar \.btn \{ white-space: nowrap; \}/);
+  assert.match(phone, /\.chips \{ overflow-x: auto;/);
+  assert.doesNotMatch(phone, /\.chips \{[^}]*flex-wrap: wrap/);
+});
+
+test("the page keeps a strip of background down both sides at every width", () => {
+  // The gutter is padding, not a subtraction from `max-width`, so it survives every width: a block can
+  // never be wider than the window, which means the strip is still there once the column has been
+  // squeezed to the full width and the cap is doing nothing.
+  const app = /\.app\s*\{([^}]*)\}/.exec(BASE_CSS)[1];
+  assert.match(app, /--page-gutter: 1\.5rem;/);
+  assert.match(app, /max-width: calc\(var\(--content-max\) \+ \(var\(--page-gutter\) \* 2\)\)/);
+  assert.match(RESPONSIVE_CSS, /\.app \{ --page-gutter: 1rem; padding-top: 1rem; gap: 0\.75rem; \}/);
+});
+
+// ---- bringing the list into view ----
+
+test("a fetch brings the list back into view; a boot-time pickup does not", () => {
+  // You pressed Add, so the page should show you what arrived. Reopening onto a walk another tab
   // started is the opposite: nothing was asked for, and stealing the scroll is hostile.
   assert.match(FETCH_FLOW, /if \(added\) revealGrid\(\);/);
   const resume = FETCH_FLOW.slice(FETCH_FLOW.indexOf("function resumeLookup("));
@@ -197,75 +351,6 @@ test("a fetch brings the grid back into view; a boot-time pickup does not", () =
 test("revealGrid leaves the page alone when there's nothing to reveal or nowhere to go", () => {
   const fn = RENDER.slice(RENDER.indexOf("function revealGrid()"), RENDER.indexOf("/** Move to page"));
   assert.match(fn, /if \(elements\.clipsList\.hidden\) return;/);
-  assert.match(fn, /if \(box\.top >= 0 && box\.top <= Math\.min\(80, innerHeight \* 0\.2\)\) return;/);
   assert.match(fn, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/);
   assert.match(fn, /behavior: smooth \? "smooth" : "auto"/);
-});
-
-// ---- the column count ----
-
-test("the page keeps a strip of background down both sides at every width", () => {
-  // The gutter is padding, not a subtraction from `max-width`, so it survives every width: a block can
-  // never be wider than the window, which means the strip is still there once the column has been
-  // squeezed to the full width and the cap is doing nothing.
-  const app = /\.app\s*\{([^}]*)\}/.exec(BASE_CSS)[1];
-  assert.match(app, /--page-gutter:\s*[\d.]+rem;/);
-  assert.match(app, /padding:\s*[\d.]+rem var\(--page-gutter\)/);
-  assert.match(app, /max-width:\s*calc\(var\(--content-max\)\s*\+\s*\(var\(--page-gutter\)\s*\*\s*2\)\)/);
-});
-
-test("widening the window never loses a column", () => {
-  // `auto-fill` counts the columns itself, from the grid's width and the card's minimum — so those are
-  // the only two inputs, and both have to be monotonic in the window width. They weren't: a second,
-  // larger minimum for wide screens, paid for by a gutter that also got wider at the same breakpoint,
-  // made a 901px window show three cards where a 900px one showed four.
-  //
-  // Rather than assert the numbers, work the count out from the stylesheet and walk the whole range.
-  const grid = /\.clips\s*\{([^}]*)\}/.exec(COLLECTION_CSS)[1];
-  const min = Number(/minmax\((\d+)px/.exec(grid)[1]);
-  const gap = Number(/gap:\s*([\d.]+)rem/.exec(grid)[1]) * 16;
-  const gutters = steps(RESPONSIVE_CSS, "--page-gutter");
-  const caps = steps(RESPONSIVE_CSS, "--content-max");
-  const base = Number(/--page-gutter:\s*([\d.]+)rem/.exec(BASE_CSS)[1]);
-  const baseCap = Number(/--content-max:\s*([\d.]+)rem/.exec(BASE_CSS)[1]);
-
-  let previous = 0;
-  const drops = [];
-  for (let vw = 300; vw <= 2560; vw += 1) {
-    const gutter = pick(gutters, vw, base);
-    const cap = pick(caps, vw, baseCap);
-    const gridWidth = Math.min(vw - 17 - gutter * 2, cap) - 40; // 17px scrollbar, 1.25rem panel padding
-    const columns = Math.max(0, Math.floor((gridWidth + gap) / (min + gap)));
-    if (columns < previous) drops.push(`${vw}px: ${columns} after ${previous}`);
-    previous = columns;
-  }
-  assert.deepEqual(drops, [], "the column count only ever goes up as the window widens");
-});
-
-test("the grid has one minimum width, so there's nothing left to keep in sync", () => {
-  // The count is monotonic because there's only one number to reason about. A second `minmax` for wide
-  // screens reintroduces the hazard the test above guards.
-  const mins = [...COLLECTION_CSS.matchAll(/minmax\((\d+)px/g)].map((m) => m[1]);
-  const overrides = [...RESPONSIVE_CSS.matchAll(/minmax\((\d+)px/g)].map((m) => m[1]);
-  assert.equal(new Set(mins).size, 1, `collection.css should set one minimum, saw ${mins.join(", ")}`);
-  assert.deepEqual(overrides, [], "responsive.css shouldn't override the card's minimum at all");
-});
-
-test("the wide layout opens up the grid but not the prose", () => {
-  // A thumbnail grid gets better the wider it is — you're comparing clips. A disclaimer stretched across
-  // 1,200px is a line nobody finishes.
-  const wide = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (min-width: 901px)"));
-  assert.match(wide, /\.app\s*\{\s*--content-max:\s*75rem;/);
-  assert.match(wide, /\.tagline,[^}]*\{\s*max-width:\s*56rem;/s);
-  assert.doesNotMatch(wide, /\.add-panel/, "the links box isn't capped — it was, and it read as a regression");
-});
-
-test("the phone layout keeps the pinned bar short", () => {
-  // Three stacked rows came to 180px — a fifth of a phone screen pinned to the bottom for a bar that's
-  // mostly there to be out of the way. The buttons share a line; "Select all" keeps one to itself.
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 480px)"));
-  assert.match(phone, /\.action-bar-controls \{ display: grid; grid-template-columns: 1fr 1fr;/);
-  assert.match(phone, /\.select-all \{ grid-column: 1 \/ -1;/);
-  // A wrapped label doubles the button's height, and the bar is pinned.
-  assert.match(phone, /\.action-bar \.btn \{[^}]*white-space: nowrap;/s);
 });
