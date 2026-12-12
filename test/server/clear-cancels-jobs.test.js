@@ -218,7 +218,13 @@ test("a lookup or pass started after the clear is untouched", async () => {
     assert.equal(findJob(lookup.job.id).state, "running", "a fresh lookup runs normally after a clear");
     assert.equal(findSizeJob(sizes.job.id).state, "running", "and so does a fresh pass");
   } finally {
+    // This case is the only one that leaves a job *running* on purpose — the others are all cancelled
+    // by the clear — so it's the only one that has to wait for its own jobs to land. `restore()` opens
+    // the gate, and without the settle the lookup's last scrape resolves into whichever store the
+    // *next* case has just emptied, which shows up as that case's grid coming back with a clip nobody
+    // asked for.
     network.restore();
+    await settle();
     await server.close();
   }
 });
