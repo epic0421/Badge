@@ -81,6 +81,7 @@ const {
   setLinksWaiting = () => {},
   render = () => {},
   resetPage = () => {},
+  revealGrid = () => {},
 } = ui;
 
 // ---- The page's flags ----
@@ -523,6 +524,9 @@ async function resumeLookup() {
   resetPage();
   render();
   const added = Number(outcome.added) || 0;
+  // No `revealGrid()` here, unlike in `onFetchClicked`: this is the boot-time pickup, and a page that
+  // scrolls itself down to a grid the moment it opens is a page that stole the view from someone who
+  // only wanted to look at what's already there.
   const notes = lookupNotes(outcome);
   if (outcome.cancelled) {
     setStatus(`Stopped looking up those links — ${added} clip${added === 1 ? "" : "s"} added. ${notes.join(" ")}`.trim());
@@ -1086,6 +1090,9 @@ async function onFetchClicked() {
 
     resetPage();
     render();
+    // The clips a Fetch produces land below the fold, and the page used to leave the view sitting at
+    // the links box — so the first thing the button did was nothing you could see.
+    if (added) revealGrid();
     // "Added N" leads, because that's the thing the user did. Anything else goes after it as a
     // separate sentence rather than being crammed in with "·" separators, which read like one
     // run-on figure ("Added 167 clips · @Minism: 167") and repeated the total back.

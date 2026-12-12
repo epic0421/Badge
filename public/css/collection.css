@@ -1,13 +1,59 @@
 /* The Collection panel: its head, the progress bar, the clip cards and the empty state.
    The title filter and the pager that live in this panel have their own files. */
 
-.collection-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.summary h2 { margin: 0; font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; }
-.summary-line { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
-/* The over-the-cap warning. It sits under the summary rather than in the status line because it has
+/* The heading and the over-the-cap warning, stacked. The actions used to sit opposite the heading
+   here; they live in `.action-bar` at the foot of the panel now, so this row is only ever the title
+   and (rarely) a warning. */
+.collection-head { display: flex; flex-direction: column; gap: 0.15rem; }
+.collection-head h2 { margin: 0; font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; }
+/* The over-the-cap warning. It sits under the heading rather than in the status line because it has
    to outlast everything else the page says — see `setCapNotice` in js/ui/render.js. */
 .cap-notice { margin: 0.15rem 0 0; font-size: 0.85rem; color: var(--danger); }
-.head-actions { display: flex; align-items: center; gap: 0.9rem; }
+
+/* The queue's live commentary, copied here from the line beside "Fetch clips" (see `setStatus` in
+   js/ui/render.js). The grid runs to eight screens on a phone, so a status that only lives above the
+   fold is a status you never see run. It's a visual copy — the real one keeps `role="status"`. */
+.status-mirror { margin: 1rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
+.status-mirror:empty { display: none; }
+
+/* The queue's controls, floating just off the bottom edge of the viewport for as long as the grid is
+   taller than the screen.
+   `position: sticky` with `bottom: 0` is used rather than `fixed` so the bar stays inside the panel's
+   column and stops being pinned the moment the panel itself has scrolled past — a bar that floats
+   over the footer and the done list would be a bar you can't explain. It needs the space below it in
+   the flow, which is what `.collection`'s padding-bottom buys.
+   The gap under it needs both a `bottom` offset and a `margin-bottom`, and they do different jobs: the
+   offset is what holds the floating edge off the viewport while it's stuck (a stuck sticky element is
+   pinned by its *border box*, so a margin alone leaves it flush against the bottom), and the margin is
+   what reserves the space where it sits in the flow, so the last row of cards doesn't end up underneath
+   it once it has released. */
+.action-bar {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  margin-top: 1.25rem;
+  margin-bottom: 1rem;
+  padding: 0.8rem 0.9rem;
+  /* Opaque, and a shade above the panel it sits on, so cards scrolling underneath read as going
+     under a toolbar rather than through a hole in the page. The shadow is what makes it read as
+     floating: the bar and the panel behind it are two greys that are nearly the same, and without a
+     cast the bar looks like a band that got painted on. */
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-float);
+}
+.action-bar-controls { display: flex; align-items: center; gap: 0.9rem; margin-left: auto; }
+.summary-line { margin: 0; font-size: 0.85rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* The progress bar lives inside the action bar (see index.html), so it takes a row of its own above
+   the summary and the buttons rather than squeezing in beside them. */
+.action-bar .progress { order: -1; flex-basis: 100%; margin-top: 0; }
+.action-bar .progress[hidden] { display: none; }
 .select-all { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--text-dim); cursor: pointer; user-select: none; }
 .select-all input {
   appearance: none;
@@ -59,11 +105,17 @@
 .progress-text { display: block; margin-top: 0.45rem; font-size: 0.8rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* Clips grid */
+/* One minimum width and one gap, for every screen size.
+   `auto-fill` counts the columns itself, so the only inputs are the grid's width and these two
+   numbers — and both of those are now monotonic in the window width, which is what keeps the column
+   count from ever going *down* as you widen the window. It used to have a second, larger minimum for
+   wide screens; combined with the gutter getting wider at the same breakpoint, that made a 901px
+   window show three cards where a 900px one showed four. */
 .clips {
   margin-top: 1.1rem;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 0.9rem;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 1rem;
 }
 
 .card {
@@ -80,45 +132,66 @@
   transition: border-color 0.15s, background-color 0.15s;
 }
 .card:hover { border-color: var(--border-strong); }
+/* The tile's own controls are the only things a keyboard user can reach inside it, so focus has to
+   land on the whole card — otherwise tabbing through a grid gives you a 24px ring on a thumbnail and
+   no idea which clip you're about to tick. */
+.card:focus-within { border-color: var(--accent); }
 
 .thumb-wrap { position: relative; }
 .thumb { aspect-ratio: 16 / 9; width: 100%; object-fit: cover; background: #000; display: block; color: transparent; }
-/* The select checkbox and remove button share one pill style so they read as a pair. */
+
+/* The select checkbox and remove button share one pill style so they read as a pair.
+   Both are 40px squares whose *hit area* is the whole square, with the 24px pill you actually see
+   drawn on ::before. A 24px mark is the right size to look at on a thumbnail and the wrong size to
+   aim a thumb at, and this grid is exactly where people are aiming thumbs. */
 .select,
 .remove {
   position: absolute;
-  top: 6px;
-  width: 24px;
-  height: 24px;
+  top: 0;
+  width: 40px;
+  height: 40px;
   display: grid;
   place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 1;
+}
+.select::before,
+.remove::before {
+  content: "";
+  position: absolute;
+  inset: 8px; /* 40px box, 24px pill, centred */
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 7px;
   background: rgba(0, 0, 0, 0.65);
-  color: var(--text);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
 .select {
-  left: 6px;
+  left: 0;
   margin: 0;
   appearance: none;
   -webkit-appearance: none;
-  z-index: 1;
 }
 .select::after {
   content: "";
-  width: 13px;
-  height: 13px;
+  position: absolute;
+  inset: 0;
   background: no-repeat center / 13px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
   opacity: 0;
   transition: opacity 0.1s;
 }
-.select:checked { background: var(--accent); border-color: var(--accent); }
+.select:checked::before { background: var(--accent); border-color: var(--accent); }
 .select:checked::after { opacity: 1; }
-.select:hover:not(:disabled) { border-color: var(--text-faint); }
-.select:checked:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
-.select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.select:hover:not(:disabled)::before { border-color: var(--text-faint); }
+.select:checked:hover:not(:disabled)::before { background: var(--accent-strong); border-color: var(--accent-strong); }
+.select:focus-visible { outline: none; }
+.select:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
 .select:disabled { cursor: not-allowed; opacity: 0.5; }
 /* Selected: same 1px border thickness as an unselected card (so nothing reflows), just recoloured
    lime, plus a faint lime wash on the body so the whole card reads as chosen. The tint lives here
@@ -128,14 +201,32 @@
   background: var(--accent-tint);
 }
 .remove {
-  right: 6px;
-  font-size: 1rem;
-  line-height: 1;
-  opacity: 0;
+  right: 0;
+  /* The glyph and its pill are both hidden until the control is relevant. `color: transparent`
+     rather than `opacity: 0` on the button: an invisible-but-clickable 40px square in the corner of
+     every card is a trap, so the whole thing is `visibility: hidden` — and that also takes it out of
+     the tab order, which is what the old rule accidentally left behind. */
+  visibility: hidden;
+  color: transparent;
 }
-.card:hover .remove { opacity: 1; }
-.remove:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
-.remove:disabled { opacity: 0 !important; cursor: not-allowed; }
+.remove::before { transition: background 0.15s, border-color 0.15s, visibility 0s; }
+/* Pointer devices: reveal on hover, as before. Guarded by `hover: hover` because on a touchscreen
+   there is no hover to wait for — the old rule left the button permanently invisible *and*
+   permanently tappable there. */
+@media (hover: hover) {
+  .card:hover .remove { visibility: visible; color: var(--text); }
+  .remove:hover::before { background: var(--danger); border-color: var(--danger); }
+  .remove:hover { color: #fff; }
+}
+/* Touch devices have no hover, so the control is simply always shown. */
+@media (hover: none) {
+  .remove { visibility: visible; color: var(--text); }
+}
+/* Keyboard: focus is what reveals it, and it has to reveal it even on a touch device where it's
+   already shown — hence the separate rule rather than a nested one. */
+.remove:focus-visible { visibility: visible; color: var(--text); outline: none; }
+.remove:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 1px; }
+.remove:disabled { visibility: hidden; cursor: not-allowed; }
 
 .card-body { padding: 0.7rem 0.8rem 0.85rem; display: flex; flex-direction: column; gap: 0.55rem; flex: 1; }
 .card-title {
@@ -166,6 +257,12 @@
 .card.downloaded .card-title { color: var(--text-dim); }
 
 .card-foot { margin-top: auto; display: flex; align-items: center; gap: 0.5rem; }
+/* What the page still owes this clip — a video link, or an apology for not getting one — on its own
+   line under the size and the date. It used to share that line, and a refusal is a whole sentence
+   ("refused, last tried Dec 12, 09:30") beside two short figures: on a narrow card the three wrapped
+   to three lines and the date ended up under the size by accident. */
+.card-status { display: flex; align-items: center; flex-wrap: wrap; gap: 0.15rem 0.5rem; }
+.card-status[hidden] { display: none; }
 .clip-size { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 /* Upload date sits right beside the size; tabular figures keep the two columns aligned. */
 .clip-date { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; }

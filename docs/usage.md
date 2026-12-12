@@ -123,8 +123,8 @@ runs into its own limit (2,000 clips, or half an hour) says which, rather than l
 
 ## File sizes
 
-The `MB / MB` total under **Collection** is *selected / whole queue*, on disk. Medal
-reports no file sizes anywhere, so each one has to be probed from the CDN — and only once its
+The `MB / MB` total in the bar at the foot of the collection is *selected / whole queue*, on disk.
+Medal reports no file sizes anywhere, so each one has to be probed from the CDN — and only once its
 video link is known. Sizes therefore ride along behind the links: as links land they're queued
 and probed on the server, and each answer is written into the queue as it arrives. The
 total starts climbing straight away and settles shortly after the last link does. A `+` next to the
@@ -192,6 +192,13 @@ folder as its own `.mp4` file. The button counts them — **Download all** when 
 is ticked, **Download 3** when three of them are — so it always says what a press would take. Ticking
 is how you download only part of a queue; leaving everything ticked (the default) is the whole thing.
 
+**Download**, **Clear collection**, **Select all** and the `x/y clips` summary sit in a bar at the foot
+of the collection, and that bar stays pinned to the bottom of the window while the queue is on screen —
+on a thousand-clip queue you never have to scroll back up to start a save or check the total. It lets go
+once you scroll into **Done this session**, because by then the queue is off the top of the screen and a
+pinned button is only in the way. The save's progress bar appears in that same strip, above the button
+that turns into **Cancel**.
+
 The names are built on the server, from the template it has stored and the timezone your browser
 reported when the batch started — so closing the tab mid-save doesn't change what the remaining
 files are called.
@@ -252,6 +259,10 @@ simply works through them.
 ## Status messages
 
 The status line next to **Fetch clips** is where everything the page wants to tell you appears.
+The collection repeats it at its own foot, so a message about a queue you're scrolled to the bottom
+of doesn't arrive somewhere you have to scroll up for. The two say the same thing; only the one by
+**Fetch clips** is announced to screen readers.
+
 The phrases worth knowing:
 
 | Message | Meaning |

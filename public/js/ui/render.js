@@ -42,6 +42,8 @@ export function createRenderer({ state }) {
     summaryText: document.getElementById("summary"),
     capNotice: document.getElementById("cap-notice"),
     statusText: document.getElementById("status"),
+    statusMirror: document.getElementById("status-mirror"),
+    actionBar: document.getElementById("action-bar"),
     fetchButton: document.getElementById("fetch-button"),
     fetchLabel: document.getElementById("fetch-label"),
     fetchIcon: document.getElementById("fetch-icon"),
@@ -70,8 +72,18 @@ export function createRenderer({ state }) {
     emptyHint: document.getElementById("empty-hint"),
   };
 
+  /**
+   * Writes the page's one status line — and its copy inside the Collection panel.
+   *
+   * The copy exists because the two lines answer for different halves of the page. The real one sits
+   * beside **Fetch clips**, where the sentence is written from, and keeps `role="status"` so it is
+   * announced once. The mirror sits above the grid, which on a phone runs to eight screens: a
+   * progress sentence nobody can see run is not progress. It's `aria-hidden` so a screen reader
+   * doesn't hear every message twice.
+   */
   function setStatus(message) {
     elements.statusText.textContent = message;
+    if (elements.statusMirror) elements.statusMirror.textContent = message;
   }
 
   /**
@@ -305,6 +317,12 @@ export function createRenderer({ state }) {
     linkEl.textContent = linkStateText(clip);
     linkEl.classList.toggle("failed", Boolean(clip.linkFailed));
     linkEl.classList.toggle("ready", !clip.needsUrl && !clip.linkFailed);
+    // The row it lives in collapses with it. A clip with a link has nothing to say here, and an
+    // empty flex row still costs the card a line of height — which would leave every healthy card a
+    // little taller than the ones it's sitting beside.
+    if (linkEl.parentElement?.classList.contains("card-status")) {
+      linkEl.parentElement.hidden = linkEl.classList.contains("ready");
+    }
   }
 
   /**
@@ -395,7 +413,6 @@ export function createRenderer({ state }) {
     // A clip whose video link hasn't come in yet (see ../app/links.js). The card is still selectable
     // — the download re-resolves anything still missing — so this is a status, not a warning.
     const linkEl = makeElement("span", "clip-link-state", linkStateText(clip));
-    paintLinkState(linkEl, clip);
 
     const foot = makeElement("div", "card-foot");
     // Size and date read as one line ("44 MB · 1/17/2022"). The size arrives after the card is
@@ -403,7 +420,11 @@ export function createRenderer({ state }) {
     // simply hidden by CSS (`.clip-size:empty + .clip-sep`) until the size lands.
     foot.append(sizeEl);
     if (dateEl.textContent) foot.append(makeElement("span", "clip-sep", "·"), dateEl);
-    foot.append(linkEl);
+    // The link state gets its own row rather than the end of the one above: a refusal is a sentence
+    // and the two figures beside it are not, and on a narrow card they wrapped into a stack that
+    // read as three unrelated numbers.
+    const statusRow = makeElement("div", "card-status");
+    statusRow.append(linkEl);
     // A refused clip is left alone for a day, so this is the only way to say "ask now". It's a link
     // rather than a button because it sits in a line of text, and it's built here rather than in
     // `paintLinkState` because a card's refusal is only ever cleared by a walk answering — a card
@@ -416,11 +437,14 @@ export function createRenderer({ state }) {
         event.stopPropagation();
         askAgain(clip);
       };
-      foot.append(retry);
+      statusRow.append(retry);
     }
+    // Painted only now that the row exists: `paintLinkState` collapses the row for a clip that has
+    // nothing to report, and it can only do that once it can see its parent.
+    paintLinkState(linkEl, clip);
 
     const body = makeElement("div", "card-body");
-    body.append(makeTitle(clip), meta, foot);
+    body.append(makeTitle(clip), meta, foot, statusRow);
     // What the last batch actually said about this clip, on its own line under the foot rather than
     // squeezed into it: the foot is already a size, a date and a link state, and a failure worth
     // reading is a failure worth a line. Clamped to two lines by CSS, because the server caps the
@@ -509,6 +533,10 @@ export function createRenderer({ state }) {
     const visibleSelected = visible.filter((clip) => clip.selected !== false).length;
 
     updateSummary();
+    // With nothing on either list the bar has nothing to offer — a pinned strip holding one disabled
+    // button and a line that repeats the empty state below it. It comes back the moment there's a
+    // queue, or a record worth clearing.
+    elements.actionBar.hidden = total === 0 && state.done.length === 0;
     elements.selectAllWrap.hidden = total === 0;
     // The clear-collection button only makes sense once there's a collection to clear, so it
     // appears and disappears with the select-all box.
@@ -816,12 +844,31 @@ export function createRenderer({ state }) {
     elements.pagerPages.replaceChildren(fragment);
   }
 
+  /**
+   * Brings the queue to the top of the screen.
+   *
+   * The panel is scrolled to rather than the grid itself, so the heading and the filter box come with
+   * it — a grid whose filter is off the top is a grid you can't narrow.
+   *
+   * `smooth` is dropped for anyone who's asked the OS to cut animation, and the scroll is skipped
+   * entirely when the page is already showing the grid: yanking the view down from a links box
+   * someone is still reading, to re-show a grid they can already see, is worse than doing nothing.
+   */
+  function revealGrid() {
+    const target = elements.clipsList.closest(".collection") ?? elements.clipsList;
+    if (elements.clipsList.hidden) return;
+    const box = target.getBoundingClientRect();
+    if (box.top >= 0 && box.top <= Math.min(80, innerHeight * 0.2)) return;
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  }
+
   /** Move to page `n` (clamped) and redraw; `scroll` brings the grid back into view. */
   function applyPage(n, scroll) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
     page = Math.min(Math.max(n, 0), pageCount - 1);
     render();
-    if (scroll) elements.clipsList.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) revealGrid();
   }
 
   /** Jump back to the first page (used after a fetch, so the newest clips are visible). */
@@ -876,6 +923,7 @@ export function createRenderer({ state }) {
     setAllSelected,
     resetFilter,
     resetPage,
+    revealGrid,
     onCollectionChange,
     onLinkAskAgain,
     onDoneAction,

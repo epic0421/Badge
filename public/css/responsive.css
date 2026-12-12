@@ -1,11 +1,30 @@
-/* Narrow-screen overrides. Must load last: these rules intentionally win over the
-   base rules for the same selectors in the other files. */
+/* Screen-size overrides. Must load last: these rules intentionally win over the base rules for the
+   same selectors in the other files.
 
+   Three steps rather than one, because the old single 480px breakpoint meant everything between 481px
+   and 896px was laid out like a desktop — a 768px tablet got three 262px cards and the same 1.25rem
+   gutters as a 1440px monitor.
+
+   Only two of them touch the grid at all, and neither of them counts columns: `auto-fill` does that,
+   from the grid's width and the card's minimum, and both are now monotonic in the window width so the
+   count can only ever go up as you widen. The gutter and the reading width are custom properties on
+   `.app` (see base.css), so a step here moves a number rather than introducing a second `max-width`
+   that can desync from the first. */
+
+/* Phones and small windows: the queue's controls stack into two rows instead of one line. */
 @media (max-width: 480px) {
-  .app { padding-top: 2.5rem; }
-  .collection-head { flex-direction: column; align-items: stretch; }
-  .collection-head .btn { justify-content: center; }
+  .app { padding-top: 1.25rem; }
   .status { margin-left: 0; width: 100%; }
+
+  /* The action bar's controls don't share one line at this width, so they split: "Select all" keeps a
+     line to itself and the two buttons share the next. Three stacked rows came to 180px — a fifth of a
+     phone screen pinned to the bottom for a bar that's mostly there to be out of the way. */
+  .action-bar { padding: 0.6rem 0.75rem; }
+  .action-bar-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-left: 0; }
+  /* `nowrap` because a wrapped label doubles the button's height, and the bar is pinned: two lines of
+     "Download all" is what pushed the stacked version to 180px. The tighter padding buys the room. */
+  .action-bar .btn { justify-content: center; padding-left: 0.6rem; padding-right: 0.6rem; white-space: nowrap; }
+  .select-all { grid-column: 1 / -1; justify-content: center; }
 
   /* Pager: swap the numbered buttons for a compact "Page X of Y" label and let
      prev/next split the row so they stay comfortably tappable. */
@@ -13,4 +32,36 @@
   .pager-pages { display: none; }
   .pager-current { display: inline; margin: 0 auto; }
   .pager-nav { flex: 1 1 0; justify-content: center; min-width: 0; }
+}
+
+/* Tablets and half-width windows: the column is nearly the whole viewport, so the gutter narrows to
+   give the cards the room rather than the margins. */
+@media (max-width: 900px) {
+  .app { --page-gutter: 1rem; }
+}
+
+/* Wide windows. A thumbnail grid is the one part of this page that gets better the wider it is —
+   you're comparing clips, not reading prose — so the column opens up here. The prose is held back at
+   the old reading width instead: a disclaimer or a tagline stretched across 1,200px is a line nobody
+   finishes, and a textarea that wide doesn't help anyone paste a link.
+   The grid needs no rule of its own. `auto-fill` counts the columns from the grid's width, and the
+   only thing that changes here is that width — a bigger card minimum on top of it would be a second
+   input to keep monotonic, and it was the one that used to cost a column at 901px. */
+@media (min-width: 901px) {
+  /* Only the reading width moves; the gutter keeps its own value, so the content can't shrink as the
+     window grows. */
+  .app { --content-max: 75rem; }
+  .tagline,
+  .disclaimer,
+  .field-hint,
+  .filename-intro,
+  .done-hint { max-width: 56rem; }
+}
+
+/* Touch devices. The card's corner controls are already always-visible there (see the `hover: none`
+   block in collection.css); this widens the remaining small targets a thumb still has to hit. */
+@media (hover: none) and (pointer: coarse) {
+  .pager-nav,
+  .pager-num { min-width: 2.5rem; height: 2.5rem; }
+  .filter-clear { width: 32px; height: 32px; right: 0.3rem; }
 }

@@ -23,6 +23,8 @@
   --danger-ink: #2a0a0a;
   --radius: 14px;
   --radius-sm: 9px;
+  /* The lift under something that floats over the page rather than sitting in it. */
+  --shadow-float: 0 12px 30px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
@@ -40,21 +42,36 @@ body {
   min-height: 100vh;
 }
 
+/* The page's column.
+   `--page-gutter` is the strip of background that stays visible down both sides of it, and it's
+   padding rather than a subtraction from `max-width` so it survives every width: a block can never be
+   wider than the window, so the gutter is still there even once the column has been squeezed to the
+   full width. It's stepped rather than fluid because `vw` counts the scrollbar, which makes a
+   percentage gutter a different number on every page that happens to scroll.
+   `--content-max` caps what's left inside the gutter, which is the number that decides how many cards
+   fit across; keeping it a variable lets responsive.css widen the reading width without a second
+   `max-width` that can desync from the gutter. The two are set together in responsive.css so the
+   column count only ever goes up as the window widens. */
 .app {
-  max-width: 56rem;
+  --page-gutter: 1.5rem;
+  --content-max: 56rem;
+  max-width: calc(var(--content-max) + (var(--page-gutter) * 2));
   margin: 0 auto;
-  padding: 3.5rem 1.25rem 4rem;
+  padding: 2rem var(--page-gutter) 4rem;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
 }
 
-/* Masthead */
-.hero-logo { display: block; margin: 0 auto; }
-.masthead { text-align: center; }
-.brand { display: inline-flex; align-items: center; gap: 0.6rem; }
-.masthead h1 { margin: 0; font-size: 1.55rem; font-weight: 650; letter-spacing: -0.02em; }
-.tagline { margin: 0.5rem 0 0; color: var(--text-dim); font-size: 0.92rem; }
+/* Masthead.
+   The logo used to sit above the wordmark at 96px, which spent a fifth of a phone's first screen on
+   a mark you've already seen. It's inline with the title now and small: the page still says what it
+   is, and the Collection — the thing you came for — starts higher. */
+.hero-logo { display: block; flex: none; }
+.masthead { text-align: left; }
+.brand { display: flex; align-items: center; gap: 0.6rem; }
+.masthead h1 { margin: 0; font-size: 1.3rem; font-weight: 650; letter-spacing: -0.02em; }
+.tagline { margin: 0.35rem 0 0; color: var(--text-dim); font-size: 0.9rem; }
 
 /* Footer */
 .foot { text-align: center; font-size: 0.78rem; color: var(--text-faint); }
