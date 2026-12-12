@@ -9,8 +9,10 @@ npm-debug.log*
 # container as /data/downloads.
 downloads/
 
-# The server's own state — the clip grid (see src/collection/store.js). Defaults to ./data outside
-# Docker and ./docker/state (bind-mounted to /data/state) inside it. Runtime data, not source.
+# The server's own state folder. The clip queue is *not* in it — that's memory only, and a restart
+# empties it (see src/collection/store.js) — but the folder and its bind mount stay for the settings
+# file that belongs there. Defaults to ./data outside Docker and ./docker/state (bind-mounted to
+# /data/state) inside it. Runtime data, not source.
 data/
 docker/state/
 

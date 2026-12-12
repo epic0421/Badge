@@ -57,7 +57,8 @@ export function createRoutes({
   handleLinks,
   handleLinksStatus,
   handleLinksCancel,
-  handleRetryStatus,
+  handleDraft,
+  handleDraftStatus,
   handleCollection,
   serveStatic,
 }) {
@@ -96,13 +97,14 @@ export function createRoutes({
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
-  // What the last batch to finish owes another go. Read-only: a new batch supersedes the answer, and
-  // emptying the grid clears it, so there's nothing to post or delete here.
-  add("GET", "/retry", { handler: handleRetryStatus });
-  // The grid, one per instance: read it, change it with an operation, or empty it.
+  // The queue, one per instance: read it, change it with an operation, or empty both its lists.
   add("GET", "/collection", { handler: handleCollection });
   add("POST", "/collection", { handler: handleCollection });
   add("DELETE", "/collection", { handler: handleCollection });
+  // The links box's text, one per instance. `PUT` because it replaces the whole string; there's
+  // nothing to append to a draft and nothing to delete but writing "".
+  add("GET", "/draft", { handler: handleDraftStatus });
+  add("PUT", "/draft", { handler: handleDraft });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);

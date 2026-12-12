@@ -21,16 +21,10 @@ process.env.SAVE_CONCURRENCY = "1";
 
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-"));
 process.env.OUTPUT_DIR = OUT_DIR;
-// The save marks the grid singleton as it writes files (see `stampSaved`), and that singleton
-// persists to DATA_DIR. Point it at a throwaway folder so a stamp in these tests can't create a
-// `data/` folder in the repo.
-const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-state-"));
-process.env.DATA_DIR = STATE_DIR;
 
 const { handleDownload, handleDownloadStatus, handleDownloadCancel } = await import("../../src/routes/download.js");
-// The grid the save marks itself. It's the module singleton (the same one `runTask` writes into),
-// and with no DATA_DIR set in the suite it's purely in-memory — a stamp lands on the card but never
-// schedules a disk write, so these tests can't touch a real data folder.
+// The queue the save moves cards out of itself. It's the module singleton (the same one `runTask`
+// writes into), and it's purely in memory — nothing here can touch a real data folder.
 const { collectionStore } = await import("../../src/collection/store.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
@@ -119,6 +113,23 @@ function gateCdn(bytes = new Uint8Array([1, 2, 3])) {
 }
 
 const videoCdn = (bytes = new Uint8Array([1, 2, 3])) => async () => new Response(bytes, { status: 200 });
+
+/**
+ * A CDN that answers the size probe and then throws on the file, so the clip fails for a real reason.
+ *
+ * The re-resolve is answered too — with no `location`, which is Medal's way of saying it won't hand
+ * one over. Left to itself the job would spend seconds retrying a real Medal request before giving up,
+ * and a test that waits on that is testing Medal's retry policy rather than the queue.
+ */
+const brokenCdn = () => async (url, options) => {
+  const href = String(url);
+  // Both of the re-resolve paths answer "nothing to give" rather than throwing, so the job fails the
+  // clip on the CDN's answer instead of spending five seconds on Medal's retry backoff.
+  if (href.includes("socialVideoUrl")) return new Response("", { status: 200 });
+  if (href.includes("medal.tv/clips/")) return new Response("<html></html>", { status: 200 });
+  if (options?.headers?.range) return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  throw new Error("CDN responded 403");
+};
 
 const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
 
@@ -522,11 +533,11 @@ test("a finished batch ignores seen and sends every card, so the saved marks sur
   });
 });
 
-// ---- the save marks the grid itself, so a batch that ends with no page open isn't lost ----
+// ---- the save moves its own cards, so a batch that ends with no page open isn't lost ----
 
-test("a finished save stamps the stored grid, with no page to report it", async () => {
+test("a finished save moves the clip from the queue to the done list, with no page to report it", async () => {
   await withCdn(videoCdn(), async (server) => {
-    // The grid the user is looking at, spelled the way a profile link spells it. The save reports
+    // The queue the user is looking at, spelled the way a profile link spells it. The save reports
     // the clip with the bare /clips/ form, so this also pins the id-matching across the two.
     collectionStore.reset();
     collectionStore.addClips([
@@ -537,19 +548,55 @@ test("a finished save stamps the stored grid, with no page to report it", async 
     const { job } = await start(server, [clip({ name: "one", link: "https://medal.tv/clips/aaa" })]);
     await finish(server, job);
 
-    const saved = collectionStore.get().find((c) => c.link.endsWith("/clips/aaa"));
-    assert.equal(saved.savedAs, "one.mp4", "the server wrote the mark into the grid as the file landed");
-    assert.ok(Number.isFinite(Date.parse(saved.savedAt)), "and stamped when");
-    assert.equal(
-      collectionStore.get().find((c) => c.link.endsWith("/clips/zzz")).savedAs,
-      "",
-      "a clip this batch never touched keeps no mark",
+    const saved = collectionStore.getDone().find((c) => c.link.endsWith("/clips/aaa"));
+    assert.ok(saved, "the server moved the card out of the queue as the file landed");
+    assert.equal(saved.savedAs, "one.mp4", "under the name it actually wrote");
+    assert.ok(Number.isFinite(Date.parse(saved.savedAt)), "and it stamped when");
+    assert.deepEqual(
+      collectionStore.get().map((c) => c.link),
+      ["https://medal.tv/clips/zzz"],
+      "the queue is only what's left — the saved clip is gone from it",
     );
     collectionStore.reset();
   });
 });
 
-test("a cancelled save leaves the grid unmarked", async () => {
+test("a clip the user removed from the queue mid-batch is not put back", async () => {
+  // The batch reports the clip as saved, because the file really is on disk, but the card the user
+  // threw away is not this server's to resurrect.
+  await withCdn(videoCdn(), async (server) => {
+    collectionStore.reset();
+    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "one", selected: true }]);
+
+    const { job } = await start(server, [clip({ name: "one", link: "https://medal.tv/clips/aaa" })]);
+    collectionStore.removeClips(["https://medal.tv/clips/aaa"]);
+    await finish(server, job);
+
+    assert.deepEqual(collectionStore.get(), [], "nothing came back into the queue");
+    assert.deepEqual(collectionStore.getDone(), [], "and nothing was added to the done list");
+    collectionStore.reset();
+  });
+});
+
+test("a failed clip stays in the queue", async () => {
+  // "Retry" is pressing Download again, so a failure has to leave the clip where the next press can
+  // see it. Nothing is moved, nothing is marked.
+  await withCdn(brokenCdn(), async (server) => {
+    collectionStore.reset();
+    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "gone", selected: true }]);
+
+    const { job } = await start(server, [clip({ name: "gone", link: "https://medal.tv/clips/aaa", url: clipUrl("aaa") })]);
+    const final = await finish(server, job);
+
+    assert.equal(final.failed, 1);
+    assert.equal(collectionStore.get().length, 1, "still queued");
+    assert.equal(collectionStore.get()[0].savedAs, "", "and unmarked");
+    assert.deepEqual(collectionStore.getDone(), []);
+    collectionStore.reset();
+  });
+});
+
+test("a cancelled save leaves the queue where it was", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     collectionStore.reset();
@@ -561,7 +608,9 @@ test("a cancelled save leaves the grid unmarked", async () => {
     gate.release();
     await finish(server, job);
 
-    assert.equal(collectionStore.get()[0].savedAs, "", "a clip discarded mid-write was never saved");
+    assert.equal(collectionStore.get().length, 1, "a clip discarded mid-write is still owed a download");
+    assert.equal(collectionStore.get()[0].savedAs, "");
+    assert.deepEqual(collectionStore.getDone(), []);
     collectionStore.reset();
   });
 });

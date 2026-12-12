@@ -33,6 +33,8 @@ async function startServer(store = createCollectionStore()) {
     handleDownloadStatus: notReached,
     handleDownloadCancel: notReached,
     handleCollection: createCollectionHandler({ store }),
+    handleDraft: notReached,
+    handleDraftStatus: notReached,
     serveStatic: notReached,
   });
 
@@ -83,12 +85,12 @@ function notReached() {
   throw new Error("route reached that this test didn't wire up");
 }
 
-test("a fresh instance reads as an empty grid, not an error", async () => {
+test("a fresh instance reads as an empty queue, not an error", async () => {
   const server = await startServer();
   try {
     const first = await server.call("GET", "/collection");
     assert.equal(first.status, 200);
-    assert.deepEqual(first.json, { clips: [] }, "nothing stored yet is not an error");
+    assert.deepEqual(first.json, { clips: [], done: [] }, "nothing queued and nothing saved is not an error");
     assert.equal(first.headers["cache-control"], "no-store", "a grid is never a cacheable thing");
     assert.equal(first.headers["set-cookie"], undefined, "there is no identity to mint any more");
   } finally {
@@ -148,10 +150,12 @@ test("an add that hit the card cap tells the page how many clips didn't fit", as
   // thousand cards through HTTP. The real cap and its counting are covered in collection-store.test.js.
   const stub = {
     get: () => [],
+    getDone: () => [],
     addClips: () => ({ cards: [{ link: "https://medal.tv/c/1" }], added: 1, dropped: 3 }),
     removeClips: () => ({ cards: [], removed: 0 }),
     setSelection: () => ({ cards: [], changed: 0 }),
     stampSizes: () => ({ cards: [], stamped: 0 }),
+    requeue: () => ({ cards: [], requeued: false }),
     clear: () => {},
   };
   const server = await startServer(stub);
@@ -344,17 +348,19 @@ test("an unknown or missing op is refused, not treated as a no-op", async () => 
 
 // ---- clear ----
 
-test("clearing empties the grid", async () => {
+test("clearing empties both lists", async () => {
   const server = await startServer();
   try {
-    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/c/1")] });
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/1"), card("https://medal.tv/clips/2")] });
+    server.store.markSaved("https://medal.tv/clips/1", "1.mp4", "t");
+    assert.equal((await server.call("GET", "/collection")).json.done.length, 1);
 
     const cleared = await server.call("DELETE", "/collection");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
 
     const back = await server.call("GET", "/collection");
-    assert.deepEqual(back.json, { clips: [] });
+    assert.deepEqual(back.json, { clips: [], done: [] });
   } finally {
     await server.close();
   }
@@ -362,21 +368,53 @@ test("clearing empties the grid", async () => {
 
 // ---- the stale tab ----
 
-test("an add from a stale tab can't undo a download mark or a resolved url", async () => {
-  // The whole point of operations. A tab that's been open a while holds a clip it knows nothing
-  // about having been saved or resolved, and it will name that clip when it next adds anything. The
-  // server keeps what it recorded, because an add never overwrites a card it already has.
+test("an add from a stale tab can't re-queue a saved clip or undo its url", async () => {
+  // The whole point of operations. A tab that's been open a while holds a clip it knows nothing about
+  // having been saved or resolved, and it will name that clip when it next adds anything. The server
+  // knows the clip is saved, so the add is skipped rather than producing a second tile.
   const server = await startServer();
   try {
     await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
-    server.store.stampSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
     server.store.stampUrl("https://medal.tv/clips/abc", "https://cdn.medal.tv/abc.mp4");
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
 
-    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    const again = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     const back = await server.call("GET", "/collection");
-    assert.equal(back.json.clips.length, 1, "and didn't add a second tile for it");
-    assert.equal(back.json.clips[0].savedAs, "abc.mp4");
-    assert.equal(back.json.clips[0].url, "https://cdn.medal.tv/abc.mp4");
+    assert.equal(again.json.added, undefined, "the stale tab's add was skipped");
+    assert.deepEqual(back.json.clips, [], "the queue didn't get a second tile for it");
+    assert.equal(back.json.done[0].savedAs, "abc.mp4");
+    assert.equal(back.json.done[0].url, "https://cdn.medal.tv/abc.mp4");
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- requeue ----
+
+test("requeue moves a done clip back into the queue", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+    const response = await server.call("POST", "/collection", { op: "requeue", link: "https://medal.tv/clips/abc" });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.requeued, true);
+    assert.equal(response.json.clips.length, 1);
+    assert.deepEqual(response.json.done, []);
+    assert.equal(response.json.clips[0].savedAs, "", "the old save's name goes with it");
+  } finally {
+    await server.close();
+  }
+});
+
+test("a requeue without a link is refused", async () => {
+  const server = await startServer();
+  try {
+    for (const body of [{ op: "requeue" }, { op: "requeue", link: "" }, { op: "requeue", link: 7 }]) {
+      const response = await server.call("POST", "/collection", body);
+      assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
+    }
   } finally {
     await server.close();
   }
@@ -422,15 +460,16 @@ test("a cross-site page cannot write the grid", async () => {
     assert.ok(response.statusCode >= 400 && response.statusCode < 500, "refused, not applied");
 
     const back = await server.call("GET", "/collection");
-    assert.deepEqual(back.json, { clips: [] }, "the refused write left nothing behind");
+    assert.deepEqual(back.json, { clips: [], done: [] }, "the refused write left nothing behind");
   } finally {
     await server.close();
   }
 });
 
-test("a whole-grid PUT is gone, and says which methods exist", async () => {
-  // Pinned deliberately: a PUT would have to come back before a page could send a grid again, and
-  // the whole stale-tab safety of this API rests on it not being there.
+test("a whole-queue PUT is gone, and says which methods exist", async () => {
+  // Pinned deliberately: a PUT would have to come back before a page could send a queue again, and
+  // the whole stale-tab safety of this API rests on it not being there. (PUT exists for /draft, which
+  // holds one string rather than a list of clips, so it can't be merged unsafely.)
   const server = await startServer();
   try {
     const response = await server.call("PUT", "/collection", { clips: [card("https://medal.tv/c/1")] });
@@ -444,7 +483,7 @@ test("a whole-grid PUT is gone, and says which methods exist", async () => {
     assert.equal(patched.status, 405);
 
     const back = await server.call("GET", "/collection");
-    assert.deepEqual(back.json, { clips: [] }, "and neither left anything behind");
+    assert.deepEqual(back.json, { clips: [], done: [] }, "and neither left anything behind");
   } finally {
     await server.close();
   }

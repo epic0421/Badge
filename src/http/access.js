@@ -121,8 +121,9 @@ export function checkAccess(request) {
 
   // A JSON-only body is required for anything that carries one. This is the check that survives
   // even if a future browser changes what it sends where, because a cross-origin form post can
-  // never claim to be JSON.
-  if (request.method === "POST") {
+  // never claim to be JSON. (`PUT` is here for the same reason as `POST` — the draft write carries a
+  // body, and a form post can be made to look like any method except a JSON one.)
+  if (request.method === "POST" || request.method === "PUT") {
     const type = request.headers["content-type"];
     if (!contentIsJson(type)) {
       return {

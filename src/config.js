@@ -97,14 +97,19 @@ export const ALLOWED_HOSTS = readSetting("ALLOWED_HOSTS", DEFAULT_ALLOWED_HOSTS)
 export const OUTPUT_DIR = readSetting("OUTPUT_DIR", path.join(APP_ROOT, "downloads"));
 
 /**
- * Where the server keeps its own small state — currently just the clip grid (see
- * `src/collection/store.js`). Separate from `OUTPUT_DIR` on purpose: that folder is the user's,
- * full of the clips they asked for, and they should be able to clear it without losing what's on
- * screen, or vice versa.
+ * Where the server keeps its own small state.
+ *
+ * The clip queue is *not* in it — that's memory only, and a restart empties it (see
+ * `src/collection/store.js`). The folder stays because it's where a settings file the user *should*
+ * keep belongs, and because the Docker bind mount and the `mkdir -p downloads state` setup step are
+ * already there for it.
+ *
+ * Separate from `OUTPUT_DIR` on purpose: that folder is the user's, full of the clips they asked for,
+ * and they should be able to clear it without losing anything the server cares about, or vice versa.
  *
  * Defaults to `<APP_ROOT>/data`. Under Docker it's `/data/state`, which the Compose files
- * bind-mount from the host — the app directory is mounted read-only, so the grid has to live on a
- * writable mount or a restart would find the write fail.
+ * bind-mount from the host — the app directory is mounted read-only, so anything the server writes has
+ * to live on a writable mount or the write fails.
  */
 export const DATA_DIR = readSetting("DATA_DIR", path.join(APP_ROOT, "data"));
 

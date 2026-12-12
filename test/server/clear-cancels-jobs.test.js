@@ -128,7 +128,7 @@ test("clearing the collection stops a running clip lookup", async () => {
 
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
 
     assert.equal(findJob(job.id).state, "cancelled", "the lookup was stopped, not left to notice");
     assert.equal(activeLookupJobCount(), 0);
@@ -163,7 +163,7 @@ test("clearing the collection stops a running size pass", async () => {
 
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
 
     assert.equal(findSizeJob(job.id).state, "cancelled", "the pass was stopped, not left to notice");
     assert.equal(activeSizeJobCount(), 0);
@@ -180,7 +180,7 @@ test("clearing the collection stops a running size pass", async () => {
   }
 });
 
-test("a clear with no lookup or pass running is still just an empty grid", async () => {
+test("a clear with no lookup or pass running is still just an empty queue", async () => {
   const server = await startServer();
   resetLookupJobs();
   resetSizeJobs();
@@ -189,7 +189,7 @@ test("a clear with no lookup or pass running is still just an empty grid", async
   try {
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [] });
+    assert.deepEqual(cleared.json, { clips: [], done: [] });
     assert.equal(activeLookupJobCount(), 0);
     assert.equal(activeSizeJobCount(), 0);
   } finally {

@@ -1,8 +1,8 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
 // Routes live in src/router.js: POST /profile, /lookup, /sizes, /resolve and /download; the GET and
-// DELETE halves of each of those; the GET, POST and DELETE halves of /collection; and GET /* for the
-// static files.
+// DELETE halves of each of those; the GET, POST and DELETE halves of /collection; the GET and PUT
+// halves of /draft; and GET /* for the static files.
 // This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
 // the routing table stays readable.
 
@@ -14,7 +14,7 @@ import { handleSizes, handleSizesStatus, handleSizesCancel } from "./src/routes/
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleLinks, handleLinksStatus, handleLinksCancel } from "./src/routes/links.js";
-import { handleRetryStatus } from "./src/routes/retry.js";
+import { handleDraft, handleDraftStatus } from "./src/routes/draft.js";
 import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
@@ -25,7 +25,6 @@ import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js"
 import { shutdownJobs as shutdownLinkJobs } from "./src/jobs/link-jobs.js";
 import { shutdownJobs as shutdownLookupJobs } from "./src/jobs/lookup-jobs.js";
 import { shutdownJobs as shutdownSizeJobs } from "./src/jobs/size-jobs.js";
-import { collectionStore } from "./src/collection/store.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
@@ -134,7 +133,8 @@ const routes = createRoutes({
   handleLinks,
   handleLinksStatus,
   handleLinksCancel,
-  handleRetryStatus,
+  handleDraft,
+  handleDraftStatus,
   handleCollection,
   serveStatic,
 });
@@ -361,9 +361,9 @@ async function shutdown(signal) {
     shutdownSizeJobs(),
   ]);
 
-  // The grid is written on a debounce, so the last change may still be queued. Flush it now, or a
-  // restart would come back to a grid a few seconds older than the one the user was looking at.
-  collectionStore.flush();
+  // Nothing to flush: the queue, the done list and the links-box draft are memory only, so a restart
+  // is expected to find them empty. The clips a batch already wrote are files on disk and are not
+  // this server's to tidy.
 
   server.close((error) => {
     if (error) log.error("error while closing", { error });
