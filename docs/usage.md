@@ -189,10 +189,17 @@ When a save finishes with failures, a **Retry N failed** button appears beside t
 saves exactly the clips that batch couldn't write — nothing you've since ticked or unticked is
 dragged in — so a clip that failed on a hiccup gets another go without re-running the whole batch.
 
+The list is the server's, so it survives a reload and appears in a tab that was never open while the
+save ran. Start a download, close the tab, and reopen it after the batch finishes: the button is
+there, offering the same clips. It goes when a new save is accepted (that batch supersedes the last
+one's failures) or when you clear the collection (the clips it named are gone).
+
 Clips Medal refused outright (a link it won't hand over at all) are left out of the retry and named
-in the status line instead, because trying them again is a guaranteed second failure. A cancelled
-save offers no retry: it stopped early, so its unsaved clips may never have been reached. The button
-disappears as soon as you start a new fetch or save.
+in the status line instead, because trying them again is a guaranteed second failure. That's not
+permanent in the strong sense: if the link lookup later wins a url for one, it comes back into the
+retry. A cancelled save offers no retry: it stopped early, so its unsaved clips may never have been
+reached. Neither does a save that never started — if the downloads folder couldn't be written to, the
+status line names that instead, because re-running the batch changes nothing until it's fixed.
 
 ---
 

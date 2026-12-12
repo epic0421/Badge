@@ -57,7 +57,6 @@ import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY, LOOKUP_JOB_KEY }
  *                         `resetPage`. They arrive as one object because they're one module's
  *                         exports and always travel together — the same reason `grid` and `store`
  *                         are single arguments.
- *   `resetRetry`        — drop the last batch's "Retry N failed" offer
  *   `linksBox`          — the textarea the links are pasted into
  *   `storage`           — sessionStorage: the job claims this tab carries across a reload
  *
@@ -68,7 +67,6 @@ export function createFetchFlow({
   store,
   grid,
   ui = {},
-  resetRetry = () => {},
   linksBox,
   storage = globalThis.sessionStorage,
 } = {}) {
@@ -1031,10 +1029,6 @@ async function onFetchClicked() {
     setStatus(known.size ? "Nothing new to fetch." : "Paste some Medal links first.");
     return;
   }
-
-  // A new fetch changes the grid, so the last batch's failures are no longer a meaningful set to
-  // offer back.
-  resetRetry();
 
   fetchInFlight = true;
   fetchCancelled = false;

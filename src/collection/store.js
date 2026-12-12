@@ -485,6 +485,26 @@ export function createCollectionStore({ file = null } = {}) {
     return found;
   }
 
+  /**
+   * Whole copies of the cards for `links`, as `clip id -> card`.
+   *
+   * `linkStateById` answers the same question for the link walk, which only ever needs three fields
+   * and is called once a batch; this is for a caller that means to *use* the card. The retry
+   * derivation hands the stored card back to the page, so a retry carries whatever url the walk has
+   * earned since and lands on the tile the user is looking at.
+   */
+  function cardsById(links) {
+    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    const found = new Map();
+    if (!wanted.size) return found;
+    for (const card of cards) {
+      const id = clipIdFrom(card.link);
+      // A copy, as everywhere else here: a caller that kept the card itself could write through it.
+      if (id && wanted.has(id)) found.set(id, { ...card });
+    }
+    return found;
+  }
+
   function clear() {
     const had = cards.length > 0;
     cards = [];
@@ -504,6 +524,7 @@ export function createCollectionStore({ file = null } = {}) {
     clearLinkFailed,
     sizeTargets,
     linkStateById,
+    cardsById,
     clear,
     /** Writes the grid to disk now, bypassing the debounce. Called on shutdown. */
     flush: writeSync,

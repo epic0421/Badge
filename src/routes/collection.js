@@ -36,6 +36,7 @@ import { MAX_CARD_BYTES } from "../collection/cards.js";
 import { cancelRunningJobs } from "../jobs/link-jobs.js";
 import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
 import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
+import { clearRetryOffer } from "../jobs/download-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a collection it was told it could have: a 5 000-card grid measures
@@ -113,6 +114,10 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         cancelRunningJobs();
         cancelRunningLookupJobs();
         cancelRunningSizeJobs();
+        // The Retry offer names clips that were on this grid. Once the grid is empty they're gone, so
+        // the button would be offering to re-download tiles the user just deleted — and a page that
+        // re-reads it after the clear would put them straight back.
+        clearRetryOffer();
         store.clear();
         // A job is only ever worth its requests while the grid it writes into still holds those
         // clips. Once the user has emptied it, every clip page, Medal page and CDN probe still to be

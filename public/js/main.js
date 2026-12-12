@@ -102,7 +102,14 @@ const store = createStore({
 const tabBridge = createTabBridge({
   // A sibling changed the grid. Re-read it rather than trying to apply their change here: two tabs
   // inventing the same merge is how the two of them drift apart.
-  onCollection: () => adoptStoredCollection(),
+  //
+  // The Retry offer comes along for the same reason: a sibling's "Clear collection" empties the grid
+  // *and* drops the server's offer, and a tab that only re-read the grid would be left offering to
+  // re-download clips it no longer shows.
+  onCollection: async () => {
+    await adoptStoredCollection();
+    save.refreshRetry();
+  },
 });
 
 // When the writes happen, and what happens when the server refuses one, lives in app/collection.js
@@ -188,7 +195,6 @@ const fetchFlow = createFetchFlow({
   store,
   grid,
   ui,
-  resetRetry: () => save.resetRetry(),
   linksBox,
   storage: sessionStorage,
 });
@@ -293,9 +299,10 @@ async function doClearCollection() {
   fetchFlow.stopEverything();
   state.clips = [];
   // The last batch's failures belonged to clips that are now gone, so the Retry button has nothing
-  // honest left to offer. Cleared here as well as on any new save, because a clear is the one action
-  // that empties the grid without starting a save to supersede them.
-  save.resetRetry();
+  // honest left to offer. The server drops its offer as part of the clear below (see the DELETE
+  // branch in src/routes/collection.js), and the re-read after it is what takes the button off this
+  // page — a clear is the one action that empties the grid without a new batch to supersede them.
+  setRetryButton(0);
   // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
@@ -306,7 +313,12 @@ async function doClearCollection() {
   // would have a sibling re-read a grid the server hasn't cleared yet and repopulate it; and if the
   // clear fails outright, the others must not be told about a clear that didn't happen.
   const cleared = await clearStoredCollection();
-  if (cleared) tabBridge.announceCollection();
+  // The server dropped its Retry offer with the grid, so this re-read is what puts the button back in
+  // agreement with the server rather than with this tab's guess.
+  if (cleared) {
+    tabBridge.announceCollection();
+    await save.refreshRetry();
+  }
   resetFilter();
   resetPage();
   render();
@@ -398,6 +410,9 @@ window.addEventListener("pagehide", (event) => {
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
   adoptStoredCollection();
+  // A batch may have finished while the page sat frozen, and its failures are the one thing about it
+  // the page can't work out for itself.
+  save.refreshRetry();
   save.refreshJobWatches();
 });
 
@@ -446,6 +461,10 @@ async function resumeRunningJobs() {
   // server is unreachable — `loadCollection` swallows the failure — so a dead server costs a failed
   // request, not a page that never asks about its jobs.
   await adoptStoredCollection();
+  // A batch may have finished while this tab was closed, and its failures are the one thing about it
+  // that a page can't re-derive from anything else — so the Retry button is asked for here, on the way
+  // back, rather than only after a batch this page happened to watch.
+  save.refreshRetry();
   // Only now. The idle watch asks its first question the instant it starts, and a save it found
   // would attach mid-adoption and have the two overwrite each other's grid.
   save.startJobWatch();

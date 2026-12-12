@@ -17,7 +17,7 @@ flowchart LR
     CDN["cdn.medal.tv<br/>video files"]
 
     UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
-    UI -->|"GET / POST / DELETE<br/>/collection"| R
+    UI -->|"GET / POST / DELETE<br/>/collection · GET /retry"| R
     UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
     R --> J
     R --> M
@@ -189,6 +189,16 @@ the query string. A content list's `contentUrl` is good for about an hour; a thu
 clip's `contentUrl`, and any url obtained from a clip page are good for about six. Either way a
 collection left open long enough stops downloading. A failed fetch is re-resolved from the clip's
 page link and retried once before being skipped.
+
+**Who remembers what failed.** The clips a batch tried and didn't write are the server's record, not
+the page's (`GET /retry`). It used to be a page-side array built from the snapshots that page happened
+to be watching — so a reload lost it, and a batch that finished with every tab closed never produced
+one at all. Only a batch that ran to the end is recorded: a cancelled one stopped early, so its
+unsaved clips may never have been reached, and a batch whose output folder couldn't be made failed
+every clip for one reason the user can go and fix. Whether each one is *worth* offering again is
+worked out when someone asks rather than when the batch ends, because that answer depends on the grid
+as it is now — a clip Medal refused is a guaranteed second failure until the link walk wins a url for
+it, and then it isn't.
 
 ---
 

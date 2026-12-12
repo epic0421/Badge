@@ -30,6 +30,7 @@ import { realVideoUrl } from "../medal/clip-url.js";
 import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { collectionStore } from "../collection/store.js";
+import { sanitizeCard } from "../collection/cards.js";
 import { createJobStore } from "./job-store.js";
 import { createLogger, redactUrl } from "../log.js";
 
@@ -43,6 +44,19 @@ const PROGRESS_INTERVAL_MS = 300; // cap how often one clip's byte count is reco
 const MAX_ACTIVE_JOBS = 1;
 
 const store = createJobStore({ isRunning: (job) => job.status === "running" });
+
+// The clips the last batch to finish tried and did not write, as the cards the batch was working
+// from. The page's "Retry N failed" button is drawn from this rather than from a list a page keeps,
+// which is what lets the offer survive a reload — or a tab that was closed before the batch ended.
+//
+// In memory, like the job registry itself: the offer is about the batch that just finished, and a
+// server restart has no last batch to speak of.
+//
+// Only the *cards* are remembered. Whether each one is worth trying again is decided when somebody
+// asks (see `retryList`), because that answer depends on the grid as it is now: a clip Medal refused
+// during the batch is a guaranteed second failure today, but if the link walk has since won a url for
+// it, it's worth another go.
+let lastFailures = { job: "", cards: [] };
 
 /**
  * Set once the process has been asked to stop. It refuses new batches (see `startJob`) and is what
@@ -84,6 +98,80 @@ export function findJob(id) {
 }
 
 /**
+ * The Retry offer: the clips the last batch to finish tried and did not write, split into the ones
+ * worth asking for again and the ones that can't succeed.
+ *
+ * Derived on every call rather than stored, because "worth retrying" is a question about the grid as
+ * it is *now*, not as it was when the batch ended. A clip Medal refused outright is a guaranteed
+ * second failure — but the link walk may have won a url for it since, and then it's worth another go.
+ * So the stored card is asked, and a card that has a url and no standing refusal is offered back.
+ *
+ * A failed clip that has left the grid is still offered, rebuilt from the card the batch was working
+ * from. It's the clip the user pressed Download on, and the batch's own record carries the url and
+ * metadata a retry needs; dropping it because a tile went away would lose the one thing they can act
+ * on.
+ *
+ * Returns `{ clips, permanent, job }`: the clips to offer (in the batch's own order), how many were
+ * left out because Medal refused them, and the batch they came from.
+ */
+export function retryOffer() {
+  // No cards means no offer, and an offer that names no clips has no batch to attribute — so the
+  // whole answer goes empty, rather than a job id pointing at a batch with nothing owed.
+  if (!lastFailures.cards.length) return { clips: [], permanent: 0, job: "" };
+  const { clips, permanent } = splitAgainstGrid(lastFailures.cards);
+  return { clips, permanent, job: lastFailures.job };
+}
+
+/**
+ * Splits a batch's failed cards against the grid into clips worth asking for again and clips that
+ * can't succeed.
+ *
+ * Everything comes back in the stored card's shape. A clip still on the grid is handed back as its
+ * stored card, which holds the fresher url and is the tile the user is looking at, so a successful
+ * retry is stamped onto that one. A clip that has since left the grid is rebuilt from the card the
+ * batch was working from — it's still the clip the user pressed Download on, and that card carries
+ * the url and metadata a retry needs.
+ */
+function splitAgainstGrid(cards) {
+  const stored = collectionStore.cardsById(cards.map((clip) => clip.link));
+  const clips = [];
+  let permanent = 0;
+  for (const clip of cards) {
+    const id = clipIdFrom(clip.link);
+    const card = (id && stored.get(id)) || null;
+    if (card?.linkFailed && !card.url) {
+      // Medal refused this clip's link and nothing has won one since, so asking again is a
+      // guaranteed second failure. Named in the status line instead of offered.
+      permanent += 1;
+      continue;
+    }
+    // A clip that left the grid is sanitised on the way out, like everything else the server echoes
+    // back from something a page once sent it. One with neither a link nor a url can't be saved or
+    // opened, so it isn't offered at all.
+    const out = card ?? sanitizeCard(clip);
+    if (out) clips.push(out);
+  }
+  return { clips, permanent };
+}
+
+/**
+ * Drops the Retry offer. Called when the grid is emptied: the failed clips the button was offering
+ * are gone with it, so there's nothing honest left to offer.
+ *
+ * A new batch clears it on its own (see `startJob`), so this is the only other way it goes.
+ */
+export function clearRetryOffer() {
+  lastFailures = { job: "", cards: [] };
+}
+
+// Test hook: forget every batch and the Retry offer with them, so cases don't leak into each other.
+// The offer has to go too — it names clips from a batch this hook has just made never have happened.
+export function resetDownloadJobs() {
+  store.clear();
+  clearRetryOffer();
+}
+
+/**
  * Registers a batch and starts it running detached. Returns `{ ok: false, job }` when a batch is
  * already in flight — `job` is that batch, which is the one the caller should show rather than
  * starting a second.
@@ -102,6 +190,10 @@ export function startJob(clips, tzOffset) {
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
   const job = store.add(createJob(clips, tzOffset));
+  // The new batch supersedes the last one's failures, so the Retry offer goes now — and now is the
+  // only safe moment, because a batch that gets refused here (busy, or stopping) saved nothing and
+  // must leave the old offer standing for the user to try again.
+  lastFailures = { job: "", cards: [] };
   log.info("batch started", { job: job.id, clips: job.total });
   // Deliberately not awaited: the batch outlives the request that started it. runBatch never
   // rejects, so there's nothing here that can become an unhandled rejection.
@@ -435,6 +527,18 @@ function finish(job, status, error) {
   job.finishedAt = Date.now();
   job.active.clear();
   if (error) job.error = error;
+
+  // The clips this batch tried and did not write, kept for the Retry offer.
+  //
+  // Only a batch that ran to the end is recorded. A cancelled one stopped early, so its un-saved
+  // clips may simply never have been reached, and calling them "failed" would offer the user clips
+  // that were never attempted. A batch that never got as far as fetching anything (a `failBatch`,
+  // where the output folder couldn't be made) is left out for the same kind of reason: every clip
+  // "failed" for one reason the user can go and fix, and re-running the batch changes nothing until
+  // they do.
+  if (status === "done" && !job.error) {
+    lastFailures = { job: job.id, cards: job.tasks.filter((task) => !task.savedAs).map((task) => task.clip) };
+  }
 
   // A batch that lost clips is worth a warning even though it completed: the browser shows the
   // counts, but nobody watching the container afterwards should have to guess.
