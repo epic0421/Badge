@@ -54,15 +54,18 @@ jsconfig.json            editor type-checking: strict, and opt-in per file (see 
 shared/
   medal-links.js         link parsing — imported by BOTH the server and the browser
   filename-limit.js      the 255-byte path-component limit — same reason
+  collection-limit.js    the 5,000-clip grid cap — same reason
+  link-walk-limits.js    how far one link walk or lookup may go — same reason
+  grid-insert.js         where new clips land in the grid — same reason
 
 src/                     the server
   config.js              shared constants and environment configuration
   router.js              the route table (method checks, error shapes)
 
   routes/                one file per endpoint — start here to follow a request
-    clips.js             POST /metadata (many clip links -> clip records)
     profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
-    sizes.js             POST /sizes (bulk file-size probe, streamed)
+    lookup.js            POST/GET/DELETE /lookup (scrapes a paste of clip links, as a job)
+    sizes.js             POST/GET/DELETE /sizes (the clips that owe a size, as a job)
     links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
     resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
@@ -73,8 +76,10 @@ src/                     the server
     store.js             the one grid, in a JSON file: add, remove, tick, sizes, empty, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
-    job-store.js         the registry and finished-job sweep all three jobs share
+    job-store.js         the registry and finished-job sweep all five jobs share
     profile-jobs.js      a profile scrape as a resumable job
+    lookup-jobs.js       a paste of clip links as a resumable job, storing each clip as it's scraped
+    size-jobs.js         a file-size pass as a resumable job, stamping sizes into the grid
     link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls into the grid
     download-jobs.js     a save batch as a resumable job
 
@@ -119,8 +124,8 @@ public/                  what the browser loads
 
     app/                 long-running jobs and the state they share
       state.js           the list of clips
-      fetch-flow.js      everything "Fetch clips" starts: the metadata pass, the size pump, and
-                         following a profile scrape and a link walk
+      fetch-flow.js      everything "Fetch clips" starts: following a profile scrape, a clip lookup,
+                         a link walk and a size pass, and turning their answers into cards
       save-flow.js       everything "Download" starts: the batch, its progress bar, the Retry
                          offer, and the idle watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
@@ -129,6 +134,8 @@ public/                  what the browser loads
                          decides when they go out (a tick at once, sizes batched, both retried)
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       links.js           follows the server's url walk and paints each answer on its card
+      lookup.js          follows the server's clip lookup and adopts the cards it stores
+      sizes.js           follows the server's size pass and paints each size on its card
 
     ui/                  everything that touches the DOM
       render.js          createRenderer(): finds the controls, draws clip cards + status text
@@ -140,13 +147,11 @@ public/                  what the browser loads
       filename.js        GAME_uploader_title_yyyy-MM-dd_hh.mm.ss
       filter.js          title matching for the collection filter box
       format.js          formatBytes, formatDate
-      ndjson.js          reads a streamed ndjson response one record at a time
       http.js            one JSON request, and the three ways it can fail
       job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
       job-watch.js        the idle page's slower ask: did another tab start a save?
       job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
       tab-bridge.js      tells sibling tabs the grid changed, so they re-read it from the server
-      leave-guard.js     whether leaving the page is worth the browser's "are you sure?" prompt
 
 test/                    node --test suite, mirroring the source layout
   server/                tests for src/

@@ -149,6 +149,14 @@ async function runWalk(job) {
       // Checked before advancing, not after: a worker that finds nothing must leave the cursor where
       // it is, or a link appended afterwards sits at an index every worker has already stepped over.
       if (job.cursor >= job.links.length) return;
+      // The count bound is on the *cursor*, not on the length of the queue: a request over the cap is
+      // truncated where it arrives, while this is the guard against a walk that keeps being joined
+      // until it has bought more clip pages than any one job should. Checked before advancing rather
+      // than after so a walk answers exactly the cap and no further.
+      if (job.cursor >= MAX_LINKS_PER_JOB) {
+        stopAtLimit(job, "count");
+        return;
+      }
       // The time limit is checked here rather than on a timer because a walk has no timer: it's a
       // handful of workers and nothing else, and a deadline nobody can miss is worth more than one
       // that has to be cleared on every exit path.
@@ -167,9 +175,6 @@ async function runWalk(job) {
       if (known?.url) record(job, link, known.url);
       else if (known && !linkIsChasable(known)) recordSkipped(job, link);
       else record(job, link, await resolveOne(link));
-      // Counted after the answer rather than before, so a walk that resolves exactly the cap doesn't
-      // stop one clip short of the work it already paid for.
-      if (job.links.length >= MAX_LINKS_PER_JOB) stopAtLimit(job, "count");
     }
   };
 

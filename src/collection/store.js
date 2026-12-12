@@ -30,6 +30,7 @@ import path from "node:path";
 import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
 import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
+import { insertAt } from "../../shared/grid-insert.js";
 import { MAX_CARDS } from "../../shared/collection-limit.js";
 import { sanitizeCard } from "./cards.js";
 
@@ -188,15 +189,26 @@ export function createCollectionStore({ file = null } = {}) {
    * job paid for. Anything the page might want to change about a clip it didn't add has its own
    * operation, and each of those only ever touches the fields it's named for.
    *
-   * `at` is "start" or "end" — a profile read goes above what's already showing, a paste below. The
-   * page used to send a numeric index; nothing it does actually needs one, and an index is a claim
-   * about a grid this tab may not be looking at.
+   * `at` is "start" or "end" — a profile read and a paste both go above what's already showing (see
+   * docs/usage.md: new clips land on top), and "end" is for a caller that wants them below. The page
+   * used to send a numeric index; nothing it does actually needs one, and an index is a claim about a
+   * grid this tab may not be looking at.
    *
-   * Returns `{ cards, added, dropped }`: the stored grid, how many clips joined it, and how many valid
-   * clips the cap refused. The last is the one worth telling a user about — a collection that quietly
-   * stops growing looks like the app is losing clips at random.
+   * `after` is a clip *link*, and it's the exception that proves the rule above: the new cards go in
+   * immediately behind that clip. It exists for the clip-lookup job, which adds a long paste to the
+   * grid a handful at a time as the scrapes land and needs the second handful to sit under the first
+   * rather than above it. That's safe in a way a page-side index isn't, because the caller is the
+   * server itself — the job knows exactly which card it put in last, and nobody else's view of the
+   * grid enters into it. A link that isn't on the grid (the user removed it mid-job) falls back to
+   * `at`. It's deliberately not part of the HTTP `add` operation, which stays two-valued.
+   *
+   * Returns `{ cards, added, dropped, inserted }`: the stored grid, how many clips joined it, how many
+   * valid clips the cap refused, and the cards that actually joined. The last is the one worth telling
+   * a user about — a collection that quietly stops growing looks like the app is losing clips at
+   * random — and `inserted` is for the server's own callers: a job that adds a paste a handful at a
+   * time has to echo back what it stored, and the grid it was handed is no use for that.
    */
-  function addClips(incoming, { at = "end" } = {}) {
+  function addClips(incoming, { at = "end", after = "" } = {}) {
     const known = byClipKey();
     const fresh = [];
     for (const raw of Array.isArray(incoming) ? incoming : []) {
@@ -208,16 +220,18 @@ export function createCollectionStore({ file = null } = {}) {
       if (key) known.set(key, clean);
       fresh.push(clean);
     }
-    if (!fresh.length) return { cards, added: 0, dropped: 0 };
+    if (!fresh.length) return { cards, added: 0, dropped: 0, inserted: [] };
 
     const room = Math.max(0, MAX_CARDS - cards.length);
     const kept = fresh.slice(0, room);
     const dropped = fresh.length - kept.length;
-    if (!kept.length) return { cards, added: 0, dropped };
+    if (!kept.length) return { cards, added: 0, dropped, inserted: [] };
 
-    cards = at === "start" ? kept.concat(cards) : cards.concat(kept);
+    // The same rule the page applies to its own copy of the grid, so a paste that arrives in runs
+    // lands in the same order in both places. See shared/grid-insert.js.
+    cards = insertAt(cards, (card) => clipKey(card.link), kept, { at, after: clipKey(after) });
     scheduleWrite();
-    return { cards, added: kept.length, dropped };
+    return { cards, added: kept.length, dropped, inserted: kept };
   }
 
   /**
@@ -422,6 +436,35 @@ export function createCollectionStore({ file = null } = {}) {
   }
 
   /**
+   * The clips on the grid whose size is still owed, as `[{ link, url }]`.
+   *
+   * The size job asks this instead of being handed a list, so "go and find out how big everything is"
+   * is a question the server can answer for a grid nobody is looking at — a tab that closes mid-probe
+   * leaves the rest of the grid still owed, and the next tab (or none at all) can finish it.
+   *
+   * A clip counts as owed when it has a url to ask the CDN about and no final answer: a size already
+   * on the card is an answer, and `probed` is the page's way of saying "settled, don't ask again" —
+   * which is what stops a clip Medal won't link from being probed on every reload. Passing `links`
+   * narrows the answer to those clips, which is how the page asks about one clip whose link just
+   * landed.
+   *
+   * Copies, never the cards: a caller that kept a live reference could write through it and bypass
+   * everything else in this file that keeps the grid and the disk in step.
+   */
+  function sizeTargets(links = null) {
+    const wanted = links === null ? null : new Set((Array.isArray(links) ? links : []).map((link) => clipKey(link)).filter(Boolean));
+    if (links !== null && !wanted.size) return [];
+
+    const found = [];
+    for (const card of cards) {
+      if (!card.url || card.probed) continue;
+      if (wanted && !wanted.has(clipKey(card.link))) continue;
+      found.push({ link: card.link, url: card.url });
+    }
+    return found;
+  }
+
+  /**
    * What the grid already knows about each of `links`, as `clip id -> card`.
    *
    * The walk asks this before spending a clip page on a link: a card that already holds a url needs
@@ -459,6 +502,7 @@ export function createCollectionStore({ file = null } = {}) {
     stampUrl,
     stampLinkFailed,
     clearLinkFailed,
+    sizeTargets,
     linkStateById,
     clear,
     /** Writes the grid to disk now, bypassing the debounce. Called on shutdown. */

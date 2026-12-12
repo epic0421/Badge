@@ -17,7 +17,7 @@ test("a new subscriber sees the current value straight away", () => {
 });
 
 test("set notifies only when a value actually changed", () => {
-  const store = createStore({ fetching: false, sizing: false });
+  const store = createStore({ fetching: false, saving: false });
   let notified = 0;
   store.subscribe(() => notified++);
   assert.equal(notified, 1, "the initial replay");
@@ -28,7 +28,7 @@ test("set notifies only when a value actually changed", () => {
   store.set({ fetching: true });
   assert.equal(notified, 2, "a real change notifies once");
 
-  store.set({ fetching: true, sizing: true });
+  store.set({ fetching: true, saving: true });
   assert.equal(notified, 3, "a patch with one real change notifies once, not once per key");
 });
 

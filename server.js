@@ -1,16 +1,16 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
-// Routes live in src/router.js: POST /metadata, POST /profile, POST /sizes, POST /resolve and
-// POST /download; the GET and DELETE halves of /profile, /download and /collection; the PUT and
-// PATCH halves of /collection; and GET /* for the static files.
+// Routes live in src/router.js: POST /profile, /lookup, /sizes, /resolve and /download; the GET and
+// DELETE halves of each of those; the GET, POST and DELETE halves of /collection; and GET /* for the
+// static files.
 // This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
 // the routing table stays readable.
 
 import http from "node:http";
 import { createRoutes } from "./src/router.js";
-import { handleMetadata } from "./src/routes/clips.js";
 import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/routes/profile.js";
-import { handleSizes } from "./src/routes/sizes.js";
+import { handleLookup, handleLookupStatus, handleLookupCancel } from "./src/routes/lookup.js";
+import { handleSizes, handleSizesStatus, handleSizesCancel } from "./src/routes/sizes.js";
 import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleLinks, handleLinksStatus, handleLinksCancel } from "./src/routes/links.js";
@@ -22,6 +22,8 @@ import { isIpLiteral, sendError } from "./src/http/helpers.js";
 import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
 import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
 import { shutdownJobs as shutdownLinkJobs } from "./src/jobs/link-jobs.js";
+import { shutdownJobs as shutdownLookupJobs } from "./src/jobs/lookup-jobs.js";
+import { shutdownJobs as shutdownSizeJobs } from "./src/jobs/size-jobs.js";
 import { collectionStore } from "./src/collection/store.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
@@ -115,11 +117,15 @@ const CSP_STRICT = contentSecurityPolicy(null);
 const SECURITY_HEADERS = { "content-security-policy": CSP_STRICT, ...SECURITY_HEADERS_BASE };
 
 const routes = createRoutes({
-  handleMetadata,
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
+  handleLookup,
+  handleLookupStatus,
+  handleLookupCancel,
   handleSizes,
+  handleSizesStatus,
+  handleSizesCancel,
   handleResolve,
   handleDownload,
   handleDownloadStatus,
@@ -144,7 +150,7 @@ const API_PATHS = routes.apiPaths();
 // that job runs, so a ten-minute batch would write several hundred identical lines per tab. It's
 // debug either way. A `404` naming a job still means that job was finished and forgotten, which is
 // why the level is chosen from the status too rather than from the path alone.
-const JOB_STATUS_PATHS = new Set(["/download", "/profile", "/links"]);
+const JOB_STATUS_PATHS = new Set(["/download", "/profile", "/links", "/lookup", "/sizes"]);
 
 const server = http.createServer(
   {
@@ -345,7 +351,13 @@ async function shutdown(signal) {
 
   // Stop new jobs and unwind the running ones before closing the sockets, so a viewer attached to
   // a cancelled batch sees its terminal line instead of a stream that simply stops.
-  await Promise.all([shutdownDownloadJobs(), shutdownProfileJobs(), shutdownLinkJobs()]);
+  await Promise.all([
+    shutdownDownloadJobs(),
+    shutdownProfileJobs(),
+    shutdownLinkJobs(),
+    shutdownLookupJobs(),
+    shutdownSizeJobs(),
+  ]);
 
   // The grid is written on a debounce, so the last change may still be queued. Flush it now, or a
   // restart would come back to a grid a few seconds older than the one the user was looking at.

@@ -1,7 +1,7 @@
 # API reference
 
-The server exposes a small HTTP API. The browser page is its only client today, but every
-endpoint is plain JSON or ndjson and easy to drive with `curl`.
+The server exposes a small HTTP API. The browser page is its only client today, but every endpoint is
+plain JSON — or, for the one-off `/resolve`, ndjson — and easy to drive with `curl`.
 
 All endpoints are same-origin. Errors are **plain text**, not JSON — the page reads the body of
 any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
@@ -9,11 +9,15 @@ as `{"error":"…"}`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/metadata` | Many clip links → clip records (streamed) |
 | `POST` | `/profile` | One profile link → starts a scrape (job), answers its snapshot |
 | `GET` | `/profile` | One JSON snapshot of a running or finished profile job |
 | `DELETE` | `/profile` | Stop a profile job by id |
-| `POST` | `/sizes` | Many CDN urls → file sizes (streamed) |
+| `POST` | `/lookup` | Many clip links → starts a lookup (job), answers its snapshot |
+| `GET` | `/lookup` | One JSON snapshot of a running or finished clip lookup |
+| `DELETE` | `/lookup` | Stop a clip lookup by id |
+| `POST` | `/sizes` | The clips that owe a size → starts a pass (job), answers its snapshot |
+| `GET` | `/sizes` | One JSON snapshot of a running or finished size pass |
+| `DELETE` | `/sizes` | Stop a size pass by id |
 | `POST` | `/links` | Many clip links → starts a link walk (job), answers its snapshot |
 | `GET` | `/links` | One JSON snapshot of a running or finished link walk |
 | `DELETE` | `/links` | Stop a link walk by id |
@@ -33,7 +37,7 @@ falling through to the file lookup and reporting `404`.
 
 ## The clip record
 
-`/metadata` and `/profile` return the same shape:
+`/lookup` and `/profile` return the same shape:
 
 ```json
 {
@@ -56,15 +60,15 @@ a whole clip page to obtain, so it isn't paid for up front. Those are chased aft
 
 ## Jobs
 
-`/profile`, `/links` and `/download` all run as **jobs**: the work happens on the server's clock, not
-on the connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
+`/profile`, `/lookup`, `/sizes`, `/links` and `/download` all run as **jobs**: the work happens on the
+server's clock, not on the connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
 `GET` answers that same snapshot again, on demand, as often as you like. Nothing is pushed and no
 connection is held open, so a reload, a navigation or a phone locking simply means the next question
 went unanswered for a while — the scrape or save carries on regardless, and any page can ask it how
 it's going.
 
-Each job has an id — a UUID for a profile read, 24 hex digits for a link walk or a save. The two
-verbs that go with `POST` are the same on all three endpoints:
+Each job has an id — a UUID for a profile read, 24 hex digits for a lookup, a size pass, a link walk
+or a save. The two verbs that go with `POST` are the same on all five endpoints:
 
 ```bash
 curl "http://localhost:21475/download?job=<id>"   # ask that job how it's going
@@ -96,10 +100,11 @@ job a different tab started a moment ago.
 | `409` | `POST /download` while a batch is already running |
 | `503` | a `POST` while the server is shutting down — a batch started now would be cancelled before it could finish |
 
-The two endpoints differ in what a second `POST` means. Asking for a profile that's already being
-scraped **joins** that job, because a second walk of the same profile only costs Medal the work.
-A second `POST /download` is refused with `409` instead — the reply tells the caller to
-`GET /download` the one running.
+The endpoints differ in what a second `POST` means. Asking for a profile that's already being scraped,
+or for links or sizes a pass is already working through, **joins** that job, because a second walk over
+the same clips only costs Medal and the CDN the work — and the reply says so with `joined: true`, which
+is the only thing that lets a page tell its own job from somebody else's. A second `POST /download` is
+refused with `409` instead — the reply tells the caller to `GET /download` the one running.
 
 It isn't a folder clash: each batch gets its own dated subfolder, and a batch that starts the same
 second as one that just ended gets `_1`, `_2`, … It's the CDN socket pool. Every save shares one
@@ -158,37 +163,93 @@ still needs a reverse proxy if you expose the port.
 
 ---
 
-## `POST /metadata`
+## `POST /lookup`
+
+Scrapes a paste of clip links as a **job** (see [Jobs](#jobs)), and writes each clip into the stored
+collection the moment it's known.
 
 ```bash
-curl -N -X POST http://localhost:21475/metadata \
+curl -X POST http://localhost:21475/lookup \
      -H 'content-type: application/json' \
-     -d '{"urls": ["https://medal.tv/clips/abc", "https://medal.tv/clips/def"]}'
+     -d '{"links": ["https://medal.tv/clips/abc", "https://medal.tv/clips/def"]}'
 ```
 
-Responds `application/x-ndjson` — one record per line, flushed as soon as it's ready, so the
-page can start drawing immediately instead of waiting for the slowest link:
+Answers `202` with the lookup's snapshot, and `GET /lookup` answers it again from then on:
 
 ```json
-{"i":1,"username":"…","title":"…","game":"…","date":"…","url":"…","thumbnail":"…"}
-{"i":0,"username":"…","title":"…","game":"…","date":"…","url":"…","thumbnail":"…"}
+{
+  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
+  "added": 1, "failed": 0, "dropped": 0,
+  "clips": [ { "link": "…", "clip": { "username": "…", "title": "…", "url": "…" } } ],
+  "joined": false, "queued": 2
+}
 ```
 
-`i` is the index into the urls that were sent, so the caller can restore the original order
-(which decides where clips land in the collection) even though lines arrive out of order. A link
-whose line never arrived stays a hole, which the caller reports as not-found.
+`clips` is only what has landed since the caller last asked — it passes back the `done` it was given as
+`?seen=` — so a page that has been watching is sent the records it hasn't drawn. A page that reloaded
+sends no `seen` and is handed the whole list, which is what lets a tab that closed halfway through a
+paste still draw everything the lookup found while it was gone.
+
+Each answer is one of three things, because the three mean different things to the page:
+
+| Answer | Meaning |
+| --- | --- |
+| `{ link, clip }` | a new card, already in the stored collection |
+| `{ link, failed: true }` | Medal was asked and gave nothing. It isn't a card, and the count is reported |
+| `{ link, duplicate: true }` | the collection already held this clip, so nothing was added |
+
+**A paste lands in the order it was pasted.** Scrapes come back out of order, so an answer waits until
+every link ahead of it has been answered and then the whole run is written at once. A paste is added
+above what's already on the grid, and a long paste is written a run at a time — each run behind the last
+clip of the run before it, because adding every run at the top would put the paste in reverse.
+
+Asking while a lookup is running **joins** it rather than starting a second one, and only the links it
+hasn't already queued are added — so a reload and a second tab both cost Medal one lookup over the same
+clip pages. `joined` says which of the two happened, and `queued` how many links the lookup didn't
+already have — spelled apart from `added`, which is the snapshot's own count of clips that reached the
+grid, and the number the page tells the user.
 
 | Limit | Value |
 | --- | --- |
-| Links per request | 500 (extras are dropped, not rejected) |
+| Links per request | 5,000 (the size of the whole collection) |
 | Parallel scrapes | 20 |
+| Links per lookup | 5,000 |
+| Time per lookup | 30 minutes |
 
-The page batches a large paste into requests of 500, so the drop limit is a per-request ceiling
-rather than a ceiling on what you can paste.
+A lookup that runs into one of its limits stops and says which in `stopped` (`"count"` or `"time"`),
+which is the difference between a paste that finished and one that gave up part way — a page that can't
+tell them apart tells the user the wrong thing about the links that never got answered.
 
-Each link is looked up through Medal's API directly rather than by fetching the clip's page — a
-few times quicker and a fraction of the download. The page is only fetched as a fallback, if the
-API doesn't know the clip.
+Each link is looked up through Medal's content API directly rather than by fetching the clip's page — a
+few times quicker and a fraction of the download. The page is only fetched as a fallback, if the API
+doesn't know the clip.
+
+---
+
+## `GET /lookup`
+
+The question a page asks on a timer, and the way back to a lookup it started and lost by reloading, or
+one running in another tab.
+
+```bash
+curl "http://localhost:21475/lookup"                 # whichever lookup is running
+curl "http://localhost:21475/lookup?job=<id>&seen=4" # that lookup, minus the 4 records I have
+```
+
+The snapshot above, again, with `clips` sliced to what the caller hasn't reported. `?seen=` is an
+optimisation and nothing else: leave it off and the reply is the whole list from the beginning. The
+slicing continues after the lookup is over, which matters more than it looks — the page that *started*
+it doesn't hold the clips, the server wrote them into its copy of the collection.
+
+`DELETE /lookup?job=<id>` stops a lookup and replies with where it got to:
+
+```json
+{ "job": "…", "cancelled": true, "done": 12, "total": 40 }
+```
+
+The clips it had already scraped stay in the collection — they're paid for either way.
+
+---
 
 ---
 
@@ -280,25 +341,51 @@ than told to keep what it guessed.
 
 ## `POST /sizes`
 
+Works out how big each clip's file is, as a **job** (see [Jobs](#jobs)), and writes each size into the
+stored collection the moment it's measured.
+
 ```bash
-curl -N -X POST http://localhost:21475/sizes \
+curl -X POST http://localhost:21475/sizes -H 'content-type: application/json' -d '{}'
+curl -X POST http://localhost:21475/sizes \
      -H 'content-type: application/json' \
-     -d '{"urls": ["https://cdn.medal.tv/…"]}'
+     -d '{"links": ["https://medal.tv/clips/abc"]}'
 ```
 
-Responds `application/x-ndjson`: `{"i":0,"bytes":43637588}`. `bytes` is `0` when the size is
-unknown, and any url that isn't on Medal's CDN gets a free "unknown" rather than being fetched.
+With no `links`, the pass covers every clip the stored collection holds that still owes a size — which
+is what a page asks on load, and why it doesn't have to hold a copy of the grid to ask. With `links`,
+it's narrowed to those clips: that's how a page asks about one clip whose link just landed. Either way
+the body names clip *links*, not CDN urls, and the job reads the urls out of the stored grid, so a clip
+the grid has forgotten is skipped rather than probed.
 
-Probing from the browser is slow — it only holds a handful of HTTP/1.1 connections to the server,
-so a 137-clip profile trickles through four at a time and each probe pays for a
-browser→server→CDN round trip. Asking the server instead lets the probes run 32-wide straight to
-the CDN, which measured ~10× faster on a full profile.
+Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from then on:
+
+```json
+{
+  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
+  "sizes": [ { "link": "…", "size": 43637588, "probed": true } ],
+  "joined": false, "queued": 2
+}
+```
+
+`sizes` is sliced by `?seen=` exactly as `/lookup` slices `clips`. A size of `0` with `probed: true` is
+a settled answer — "asked, and the CDN wouldn't say" — and it's worth storing because it's what stops
+the collection's "still counting" sign coming back for the same clip on every reload. A probe the pass
+itself cancelled is *not* recorded that way: it would settle the clip for good, and the next pass would
+skip a clip that was never measured.
+
+Probing from the browser is slow — it only holds a handful of HTTP/1.1 connections to the server, so a
+137-clip profile trickles through four at a time and each probe pays for a browser→server→CDN round
+trip. Asking the server instead lets the probes run 32-wide straight to the CDN, which measured ~10×
+faster on a full profile.
 
 | Limit | Value |
 | --- | --- |
-| Urls per request | 5,000 |
-| Body size | 4 MB |
+| Links per request | 5,000 (the size of the whole collection) |
 | Parallel probes | 32 |
+| Time per pass | 30 minutes |
+
+A pass that runs into its time limit stops and says so in `stopped`. `DELETE /sizes?job=<id>` stops one
+and replies with where it got to; the sizes already measured stay in the collection.
 
 ---
 
@@ -593,11 +680,12 @@ Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale
 one clip everywhere. `at` is a side rather than an index — an index is a claim about a grid this tab
 may not be looking at.
 
-`DELETE` empties the grid — and stops any link walk that's running. A walk spends a clip page per clip
-and writes the answers into the stored grid, so once the grid is empty every page still to be fetched
-is spent on a card that no longer exists. It can't be left to the tab that started the walk, because a
-page only ever cancels a walk it *owns*: the tab that started one may be closed, or may be a second tab
-that never sees this clear at all. The server is the only place that knows the grid is gone.
+`DELETE` empties the grid — and stops any link walk, clip lookup or size pass that's running. Each of
+them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into the
+stored grid, so once the grid is empty every request still to be made is spent on a card that no longer
+exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
+*owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
+all. The server is the only place that knows the grid is gone.
 
 Two fields are the server's to write, not the page's, because both cost something to rediscover:
 `savedAs`/`savedAt`, stamped as each file lands in a finished batch, and `url`/`linkFailed`/

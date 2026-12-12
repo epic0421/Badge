@@ -11,10 +11,10 @@
 // clip page is good for about six. Either way a collection left open long enough stops
 // downloading. The browser routes a failed clip back through here to get a fresh url and retry.
 //
-// Same ndjson shape as /sizes: one JSON object per line, flushed as soon as it's ready, so the
-// caller can render progress without waiting for the slowest clip. Each line carries the link it
-// belongs to rather than an index, because resolution finishes out of order and the caller may
-// be asking for a mix of clips it already has and clips it doesn't.
+// One JSON object per line, flushed as soon as it's ready, so the caller can render progress without
+// waiting for the slowest clip — the shape `/sizes` used to answer in before it became a job. Each line
+// carries the link it belongs to rather than an index, because resolution finishes out of order and the
+// caller may be asking for a mix of clips it already has and clips it doesn't.
 //
 //   {"link":"https://medal.tv/clips/abc","url":"https://cdn.medal.tv/…"}
 //   {"link":"https://medal.tv/clips/def","url":""}

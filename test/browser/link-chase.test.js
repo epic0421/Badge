@@ -76,7 +76,7 @@ function buildFlow({ ui = {}, claimed = "" } = {}) {
   const pushes = [];
   const stored = new Map(claimed ? [["medal.ownedLinkJob", claimed]] : []);
   const flow = createFetchFlow({
-    store: createStore({ fetching: false, saving: false, sizing: false }),
+    store: createStore({ fetching: false, saving: false }),
     grid: { reportSizes: (clips) => pushes.push(clips.length), addClips: () => {} },
     ui: { setStatus: () => {}, setProgress: () => {}, setClipSize: () => {}, setClipUrl: () => {}, setLinksWaiting: () => {}, render: () => {}, ...ui },
     linksBox: null,

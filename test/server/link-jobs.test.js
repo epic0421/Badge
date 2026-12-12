@@ -326,7 +326,10 @@ test("a walk that runs into its clip limit stops and says so", async () => {
 
     const snap = snapshotPayload(findJob(job.id));
     assert.equal(snap.stopped, "count", "the reason is in the snapshot, not only in the log");
-    assert.ok(snap.done <= MAX_LINKS_PER_JOB, `a walk stops at its cap, not past it (got ${snap.done})`);
+    // Exactly the cap, not merely under it: a bound checked after each answer rather than before the
+    // next one lets the first worker to notice stop every other worker mid-stride, which cut a walk
+    // over 2 005 clips off at a dozen.
+    assert.equal(snap.done, MAX_LINKS_PER_JOB, `a walk answers up to its cap and no further (got ${snap.done})`);
     assert.ok(snap.done < ids.length, "it did not work through the whole list");
   } finally {
     pages.restore();

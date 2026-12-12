@@ -41,11 +41,15 @@ function route({ method, path: routePath, handler }) {
 }
 
 export function createRoutes({
-  handleMetadata,
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
+  handleLookup,
+  handleLookupStatus,
+  handleLookupCancel,
   handleSizes,
+  handleSizesStatus,
+  handleSizesCancel,
   handleResolve,
   handleDownload,
   handleDownloadStatus,
@@ -67,12 +71,20 @@ export function createRoutes({
     apiMethods.get(routePath).push(method);
   };
 
-  add("POST", "/metadata", { handler: handleMetadata });
   // A profile read is a job the server owns (so a reload can resume it), addressed three ways.
   add("POST", "/profile", { handler: handleProfile });
   add("GET", "/profile", { handler: handleProfileStatus });
   add("DELETE", "/profile", { handler: handleProfileCancel });
+  // Scraping a paste is a job the server owns, so it's addressed three ways too: the clips it earns
+  // are written into the stored grid as they land, which is what makes them outlive the tab.
+  add("POST", "/lookup", { handler: handleLookup });
+  add("GET", "/lookup", { handler: handleLookupStatus });
+  add("DELETE", "/lookup", { handler: handleLookupCancel });
+  // So is the size pass, for the same reason: a size costs a CDN round trip, and a reload used to
+  // buy the ones it had already paid for all over again.
   add("POST", "/sizes", { handler: handleSizes });
+  add("GET", "/sizes", { handler: handleSizesStatus });
+  add("DELETE", "/sizes", { handler: handleSizesCancel });
   add("POST", "/resolve", { handler: handleResolve });
   // Filling in disguised clips is a job the server owns, so it's addressed three ways too: the urls
   // it earns are written into the stored grid as they land, which is what makes them outlive the tab.
