@@ -123,12 +123,18 @@ function fail(job, message) {
  *
  * Cancellation is cooperative: a worker notices between links, and a scrape already in flight runs
  * to the end of that fetch — it's paid for either way, and its clip is still worth storing.
+ *
+ * `discard` is a different question, and the two must not be collapsed into one flag. "Stop buying
+ * more" is what a Cancel means, and an answer that has already arrived is still worth keeping. "The
+ * grid you were writing into has been emptied" is what a clear means, and an answer that arrives now
+ * would put a clip the user just deleted back on the grid. Only `cancelRunningJobs` passes it.
  */
-function cancelJob(id) {
+function cancelJob(id, { discard = false } = {}) {
   const job = store.find(id);
   if (!job || job.state !== "running") return null;
 
   job.aborted = true;
+  if (discard) job.discard = true;
   finish(job, { cancelled: true });
   log.info("lookup cancelled", { job: job.id, done: job.results.length, total: job.links.length });
   return job;
@@ -203,6 +209,10 @@ function stopAtLimit(job, reason) {
  */
 async function answerOne(job, index, link) {
   const record = await scrapeClip(link);
+  // The grid this lookup was writing into has been emptied. The scrape is already paid for, but the
+  // clip it describes is one the user has just deleted, so the answer goes nowhere: not into the
+  // buffer, not into the grid, and not into `results`, which is what a page would draw as a card.
+  if (job.discard) return;
   // A refusal is an answer about a clip that isn't in the collection, so it's reported as a bare
   // `{ link }` with nothing in it: the page counts it for its "N links couldn't be read" and there is
   // nothing to draw.
@@ -229,6 +239,14 @@ async function answerOne(job, index, link) {
  * and the clips behind them are already paid for.
  */
 function flushBuffer(job, force) {
+  // The grid this lookup was writing into has been emptied. Anything still waiting here — and
+  // anything the final forced drain would sweep out of order — describes a clip the user has just
+  // deleted, so it is thrown away rather than stored or echoed. The buffer is cleared all the same:
+  // leaving it would hand the next flush a pile of answers to do the same wrong thing with.
+  if (job.discard) {
+    job.buffer.clear();
+    return;
+  }
   const run = [];
   while (job.buffer.has(job.next)) {
     run.push(job.buffer.get(job.next));
@@ -296,6 +314,10 @@ function createJob(links) {
   // behind, and it's what keeps a long paste in paste order rather than in reverse by run.
   job.lastLink = "";
   job.aborted = false;
+  // Set only when the grid this lookup writes into has been emptied ("Clear collection"). `aborted`
+  // means "stop buying more, keep what you have"; `discard` means "what you have is no longer
+  // wanted". A Cancel sets the first alone, so a scrape already paid for still lands.
+  job.discard = false;
   // Which limit ended the lookup, if one did: "count" or "time". Null while it's running, absent from
   // the snapshot of a lookup that simply finished.
   job.stopped = null;
@@ -386,10 +408,13 @@ export function cancelLookupJob(id) {
  *
  * Returns how many lookups were stopped, so a caller can log the fact without reaching into the
  * registry itself.
+ *
+ * Unlike a page's Cancel, this also sets `discard`: the grid the lookup was filling is gone, so an
+ * answer that arrives after the clear is not work worth keeping but a deleted clip being put back.
  */
 export function cancelRunningJobs() {
   let cancelled = 0;
-  for (const job of [...store.all()]) if (cancelJob(job.id)) cancelled += 1;
+  for (const job of [...store.all()]) if (cancelJob(job.id, { discard: true })) cancelled += 1;
   return cancelled;
 }
 

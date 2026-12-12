@@ -108,9 +108,12 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
       case "DELETE": {
         // Cancelled *before* the grid is emptied, and both halves are synchronous, so nothing can land
         // in between: a job whose write was already in flight has its clips cleared with everything
-        // else, and one that wakes up afterwards finds itself cancelled and writes nothing. Emptying
-        // the grid first would leave that window open, and a scrape that happened to finish inside it
-        // would put a deleted clip back on a grid the user had just emptied.
+        // else. What happens to a job that wakes up afterwards differs by kind, and the difference is
+        // deliberate. The walk and the size pass only ever *stamp* a card that is already on the grid,
+        // so a late answer is a no-op. A lookup is the one job that *inserts*, so cancelling it also
+        // sets `job.discard`, which makes its in-flight scrapes throw the answer away instead of
+        // adding a deleted clip back to the empty grid (see `flushBuffer` in jobs/lookup-jobs.js).
+        // Emptying the grid first would leave a real window open for that insert, so the order stays.
         cancelRunningJobs();
         cancelRunningLookupJobs();
         cancelRunningSizeJobs();
