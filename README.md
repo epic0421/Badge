@@ -40,11 +40,14 @@ lockdown. [Deployment](docs/deployment.md) covers both, plus tags, ports and hos
 Downloaded clips are written to the `downloads` folder inside `docker`. Each download batch lands in
 its own subfolder named for the moment you fetched it, in your own timezone (like
 `2026-12-07_03.08.09`), and inside it each clip is its own `.mp4` file whose modified date is the
-date the clip was recorded.
+date the clip was recorded. What the files are called is up to you — the **Advanced** panel picks the
+parts, the order and the date format, and the server stores that choice and does the naming, so a
+batch keeps naming files the way you set it even after you close the tab.
 
 What you've queued, what you've saved this session, and what you've typed in the links box are held in
 the server's memory — so a page reload or a second tab keeps them, and a server restart empties them.
-Nothing about those three is written to disk.
+Nothing about those three is written to disk. The filename template is the one thing that is: it
+survives a restart in `docker/state/settings.json`.
 
 That's it. The container runs locked-down and starts again automatically when your machine reboots.
 If you'd rather not use Docker, Badge also runs on plain [Node.js](https://nodejs.org) (version 26

@@ -30,13 +30,16 @@ as `{"error":"…"}`.
 | `DELETE` | `/collection` | Empty both lists |
 | `GET` | `/draft` | The links box's text |
 | `PUT` | `/draft` | Replace it |
+| `GET` | `/filename-settings` | The filename template the server builds names from |
+| `PUT` | `/filename-settings` | Replace it |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
 falling through to the file lookup and reporting `404`.
 
 Both `/collection` and `/draft` are **server memory only**. Nothing about either is written to disk, so
-a server restart empties them and a page reload does not.
+a server restart empties them and a page reload does not. `/filename-settings` is the exception: it's the
+one thing the server persists, in `settings.json` in its data folder.
 
 ---
 
@@ -539,21 +542,24 @@ the 10-second window they were told to wait for.
 
 Downloads the selected clips into the server's output folder (`OUTPUT_DIR`) — into a dated subfolder
 named for the fetch time in the browser's timezone (see the `x-badge-tz` header below), each clip as
-its own `.mp4`. The batch runs as a **job** (see [Jobs](#jobs)), so the save survives a reload. The
+its own `.mp4`. The file names are built by the server, from the stored filename template (see
+[`/filename-settings`](#filename-settings)) and each clip's record — the caller sends no `name`. The
+batch runs as a **job** (see [Jobs](#jobs)), so the save survives a reload. The
 body is a JSON array of clip records:
 
 ```bash
 curl -X POST http://localhost:21475/download \
      -H 'content-type: application/json' \
-     -H 'x-badge-tz: 480' \
-     -d '[{"url":"https://cdn.medal.tv/…","name":"Minecraft_title","date":"2022-01-17T14:05:33.000Z","size":43637588,"link":"https://medal.tv/clips/abc"}]'
+     -H 'x-badge-tz: America/Los_Angeles' \
+     -d '[{"url":"https://cdn.medal.tv/…","title":"Best clip title ever","game":"Minecraft","username":"username","date":"2022-01-17T14:05:33.000Z","size":43637588,"link":"https://medal.tv/clips/abc"}]'
 ```
 
-The optional `x-badge-tz` header is the caller's UTC offset in minutes — the value of JavaScript's
-`Date.prototype.getTimezoneOffset()`, so `480` for UTC−8. The server stamps the dated subfolder with
-the fetch time shifted into that zone, so whatever zone the server itself runs in (`TZ`,
-default `America/Los_Angeles`) the folder is still named with the user's wall-clock time. Omit the
-header and the server's own local time is used.
+The optional `x-badge-tz` header is the caller's IANA timezone name — the value of
+`Intl.DateTimeFormat().resolvedOptions().timeZone`, so `America/Los_Angeles`. The server uses it for
+both the Date and Time parts of each file name and the dated subfolder's stamp, so a July clip and a
+December clip both get the user's own wall-clock time whatever zone the server itself runs in (`TZ`,
+default `America/Los_Angeles`). A name the server doesn't recognise falls back to `UTC`; omit the
+header and the server's own zone is used.
 
 Answers `202` with the batch's snapshot, and `GET /download` answers it again from then on:
 
@@ -561,7 +567,8 @@ Answers `202` with the batch's snapshot, and `GET /download` answers it again fr
 {
   "job": "…", "total": 2, "done": 1, "failed": 0, "cancelled": false, "running": true,
   "active": [ { "index": 1, "name": "Other", "file": "Other.mp4", "bytes": 1048576, "total": 43637588 } ],
-  "clips": [ { "index": 0, "file": "Minecraft_title.mp4", "title": "…", "name": "…", "game": "…",
+  "clips": [ { "index": 0, "file": "Minecraft_username_Best-clip-title-ever_2022-01-17_14.05.33.mp4",
+               "title": "…", "game": "…",
                "username": "…", "thumbnail": "…", "link": "…", "url": "…", "date": "…", "size": 43637588 } ]
 }
 ```
@@ -587,10 +594,12 @@ convenience for a page drawing the batch's own cards, not how the queue learns w
 
 `clips` is the batch's own work list — one entry per clip, in the order they were sent — so a page
 that never saw the save begin can draw the cards the progress bar is counting instead of a bar with
-nothing under it. Each entry echoes back the fields the caller sent (`title`, `name`, `game`,
+nothing under it. Each entry echoes back the fields the caller sent (`title`, `game`,
 `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index` and the `file` the clip is
-being saved as. Once a clip has landed on disk, its entry also carries `savedAs` (the name the server
-actually wrote, which may differ from `file` where a collision was de-duplicated) and `savedAt`; once
+being saved as — `file` is the name the server built from the stored template, so it's the only place
+the caller learns what the clip was called. Once a clip has landed on disk, its entry also carries
+`savedAs` (the name the server actually wrote, which may differ from `file` where a collision was
+de-duplicated) and `savedAt`; once
 one has failed, `failed: true`, `failedAt` and `failedMessage`. The
 list itself is fixed when the batch is created and never grows — those fields only fill in on
 entries that already exist — which is what keeps the answer small no matter how long the batch has
@@ -782,6 +791,56 @@ the user is actually in (see `public/js/app/draft.js`).
 | Limit | Value |
 | --- | --- |
 | Draft size | 1 000 000 bytes of UTF-8 — refused outright rather than truncated, because half a paste is worse than none |
+
+---
+
+## `/filename-settings`
+
+The filename template the **Advanced** panel edits: which of the five parts are on, the order they go
+in, and the date format. Unlike the queue and the draft, this one **is** written to disk —
+`settings.json` in the server's data folder — because it's a preference someone chose deliberately.
+That's also why a save can be named after its tab is gone: the server reads the template once, when the
+batch starts.
+
+```bash
+curl http://localhost:21475/filename-settings
+{"order":["game","username","title","date","time"],"enabled":["game","username","title","date","time"],"dateFormat":"iso"}
+
+curl -X PUT --data '{"order":["date","time","title"],"enabled":["date","time","title"],"dateFormat":"dotted"}' \
+  http://localhost:21475/filename-settings
+{"order":["date","time","title","game","username"],"enabled":["date","time","title"],"dateFormat":"dotted"}
+```
+
+| Field | |
+| --- | --- |
+| `order` | all five part names — `game`, `username`, `title`, `date`, `time` — each exactly once, in the order they're joined |
+| `enabled` | the parts that appear; a subset of `order`, no repeats, at least one |
+| `dateFormat` | one of `iso` (`YYYY-MM-DD`), `compact` (`YYYYMMDD`), `dmy` (`DD-MM-YYYY`), `mdy` (`MM-DD-YYYY`), `dotted` (`DD.MM.YYYY`) |
+
+`order` always holds all five even when a part is switched off — the panel needs the position of a
+part it's about to switch back on. The name is built from the parts in `order` that are also in
+`enabled`, so `order` decides the sequence and `enabled` decides the membership.
+
+`GET` always answers `200` with a complete object, so a page never has to guess the defaults; with
+nothing stored it answers the defaults. `PUT` replaces the whole thing — there's no merging
+parts — which makes the write idempotent, and that matters because the page sends it on a debounce and
+a second tab may send the same thing a moment later.
+
+The reply to a successful `PUT` **is** the stored settings rather than `{ "ok": true }`, so the page
+adopts what the server settled on instead of trusting what it sent. On failure the stored settings are
+untouched, which is what lets the page snap the panel back to them and say so.
+
+The rules for what's valid live in `shared/filename.js`, beside the code that turns an object into a
+name — so the panel can't offer a template the server would refuse, and the two can't drift.
+
+| Status | When |
+| --- | --- |
+| `400` | the body isn't a settings object — a part missing or repeated in `order`, a part in `enabled` that isn't real, nothing enabled, or an unknown `dateFormat` |
+| `413` | body over 4 096 bytes |
+
+| Limit | Value |
+| --- | --- |
+| Settings body | 4 096 bytes — the object is a few hundred, so the cap is room to spare, not a real ceiling |
 
 ---
 

@@ -18,7 +18,7 @@ Everything Docker-related lives in the `docker` folder:
 | `docker/Dockerfile.dockerignore` | what `COPY` may see; the name is what BuildKit looks for beside the Dockerfile |
 | `docker/.env.example` | template for the required `docker/.env` |
 | `docker/downloads/` | where saved clips land |
-| `docker/state/` | where the server keeps its own files (nothing today — see [the state folder](#the-state-folder)) |
+| `docker/state/` | where the server keeps its own files — today that's `settings.json`, the filename template (see [the state folder](#the-state-folder)) |
 
 The two Compose files aren't two copies of the same config. `compose.build.yml` inherits everything
 from `compose.yml` with `extends` and adds only a `build:` block and a local `image:` name, so the
@@ -106,7 +106,8 @@ they're bind mounts, not part of the image.
 
 Restarting or recreating the container does empty the queue, the done list and the links box's draft:
 all three are held in the server's memory and nothing about them is written to disk. Your downloaded
-files are unaffected. See [the state folder](#the-state-folder).
+files are unaffected, and so is `docker/state/settings.json` — the filename template survives the
+restart. See [the state folder](#the-state-folder).
 
 ---
 
@@ -212,15 +213,21 @@ not just that the socket is open.
 `docker/state` (mounted in the container as `/data/state`, and `DATA_DIR` outside Docker) is where the
 server keeps its own files, kept apart from `docker/downloads` so clearing one doesn't touch the other.
 
-**Nothing is written there today.** The clip queue, the "Done this session" list and the links box's
-draft are all held in the server's memory, and nothing about them is written to disk — so restarting
-the container empties all three, and reloading the page does not. That's deliberate: a queue is a few
-minutes of work whose cost of losing is re-pasting a link, and the alternative is a file that outlives
-the machine it was meant for. See [How it works](how-it-works.md#the-queue).
+It holds one file: **`settings.json`**, the filename template the Advanced panel edits (the part order,
+which parts are on, and the date format). It's the one thing the server writes to disk, because it's a
+preference someone set deliberately and would have to work out again from scratch — unlike the clip
+queue, the "Done this session" list and the links box's draft, which are all held in memory and emptied
+by a restart. A restart may empty the queue; it shouldn't quietly change what your files are called. See
+[How it works](how-it-works.md#the-filename-template).
 
-The folder and its bind mount stay because a settings file is going to live there. Until then it's
-empty, and `mkdir -p downloads state` is still worth running before the first `up` so the folder is
-yours rather than root's.
+The file is written atomically (a temp file, then a rename), so a crash mid-write can't leave a
+half-written one. If the server ever finds a `settings.json` it can't read, it moves it aside to a
+`settings.json.corrupt-*` sibling — keeping the newest three — and starts from the defaults rather than
+overwriting data it couldn't read.
+
+`mkdir -p downloads state` is still worth running before the first `up` so the folder is yours rather
+than root's: Compose will create a missing folder, but as root on Linux, and then the server can't write
+`settings.json` into it.
 
 ---
 

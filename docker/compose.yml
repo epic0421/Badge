@@ -36,7 +36,7 @@ services:
     # and the server's own state in `docker/state`. Create both yourself (`mkdir -p downloads state`)
     # before the first `up`: Compose makes a missing folder, but as root, and the app runs as uid 1000
     # (unless you passed PUID/PGID) — a root-owned folder means the server can't write there. The clip
-    # queue is memory only and is *not* in `state`; the folder is there for the settings file that is.
+    # queue is memory only and is *not* in `state`; `settings.json` (the filename template) is.
     # See docs/deployment.md.
     volumes:
       - ./downloads:/data/downloads

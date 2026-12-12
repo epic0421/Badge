@@ -53,6 +53,8 @@ jsconfig.json            editor type-checking: strict, and opt-in per file (see 
 
 shared/
   medal-links.js         link parsing — imported by BOTH the server and the browser
+  filename.js            the parts, the date formats, the validity rules, and buildFilename — same reason
+  timezone.js            a clip's calendar fields in a named IANA zone, via Intl — same reason
   filename-limit.js      the 255-byte path-component limit — same reason
   collection-limit.js    the 5,000-clip cap over queue + done list — same reason
   link-walk-limits.js    how far one link walk or lookup may go — same reason
@@ -71,6 +73,11 @@ src/                     the server
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
     collection.js        GET/POST/DELETE /collection (the queue and done list; changes by operation)
     draft.js             GET/PUT /draft (the links box's text, one string in memory)
+    filename-settings.js GET/PUT /filename-settings (the filename template, the one thing on disk)
+
+  settings/              the server's own persisted state
+    filename-settings.js the filename template in memory and in settings.json: validate on write,
+                         atomic write, corrupt file moved aside, defaults when nothing is stored
 
   collection/            the queue the page works on, held in the server's memory
     cards.js             the one shape a clip takes when handed back to a page, and its limits
@@ -137,6 +144,8 @@ public/                  what the browser loads
                          and decides when they go out (a tick at once, sizes batched, both retried)
       draft.js           the links box's text, kept on the server: the debounce, the byte cap, and
                          when to refuse to overwrite the box
+      filename-settings.js the filename template, kept on the server: the debounce, the one-time
+                         migration off localStorage, and putting the panel back when a write fails
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       links.js           follows the server's url walk and paints each answer on its card
       lookup.js          follows the server's clip lookup and adopts the cards it stores
@@ -145,23 +154,24 @@ public/                  what the browser loads
     ui/                  everything that touches the DOM
       render.js          createRenderer(): finds the controls, draws clip cards, the done list and
                          status text
-      filename-panel.js  the Advanced panel for filename parts
+      filename-panel.js  the Advanced panel for filename parts: the tiles, the format menu, the
+                         preview, and the status line a failed write puts a message in
 
     lib/                 DOM-free logic (so it can be unit-tested)
       links.js           cleaning up pasted links (delegates to shared/)
-      filename.js        GAME_uploader_title_yyyy-MM-dd_hh.mm.ss
       filter.js          title matching for the queue's filter box
       format.js          formatBytes, formatDate
       http.js            one JSON request, and the three ways it can fail
       job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
       job-watch.js        the idle page's slower ask: did another tab start a save?
       job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
-      tab-bridge.js      tells sibling tabs the queue or the draft changed, so they re-read it
+      tab-bridge.js      tells sibling tabs the queue, the draft or the filename template changed, so
+                         they re-read it
 
 test/                    node --test suite, mirroring the source layout
   server/                tests for src/
   browser/               tests for public/js/ (lib/ and the DOM-free parts of app/)
-  shared/                tests for shared/medal-links.js
+  shared/                tests for shared/ (medal-links, filename, timezone, the limits)
 ```
 
 ---
