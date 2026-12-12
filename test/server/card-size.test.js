@@ -20,7 +20,6 @@ import { MAX_CARDS } from "../../src/collection/store.js";
 const cardWith = (title) =>
   sanitizeCard({
     title,
-    name: `2024-05-01_14-05-33_${title.slice(0, 60)}`,
     game: "Counter-Strike 2",
     username: "someplayer",
     thumbnail: "https://medalsvideoscdn.com/upload-video/og/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d.jpg",

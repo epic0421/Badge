@@ -15,6 +15,7 @@ import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleLinks, handleLinksStatus, handleLinksCancel } from "./src/routes/links.js";
 import { handleDraft, handleDraftStatus } from "./src/routes/draft.js";
+import { handleFilenameSettings, handleFilenameSettingsStatus } from "./src/routes/filename-settings.js";
 import { handleCollection } from "./src/routes/collection.js";
 import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
@@ -135,6 +136,8 @@ const routes = createRoutes({
   handleLinksCancel,
   handleDraft,
   handleDraftStatus,
+  handleFilenameSettings,
+  handleFilenameSettingsStatus,
   handleCollection,
   serveStatic,
 });
