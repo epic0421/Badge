@@ -19,12 +19,12 @@ A good test here is named for the behaviour rather than the function, and says w
 without it — the same rule the comments follow. The browser tests import the DOM-free modules
 directly and inject their collaborators (`fetchImpl`, `timer`, `now`), so the timing failures can be
 driven from a fake clock instead of waiting on a real one. That includes the two long-running flows
-(`app/fetch-flow.js`, `app/save-flow.js`) and the grid's write scheduler (`app/collection.js`): each
+(`app/fetch-flow.js`, `app/save-flow.js`), the queue's write scheduler (`app/collection.js`) and the links box's draft sync (`app/draft.js`): each
 is a factory that takes the page's controls as arguments, so a test hands in fakes and drives the
 whole flow. `main.js` and `ui/render.js` are the two files a test can't import — they need the import
 map and a live DOM (`render.js` is a factory now, so the DOM lookup at least happens on demand rather
 than at import time, but it still looks the elements up) — so they're covered through the behaviours
-around them rather than directly, which is why a handful of tests (`retry-save`, `profile-attach`,
+around them rather than directly, which is why a handful of tests (`status-messages`, `profile-attach`,
 `tab-bridge`) assert against their source text instead.
 
 Everything is pure Node — no external tools needed to run the suite.
@@ -54,9 +54,9 @@ jsconfig.json            editor type-checking: strict, and opt-in per file (see 
 shared/
   medal-links.js         link parsing — imported by BOTH the server and the browser
   filename-limit.js      the 255-byte path-component limit — same reason
-  collection-limit.js    the 5,000-clip grid cap — same reason
+  collection-limit.js    the 5,000-clip cap over queue + done list — same reason
   link-walk-limits.js    how far one link walk or lookup may go — same reason
-  grid-insert.js         where new clips land in the grid — same reason
+  grid-insert.js         where new clips land in the queue — same reason
 
 src/                     the server
   config.js              shared constants and environment configuration
@@ -69,19 +69,22 @@ src/                     the server
     links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
     resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
-    collection.js        GET/POST/DELETE /collection (the grid, held on the server; changes by operation)
+    collection.js        GET/POST/DELETE /collection (the queue and done list; changes by operation)
+    draft.js             GET/PUT /draft (the links box's text, one string in memory)
 
-  collection/            the grid the page shows, held on the server
+  collection/            the queue the page works on, held in the server's memory
     cards.js             the one shape a clip takes when handed back to a page, and its limits
-    store.js             the one grid, in a JSON file: add, remove, tick, sizes, empty, and the card cap
+    store.js             the queue and the done list, in memory: add, remove, tick, sizes, requeue,
+                         mark saved/failed, empty, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep all five jobs share
     profile-jobs.js      a profile scrape as a resumable job
     lookup-jobs.js       a paste of clip links as a resumable job, storing each clip as it's scraped
-    size-jobs.js         a file-size pass as a resumable job, stamping sizes into the grid
-    link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls into the grid
-    download-jobs.js     a save batch as a resumable job
+    size-jobs.js         a file-size pass as a resumable job, stamping sizes onto the queue
+    link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls onto the queue
+    download-jobs.js     a save batch as a resumable job, moving each clip to the done list as its
+                         file lands and marking the ones that couldn't be written
 
   medal/                 everything that reads Medal itself (API + HTML)
     clip.js              reads one clip's info (API first, then page fallback)
@@ -119,39 +122,41 @@ public/                  what the browser loads
     filename.css         the Advanced filename-builder panel
     responsive.css       narrow-screen overrides
   js/
-    main.js              the page: the controls both flows share, and who owns the grid right now
+    main.js              the page: the controls both flows share, and who owns the queue right now
                          (start reading here)
 
     app/                 long-running jobs and the state they share
-      state.js           the list of clips
+      state.js           the two lists the page is showing: the queue and the done list
       fetch-flow.js      everything "Fetch clips" starts: following a profile scrape, a clip lookup,
                          a link walk and a size pass, and turning their answers into cards
-      save-flow.js       everything "Download" starts: the batch, its progress bar, the Retry
-                         offer, and the idle watch for another tab's batch
+      save-flow.js       everything "Download" starts: the batch, its progress bar, and the idle
+                         watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
-      collection.js      reads the server-side grid and sends the operations that change it, and
-                         decides when they go out (a tick at once, sizes batched, both retried)
+      collection.js      reads the server's two lists and sends the operations that change them,
+                         and decides when they go out (a tick at once, sizes batched, both retried)
+      draft.js           the links box's text, kept on the server: the debounce, the byte cap, and
+                         when to refuse to overwrite the box
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
       links.js           follows the server's url walk and paints each answer on its card
       lookup.js          follows the server's clip lookup and adopts the cards it stores
       sizes.js           follows the server's size pass and paints each size on its card
 
     ui/                  everything that touches the DOM
-      render.js          createRenderer(): finds the controls, draws clip cards + status text
+      render.js          createRenderer(): finds the controls, draws clip cards, the done list and
+                         status text
       filename-panel.js  the Advanced panel for filename parts
 
     lib/                 DOM-free logic (so it can be unit-tested)
       links.js           cleaning up pasted links (delegates to shared/)
-      links-draft.js     the links box's text, kept across a reload or a second tab
       filename.js        GAME_uploader_title_yyyy-MM-dd_hh.mm.ss
-      filter.js          title matching for the collection filter box
+      filter.js          title matching for the queue's filter box
       format.js          formatBytes, formatDate
       http.js            one JSON request, and the three ways it can fail
       job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
       job-watch.js        the idle page's slower ask: did another tab start a save?
       job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
-      tab-bridge.js      tells sibling tabs the grid changed, so they re-read it from the server
+      tab-bridge.js      tells sibling tabs the queue or the draft changed, so they re-read it
 
 test/                    node --test suite, mirroring the source layout
   server/                tests for src/

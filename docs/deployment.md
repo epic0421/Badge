@@ -18,7 +18,7 @@ Everything Docker-related lives in the `docker` folder:
 | `docker/Dockerfile.dockerignore` | what `COPY` may see; the name is what BuildKit looks for beside the Dockerfile |
 | `docker/.env.example` | template for the required `docker/.env` |
 | `docker/downloads/` | where saved clips land |
-| `docker/state/` | where the server keeps its own state (the clip grid) |
+| `docker/state/` | where the server keeps its own files (nothing today — see [the state folder](#the-state-folder)) |
 
 The two Compose files aren't two copies of the same config. `compose.build.yml` inherits everything
 from `compose.yml` with `extends` and adds only a `build:` block and a local `image:` name, so the
@@ -76,9 +76,10 @@ docker compose up -d
 
 `mkdir -p downloads state` matters more than it looks: Compose will happily create a missing folder
 for you, but it creates it as **root**, and the app runs as uid 1000 — so a folder Compose made on
-your behalf can't be written by the app, and the clip grid silently fails to save. Creating them
-your first time means they're owned by you. See
-[the filesystem section](#what-the-compose-file-locks-down) for the whole story.
+your behalf can't be written by the app, and anything the server wants to save there silently fails.
+Creating them your first time means they're owned by you. See
+[the filesystem section](#what-the-compose-file-locks-down) for the whole story, and
+[the state folder](#the-state-folder) for what `state` holds.
 
 `compose.yml` is the file that pulls, so a bare `docker compose up` finds it and needs no flags. To
 run a release rather than the tip of `main`, change the `image:` tag in that file.
@@ -100,13 +101,12 @@ docker compose up -d
 ```
 
 `up -d` recreates the service only if the image changed, so this is safe to run any time. Your clips
-(`docker/downloads`) and your clip grid (`docker/state`) live on the host and are untouched — they're
-bind mounts, not part of the image.
+(`docker/downloads`) and the server's own files (`docker/state`) live on the host and are untouched —
+they're bind mounts, not part of the image.
 
-If you set up before the grid folder existed and never made `docker/state` yourself, an upgrade is
-where you'll notice it: the grid has been failing to save the whole time. Run `mkdir -p downloads
-state` once (inside `docker`), then `sudo chown 1000:1000 downloads state` if Compose had already
-created them as root, and `docker compose up -d` again.
+Restarting or recreating the container does empty the queue, the done list and the links box's draft:
+all three are held in the server's memory and nothing about them is written to disk. Your downloaded
+files are unaffected. See [the state folder](#the-state-folder).
 
 ---
 
@@ -170,23 +170,23 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 
 | | |
 | --- | --- |
-| Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and bind mounts at `/data/downloads` (saved clips) and `/data/state` (the clip grid) |
+| Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and bind mounts at `/data/downloads` (saved clips) and `/data/state` (the server's own files) |
 | Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
 | Network | the app listens on `0.0.0.0` *inside* the container, and the published port is bound to whatever `BIND_ADDRESS` says — defaulted to `127.0.0.1` in the `ports:` line, so only your own machine can reach it |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
-The app writes to `/tmp` (the guest-token cache and the failed-page dump), to `/data/downloads` (the
-downloaded clips) and to `/data/state` (the clip grid). Both `/data` folders are bind-mounted from
-`docker/downloads` and `docker/state` on the host, so your clips and your grid survive the container
+The app writes to `/tmp` (the guest-token cache and the failed-page dump) and to `/data/downloads` (the
+downloaded clips). Both `/data` folders are bind-mounted from
+`docker/downloads` and `docker/state` on the host, so your clips survive the container
 and you can open the clips directly. The host folders have to be writable by the uid the container runs
 as — 1000 unless you built the image with different ids, see
 [Running as your own user](#running-as-your-own-user). **Create them yourself before the first
 `up`** (`mkdir -p downloads state`, run inside `docker`): Compose does create a missing folder, but it
 creates it as **root**, and the app runs as uid 1000 — so a folder Compose made for you can't be
-written by the app, and the grid never saves. If you've already hit that, `sudo chown 1000:1000
-docker/downloads docker/state` fixes both. The
+written by the app, and anything the server wants to save there fails. If you've already hit that,
+`sudo chown 1000:1000 docker/downloads docker/state` fixes both. The
 memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams to
 disk in bounded pieces.
 
@@ -204,6 +204,23 @@ The healthcheck lives in the image (`HEALTHCHECK` in the `Dockerfile`) rather th
 file, so it applies to `docker run` too, and there's only one copy to keep correct. It uses Node's own `fetch` instead of `wget`, so it depends on the runtime and not on
 whatever shell tools the base image ships, and it requests `/` — which proves static serving works,
 not just that the socket is open.
+
+---
+
+## The state folder
+
+`docker/state` (mounted in the container as `/data/state`, and `DATA_DIR` outside Docker) is where the
+server keeps its own files, kept apart from `docker/downloads` so clearing one doesn't touch the other.
+
+**Nothing is written there today.** The clip queue, the "Done this session" list and the links box's
+draft are all held in the server's memory, and nothing about them is written to disk — so restarting
+the container empties all three, and reloading the page does not. That's deliberate: a queue is a few
+minutes of work whose cost of losing is re-pasting a link, and the alternative is a file that outlives
+the machine it was meant for. See [How it works](how-it-works.md#the-queue).
+
+The folder and its bind mount stay because a settings file is going to live there. Until then it's
+empty, and `mkdir -p downloads state` is still worth running before the first `up` so the folder is
+yours rather than root's.
 
 ---
 
