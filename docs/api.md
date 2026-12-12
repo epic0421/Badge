@@ -25,6 +25,7 @@ as `{"error":"…"}`.
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
+| `GET` | `/retry` | The clips the last finished save failed to write |
 | `GET` | `/collection` | The clip grid on screen |
 | `POST` | `/collection` | Change it with one operation: add, remove, select or sizes |
 | `DELETE` | `/collection` | Empty it |
@@ -632,6 +633,49 @@ because there's only ever one batch and reading about the wrong one costs nothin
 
 ---
 
+## `GET /retry`
+
+```bash
+curl http://localhost:21475/retry
+{"clips":[{"link":"https://medal.tv/clips/abc","url":"https://cdn.medal.tv/…","title":"Clip"}],"permanent":0,"job":"4f2c…"}
+```
+
+The clips the last save **to finish** tried and did not write — what the page's **Retry N failed**
+button offers back. There is nothing to post or delete here: a new accepted save supersedes the answer,
+and emptying the grid clears it, so a third way to say the same thing would only be a way to get the
+three out of step.
+
+It lives on the server rather than on the page because it's a fact about the *batch*, and a batch runs
+on the server's clock. It can finish with every tab closed, and a page that reopens an hour later still
+wants to be told which clips it owes another go for. A page-side list died with the tab, so the button —
+and the only record of what failed — vanished on a reload.
+
+| Field | Meaning |
+| --- | --- |
+| `clips` | Stored cards worth asking for again, in the batch's own order |
+| `permanent` | How many failures were left out because Medal refuses their link |
+| `job` | The batch they came from, or `""` when there's nothing to offer |
+
+`clips` is derived against the grid on every call, not stored, because "worth retrying" changes
+underneath it. A clip Medal refused outright (`linkFailed` with no url) is a guaranteed second failure,
+so it's counted in `permanent` rather than offered — but if the [link walk](#post-links) has since won a
+url for it, `stampUrl` clears the refusal and the clip is offered again. A failed clip that has since
+left the grid is still offered, rebuilt from the card the batch was working from: it's the clip the user
+pressed Download on, and that card carries the url and metadata a retry needs.
+
+Three kinds of batch leave nothing to offer, and each for a reason worth stating:
+
+- one that **saved everything** — nothing failed;
+- one that was **cancelled** — it stopped early, so its unsaved clips may never have been reached, and
+  calling them "failed" would offer clips that were never attempted;
+- one that **never ran** (its output folder couldn't be created) — every clip failed for the same reason
+  the user can go and fix, and re-running the batch changes nothing until they do.
+
+The offer is held in memory, like the job registry it comes from. A restarted server has no last batch
+to speak of, and answering "nothing to retry" is honest rather than a claim about a batch it never saw.
+
+---
+
 ## `/collection`
 
 The clip grid the page is showing, held on the server. It's what makes a reload keep the tiles, and
@@ -686,6 +730,9 @@ stored grid, so once the grid is empty every request still to be made is spent o
 exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
 *owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
 all. The server is the only place that knows the grid is gone.
+
+It also drops the [Retry offer](#get-retry): the failed clips the button was offering were clips on
+this grid, so a page that re-read the offer after the clear would put deleted clips straight back.
 
 Two fields are the server's to write, not the page's, because both cost something to rediscover:
 `savedAs`/`savedAt`, stamped as each file lands in a finished batch, and `url`/`linkFailed`/

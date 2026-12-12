@@ -47,7 +47,6 @@ test("the fetch flow loads with no DOM and exposes the page's controls", () => {
 test("the save flow loads with no DOM and exposes the page's controls", () => {
   const store = freshStore();
   const save = createSaveFlow({ store, grid: {}, selectedClips: () => [] });
-  assert.deepEqual(save.retryableClips(), [], "a fresh flow offers nothing to retry");
   assert.equal(store.get("saving"), false, "a fresh flow is not mid-save");
   for (const fn of [
     "onSaveClicked",
@@ -57,7 +56,7 @@ test("the save flow loads with no DOM and exposes the page's controls", () => {
     "startJobWatch",
     "stopJobWatch",
     "refreshJobWatches",
-    "resetRetry",
+    "refreshRetry",
   ]) {
     assert.equal(typeof save[fn], "function", `${fn} must be callable`);
   }
@@ -67,7 +66,7 @@ test("the two flows share one store and no longer reach each other", () => {
   const store = freshStore();
   // Built in either order, with no lazy arrow between them: the only thing they share is the store.
   const save = createSaveFlow({ store, grid: {}, selectedClips: () => [] });
-  const fetch = createFetchFlow({ store, grid: {}, resetRetry: () => save.resetRetry() });
+  const fetch = createFetchFlow({ store, grid: {} });
 
   // A flag one flow owns is not disturbed by the other being built or torn down.
   store.set({ fetching: true });
