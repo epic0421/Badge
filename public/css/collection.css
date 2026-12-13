@@ -442,5 +442,10 @@
 /* The clear never breaks its own label across lines; the toggle's count does the wrapping instead. */
 #clear-done-button { flex: none; white-space: nowrap; }
 
-.done-hint { margin: 0.2rem 0 0.4rem; font-size: 0.8rem; color: var(--text-dim); }
+/*
+  The hint sits under the heading, and the clear hangs at the heading's right end. Rather than wrapping
+  the hint around the button, the line simply starts below it: the top margin is the button's height
+  plus a little air, so the sentence never runs up under a control.
+*/
+.done-hint { margin: 0.9rem 0 0.4rem; font-size: 0.8rem; color: var(--text-dim); }
 .done-hint b { color: var(--text); font-weight: 600; }
