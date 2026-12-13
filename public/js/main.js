@@ -524,16 +524,6 @@ async function removeFailed() {
   await adoptStoredCollection();
 }
 
-/**
- * "Start a new queue" — the clear the finished card offers, plus putting the caret where the user is
- * about to type. The links box is emptied by "Clear text", not here: whoever wrote this card may well
- * have a second paste still in it.
- */
-async function startNewQueue() {
-  await onClearQueueClicked();
-  linksBox.focus();
-}
-
 // ---- Page setup ----
 
 addButton.onclick = fetchFlow.onFetchClicked;
@@ -544,7 +534,6 @@ elements.clearQueueButton.onclick = () => void onClearQueueClicked();
 elements.bulkRetry.onclick = () => retryFailed();
 elements.bulkRemove.onclick = () => void removeFailed();
 elements.finishedRetry.onclick = () => retryFailed();
-elements.finishedNew.onclick = () => void startNewQueue();
 selectAll.onchange = () => setAllSelected(selectAll.checked);
 
 /** The links box grows and shrinks to fit exactly what's typed or pasted — it never scrolls. */

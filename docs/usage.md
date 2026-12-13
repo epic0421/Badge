@@ -341,10 +341,10 @@ once the queue and the done list together are back under 5,000.
 
 When a save finishes with nothing left ticked, a card appears above the list saying what got saved
 (`23 clips saved · 1 failed · 1.2 GB in total`) and where it went, with **Retry N failed** when the
-queue still holds failures and **Start a new queue** (which empties the queue and puts the cursor back
-in the links box, leaving **Done this session** alone). It's a state rather than a celebration, so it
+queue still holds failures. It's a state rather than a celebration, so it
 uses the same surface as every other panel; it disappears the moment there's something for a
-**Download** press to act on.
+**Download** press to act on, and the × at its right end stands it down when you just want it off the
+screen — it comes back the next time there's nothing ticked and something saved.
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the queue comes back with it.
