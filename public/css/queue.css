@@ -164,14 +164,14 @@
 .row > .cell-size { justify-content: flex-start; }
 .row > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
 
-/* The tick box is 20px, centred in a 44px-tall cell so the cell is what a thumb has to hit. The row's
+/* The tick box is 22px, centred in a 44px-tall cell so the cell is what a thumb has to hit. The row's
    remove button is smaller than that — see .row-action. */
 .row-check {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
@@ -194,8 +194,8 @@
   appearance: none;
   -webkit-appearance: none;
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
