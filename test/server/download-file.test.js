@@ -28,7 +28,7 @@ function stubFetch(makeResponse) {
   return { asked, restore: () => (globalThis.fetch = original) };
 }
 
-const { saveClip, uniqueFileName } = await import("../../src/jobs/download-file.js");
+const { saveClip, uniqueFileName, profileDirs } = await import("../../src/jobs/download-file.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 /**
@@ -194,4 +194,49 @@ test("a clip field can't escape the output folder", () => {
   // Only the final path component survives, so the worst a hostile title can do is name itself.
   assert.equal(name, "passwd.mp4");
   assert.ok(!name.includes("/"));
+});
+
+// ---- profileDirs ----
+
+test("a single-profile batch is not split into subfolders", () => {
+  // One uploader is the common case, and a folder holding one profile's files is just a folder nobody
+  // asked to open. The dated folder itself is the layout.
+  const dirs = profileDirs([{ username: "alice" }, { username: "alice" }]);
+  assert.equal(dirs.size, 0);
+});
+
+test("a batch with no uploader at all is not split", () => {
+  const dirs = profileDirs([{ username: "" }, { title: "no uploader field" }]);
+  assert.equal(dirs.size, 0);
+});
+
+test("a multi-profile batch gives each uploader their own subfolder", () => {
+  const dirs = profileDirs([{ username: "alice" }, { username: "bob" }, { username: "alice" }]);
+  assert.deepEqual(dirs.get(0), "alice");
+  assert.deepEqual(dirs.get(1), "bob");
+  assert.deepEqual(dirs.get(2), "alice", "the same uploader shares one folder");
+});
+
+test("a clip with no uploader in a split batch stays in the dated folder", () => {
+  // It can't be attributed to any profile, so it isn't filed under a guess.
+  const dirs = profileDirs([{ username: "alice" }, { username: "bob" }, { username: "" }]);
+  assert.deepEqual(dirs.get(0), "alice");
+  assert.deepEqual(dirs.get(1), "bob");
+  assert.equal(dirs.has(2), false, "the uploader-less clip gets no subfolder");
+});
+
+test("two uploaders whose names clean to the same folder don't collide", () => {
+  // `clean` drops punctuation, so "jo.hn" and "john" would otherwise file over each other.
+  const dirs = profileDirs([{ username: "jo.hn" }, { username: "john" }, { username: "jane" }]);
+  const names = [dirs.get(0), dirs.get(1)];
+  assert.notEqual(names[0], names[1], "the two uploaders get different folders");
+  assert.ok(names.includes("john"), "one keeps the clean name");
+  assert.ok(names.some((n) => /^john_\d$/.test(n)), "the other gets a numeric suffix");
+});
+
+test("a hostile uploader name can't escape the dated folder", () => {
+  const dirs = profileDirs([{ username: "../../../../etc/pwned" }, { username: "bob" }]);
+  const name = dirs.get(0);
+  assert.ok(!name.includes("/"), "no path separators survive");
+  assert.ok(!name.includes(".."), "no traversal");
 });

@@ -20,6 +20,8 @@
 // than being told.
 
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
 import { runPool } from "../utils/concurrency.js";
 import { buildFilename } from "../../shared/filename.js";
@@ -28,7 +30,7 @@ import { collectionStore } from "../collection/store.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
-import { batchOutputDir, saveClip, uniqueFileName } from "./download-file.js";
+import { batchOutputDir, saveClip, uniqueFileName, profileDirs } from "./download-file.js";
 import { createLogger, redactUrl } from "../log.js";
 
 const log = createLogger("batch");
@@ -75,7 +77,17 @@ function createJob(clips, timeZone) {
   // The template is read the moment the batch starts, not per clip: a batch that changed names
   // halfway through would file some clips under settings the user never pressed Download with.
   const settings = filenameSettings.get();
-  job.tasks = clips.map((clip, index) => ({ clip, index, fileName: uniqueFileName(buildFilename(clip, settings, job.timeZone), used) }));
+  // A batch that spans more than one profile files each uploader's clips into their own folder under
+  // the dated one. Computed once, here, so the split is decided by the batch's whole work list rather
+  // than clip by clip — and so the collision suffixes (`_1`, `_2`) are assigned serially, the same way
+  // the filenames are. Empty when there's nothing to split.
+  const subDirs = profileDirs(clips);
+  job.tasks = clips.map((clip, index) => ({
+    clip,
+    index,
+    subDir: subDirs.get(index) ?? "",
+    fileName: uniqueFileName(buildFilename(clip, settings, job.timeZone), used),
+  }));
   job.total = clips.length;
   job.done = 0;
   job.failed = 0;
@@ -235,11 +247,18 @@ async function runTask(job, task, dir) {
   const progress = makeProgressReporter(job, index, fileName);
   const { signal } = job.controller;
 
+  // A multi-profile batch files this clip under its uploader's folder; a flat batch (or a clip with
+  // no uploader in a split one) writes straight into the dated folder. The folder is made here, just
+  // before the write, so a batch that never reaches a clip never leaves an empty folder behind — and
+  // inside the `try`, so a folder that can't be made fails this clip rather than the whole batch.
+  const clipDir = task.subDir ? path.join(dir, task.subDir) : dir;
+
   track(job, { index, name: clip.title, file: fileName, status: "start" });
   log.debug("clip started", { job: job.id, index, file: fileName });
   const startedAt = Date.now();
   try {
-    const bytes = await saveClip(clip, { fileName, dir, index, signal, onProgress: progress, log, context: { job: job.id } });
+    if (task.subDir) await fs.promises.mkdir(clipDir, { recursive: true });
+    const bytes = await saveClip(clip, { fileName, dir: clipDir, index, signal, onProgress: progress, log, context: { job: job.id } });
 
     job.done += 1;
     // Recorded on the task so the snapshot can echo it, which is how a page learns this clip is
