@@ -772,10 +772,18 @@ export function createRenderer({ state }) {
    * A save freezes the rows because it's writing into clips the user is looking at. A lookup is
    * *adding* clips, and the cards it brings in are the thing the user is watching — so its only
    * effect is on the bar's buttons: you can't start a batch over a queue that's still being written.
+   *
+   * The Download button is taken out of the bar outright rather than left there greyed. A disabled
+   * button still occupies its slot and still reads as the bar's primary action, so a lookup left a
+   * dead button next to a live "Cancel lookup" — two buttons, one of which couldn't be pressed for a
+   * reason the screen never stated. Hiding it leaves the bar's one live control unopposed, and it comes
+   * straight back when the lookup lands. A save and a lookup can't run at once (each flow refuses to
+   * start while the other's flag is set), so this never races the "Cancel download" state.
    */
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
+    elements.downloadButton.hidden = fetching;
     syncSelection();
   }
 

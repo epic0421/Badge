@@ -112,8 +112,11 @@
    column would make the two lists' rows sit at different x's. The last column is `auto` rather than a
    fixed width because a queue row holds one square button and a done row holds a word and a square
    button: every column before it is fixed, so both lists still line up on the left and on the numbers. */
+/* The thumbnail column is 84px for a 76px thumb: the extra is the air between the thumb and the title,
+   which a column cut to the thumb's own width left at nothing. The tick column gets its air from
+   `.cell-select`'s right padding instead, because that column is wider than the box it holds. */
 .list-head,
-.row { display: grid; grid-template-columns: 2.5rem 76px minmax(0, 1fr) 5.5rem 7.5rem auto; align-items: center; }
+.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem auto; align-items: center; }
 .list-head {
   margin-top: 0.9rem;
   /* 1px, not the rows' 0.35rem: a row's grid is inset by its own 1px border, and the header's cells
@@ -165,7 +168,7 @@
 .row.selected { background: var(--accent-tint); border-color: rgba(203, 246, 68, 0.4); }
 .row.failed { border-color: rgba(255, 107, 107, 0.4); }
 .row > .cell { display: flex; align-items: center; gap: 0.6rem; min-width: 0; padding: 0.4rem 0.35rem; }
-.row > .cell-select { justify-content: center; padding-left: 0.5rem; }
+.row > .cell-select { justify-content: center; padding-left: 0.5rem; padding-right: 0.55rem; }
 .row > .cell-thumb { padding-left: 0; }
 .row > .cell-text { flex-direction: column; align-items: flex-start; gap: 0.1rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
 /* Left, to sit under the Size header. The header was moved left first and the numbers stayed right,
@@ -173,8 +176,8 @@
 .row > .cell-size { justify-content: flex-start; }
 .row > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
 
-/* The tick box and the remove button are both 44px to hit; the box itself is 20px, centred in a
-   44px-tall cell. */
+/* The tick box is 20px, centred in a 44px-tall cell so the cell is what a thumb has to hit. The row's
+   remove button is smaller than that — see .row-action. */
 .row-check {
   appearance: none;
   -webkit-appearance: none;
@@ -276,18 +279,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--tap);
-  height: var(--tap);
+  width: 32px;
+  height: 32px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: transparent;
   color: var(--text-dim);
   cursor: pointer;
 }
-.row-action:hover:not(:disabled) { color: var(--text); background: var(--danger-ink); border-color: var(--danger); }
+/* Removing a clip is not a destructive act — the file stays on disk, and the clip can be re-added — so
+   the button doesn't wear the red that means "stop". It takes the same neutral lift as every other
+   icon button; the round shape and the X are enough to say what it does. */
+.row-action:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
 .row-action:disabled { opacity: 0.45; cursor: not-allowed; }
-/* "Download again" is a word, not an icon, so it sits beside the 44px square rather than in it. */
+/* "Download again" is a word, not an icon, so it sits beside the round remove button rather than in it. */
 .row-again {
   min-height: 36px;
   padding: 0 0.6rem;
