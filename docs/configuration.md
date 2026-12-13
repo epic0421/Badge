@@ -20,23 +20,23 @@ slower to diagnose than a process that exits and says why. Delete the line inste
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
 
-Rows are in alphabetical order. The "In `.env.example`" column marks the settings the example file
-ships with.
+Rows are in alphabetical order. The "In `.env.example`" column shows how each setting appears in the
+example file: ✅ a live line, or 💬 commented out with its default (uncomment to change).
 
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
 | `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
-| `BUFFER_BYTES` | `50331648` (48 MB) | ❌ | Ceiling on pieces downloaded but not yet handed to the browser. |
-| `CDN_CONNECTIONS` | `8` | ❌ | Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). |
-| `DATA_DIR` | `<app>/data` | ❌ | Where the server keeps its own files, separate from the clips. Today that's one file, `settings.json`, holding the filename template the Settings drawer edits; it survives a restart, unlike the queue and the links box's draft, which are held in memory. Separate from `OUTPUT_DIR` so clearing your clips doesn't touch the server's own files, or vice versa. The Docker image sets this to `/data/state`, bind-mounted from `docker/state` on the host. |
-| `DEBUG_DIR` | `<tmpdir>/badge-debug` | ❌ | Where a page that failed to parse is written. |
-| `FETCH_TIMEOUT_MS` | `20000` | ❌ | How long Medal may take to answer before a request gives up. |
-| `HOST` | `127.0.0.1` | ❌ | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
-| `LOG_LEVEL` | `info` | ❌ | How much the server logs. See [Logging](#logging). |
-| `LOOKAHEAD` | `8` | ❌ | How many byte-range pieces of one clip are fetched ahead of the browser. |
-| `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
+| `BUFFER_BYTES` | `50331648` (48 MB) | 💬 | Ceiling on pieces downloaded but not yet handed to the browser. |
+| `CDN_CONNECTIONS` | `8` | 💬 | Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). |
+| `DATA_DIR` | `<app>/data` | 💬 | Where the server keeps its own files, separate from the clips. Today that's one file, `settings.json`, holding the filename template the Settings drawer edits; it survives a restart, unlike the queue and the links box's draft, which are held in memory. Separate from `OUTPUT_DIR` so clearing your clips doesn't touch the server's own files, or vice versa. The Docker image sets this to `/data/state`, bind-mounted from `docker/state` on the host. |
+| `DEBUG_DIR` | `<tmpdir>/badge-debug` | 💬 | Where a page that failed to parse is written. |
+| `FETCH_TIMEOUT_MS` | `20000` | 💬 | How long Medal may take to answer before a request gives up. |
+| `HOST` | `127.0.0.1` | 💬 | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
+| `LOG_LEVEL` | `info` | 💬 | How much the server logs. See [Logging](#logging). |
+| `LOOKAHEAD` | `8` | 💬 | How many byte-range pieces of one clip are fetched ahead of the browser. |
+| `OUTPUT_DIR` | `<app>/downloads` | 💬 | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `PORT` | `21475` | ✅ | Port to listen on. |
-| `SAVE_CONCURRENCY` | `4` | ❌ | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
+| `SAVE_CONCURRENCY` | `4` | 💬 | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
 | `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it uses for file dates and the batch folder stamp when the browser sends no timezone name. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
 | `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
 
@@ -50,9 +50,11 @@ so a missing or half-edited `.env` comes up loopback-only rather than publishing
 Widen it only behind a reverse proxy with auth; see [Security](security.md#what-this-does-not-do).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
-— and it *overrides* the image's own default. The remaining settings are measured defaults that
-rarely want touching, so they stay out of the example file. To change one under Docker, add it to
-`.env`.
+— and it *overrides* the image's own default. Every setting ships in the example file, the optional
+ones commented out beside their defaults, so changing one is just uncommenting it. Two of them want
+care under Docker: `HOST` and `DATA_DIR` are already set by the image to values the container needs
+(`0.0.0.0` so the published port works, and the bind-mounted `/data/state`), so uncommenting them is
+only for running without Docker — see their notes in `.env.example`.
 
 ---
 
@@ -72,8 +74,9 @@ server pushes at Medal's CDN. The defaults come from measurement, not guesswork:
 Raising these is only worth trying on a link faster than Medal's own throttle. See
 [Downloading](how-it-works.md#downloading).
 
-None of them are in `.env.example`, so a container keeps their defaults. To change one under Docker,
-add it to `.env` — for example `CDN_CONNECTIONS=16` — and restart the container.
+All three ship commented out in `.env.example`, so a container keeps their defaults until you
+uncomment one. To change one under Docker, uncomment it in `.env` — for example `CDN_CONNECTIONS=16` —
+and restart the container.
 
 ---
 
@@ -105,8 +108,8 @@ of a Medal page can never be served to a browser.
 The default lives in the system temp dir so it works when the app directory is mounted read-only,
 as it is in the [Docker setup](deployment.md).
 
-`DEBUG_DIR` is not in `.env.example`, so under Docker the default applies unless you add it to
-`.env`. If you do, keep it under `/tmp`: the container's root filesystem is read-only and only
+`DEBUG_DIR` ships commented out in `.env.example`, so under Docker the default applies until you
+uncomment it. If you do, keep it under `/tmp`: the container's root filesystem is read-only and only
 `/tmp` (a `tmpfs`) and the bind-mounted output folder are writable, so a path outside them fails to
 write — and fails quietly, since a dump is a debugging convenience rather than a request path.
 
