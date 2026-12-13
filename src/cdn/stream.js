@@ -13,6 +13,7 @@ import fs from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS, MAX_BUFFERED_BYTES } from "../config.js";
 import { fetchVideo, fetchRange, withCdnSlot } from "./client.js";
+import { drainBody } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
 
 const log = createLogger("cdn");
@@ -42,7 +43,7 @@ export async function probeTotal(target, signal) {
       const match = /\/(\d+)\s*$/.exec(upstream.headers.get("content-range") || "");
       return match ? Number(match[1]) : 0;
     } finally {
-      await upstream.body?.cancel().catch(() => {});
+      await drainBody(upstream);
     }
   }, signal);
 }
@@ -245,10 +246,24 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
 
   return withCdnSlot(async () => {
     const upstream = await fetchVideo(target, undefined, signal);
-    if (upstream.status >= 400) {
-      await upstream.body?.cancel().catch(() => {});
+    // Only a whole file may be written. `fetchVideo` follows the redirects it will follow, so
+    // anything still 3xx here is a hop with no Location to follow; 204 says "there's no body"; and
+    // a 4xx/5xx is an error page whose few hundred bytes would land as a playable-looking clip.
+    // Every one of them used to reach the writer as a short file that was then renamed into place
+    // and reported to the user as saved.
+    if (upstream.status !== 200) {
+      await drainBody(upstream);
       throw new Error(`CDN responded ${upstream.status}`);
     }
-    return writeChunksToFile(bodyChunks(upstream, signal), filePath, signal, onProgress, total);
+    // The CDN's own statement of the file's length, which unlike the page's claim arrived with these
+    // bytes. A truncated body — a proxy that gave up, a CDN that closed the stream early — otherwise
+    // looks exactly like a short clip, and a short clip is what gets renamed and counted as done.
+    const stated = Number(upstream.headers.get("content-length"));
+    const expected = Number.isFinite(stated) && stated > 0 ? stated : null;
+    const written = await writeChunksToFile(bodyChunks(upstream, signal), filePath, signal, onProgress, expected ?? total);
+    if (expected !== null && written !== expected) {
+      throw new Error(`CDN sent ${written} of ${expected} bytes for this clip`);
+    }
+    return written;
   }, signal);
 }
