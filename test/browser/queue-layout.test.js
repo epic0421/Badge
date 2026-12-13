@@ -419,9 +419,16 @@ test("the finished card is dismissed, not answered with a queue-clearing button"
 
   // Dismissing is a hide, not a dismissal forever: the card is a state, so it comes back the next time
   // the state is worth showing.
-  assert.match(RENDER, /let finishedDismissed = false;/);
-  assert.match(RENDER, /function renderFinished\(\) \{[\s\S]*?if \(!show\) finishedDismissed = false;\n\s*elements\.finished\.hidden = !show \|\| finishedDismissed;/);
+  assert.match(RENDER, /let finishedDismissed = readFinishedDismissed\(\);/);
+  assert.match(
+    RENDER,
+    /function renderFinished\(\) \{[\s\S]*?if \(!show\) \{[\s\S]*?if \(finishedDismissed\) \{\n\s*finishedDismissed = false;\n\s*writeFinishedDismissed\(false\);[\s\S]*?elements\.finished\.hidden = !show \|\| finishedDismissed;/,
+  );
   assert.match(RENDER, /elements\.finishedClose\.onclick = dismissFinished;/);
+  // The dismissal survives a reload: it's read from and written to `sessionStorage`, so a refresh of
+  // the same tab doesn't re-show a card the user already closed.
+  assert.match(RENDER, /const FINISHED_DISMISSED_KEY = "medal\.finishedDismissed";/);
+  assert.match(RENDER, /function dismissFinished\(\) \{\n\s*finishedDismissed = true;\n\s*writeFinishedDismissed\(true\);/);
 });
 
 // ---- clearing the done list ----
