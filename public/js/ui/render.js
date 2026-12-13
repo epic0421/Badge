@@ -540,8 +540,8 @@ export function createRenderer({ state }) {
 
     const size = clip.sizeBytes ? formatBytes(clip.sizeBytes) : "";
     const counting = !clip.sizeBytes && !clip.sizeProbed;
-    entry.sizeEl.textContent = size || (counting ? "counting" : "");
-    entry.sizeEl.classList.toggle("counting", counting && !size);
+    entry.sizeEl.textContent = size || (counting ? "calculating" : "");
+    entry.sizeEl.classList.toggle("calculating", counting && !size);
     entry.inlineSize.textContent = size;
 
     const sub = subLine(clip, entry.mode);
