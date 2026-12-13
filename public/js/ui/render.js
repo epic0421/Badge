@@ -134,6 +134,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
     doneSection: document.getElementById("done-section"),
     doneToggle: document.getElementById("done-toggle"),
+    doneHead: document.getElementById("done-head"),
     doneBody: document.getElementById("done-body"),
     doneCount: document.getElementById("done-count"),
     doneList: document.getElementById("done-list"),
@@ -626,11 +627,38 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     entry.retryLink.disabled = busy;
     entry.retryDownload.hidden = !retryable;
     entry.retryDownload.disabled = busy;
+    // A repaint can be the thing that shows or hides a word button, and the column's width is a
+    // property of the whole list. `isConnected` skips the pass `renderRow` makes before the row has
+    // been appended — both lists' builders size the column once their new rows are all in place.
+    if (entry.row.isConnected) syncActionColumns();
   }
 
   /** Repaints every row the page is holding. Cheap: it's twelve rows, not the whole queue. */
   function repaintRows() {
     for (const [clip, entry] of rows) paintRow(clip, entry);
+    syncActionColumns();
+  }
+
+  /**
+   * Gives the action column the width the buttons it's actually holding need.
+   *
+   * The column is a fixed width rather than `auto` so Size and State sit under the header's labels
+   * whatever a row happens to be showing. But a row carrying a word — "Ask again", "Try again",
+   * "Download again" — genuinely needs the room, and the only flexible column is the title, so a
+   * per-row width would take it out of that row's title and slide its two numbers left of the labels
+   * above them. Hence the class on the head and the whole list at once, and hence this call after
+   * anything that can show or hide one of those buttons.
+   */
+  function syncActionColumn(head, list) {
+    if (!head || !list) return;
+    const wide = Boolean(list.querySelector(".row-again:not([hidden])"));
+    head.classList.toggle("actions-wide", wide);
+    list.classList.toggle("actions-wide", wide);
+  }
+
+  function syncActionColumns() {
+    syncActionColumn(elements.listHead, elements.clipsList);
+    syncActionColumn(elements.doneHead, elements.doneList);
   }
 
   // ---- the summary, the chips and the bar ----
@@ -1244,6 +1272,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       if (entry.mode === "done") rows.delete(clip);
     });
     elements.doneList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "done")));
+    syncActionColumns();
     renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, pageClips.length, ordered.length, donePage);
   }
 
@@ -1323,6 +1352,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const start = page * PAGE_SIZE;
     const pageClips = visible.slice(start, start + PAGE_SIZE);
     elements.clipsList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "queue")));
+    syncActionColumns();
 
     const hasRows = visible.length > 0;
     elements.listHead.hidden = !hasRows;
