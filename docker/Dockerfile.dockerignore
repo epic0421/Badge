@@ -17,11 +17,6 @@ npm-debug.log*
 # otherwise bake it in.
 docker/
 
-# Left over from when the Dockerfile lived at the root; harmless, and they'd catch a stray
-# root-level copy if one ever reappeared.
-Dockerfile
-docker-compose.yml
-
 # None of these are read at runtime: the app has no build step, so the editor's type-checking config
 # and the project's prose and tests have nothing to do in the image.
 README.md
@@ -42,8 +37,6 @@ downloads/
 
 # The server's own state folder, which holds one file: `settings.json`, the filename template. The
 # clip queue is *not* in it — that's memory only, and a restart empties it (see
-# src/collection/store.js). Defaults to ./data outside Docker and ./docker/state (bind-mounted to
-# /data/state) inside it; the latter is already covered by `docker/` above, but both are spelled out
-# to match `.gitignore`. Runtime data, never part of the image.
+# src/collection/store.js). Only the outside-Docker default needs listing: inside Docker the folder is
+# ./docker/state, which `docker/` above already covers. Runtime data, never part of the image.
 data/
-docker/state/
