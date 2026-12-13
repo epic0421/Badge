@@ -149,10 +149,10 @@ rather than as a broken mapping.
 authentication, so that one value decides whether only your own machine can reach Badge or the whole
 LAN can. `.env.example` ships it as `127.0.0.1`.
 
-Both it and `PORT` are defaulted in the `ports:` line itself (`${BIND_ADDRESS:-127.0.0.1}` and
-`${PORT:-21475}`), so a missing or half-edited `.env` comes up loopback-only rather than open to the
-network — the safe way for the two settings that decide reachability to fail. Check
-`docker compose config` if you're unsure which interface you're on.
+Neither it nor `PORT` has a fallback in the `ports:` line, so both must be set. A missing `PORT`
+fails outright with `no port specified`, but a missing `BIND_ADDRESS` publishes on every interface —
+open to the network — so keep it set. Check `docker compose config` if you're unsure which interface
+you're on.
 
 To reach Badge from the rest of your LAN, set the value in `.env` and put a reverse proxy with auth
 in front of it:
@@ -175,7 +175,7 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 | Filesystem | read-only root, `tmpfs` at `/tmp` (64 MB), and bind mounts at `/data/downloads` (saved clips) and `/data/state` (the server's own files) |
 | Privileges | runs as the image's `node` user (UID/GID `1000:1000` by default, renumberable at build time), all capabilities dropped, `no-new-privileges` |
 | Limits | 1 GB memory |
-| Network | the app listens on `0.0.0.0` *inside* the container, and the published port is bound to whatever `BIND_ADDRESS` says — defaulted to `127.0.0.1` in the `ports:` line, so only your own machine can reach it |
+| Network | the app listens on `0.0.0.0` *inside* the container, and the published port is bound to whatever `BIND_ADDRESS` says — `127.0.0.1` in `.env.example`, so only your own machine can reach it |
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 

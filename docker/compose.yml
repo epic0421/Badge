@@ -25,12 +25,12 @@ services:
     # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
     # 8080 while the container kept listening on the port in .env.
     #
-    # BIND_ADDRESS is the host interface the port is published on. Both sides default here, so a
-    # missing or half-edited `.env` comes up loopback-only rather than publishing on every interface
-    # with only a warning — the server has no login, so that's the safe way to fail. Widen it only
-    # behind an authenticating proxy.
+    # BIND_ADDRESS is the host interface the port is published on and PORT the port itself; both come
+    # from `.env` with no fallback here. A missing PORT fails outright (`no port specified`), but a
+    # missing BIND_ADDRESS publishes on every interface — the server has no login, so keep it set
+    # (127.0.0.1 keeps Badge to this machine). Widen it only behind an authenticating proxy.
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-21475}:${PORT:-21475}"
+      - "${BIND_ADDRESS}:${PORT}:${PORT}"
 
     # The only writable places besides /tmp. Relative to this file, so clips land in `docker/downloads`
     # and the server's own state in `docker/state`. Create both yourself (`mkdir -p downloads state`)
@@ -39,8 +39,8 @@ services:
     # queue is memory only and is *not* in `state`; `settings.json` (the filename template) is.
     # See docs/deployment.md.
     volumes:
-      - ./downloads:/data/downloads
       - ./state:/data/state
+      - ./downloads:/data/downloads
 
     # No `user:` line: the identity is baked into the image (PUID/PGID build args renumber the `node`
     # user), so a plain `docker run` gets it too. PUID/PGID are build settings, so setting them here
