@@ -123,10 +123,11 @@ mkdir -p downloads state
 docker compose -f compose.build.yml up --build
 ```
 
-The file holds five settings — `BIND_ADDRESS`, `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` — and
-each ships with a working value. The four the app reads must keep one: it refuses to start on a line
-that's present but blank, so to take a default instead, delete the line. `BIND_ADDRESS` is read by
-Compose rather than the app, so the app's rule doesn't apply to it — see its own section below.
+The file holds five live settings — `BIND_ADDRESS`, `PORT`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` —
+and each ships with a working value; the optional settings are there too, commented out beside their
+defaults. The four the app reads must keep one: it refuses to start on a line that's present but
+blank, so to take a default instead, delete the line. `BIND_ADDRESS` is read by Compose rather than
+the app, so the app's rule doesn't apply to it — see its own section below.
 Everything else, including where clips are written, already has a sensible default baked into the
 image. See [Configuration](configuration.md) for what each of the fourteen settings does and how to
 change one.
