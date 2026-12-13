@@ -111,6 +111,9 @@
   /* Stacked, the mark takes the top-left and the X the top-right, so nothing sits beside the X any
      more and the desktop's clearance for it just pushes the full-width button off the panel's edge. */
   .finished { flex-direction: column; padding-right: 1rem; }
+  /* Stacked, the cross axis is horizontal, so the desktop's vertical centring would shove the mark to
+     the middle of the panel's width; it goes back to the left edge with everything else. */
+  .finished-mark { align-self: flex-start; }
   .finished-actions { width: 100%; }
   .finished-actions .btn { flex: 1; }
 
