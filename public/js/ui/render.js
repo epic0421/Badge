@@ -26,6 +26,8 @@ const PAGE_SIZE = 12;
 
 /** The `sessionStorage` key holding whether the done section was left open. */
 const DONE_OPEN_KEY = "medal.doneOpen";
+/** The `sessionStorage` key holding whether the finished card was dismissed. */
+const FINISHED_DISMISSED_KEY = "medal.finishedDismissed";
 
 /** The state chips, in the order they're shown. */
 const CHIPS = [
@@ -1082,10 +1084,33 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // Set when the user dismisses the finished card. The card is a state, not a message, so it isn't
   // suppressed forever — the flag only hides it until the condition lapses and a later batch could
   // bring it back.
-  let finishedDismissed = false;
+  //
+  // It rides in `sessionStorage` so a dismissal survives a reload: the card is a summary of a batch
+  // that's already over, and a refresh that brought it back would be re-showing something the user
+  // already said they'd seen. Same reach as the done fold — a reload of the tab keeps it, a fresh tab
+  // starts undismissed — and reading it can throw in private mode, so a missing value just means the
+  // default: not dismissed.
+  let finishedDismissed = readFinishedDismissed();
+  function readFinishedDismissed() {
+    try {
+      return storage.getItem(FINISHED_DISMISSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+  function writeFinishedDismissed(value) {
+    try {
+      if (value) storage.setItem(FINISHED_DISMISSED_KEY, "1");
+      else storage.removeItem(FINISHED_DISMISSED_KEY);
+    } catch {
+      // A storage that refuses writes only costs the persistence; the in-memory flag still hides the
+      // card for this session.
+    }
+  }
 
   function dismissFinished() {
     finishedDismissed = true;
+    writeFinishedDismissed(true);
     renderFinished();
   }
 
@@ -1103,7 +1128,15 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function renderFinished() {
     const failed = failedClips();
     const show = finishedIsVisible();
-    if (!show) finishedDismissed = false;
+    if (!show) {
+      // The state the card reports has lapsed, so the dismissal is spent: a later batch that ends the
+      // same way should get its own card. Forget it in storage too, or a fresh tab would inherit a
+      // dismissal for a card that no longer exists.
+      if (finishedDismissed) {
+        finishedDismissed = false;
+        writeFinishedDismissed(false);
+      }
+    }
     elements.finished.hidden = !show || finishedDismissed;
     if (elements.finished.hidden) return;
 
