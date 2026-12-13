@@ -294,6 +294,17 @@ async function startSave(clips = selectedClips()) {
   // server stamp a mark onto a card that isn't there yet.
   await grid.flushPending();
 
+  // Stamp each clip with its position in the batch, which is the key the snapshot's `active` list
+  // uses. `clipState` can only call a clip "downloading" when its `index` matches an in-flight task,
+  // and the clips a Download press takes are the ones the user fetched — which carry no index. So
+  // without this the "Downloading" chip stayed at 0 (and no row wore its byte count) for a batch this
+  // page started itself, even though the resume path — which rebuilds the grid from the server's
+  // cards, and those *do* carry an index — got it right. The order is the batch's own: the server
+  // numbers the clips it's sent in the order it's sent them, and `clips` is that same array.
+  clips.forEach((clip, index) => {
+    clip.index = index;
+  });
+
   const progress = createProgress(clips.length, setProgress);
   const download = startDownload(clips, { onSnapshot: paintSnapshot(progress) });
   // Locked before the request goes out, so the button is "Cancel" the whole time and nothing else
