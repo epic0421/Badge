@@ -20,6 +20,7 @@
   --accent-tint: #28301a; /* faint lime wash for a chosen row */
   --danger: #ff6b6b;
   --danger-strong: #ff8585;
+  --danger-hover: #ffa3a3;
   --danger-ink: #2a0a0a;
   /* The one hue that isn't in the original set: "waiting on something" needs to read as neither
      the lime of progress nor the red of failure. */

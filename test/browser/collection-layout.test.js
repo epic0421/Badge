@@ -135,9 +135,21 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   // rather than two buttons where one is always dead.
   assert.match(RENDER, /function setSaveButtonMode\(mode\) \{/);
   assert.match(RENDER, /elements\.downloadLabel\.textContent = "Cancel download";/);
-  assert.match(RENDER, /elements\.downloadButton\.classList\.toggle\("danger-outline", cancel\);/);
+  assert.match(RENDER, /elements\.downloadButton\.classList\.toggle\("danger", cancel\);/);
+  // And it's built like the button it replaces: the same solid gradient and ink, only the hue swapped.
+  // An outline or a flat surface reads as a different kind of control, not the same one pointed back.
+  const danger = CONTROLS_CSS.slice(CONTROLS_CSS.indexOf(".btn.danger {"));
+  assert.match(danger, /background: linear-gradient\(180deg, var\(--danger-strong\), var\(--danger\)\); color: var\(--danger-ink\); font-weight: 650;/);
+  assert.match(danger, /:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/);
+  assert.doesNotMatch(CONTROLS_CSS, /danger-outline/, "…and there is no outline variant left to fall back to");
   // The count on the button is the count a press would take, so the two can't disagree.
   assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`;/);
+  // ...and it's written *below* the "a batch is running" return, not in `updateSummary` where it used
+  // to sit. A batch calls `updateSummary` through the size probes landing under it, and that rewrote
+  // "Cancel download" back to a Download label over a batch that was still running.
+  const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
+  assert.match(sync, /if \(saveMode === "cancel"\) return;[\s\S]*elements\.downloadLabel\.textContent =/);
+  assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderChips(")), /downloadLabel/);
   // A lookup gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
   assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
@@ -184,8 +196,9 @@ test("Size and State read left, like the columns before them", () => {
   // survived while doing nothing.
   assert.match(COLLECTION_CSS, /\.list-head > \.cell \{ display: flex;/);
   assert.match(COLLECTION_CSS, /\.list-head > \.cell-size,\n\.list-head > \.cell-state \{ justify-content: flex-start; \}/);
-  // The numbers underneath stay right-aligned so they still compare by magnitude.
-  assert.match(COLLECTION_CSS, /\.row > \.cell-size \{ justify-content: flex-end; \}/);
+  // ...and so do the numbers underneath them. They were right-aligned while the header was left, which
+  // left a column whose label and values started at opposite ends.
+  assert.match(COLLECTION_CSS, /\.row > \.cell-size \{ justify-content: flex-start; \}/);
 });
 
 test("a row's controls are 44px to hit and always visible", () => {
@@ -260,10 +273,36 @@ test("both lists page by twelve, each with its own counter", () => {
 });
 
 test("a pager hides when everything fits, and says what it's showing", () => {
-  assert.match(RENDER, /function renderPager\(nav, info, prev, next, shown, total, current\) \{\n\s*const show = total > PAGE_SIZE;\n\s*nav\.hidden = !show;/);
-  assert.match(RENDER, /info\.textContent = `Showing \$\{from \+ 1\} to \$\{from \+ shown\} of \$\{total\.toLocaleString\("en-US"\)\}`;/);
-  assert.match(RENDER, /prev\.disabled = current === 0;\n\s*next\.disabled = current >= Math\.ceil\(total \/ PAGE_SIZE\) - 1;/);
+  assert.match(RENDER, /function renderPager\(nav, info, prev, next, pages, shown, total, current\) \{\n\s*const show = total > PAGE_SIZE;\n\s*nav\.hidden = !show;/);
+  // The page you're on leads, because it's the fact you act on; the range is the fact you check it
+  // against, and you can see it by looking at the rows.
+  assert.match(RENDER, /info\.textContent = `Page \$\{current \+ 1\} of \$\{pageCount\.toLocaleString\("en-US"\)} · showing \$\{from \+ 1\}\\u2013\$\{from \+ shown\} of \$\{total\.toLocaleString\("en-US"\)\}`;/);
+  assert.match(RENDER, /prev\.disabled = current === 0;\n\s*next\.disabled = current >= pageCount - 1;/);
   assert.match(INDEX, /<nav id="done-pager" class="pager" aria-label="Done list pages" hidden>/);
+});
+
+test("the pagers offer the page numbers, not just Prev and Next", () => {
+  // 14 presses of Next to reach page 13 of a 167-clip queue is the reason these exist.
+  assert.match(INDEX, /<div id="pager-pages" class="pager-pages" role="group" aria-label="Go to page"><\/div>/);
+  assert.match(INDEX, /<div id="done-pager-pages" class="pager-pages" role="group" aria-label="Go to page"><\/div>/);
+  assert.match(RENDER, /const pageCount = Math\.ceil\(total \/ PAGE_SIZE\);/);
+  // The page you're on is painted, not offered.
+  assert.match(RENDER, /if \(index === current\) button\.setAttribute\("aria-current", "page"\);\n\s*else button\.onclick = \(\) => onPageChosen\(pages, index\);/);
+  // Both pagers are drawn by the same function, so a click has to be matched back to its own counter.
+  assert.match(RENDER, /function onPageChosen\(pages, index\) \{\n\s*if \(pages === elements\.pagerPages\) applyPage\(index, true\);\n\s*else applyDonePage\(index\);\n\s*\}/);
+});
+
+test("the page numbers fold, and never fold the front of the run", () => {
+  const fn = /function pageSlots\(current, pageCount\) \{[\s\S]*?\n  \}/.exec(RENDER)[0];
+  // eslint-disable-next-line no-new-func -- the extracted helper is pure, so it can be evaluated here
+  const pageSlots = new Function(`${fn}; return pageSlots;`)();
+  assert.deepEqual(pageSlots(0, 14), [0, 1, 2, null, 13], "page 1 never opens with an ellipsis — the run always starts at 1");
+  assert.deepEqual(pageSlots(6, 14), [0, null, 4, 5, 6, 7, 8, null, 13]);
+  // A gap of exactly one page is worth more as the page than as a fold.
+  assert.deepEqual(pageSlots(3, 7), [0, 1, 2, 3, 4, 5, 6], "a short queue is just the numbers");
+  assert.deepEqual(pageSlots(0, 1), [0]);
+  // The current page's neighbours are always there, so you can always step one way by hand.
+  assert.ok(pageSlots(40, 84).includes(41) && pageSlots(40, 84).includes(39));
 });
 
 test("a narrower view resets to the first page", () => {
@@ -307,7 +346,10 @@ test("the finished card is a state, not a celebration", () => {
   assert.match(block, /border:\s*1px solid var\(--border-strong\);/);
   assert.doesNotMatch(block, /accent|danger|--warn/, "a tinted card would be the loudest thing on the page");
   // "Nothing left to do" means nothing *ticked*, not an empty queue.
-  assert.match(RENDER, /const show = state\.done\.length > 0 && chosen\.length === 0;/);
+  assert.match(RENDER, /function finishedIsVisible\(\) \{[\s\S]*?return state\.done\.length > 0 && chosen\.length === 0;/);
+  // The empty-queue panel stands down when the card is up. "Done this session" outlives the queue, so
+  // clearing it used to stack two panels that both said "nothing queued".
+  assert.match(RENDER, /elements\.emptyState\.hidden = filtered \? false : total > 0 \|\| finishedIsVisible\(\);/);
   // Only the numbers the page actually has.
   assert.match(RENDER, /if \(failed\.length\) parts\.push\(`\$\{failed\.length\} failed`\);/);
   assert.match(RENDER, /if \(size\) parts\.push\(`\$\{formatBytes\(size\)\} in total`\);/);
@@ -374,17 +416,35 @@ test("the phone row is checkbox, text, remove — with the badge and size moved 
   const hidden = /\.list-head \.cell-thumb,\n\s*\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-thumb,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
   assert.ok(hidden, "the thumbnail, size and state columns are dropped below 640px — in both lists");
   assert.match(phone, /\.row-inline \{ display: flex; \}/);
-  // The inline line only exists below 640px, and is hidden by an explicit rule above it rather than
-  // by never being painted.
+  // The inline line only exists below 640px, and is hidden by an explicit rule *above* the media query
+  // rather than by never being painted. Both rules are `.row-inline`, so the later one wins: declared
+  // after the media query, the base `display: none` switched the phone's second line off again and the
+  // badge and the size vanished.
+  const base = RESPONSIVE_CSS.indexOf(".row-inline { display: none;");
+  const query = RESPONSIVE_CSS.indexOf("@media (max-width: 640px)");
+  assert.ok(base !== -1, "there is a base rule hiding the inline line");
+  assert.ok(base < query, "the base rule must come before the media query that switches it on");
   assert.match(RESPONSIVE_CSS, /\.row-inline \{ display: none; align-items: center; gap: 0\.5rem; \}/);
-  assert.match(RESPONSIVE_CSS, /@media \(min-width: 641px\) \{\n\s*\.row-inline \{ display: none !important; \}/);
+  assert.doesNotMatch(RESPONSIVE_CSS, /@media \(min-width: 641px\)/, "one breakpoint, not a mirrored pair that can drift");
+});
+
+test("the phone bar stacks, and the heading line keeps its width", () => {
+  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
+  // `1fr auto` is what collapsed the heading: two unbreakable button labels are wider than the panel,
+  // so the auto column took everything and the 1fr column — the heading and the summary — got zero.
+  assert.match(phone, /\.action-bar \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.doesNotMatch(phone, /\.action-bar \{ grid-template-columns: 1fr auto; \}/);
+  // The count moves onto the heading's line rather than keeping a line of its own.
+  assert.match(phone, /\.action-bar-head \{\n\s*display: grid;\n\s*grid-template-columns: minmax\(0, 1fr\) auto;/s);
+  assert.match(phone, /\.summary-line \{ grid-column: 2; grid-row: 1; margin: 0; text-align: right; \}/);
+  assert.match(phone, /\.status \{ grid-column: 1 \/ -1; \}/);
 });
 
 test("the phone keeps the bar sticky, the primary action full-width, and the chips on one line", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   // The wrapper still sticks — it's the bar's contents that change, not its position.
   assert.doesNotMatch(phone, /\.action-bar-wrap \{[^}]*position: static/s);
-  assert.match(phone, /\.action-bar-controls \.btn\.primary,\n\s*\.action-bar-controls \.btn\.danger-outline \{ flex: 1; min-width: 0; \}/);
+  assert.match(phone, /\.action-bar-controls \.btn \{ flex: 1 1 auto; min-width: 0; \}/);
   // A wrapped label doubles the button's height, and the bar is pinned.
   assert.match(phone, /\.action-bar \.btn \{ white-space: nowrap; \}/);
   assert.match(phone, /\.chips \{ overflow-x: auto;/);
@@ -435,5 +495,20 @@ test("a running job leaves the links box alone", () => {
   assert.match(RENDER, /elements\.addFull\.hidden = false;/);
   const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
   assert.doesNotMatch(main, /setAddMode\("collapsed"\)/);
-  assert.match(main, /function syncAddMode\(\) \{\n\s*setAddMode\(/);
+  assert.match(main, /function syncAddMode\(\) \{\n\s*const rowsChanged = setAddMode\(/);
 });
+
+test("the links box is re-measured when the panel's shape changes", () => {
+  // The box's height is set inline by `autoGrowLinks`, and an inline height doesn't follow the `rows`
+  // attribute. So emptying the box — which takes the panel out of "large" and back to "full" — left the
+  // box at the height the *other* shape had measured, which is why "Clear text" left a box neither the
+  // default size nor the grown one.
+  assert.match(RENDER, /const rows = large \? 5 : 2;\n\s*const changed = elements\.linksBox\.rows !== rows;\n\s*elements\.linksBox\.rows = rows;\n\s*return changed;/);
+  assert.match(mainSync(), /if \(rowsChanged\) autoGrowLinks\(\);/);
+});
+
+/** The page's `syncAddMode`, sliced out of main.js. */
+function mainSync() {
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  return main.slice(main.indexOf("function syncAddMode()"), main.indexOf("/**\n * The add button"));
+}

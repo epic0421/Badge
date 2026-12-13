@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createCollectionSync, cardForClip, mergeStoredLists } from "../../public/js/app/collection.js";
+import { createCollectionSync, cardForClip, mergeStoredLists, mergeSavedLists } from "../../public/js/app/collection.js";
 import { state } from "../../public/js/app/state.js";
 
 // The write scheduler is the part of the collection code that can actually be wrong in a way you'd
@@ -805,4 +805,66 @@ test("a stored reply with no done list is an empty done list, not a failure", ()
 
   assert.equal(merged.clips.length, 1);
   assert.deepEqual(merged.done, []);
+});
+
+// ---- mergeSavedLists: the mid-batch move ----
+//
+// While a batch runs, the queue on screen is the batch's own work list and the progress bar is
+// counting it, so the full merge above can't be used: it would replace that list with the server's
+// queue. This is the narrow version — move the clips the server has written, and touch nothing else.
+
+test("a clip the server saved mid-batch leaves the queue and joins the record", () => {
+  const first = clip({ link: "https://medal.tv/clips/aaa" });
+  const second = clip({ link: "https://medal.tv/clips/bbb" });
+  const merged = mergeSavedLists([first, second], [], [stored({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t1" })]);
+
+  assert.deepEqual(merged.clips, [second], "only the saved clip left the queue, and the order is untouched");
+  assert.equal(merged.done.length, 1);
+  assert.equal(merged.done[0], first, "the page's own object, moved rather than replaced");
+  assert.equal(first.savedAs, "A.mp4");
+  assert.equal(first.savedAt, "t1");
+});
+
+test("a mid-batch move clears a failure mark the server has since overwritten", () => {
+  // The first batch couldn't write it, the second one could. `markSaved` clears the mark server-side,
+  // and a card that says both "Failed" and "Done" tells the user two things that can't both be true.
+  const retried = clip({ link: "https://medal.tv/clips/aaa", failed: true, failedAt: "t0", failedMessage: "CDN responded 403" });
+  const merged = mergeSavedLists([retried], [], [stored({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t1" })]);
+
+  assert.deepEqual(merged.clips, []);
+  assert.equal(retried.failed, false);
+  assert.equal(retried.failedMessage, "");
+  assert.equal(merged.done[0].savedAs, "A.mp4");
+});
+
+test("a mid-batch merge leaves the queue's own clips and the record's order alone", () => {
+  const earlier = clip({ link: "https://medal.tv/clips/zzz", savedAs: "Z.mp4", savedAt: "t0" });
+  const justSaved = clip({ link: "https://medal.tv/clips/aaa" });
+  const untouched = clip({ link: "https://medal.tv/clips/bbb" });
+  const merged = mergeSavedLists([justSaved, untouched], [earlier], [
+    stored({ link: "https://medal.tv/clips/zzz", savedAs: "Z.mp4", savedAt: "t0" }),
+    stored({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t1" }),
+  ]);
+
+  assert.deepEqual(merged.clips, [untouched]);
+  // The server's order, oldest first — the renderer is the thing that reverses it for display.
+  assert.deepEqual(merged.done.map((c) => c.link), ["https://medal.tv/clips/zzz", "https://medal.tv/clips/aaa"]);
+  assert.equal(merged.done[0], earlier, "a clip already on the record keeps its object");
+});
+
+test("a saved clip the page has never heard of is added to the record", () => {
+  // A second tab's batch, or a clip the user removed from the queue mid-batch: the server has the card
+  // and the page doesn't, and the file is on disk either way.
+  const merged = mergeSavedLists([], [], [stored({ link: "https://medal.tv/clips/ccc", savedAs: "C.mp4", savedAt: "t" })]);
+
+  assert.equal(merged.done.length, 1);
+  assert.equal(merged.done[0].link, "https://medal.tv/clips/ccc");
+  assert.equal(merged.done[0].savedAs, "C.mp4");
+});
+
+test("a mid-batch merge never puts a clip back on the queue", () => {
+  // The full merge would do exactly that, and mid-batch the queue is the batch's work list.
+  const merged = mergeSavedLists([], [], [stored({ link: "https://medal.tv/clips/aaa" })]);
+
+  assert.deepEqual(merged.clips, []);
 });

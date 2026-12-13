@@ -125,6 +125,7 @@ export function createRenderer({ state }) {
     pagerInfo: document.getElementById("pager-info"),
     pagerPrev: document.getElementById("pager-prev"),
     pagerNext: document.getElementById("pager-next"),
+    pagerPages: document.getElementById("pager-pages"),
 
     doneSection: document.getElementById("done-section"),
     doneToggle: document.getElementById("done-toggle"),
@@ -135,6 +136,7 @@ export function createRenderer({ state }) {
     donePagerInfo: document.getElementById("done-pager-info"),
     donePagerPrev: document.getElementById("done-pager-prev"),
     donePagerNext: document.getElementById("done-pager-next"),
+    donePagerPages: document.getElementById("done-pager-pages"),
   };
 
   // ---- the one status line ----
@@ -615,10 +617,6 @@ export function createRenderer({ state }) {
     if (counts.failed) parts.push(`${counts.failed} failed`);
     elements.summaryText.textContent = queued ? parts.join(" · ") : state.done.length ? "Nothing queued" : "";
 
-    // The number on the button is the number a press would take, so the two can't disagree. It says
-    // what the number counts, because "Download 279" on its own reads as a version number as easily
-    // as a count.
-    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`;
     renderChips(counts);
   }
 
@@ -662,6 +660,14 @@ export function createRenderer({ state }) {
     elements.selectAll.setAttribute("aria-label", `Select all ${total.toLocaleString("en-US")} clips in the queue`);
 
     if (saveMode === "cancel") return;
+    // The number on the button is the number a press would take, so the two can't disagree. It says
+    // what the number counts, because "Download 279" on its own reads as a version number as easily
+    // as a count.
+    //
+    // Below the `saveMode` guard rather than in `updateSummary`, where it used to sit: a batch calls
+    // `updateSummary` through the size probes landing under it, and that rewrote "Cancel download"
+    // back to a Download label over a batch that was still running.
+    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`;
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
     elements.clearQueueButton.disabled = busy || fetching;
     // A filtered or chipped-away view can hide the clips a press would take; say so rather than
@@ -690,7 +696,7 @@ export function createRenderer({ state }) {
     elements.downloadIcon.toggleAttribute("hidden", cancel);
     elements.cancelIcon.toggleAttribute("hidden", !cancel);
     elements.downloadButton.classList.toggle("primary", !cancel);
-    elements.downloadButton.classList.toggle("danger-outline", cancel);
+    elements.downloadButton.classList.toggle("danger", cancel);
     if (cancel) {
       elements.downloadLabel.textContent = "Cancel download";
       elements.downloadButton.disabled = false;
@@ -724,7 +730,16 @@ export function createRenderer({ state }) {
     elements.addFull.hidden = false;
     // Five rows when the box is the biggest thing on the page, two when there's a queue under it to
     // read. `rows` is a property, not an attribute, so it costs no style and no reflow of anything else.
-    elements.linksBox.rows = large ? 5 : 2;
+    //
+    // Returns whether the row count actually moved. The box's height is set inline by the page (it
+    // grows to fit what's typed), and an inline height doesn't follow `rows` — so a caller that
+    // changed the row count has to be told to re-measure, or the box keeps the height the *other*
+    // shape gave it. That's the bug this reports: fetch a profile on an empty page and the box stayed
+    // five rows tall over a queue that wanted two.
+    const rows = large ? 5 : 2;
+    const changed = elements.linksBox.rows !== rows;
+    elements.linksBox.rows = rows;
+    return changed;
   }
 
   /**
@@ -886,6 +901,19 @@ export function createRenderer({ state }) {
   }
 
   /**
+   * Whether the closing card owns the empty space below the toolbar.
+   *
+   * Extracted because the empty-queue panel has to ask the same question: "Done this session" outlives
+   * the queue, so clearing the queue used to leave the card and the paste-a-profile panel stacked on top
+   * of each other, both explaining that nothing is queued. The card is the more specific of the two, so
+   * it wins, and the done list below still carries the detail.
+   */
+  function finishedIsVisible() {
+    const chosen = state.clips.filter((clip) => clip.selected !== false);
+    return state.done.length > 0 && chosen.length === 0;
+  }
+
+  /**
    * The card that closes out a session: everything saved, nothing left to do.
    *
    * "Nothing left to do" means nothing *ticked*, not an empty queue — a queue of clips the user has
@@ -898,8 +926,7 @@ export function createRenderer({ state }) {
    */
   function renderFinished() {
     const failed = failedClips();
-    const chosen = state.clips.filter((clip) => clip.selected !== false);
-    const show = state.done.length > 0 && chosen.length === 0;
+    const show = finishedIsVisible();
     elements.finished.hidden = !show;
     if (!show) return;
 
@@ -918,14 +945,73 @@ export function createRenderer({ state }) {
 
   // ---- the two pagers ----
 
-  function renderPager(nav, info, prev, next, shown, total, current) {
+  /**
+   * Which page numbers to show, with `null` standing for an ellipsis.
+   *
+   * Always the first, the last, and the current page's two neighbours; the rest is folded. A thousand-
+   * clip queue is 84 pages, and a control that listed them all is a wall of numbers you scan rather
+   * than read — but "Page 7 of 84" with only Prev and Next means 7 presses to get anywhere, which is
+   * the reason the numbers are here at all.
+   */
+  function pageSlots(current, pageCount) {
+    const wanted = new Set([0, pageCount - 1, current - 2, current - 1, current, current + 1, current + 2]);
+    const slots = [];
+    let previous = -2;
+    for (let index = 0; index < pageCount; index += 1) {
+      if (!wanted.has(index)) continue;
+      // A gap of exactly one page is better spent on the page itself than on an ellipsis. And never
+      // before the first number: the run always starts at page 1, so an ellipsis there is a hole in
+      // the row rather than a fold.
+      if (slots.length && index - previous > 1) slots.push(null);
+      slots.push(index);
+      previous = index;
+    }
+    return slots;
+  }
+
+  function renderPager(nav, info, prev, next, pages, shown, total, current) {
     const show = total > PAGE_SIZE;
     nav.hidden = !show;
     if (!show) return;
     const from = current * PAGE_SIZE;
-    info.textContent = `Showing ${from + 1} to ${from + shown} of ${total.toLocaleString("en-US")}`;
+    const pageCount = Math.ceil(total / PAGE_SIZE);
+    // "Page 3 of 14" first, because it's the fact you act on; the range second, because it's the fact
+    // you check it against. The old line led with the range, which is the part you can see for yourself
+    // by looking at the rows.
+    info.textContent = `Page ${current + 1} of ${pageCount.toLocaleString("en-US")} · showing ${from + 1}\u2013${from + shown} of ${total.toLocaleString("en-US")}`;
     prev.disabled = current === 0;
-    next.disabled = current >= Math.ceil(total / PAGE_SIZE) - 1;
+    next.disabled = current >= pageCount - 1;
+
+    pages.replaceChildren(
+      ...pageSlots(current, pageCount).map((index) => {
+        if (index === null) {
+          const gap = makeElement("span", "pager-gap");
+          gap.textContent = "\u2026";
+          gap.setAttribute("aria-hidden", "true");
+          return gap;
+        }
+        const button = makeElement("button", "pager-page");
+        button.type = "button";
+        button.textContent = String(index + 1);
+        button.setAttribute("aria-label", `Go to page ${index + 1}`);
+        // The current page is a state, not a destination, so it isn't offered as a button.
+        if (index === current) button.setAttribute("aria-current", "page");
+        else button.onclick = () => onPageChosen(pages, index);
+        return button;
+      }),
+    );
+  }
+
+  /**
+   * Which pager a page button belongs to, and the move it asks for.
+   *
+   * Both pagers are drawn by the same function, and the only thing that differs is which counter the
+   * click has to move — so the button is matched back to its pager by identity rather than by an id
+   * string that would have to be kept in step with the markup.
+   */
+  function onPageChosen(pages, index) {
+    if (pages === elements.pagerPages) applyPage(index, true);
+    else applyDonePage(index);
   }
 
   // ---- Done this session ----
@@ -933,15 +1019,26 @@ export function createRenderer({ state }) {
   let doneOpen = false;
   /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
   let doneDirty = true;
+  /**
+   * How many saved clips the rows were last built from.
+   *
+   * The dirty flag catches a clip whose *contents* changed; this catches one whose *membership* did.
+   * A clip moving from the queue to the record mid-batch is done by the save flow, which has no way
+   * to reach the flag — and a list that only repaints when someone remembers to say so is a list that
+   * quietly stops repainting the day a new path is added.
+   */
+  let doneDrawn = -1;
 
   function renderDone() {
     const total = state.done.length;
+    if (doneDrawn !== total) doneDirty = true;
     elements.doneSection.hidden = total === 0;
     if (total === 0) {
       // An emptied list is collapsed again, so a clear doesn't leave a big open hole where the last
       // session's saves were listed — and reopening it later can't show rows from before the clear.
       if (doneOpen) setDoneOpen(false);
       doneDirty = true;
+      doneDrawn = 0;
       elements.doneCount.textContent = "";
       return;
     }
@@ -954,6 +1051,7 @@ export function createRenderer({ state }) {
     }
     if (!doneDirty) return;
     doneDirty = false;
+    doneDrawn = total;
 
     // Newest first: the clip saved a moment ago is the one the user would want back, and the server
     // keeps the list oldest-first, so the tail is the head here.
@@ -968,7 +1066,7 @@ export function createRenderer({ state }) {
       if (entry.mode === "done") rows.delete(clip);
     });
     elements.doneList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "done")));
-    renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, pageClips.length, ordered.length, donePage);
+    renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, pageClips.length, ordered.length, donePage);
   }
 
   function setDoneOpen(open) {
@@ -1022,7 +1120,7 @@ export function createRenderer({ state }) {
     renderEmptyState(visible.length, total);
     renderBulkBar();
     renderFinished();
-    renderPager(elements.pager, elements.pagerInfo, elements.pagerPrev, elements.pagerNext, pageClips.length, visible.length, page);
+    renderPager(elements.pager, elements.pagerInfo, elements.pagerPrev, elements.pagerNext, elements.pagerPages, pageClips.length, visible.length, page);
     syncSelection();
     // The done list is drawn from `state.done` on every pass. It's cheap when closed (a length and a
     // count) and only rebuilds rows when something actually changed.
@@ -1035,7 +1133,10 @@ export function createRenderer({ state }) {
    */
   function renderEmptyState(visibleCount, total) {
     const filtered = total > 0 && visibleCount === 0;
-    elements.emptyState.hidden = !filtered && total > 0;
+    // The closing card already says "nothing queued, and here's what got saved", so it takes the empty
+    // panel's place rather than stacking under it. Only the empty-queue variant yields: a filter that's
+    // simply too tight still needs its "clear the filter" advice, and the card says nothing about one.
+    elements.emptyState.hidden = filtered ? false : total > 0 || finishedIsVisible();
     if (filtered) {
       elements.emptyTitle.textContent = "No clips match";
       elements.emptyHint.replaceChildren();
@@ -1084,7 +1185,10 @@ export function createRenderer({ state }) {
 
   /** The line under the bar saying what files are called, and how to change it. */
   function setFilenameTemplate(text) {
-    elements.templateText.textContent = text ? `Files are named ${text}.` : "";
+    // `.mp4` and no full stop: the sentence is a file name, and the thing it's compared against on
+    // disk has the extension and not the period. The drawer's preview already spells it this way —
+    // both are built by shared/filename.js and both append the extension the writer appends.
+    elements.templateText.textContent = text ? `Files are named ${text}.mp4` : "";
     elements.templateLine.hidden = !text;
   }
 
