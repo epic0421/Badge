@@ -223,7 +223,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * own (a phase with no known total), or null to hide it.
    *
    * `caption` is the sentence the bar belongs to — "Reading @exampleuser… 312 clips so far", "Looking up
-   * links 40 of about 210". It used to be dropped on the floor here, on the theory that the status
+   * links 40 of 210". It used to be dropped on the floor here, on the theory that the status
    * line above would say it; in practice the status line is a running commentary that a finished size
    * probe or a filter hint overwrites, which left a percentage with nothing to explain it. The caption
    * is the bar's own line, and only whoever holds the bar writes it.
