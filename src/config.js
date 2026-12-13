@@ -14,27 +14,28 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  * The settings that must carry a real value once they're declared at all.
  *
  * They're the ones where a blank is never deliberate: an empty `PORT` publishes nothing, an empty
- * `HOST` would be read as "every interface" by some tools and "nothing" by others, an empty
- * `USER_AGENT` sends a header Medal may not answer, and an empty `ALLOWED_HOSTS` or `TZ` reads like
- * a mistake sitting next to the settings around it. `docker/.env` is required and declares all of
- * them, so a blank there is a half-edited file rather than a choice — and the container would
- * otherwise come up looking healthy while refusing every request, or quietly stamping every batch
- * folder in a zone the operator never picked.
+ * `HOST` would be read as "every interface" by some tools and "nothing" by others, and an empty
+ * `ALLOWED_HOSTS` or `TZ` reads like a mistake sitting next to the settings around it. `docker/.env`
+ * is required and declares them, so a blank there is a half-edited file rather than a choice — and
+ * the container would otherwise come up looking healthy while refusing every request, or quietly
+ * stamping every batch folder in a zone the operator never picked.
  *
  * Absent is different from empty, and stays fine: running without Docker normally sets none of
- * them, and the defaults below are what that gets.
+ * them, and the defaults below are what that gets. `USER_AGENT` is deliberately left out of this
+ * set — a blank one falls back to the default UA, which is itself a working value, so emptying the
+ * line is a harmless way to say "use the default" rather than a mistake worth aborting over.
  */
-const REQUIRED_WHEN_SET = new Set(["PORT", "HOST", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]);
+const REQUIRED_WHEN_SET = new Set(["PORT", "HOST", "ALLOWED_HOSTS", "TZ"]);
 
-/** Reads an env var, refusing a value that's present but blank. */
+/** Reads an env var, refusing a present-but-blank value for the settings that must carry one. */
 function readSetting(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
   const value = raw.trim();
   if (value === "" && REQUIRED_WHEN_SET.has(name)) {
-    // Thrown rather than logged-and-continued: a server that starts with a blank PORT or
-    // USER_AGENT looks healthy from outside and fails every request, which is much slower to
-    // diagnose from `docker logs` than a process that exits immediately and says why.
+    // Thrown rather than logged-and-continued: a server that starts with a blank PORT looks healthy
+    // from outside and fails every request, which is much slower to diagnose from `docker logs` than
+    // a process that exits immediately and says why.
     throw new Error(`${name} is set but empty. Remove the line to use the default, or give it a value.`);
   }
   return value === "" ? fallback : value;
