@@ -5,10 +5,11 @@ import { createFetchFlow } from "../../public/js/app/fetch-flow.js";
 import { state } from "../../public/js/app/state.js";
 import { createStore } from "../../public/js/lib/store.js";
 
-// A clip that saved earlier this session sits on the done list, not the queue, and the server refuses
-// it as a duplicate. Every page-side "is this already here?" test therefore has to look at both lists:
-// a page that only looked at the queue drew a tile the server had refused to add, so the two disagreed
-// until the next reload — and the status line claimed the clip had been added.
+// A clip that saved earlier this session sits on the done list, not the queue, and asking for it again
+// is a request rather than a mistake: the page queues it and takes its row out of the record, the same
+// move "Download again" makes. Every page-side "is this already here?" test therefore looks at the
+// queue only — and the ones here also pin that the record doesn't keep a copy of a clip that's back on
+// the list, which is how a clip ends up with two tiles.
 //
 // These drive the real `onFetchClicked` with a stubbed server, so the guard is the code path the button
 // runs rather than a copy of its filter.
@@ -111,7 +112,7 @@ const emptyPage = () => {
   state.done = [];
 };
 
-test("a profile re-fetch doesn't put a saved clip back on the queue", async () => {
+test("a profile re-fetch puts a saved clip back on the queue and off the record", async () => {
   emptyPage();
   // The clip is on the done list, exactly as a save leaves it.
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4", savedAt: "2026-01-02T00:00:00.000Z" }];
@@ -121,16 +122,16 @@ test("a profile re-fetch doesn't put a saved clip back on the queue", async () =
     const { flow, status } = harness(PROFILE, server);
     await flow.onFetchClicked();
 
-    assert.deepEqual(state.clips.map((clip) => clip.link), [], "the done clip must not reappear on the queue");
-    assert.equal(state.done.length, 1, "and it must still be on the done list");
-    assert.match(status.at(-1) ?? "", /Nothing new to add/, "and the page must not claim it added one");
+    assert.deepEqual(state.clips.map((clip) => clip.link), [CLIP], "a saved clip is the user's to ask for again");
+    assert.deepEqual(state.done, [], "and the record's copy goes with it, so the clip has one tile");
+    assert.match(status.at(-1) ?? "", /Added 1 clip/, "and the page says so rather than calling it a duplicate");
   } finally {
     server.restore();
     emptyPage();
   }
 });
 
-test("a profile re-fetch queues only the clips that aren't already saved", async () => {
+test("a profile re-fetch queues a saved clip alongside a new one", async () => {
   emptyPage();
   const other = "https://medal.tv/games/medal/clips/zZyYxXwWvVuUtTsSr";
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4" }];
@@ -140,49 +141,51 @@ test("a profile re-fetch queues only the clips that aren't already saved", async
     const { flow, status } = harness(PROFILE, server);
     await flow.onFetchClicked();
 
-    assert.deepEqual(state.clips.map((clip) => clip.link), [other], "only the clip the server would accept");
-    assert.match(status.at(-1) ?? "", /Added 1 clip/, "and the count says one, not two");
+    assert.deepEqual(state.clips.map((clip) => clip.link).sort(), [CLIP, other].sort(), "both clips land");
+    assert.deepEqual(state.done, [], "and only the re-asked clip left the record");
+    assert.match(status.at(-1) ?? "", /Added 2 clips/, "and the count says two");
   } finally {
     server.restore();
     emptyPage();
   }
 });
 
-test("a pasted link that's already saved isn't sent to the lookup", async () => {
+test("a pasted link that's already saved is still fetched", async () => {
   emptyPage();
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4" }];
 
-  const server = stubServer({ profileClips: [], lookupCards: [] });
+  const server = stubServer({ profileClips: [], lookupCards: [record()] });
   try {
-    const { flow, status } = harness(CLIP, server);
+    const { flow } = harness(CLIP, server);
     await flow.onFetchClicked();
 
     assert.equal(
       server.asked.some((line) => line.startsWith("POST /lookup")),
-      false,
-      "a clip the server would refuse must not cost a lookup",
+      true,
+      "a saved clip is a clip the user asked for, so it's worth a lookup",
     );
-    assert.match(status.at(-1) ?? "", /Nothing new to fetch/);
-    assert.deepEqual(state.clips, []);
+    assert.deepEqual(state.clips.map((clip) => clip.link), [CLIP]);
+    assert.deepEqual(state.done, []);
   } finally {
     server.restore();
     emptyPage();
   }
 });
 
-test("a lookup's card for a saved clip isn't drawn on the queue", async () => {
+test("a lookup's card for a saved clip is drawn on the queue, not beside its record row", async () => {
   emptyPage();
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4" }];
 
   // The box holds a link the page didn't know was saved — a second tab saved it — so the lookup runs
-  // and echoes the card back. `adoptLookupCards` is the half that has to refuse it.
+  // and echoes the card back. `adoptLookupCards` is the half that has to move the record's copy out.
   const second = "https://medal.tv/games/medal/clips/qQwWeErTyUiIoPpAs";
   const server = stubServer({ profileClips: [], lookupCards: [record(), record(second)] });
   try {
     const { flow } = harness(second, server);
     await flow.onFetchClicked();
 
-    assert.deepEqual(state.clips.map((clip) => clip.link), [second], "the new clip lands, the saved one doesn't");
+    assert.deepEqual(state.clips.map((clip) => clip.link).sort(), [CLIP, second].sort(), "both clips land");
+    assert.deepEqual(state.done, [], "and the record doesn't keep a copy of a clip now on the list");
   } finally {
     server.restore();
     emptyPage();

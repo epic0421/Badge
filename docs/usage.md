@@ -42,8 +42,11 @@ A few things the box forgives, because people paste in a hurry:
 - **Tracking noise** (`?utm_source=…`, `#fragments`) is stripped, and every spelling of the
   same clip — `/clips/abc`, `/clips/abc/embed`, `/games/x/clips/abc` — counts as one clip.
 
-Re-fetching is cheap and safe. Clips already in the queue *or* already saved are skipped, so
-re-reading a profile only adds what's new. The links box is left exactly as you typed it — clearing it
+Re-fetching is cheap and safe. Clips already in the queue are skipped, so re-reading a profile only
+adds what's new. A clip you've already downloaded is different: fetching it again puts it back on the
+queue and takes its row off **Done this session**, the same as pressing **Download again** on it — so a
+paste that overlaps a finished batch does exactly what you asked for rather than quietly dropping the
+clips you already have. The links box is left exactly as you typed it — clearing it
 is the **Clear text** button's job, not Fetch's — and it comes back after a reload or in a second tab,
 so a refresh doesn't cost you a long paste. Profiles *are* re-read every time, since their clip lists
 change.
@@ -259,16 +262,16 @@ writer saw), and has two actions:
   what you want after editing the filename template, or after deleting the file by hand.
 - **Remove** (the × on the row) takes it off the list. The file stays on disk; this only forgets the record.
 
-Removing a clip from the list does **not** make it eligible to be queued again. The server still
-remembers that it wrote the file, so re-pasting the profile that produced it will skip that clip —
-that's the point, or half-downloading a profile and re-reading it would quietly queue the clips you
-already have. **Download again** makes one clip queueable again; **Clear done list** makes all of them
-queueable again by emptying the record and the memory of it together. A server restart does the same,
-as it does to everything else in memory.
+Any way you ask for a saved clip again — **Download again**, re-pasting its link, or re-reading the
+profile that produced it — puts the clip back on the queue and takes its row off the list, so the same
+clip is never sitting in both places at once. Half-download a profile and read it again and the clips
+you already have come back on the queue: that's deliberate, because a clip you've downloaded is a clip
+you may want again (a second copy, a different file name, the file back after deleting it), and a paste
+that quietly dropped the ones you already had would leave you guessing which ones it skipped.
 
 **Clear done list** sits at the right end of the line above the list, and empties it in one press —
 no confirmation, because nothing it can undo is hard to get back: the files stay on disk, and pasting
-the profile again re-queues the clips. It's the other way out of a record that has grown large, since
+the profile again re-queues the clips. It's the way out of a record that has grown large, since
 the 5,000-card ceiling counts the queue and the done list together, and a list that only shrinks one
 row at a time eventually refuses every new add. It's disabled while a batch is running, because a
 save is still moving clips into the record at that moment.
