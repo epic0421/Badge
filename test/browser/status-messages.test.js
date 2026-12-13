@@ -223,14 +223,32 @@ test("a write the server refused goes to the banner as well as the status line",
 
 // ---- the done list ----
 
-test("the done list is there, and folded up until something is in it", () => {
-  // Collapsed by default is the point: the queue is what the user works on, and a record of every
-  // saved clip shouldn't push it off the screen. Both the section and its body start hidden — the
-  // section because an empty list is nothing to fold, the body because opening it is a choice.
-  assert.match(INDEX, /<section id="done-section" class="done" hidden>/);
+test("the record is its own panel, always on the page, folded up by default", () => {
+  // Its own panel, not a block inside the queue's: the record is a list you go to, and it used to
+  // hide itself until the first file landed, which made the page's shape change under you and made the
+  // record read as a footnote of the queue. So the section carries `.panel` and is never hidden.
+  assert.match(INDEX, /<section class="panel done" id="done-section" aria-label="Done this session">/);
+  assert.doesNotMatch(INDEX, /<section class="panel done"[^>]*hidden/, "the panel itself is never hidden");
+  // It sits after the queue's panel, not inside it.
+  const queue = INDEX.indexOf('id="queue"');
+  const done = INDEX.indexOf('id="done-section"');
+  assert.ok(queue < done, "the record sits below the queue");
+  // Only the body starts hidden: opening the fold is still a choice, and the queue is what the user
+  // works on, so a record of every saved clip shouldn't push it off the screen.
   assert.match(INDEX, /<div id="done-body" class="done-body" hidden>/);
   assert.match(INDEX, /id="done-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="done-body"/);
   assert.match(INDEX, /Done this session/);
+});
+
+test("an empty record says so instead of vanishing", () => {
+  // The panel is there before anything has downloaded, so it needs a line explaining the emptiness —
+  // otherwise opening the fold on a fresh server shows a heading and nothing else.
+  assert.match(INDEX, /<p id="done-empty" class="done-hint" hidden>/);
+  assert.match(RENDER, /doneEmpty: document\.getElementById\("done-empty"\),/);
+  assert.match(RENDER, /elements\.doneEmpty\.hidden = total !== 0;/);
+  // And the header and rows go with it, so an empty record isn't a bare column of headings.
+  assert.match(RENDER, /elements\.doneHead\.hidden = total === 0;/);
+  assert.match(RENDER, /elements\.doneList\.hidden = total === 0;/);
 });
 
 test("the done section remembers whether the user left it open", () => {
@@ -241,11 +259,13 @@ test("the done section remembers whether the user left it open", () => {
   assert.match(RENDER, /let doneOpen = readDoneOpen\(\);/);
   assert.match(RENDER, /storage\.getItem\(DONE_OPEN_KEY\) === "1"/);
   assert.match(RENDER, /paintDoneOpen\(\);/);
-  // The write is guarded so the auto-collapse of an emptied list doesn't overwrite an "open"
-  // preference with "closed" — only a deliberate open, or a close while clips are still listed.
-  assert.match(RENDER, /if \(open \|\| state\.done\.length > 0\) \{\n\s*try \{\n\s*storage\.setItem\(DONE_OPEN_KEY, open \? "1" : "0"\);/);
-  // And the empty-list collapse only fires on a real non-empty→empty transition, not at boot.
-  assert.match(RENDER, /if \(doneOpen && doneDrawn > 0\) setDoneOpen\(false\);/);
+  // Every press is written. The write used to be guarded because an emptied record snapped the fold
+  // shut, and that collapse had to be kept from overwriting a preference the user never made; the
+  // panel stays put whatever the record holds, so a press is always the user's own.
+  assert.match(RENDER, /function setDoneOpen\(open\) \{[\s\S]*?try \{\n\s*storage\.setItem\(DONE_OPEN_KEY, open \? "1" : "0"\);/);
+  assert.doesNotMatch(RENDER, /if \(open \|\| state\.done\.length > 0\)/, "…and the guard that was there for the auto-collapse is gone");
+  // So is the auto-collapse itself.
+  assert.doesNotMatch(RENDER, /setDoneOpen\(false\);/, "nothing collapses the fold but the user");
 });
 
 test("every element the renderer asks for exists in the markup", () => {

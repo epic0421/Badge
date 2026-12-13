@@ -138,6 +138,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     doneBody: document.getElementById("done-body"),
     doneCount: document.getElementById("done-count"),
     doneList: document.getElementById("done-list"),
+    doneHint: document.getElementById("done-hint"),
+    doneEmpty: document.getElementById("done-empty"),
     clearDoneButton: document.getElementById("clear-done-button"),
     donePager: document.getElementById("done-pager"),
     donePagerInfo: document.getElementById("done-pager-info"),
@@ -1234,26 +1236,19 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function renderDone() {
     const total = state.done.length;
     if (doneDrawn !== total) doneDirty = true;
-    elements.doneSection.hidden = total === 0;
-    if (total === 0) {
-      // An emptied list is collapsed again, so a clear doesn't leave a big open hole where the last
-      // session's saves were listed — and reopening it later can't show rows from before the clear.
-      // Only on a real non-empty→empty transition (`doneDrawn > 0`): at boot the list is empty before
-      // the queue has been read, and collapsing then would throw away an "open" the user left.
-      if (doneOpen && doneDrawn > 0) setDoneOpen(false);
-      doneDirty = true;
-      doneDrawn = 0;
-      elements.doneCount.textContent = "";
-      return;
-    }
-    const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const size = sizeOf(state.done);
+    // The panel is always on the page. It used to hide itself with the record, which made the page's
+    // shape change when the first file landed and made the record look like an appendix to the queue;
+    // it's a list you go to, so it stays put whether or not there's anything in it yet.
+    const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
     // Just the numbers. The "cleared when the server restarts" clause lives in its own span beside
     // this one, so a phone can drop it without taking the count with it.
-    elements.doneCount.textContent = `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""})`;
+    elements.doneCount.textContent = total
+      ? `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""})`
+      : "";
     // The button lives on the heading, outside the collapsible body, so it has to be put away by hand:
-    // offering to empty a list you can't see is worse than not offering at all.
-    elements.clearDoneButton.hidden = !doneOpen;
+    // offering to empty a list you can't see is worse than not offering at all, and offering to empty
+    // one that's already empty is worse still.
+    elements.clearDoneButton.hidden = !doneOpen || total === 0;
     // A running batch is moving clips into the record as it goes, and the write scheduler refuses a
     // membership change while it owns the grid — so a clear asked for mid-batch could not land. The
     // button says so instead of pressing to nothing.
@@ -1262,6 +1257,26 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // written there was read against the button's previous state. Cheap, and it keeps the sentence and
     // the disabled flag in step.
     explainBarLocks();
+
+    // An empty record has no rows, no header and no pages — just the one line saying so, and only for
+    // someone who opened the fold looking for clips that aren't there. The hint about what the two
+    // buttons do goes with them: an empty record offers neither, and a sentence explaining a button
+    // that isn't on the screen is a sentence about something the user can't do.
+    elements.doneEmpty.hidden = total !== 0;
+    elements.doneHint.hidden = total === 0;
+    elements.doneHead.hidden = total === 0;
+    elements.doneList.hidden = total === 0;
+    if (total === 0) {
+      // Nothing to draw, but the row cache still has to be emptied: a clip can only be in one place,
+      // and a stale "done" entry would keep a removed clip's row alive in the map.
+      rows.forEach((entry, clip) => {
+        if (entry.mode === "done") rows.delete(clip);
+      });
+      renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, 0, 0, 0);
+      doneDirty = true;
+      doneDrawn = 0;
+      return;
+    }
     if (!doneOpen) {
       doneDirty = true;
       return;
@@ -1289,14 +1304,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   function setDoneOpen(open) {
     doneOpen = open;
-    // Remembered so a reload reopens the section the user had open. Only a deliberate open/close is
-    // written: the auto-collapse of an emptied list (in `renderDone`) is a consequence of the list
-    // going away, not a choice, so it must not overwrite an "open" preference with "closed".
-    if (open || state.done.length > 0) {
-      try {
-        storage.setItem(DONE_OPEN_KEY, open ? "1" : "0");
-      } catch {}
-    }
+    // Remembered so a reload reopens the section the user had left open. Written on every press now:
+    // the fold used to snap shut when the record emptied, and that auto-collapse had to be kept from
+    // overwriting a preference the user never made — but the panel stays put whatever the record holds,
+    // so a press is always the user's own.
+    try {
+      storage.setItem(DONE_OPEN_KEY, open ? "1" : "0");
+    } catch {}
     paintDoneOpen();
     renderDone();
   }
@@ -1319,15 +1333,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Puts the button back, and puts focus in `focus` if one is given.
    *
    * The focus argument exists because the two outcomes want different places: a refused clear leaves
-   * the record on screen and focus stays on the button, but a successful one collapses the whole
-   * section, and focus can't sit on a hidden element — the page passes the links box instead.
+   * the record on screen and focus stays on the button, but a successful one empties it, and the button
+   * goes away with an empty record — focus can't sit on a hidden control, so the page passes the links
+   * box instead.
    */
   function clearDoneSettled(focus) {
     // The press took the button out; the write has landed, so it comes back — unless a batch started
     // while it was away, in which case the renderer's own rule about `busy` still applies.
     elements.clearDoneButton.disabled = busy;
     if (focus) focus.focus();
-    else if (!elements.doneSection.hidden) elements.clearDoneButton.focus();
+    else if (!elements.clearDoneButton.hidden) elements.clearDoneButton.focus();
   }
 
   /**

@@ -256,70 +256,83 @@
         </div>
       </nav>
 
-      <!--
-        What this server has saved, collapsed by default. Same rows and the same pager as the queue
-        above, because a saved clip is a clip you may want back; the only difference is what the row
-        offers. Its page counter is its own — turning a page in the record must not move the queue.
-      -->
-      <section id="done-section" class="done" hidden>
-        <div class="done-bar">
-          <button id="done-toggle" class="done-toggle" type="button" aria-expanded="false" aria-controls="done-body">
-            <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m9 6 6 6-6 6" />
-            </svg>
-            <span class="done-toggle-label">Done this session</span>
-            <span id="done-count" class="done-count"></span>
-            <!--
-              The "cleared when the server restarts" clause is the first thing to go on a phone: the
-              hint under the heading says the same thing, and beside the clear button there isn't room
-              for the whole sentence without the count wrapping to three lines.
-            -->
-            <span class="done-count-note"> · cleared when the server restarts</span>
-          </button>
-          <!--
-            The record's own clear, at the right end of the heading it belongs to. It sits here rather
-            than on the bar because it belongs to this list and nothing else, and because a button that
-            empties 4 000 rows shouldn't share a strip with the one that starts a download.
+    </section>
 
-            It acts on the first press. Nothing it can undo is hard to get back: the files stay on
-            disk, and pasting the profile again re-queues the clips. It's hidden while the section is
-            collapsed, so it never offers to empty a list you can't see.
+    <!--
+      What this server has saved, in a panel of its own below the queue.
+
+      It used to live inside the queue's panel and hide itself when the record was empty, which made
+      the page's shape depend on whether anything had downloaded yet — and left the record looking
+      like a footnote of the queue rather than the list of files this server actually wrote. It's a
+      list you go *to*, the same way you go to the queue, so it gets the same standing: its own panel,
+      always there, empty or not.
+
+      Same rows and the same pager as the queue above, because a saved clip is a clip you may want
+      back; the only difference is what the row offers. Its page counter is its own — turning a page in
+      the record must not move the queue.
+    -->
+    <section class="panel done" id="done-section" aria-label="Done this session">
+      <div class="done-bar">
+        <button id="done-toggle" class="done-toggle" type="button" aria-expanded="false" aria-controls="done-body">
+          <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+          <span class="done-toggle-label">Done this session</span>
+          <span id="done-count" class="done-count"></span>
+          <!--
+            The one place the page says how long the record lasts. It used to be said three times —
+            here, in the hint under the heading, and again in the empty-record line — and a caveat
+            repeated that often reads as a warning rather than a fact. It's the first thing to go on a
+            phone: beside the clear button there isn't room for the whole sentence without the count
+            wrapping to three lines.
           -->
-          <button id="clear-done-button" class="btn ghost icon-label" type="button" aria-label="Clear done list" hidden>
-            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-            </svg>
-            <span class="button-label">Clear done list</span>
-          </button>
+          <span class="done-count-note"> · cleared when the server restarts</span>
+        </button>
+        <!--
+          The record's own clear, at the right end of the heading it belongs to. It sits here rather
+          than on the queue's bar because it belongs to this list and nothing else, and because a
+          button that empties 4 000 rows shouldn't share a strip with the one that starts a download.
+
+          It acts on the first press. Nothing it can undo is hard to get back: the files stay on disk,
+          and pasting the profile again re-queues the clips. It's hidden while the section is collapsed
+          or the record is empty, so it never offers to empty a list you can't see or one that's
+          already empty.
+        -->
+        <button id="clear-done-button" class="btn ghost icon-label" type="button" aria-label="Clear done list" hidden>
+          <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+          </svg>
+          <span class="button-label">Clear done list</span>
+        </button>
+      </div>
+      <div id="done-body" class="done-body" hidden>
+        <p id="done-hint" class="done-hint"><b>Download again</b> puts a clip back in the queue; <b>Clear done list</b> empties the record. The files themselves are never part of this.</p>
+        <p id="done-empty" class="done-hint" hidden>Nothing has been saved by this server yet. Clips land here as their files are written.</p>
+        <div id="done-head" class="list-head">
+          <span class="cell cell-select"></span>
+          <span class="cell cell-thumb">Clip</span>
+          <span class="cell cell-title">Title</span>
+          <span class="cell cell-size">Size</span>
+          <span class="cell cell-state">State</span>
+          <!-- Empty for the same reason as the queue header's: the last column is a fixed width. -->
+          <span class="cell cell-action" aria-hidden="true"></span>
         </div>
-        <div id="done-body" class="done-body" hidden>
-          <p class="done-hint">Saved since this server started — cleared when the server restarts. <b>Download again</b> puts a clip back in the queue; <b>Clear done list</b> empties the record.</p>
-          <div id="done-head" class="list-head">
-            <span class="cell cell-select"></span>
-            <span class="cell cell-thumb">Clip</span>
-            <span class="cell cell-title">Title</span>
-            <span class="cell cell-size">Size</span>
-            <span class="cell cell-state">State</span>
-            <!-- Empty for the same reason as the queue header's: the last column is a fixed width. -->
-            <span class="cell cell-action" aria-hidden="true"></span>
+        <div id="done-list" class="rows"></div>
+        <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>
+          <p id="done-pager-info" class="pager-info"></p>
+          <div class="pager-nav-group">
+            <button id="done-pager-prev" class="pager-nav" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+              <span>Prev</span>
+            </button>
+            <div id="done-pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>
+            <button id="done-pager-next" class="pager-nav" type="button">
+              <span>Next</span>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+            </button>
           </div>
-          <div id="done-list" class="rows"></div>
-          <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>
-            <p id="done-pager-info" class="pager-info"></p>
-            <div class="pager-nav-group">
-              <button id="done-pager-prev" class="pager-nav" type="button">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
-                <span>Prev</span>
-              </button>
-              <div id="done-pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>
-              <button id="done-pager-next" class="pager-nav" type="button">
-                <span>Next</span>
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
-              </button>
-            </div>
-          </nav>
-        </div>
-      </section>
+        </nav>
+      </div>
     </section>
 
     <footer class="foot">
