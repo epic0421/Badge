@@ -1,6 +1,6 @@
 # Configuration
 
-All twelve settings are optional — the app has a default for each. But `.env` itself is **required**
+All fourteen settings are optional — the app has a default for each. But `.env` itself is **required**
 for Docker: `docker/compose.yml` declares it with `required: true`, so Compose stops with
 `env file … not found` until you create it. It lives in the `docker` folder, beside the Compose files
 that read it.
