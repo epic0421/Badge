@@ -362,6 +362,52 @@ test("the finished card is a state, not a celebration", () => {
   assert.match(RENDER, /if \(size\) parts\.push\(`\$\{formatBytes\(size\)\} in total`\);/);
 });
 
+// ---- clearing the done list ----
+
+test("the done list has its own clear, inside the section rather than on the bar", () => {
+  // The record can hold thousands of clips and the card cap counts both lists, so a record that only
+  // shrinks one row at a time eventually refuses every add. The cure belongs with the list it empties,
+  // not in the strip beside the button that starts a download.
+  const body = INDEX.slice(INDEX.indexOf('<div id="done-body"'), INDEX.indexOf('<div id="done-head"'));
+  // The same button as every other one on the page — same size, same colours, same press. A control
+  // that governs one list still shouldn't look like a different kind of thing.
+  assert.match(INDEX, /<button id="clear-done-button" class="btn ghost" type="button">/);
+  assert.ok(body.includes('id="clear-done-button"'), "it lives in the body, so it only shows while the section is expanded");
+  // The bar is not where it went.
+  const bar = INDEX.slice(INDEX.indexOf('<div class="action-bar-controls">'), INDEX.indexOf('id="progress"'));
+  assert.doesNotMatch(bar, /clear-done-button/);
+});
+
+test("the clear acts on the first press, with no confirm in front of it", () => {
+  // Nothing it can undo is hard to get back: the files stay on disk and re-pasting the profile
+  // re-queues the clips. So the press goes straight to the page's handler instead of opening a
+  // question, and there's no confirm markup or state anywhere near it.
+  assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?void clearDoneAsked\(\);/);
+  assert.doesNotMatch(INDEX, /clear-done-confirm|done-confirm/);
+  assert.doesNotMatch(RENDER, /clearDoneConfirm|showClearDoneConfirm|cancelClearDone|clearDoneQuestion/);
+  assert.doesNotMatch(COLLECTION_CSS, /\.done-confirm/);
+  // The button is taken out while the write is in flight, so a second press can't ask twice, and it
+  // comes back through `clearDoneSettled` rather than by being un-hidden.
+  assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?elements\.clearDoneButton\.disabled = true;\n\s*void clearDoneAsked\(\);/);
+  assert.match(RENDER, /function clearDoneSettled\(focus\) \{[\s\S]*?elements\.clearDoneButton\.disabled = busy;/);
+});
+
+test("the clear empties the record and forgets the saved ids, and never touches the queue", () => {
+  // The whole point of the op: a removal leaves the saved id behind on purpose, so only this makes a
+  // saved clip queueable again. The queue is a different list and a different button.
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /onClearDone\(async \(\) => \{[\s\S]*?await grid\.clearDone\(\);/);
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8"), /async function clearDone\(\) \{[\s\S]*?send\(\{ op: "clearDone" \}\);/);
+  // The status line says the files are still there, because that's the fear the button answers.
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /The files are still on disk\.`/);
+});
+
+test("the clear is disabled while a save owns the grid", () => {
+  // A batch is moving clips into the record as it goes; emptying it underneath would drop the ones
+  // already written, and the write scheduler refuses the op anyway. The button says so rather than
+  // pressing to nothing.
+  assert.match(RENDER, /elements\.clearDoneButton\.disabled = busy;/);
+});
+
 // ---- the settings drawer ----
 
 test("the drawer and its backdrop clear the sticky bar", () => {

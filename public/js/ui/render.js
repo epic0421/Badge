@@ -132,6 +132,7 @@ export function createRenderer({ state }) {
     doneBody: document.getElementById("done-body"),
     doneCount: document.getElementById("done-count"),
     doneList: document.getElementById("done-list"),
+    clearDoneButton: document.getElementById("clear-done-button"),
     donePager: document.getElementById("done-pager"),
     donePagerInfo: document.getElementById("done-pager-info"),
     donePagerPrev: document.getElementById("done-pager-prev"),
@@ -1024,6 +1025,12 @@ export function createRenderer({ state }) {
 
   // ---- Done this session ----
 
+  // ---- clearing the record ----
+  //
+  // "Clear done list" empties the record and forgets which clips saved, so those clips can be queued
+  // again. It asks nothing: the files stay on disk and re-pasting the profile puts the clips back, so
+  // the worst a mis-click costs is a re-fetch.
+
   let doneOpen = false;
   /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
   let doneDirty = true;
@@ -1053,6 +1060,10 @@ export function createRenderer({ state }) {
     const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
     const size = sizeOf(state.done);
     elements.doneCount.textContent = `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""} · cleared when the server restarts)`;
+    // A running batch is moving clips into the record as it goes, and the write scheduler refuses a
+    // membership change while it owns the grid — so a clear asked for mid-batch could not land. The
+    // button says so instead of pressing to nothing.
+    elements.clearDoneButton.disabled = busy;
     if (!doneOpen) {
       doneDirty = true;
       return;
@@ -1086,6 +1097,33 @@ export function createRenderer({ state }) {
   }
 
   elements.doneToggle.onclick = () => setDoneOpen(!doneOpen);
+
+  /** Called when the button is pressed. The page does the actual clearing. */
+  let clearDoneAsked = () => {};
+  function onClearDone(listener) {
+    clearDoneAsked = listener;
+  }
+  elements.clearDoneButton.onclick = () => {
+    // Taken out while the write is in flight, so a second press can't ask the server twice. The
+    // renderer doesn't know when the write lands, so the page calls `clearDoneSettled`.
+    elements.clearDoneButton.disabled = true;
+    void clearDoneAsked();
+  };
+
+  /**
+   * Puts the button back, and puts focus in `focus` if one is given.
+   *
+   * The focus argument exists because the two outcomes want different places: a refused clear leaves
+   * the record on screen and focus stays on the button, but a successful one collapses the whole
+   * section, and focus can't sit on a hidden element — the page passes the links box instead.
+   */
+  function clearDoneSettled(focus) {
+    // The press took the button out; the write has landed, so it comes back — unless a batch started
+    // while it was away, in which case the renderer's own rule about `busy` still applies.
+    elements.clearDoneButton.disabled = busy;
+    if (focus) focus.focus();
+    else if (!elements.doneSection.hidden) elements.clearDoneButton.focus();
+  }
 
   /**
    * Moves the done list to page `n`, within its own bounds.
@@ -1225,6 +1263,8 @@ export function createRenderer({ state }) {
     onCollectionChange,
     onLinkAskAgain,
     onDoneAction,
+    onClearDone,
+    clearDoneSettled,
     renderDone,
     setDoneOpen,
     failureSentence,

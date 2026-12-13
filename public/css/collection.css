@@ -424,5 +424,28 @@
 .done.open .done-toggle .chevron { transform: rotate(90deg); }
 .done-toggle-label { font-weight: 600; color: var(--text); }
 .done-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.done-hint { margin: 0.2rem 0 0.4rem; font-size: 0.8rem; color: var(--text-dim); }
+
+/* The record's line of explanation and its own clear, sharing one row above the table. */
+.done-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin: 0.2rem 0 0.4rem;
+}
+/*
+  The hint takes the row's leftover width and wraps its own words rather than pushing the clear onto a
+  second line. Without `min-width: 0` a flex item refuses to shrink below its text, so a long hint forced
+  the button down — and with the row allowed to wrap, `space-between` then left that lone button orphaned
+  at the left edge. `nowrap` keeps the two on one line and lets the hint do the shrinking.
+*/
+.done-hint { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 0.8rem; color: var(--text-dim); }
 .done-hint b { color: var(--text); font-weight: 600; }
+
+/*
+  The slot the clear sits in. It can shrink but never grows, so the button keeps its own width at the
+  right end of the row.
+*/
+.done-clear-wrap { display: flex; flex: 0 1 auto; min-width: 0; justify-content: flex-end; }
+/* The button never breaks its own label across lines; the hint does the shrinking instead. */
+.done-clear-wrap .btn { white-space: nowrap; }

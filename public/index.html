@@ -262,7 +262,25 @@
           <span id="done-count" class="done-count"></span>
         </button>
         <div id="done-body" class="done-body" hidden>
-          <p class="done-hint">Saved since this server started — cleared when the server restarts. <b>Download again</b> puts a clip back in the queue.</p>
+          <div class="done-toolbar">
+            <p class="done-hint">Saved since this server started — cleared when the server restarts. <b>Download again</b> puts a clip back in the queue; <b>Clear done list</b> empties the record.</p>
+            <!--
+              The record's own clear. It sits here rather than on the bar because it belongs to this
+              list and nothing else, and because a button that empties 4 000 rows shouldn't share a
+              strip with the one that starts a download.
+
+              It acts on the first press. Nothing it can undo is hard to get back: the files stay on
+              disk, and pasting the profile again re-queues the clips.
+            -->
+            <div class="done-clear-wrap">
+              <button id="clear-done-button" class="btn ghost" type="button">
+                <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                </svg>
+                <span>Clear done list</span>
+              </button>
+            </div>
+          </div>
           <div id="done-head" class="list-head">
             <span class="cell cell-select"></span>
             <span class="cell cell-thumb">Clip</span>

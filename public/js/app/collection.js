@@ -478,6 +478,24 @@ export function createCollectionSync({
     if (link) send({ op: "requeue", link });
   };
 
+  /**
+   * Empties the done list and forgets the saved ids, and reports whether the server agreed.
+   *
+   * It goes through the same ordered queue as a requeue or a remove, so a clear can't overtake the
+   * "Download again" the user pressed a moment before it. Unlike those, the caller needs the answer
+   * rather than fire-and-forget: the button is taken out for the length of the write, and it should
+   * only come back once the record is actually gone.
+   *
+   * Refused while a save owns the grid, exactly as a membership write is — the batch is moving clips
+   * into the record as it goes, and emptying it underneath would drop the ones already written.
+   */
+  async function clearDone() {
+    if (isLocked()) return false;
+    send({ op: "clearDone" });
+    await drainNow();
+    return !owed.some((op) => op.op === "clearDone");
+  }
+
   function armSizes() {
     if (sizeTimer !== null || !sizes.size) return;
     const now = Date.now();
@@ -602,6 +620,7 @@ export function createCollectionSync({
     removeClip,
     removeClips,
     requeueClip,
+    clearDone,
     persistSelection,
     reportSizes,
     flushPending,

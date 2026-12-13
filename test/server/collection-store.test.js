@@ -326,6 +326,79 @@ test("clearing the queue lets a cleared clip be queued again, but not a saved on
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
 });
 
+// ---- clearing the record ----
+//
+// "Clear done list" is the record's own clear, and the only thing that forgets the saved ids short of a
+// restart. Two things are pinned here: that it actually frees the room (the cap counts both lists, so a
+// record that only shrinks one row at a time eventually refuses every add), and that the clips it
+// forgets become queueable again — which is the opposite of what a single removal does.
+
+test("clearing the done list empties it, leaves the queue, and twice is not an error", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/1"), card("https://medal.tv/clips/2")]);
+  store.markSaved("https://medal.tv/clips/1", "1.mp4", "t");
+  assert.deepEqual(store.clearDone(), { cleared: true });
+  assert.deepEqual(store.getDone(), []);
+  // The queue is the work in progress; this button says nothing about it.
+  assert.equal(store.get().length, 1);
+  assert.deepEqual(store.clearDone(), { cleared: false });
+});
+
+test("clearing the done list forgets the saved ids, so those clips can be queued again", () => {
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0, "saved, so not queueable");
+
+  store.clearDone();
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1, "forgotten, so queueable again");
+});
+
+test("removing one done clip keeps its saved id, unlike clearing the list", () => {
+  // The decision this pins: a single removal is "take this row off my screen", and the file is still on
+  // disk, so a re-fetch of the profile that produced it is still not owed a second tile. Only the
+  // record's own clear (or "Download again", which moves it back itself) changes that.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/xyz")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.markSaved("https://medal.tv/clips/xyz", "xyz.mp4", "t");
+
+  store.removeClips(["https://medal.tv/clips/abc"]);
+  assert.equal(store.getDone().length, 1);
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0, "a removal is not a forgetting");
+
+  store.clearDone();
+  assert.equal(store.addClips([card("https://medal.tv/clips/xyz")]).added, 1, "a clear is");
+});
+
+test("clearing the done list frees the room the cap counts", () => {
+  // The bug this is here for: the cap counts both lists, so a session that saved the whole ceiling
+  // silently dropped every later add, and the only cure was restarting the server.
+  const store = createCollectionStore();
+  store.addClips(Array.from({ length: MAX_CARDS }, (_, i) => card(`https://medal.tv/clips/c${i}`)));
+  for (let i = 0; i < MAX_CARDS; i += 1) store.markSaved(`https://medal.tv/clips/c${i}`, `c${i}.mp4`, "t");
+  assert.equal(store.getDone().length, MAX_CARDS);
+  assert.equal(store.addClips([card("https://medal.tv/clips/new")]).added, 0, "no room left");
+
+  store.clearDone();
+  assert.equal(store.addClips([card("https://medal.tv/clips/new")]).added, 1, "the ceiling is the ceiling again");
+});
+
+test("clearing the record leaves a requeued clip on the queue, and its own card still dedupes", () => {
+  // "Download again" deliberately keeps the saved id, so a re-fetch can't slip a second copy in behind
+  // the user. Clearing the record forgets the id, but the clip is sitting on the queue by then, and a
+  // clip that's already queued is still not owed a second card.
+  const store = createCollectionStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.requeue("https://medal.tv/clips/abc");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0, "still known while it's on the queue");
+
+  store.clearDone();
+  assert.equal(store.get().length, 1, "the queue it was requeued onto is untouched");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0, "the queued card itself still dedupes");
+});
+
 // ---- the stale tab ----
 //
 // A tab that has been open a while holds an out of date picture of the grid, and it will write from
