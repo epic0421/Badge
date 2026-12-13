@@ -60,23 +60,24 @@
   .summary-line { grid-column: 2; grid-row: 1; margin: 0; text-align: right; }
   .status { grid-column: 1 / -1; }
 
-  /* Rows: checkbox, text, remove. */
+  /* Rows: checkbox, thumbnail, text, remove. Only the Size and State columns fold into the text
+     block — the thumbnail and the game/uploader/date line stay, because a phone that shows nothing
+     but a wall of titles gives you nothing to tell two clips apart. The thumb shrinks to 56px so the
+     title still gets ~200px of the 342px row. */
   .list-head,
-  .row { grid-template-columns: 2.5rem minmax(0, 1fr) auto; }
-  .list-head .cell-thumb,
+  .row { grid-template-columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
   .list-head .cell-size,
   .list-head .cell-state,
-  .row > .cell-thumb,
   .row > .cell-size,
   .row > .cell-state { display: none; }
+  .thumb-box { width: 56px; height: 32px; }
   .row > .cell-text { padding-left: 0.25rem; }
   .row-inline { display: flex; }
-  .row-sub { display: none; }
 
-  /* Chips scroll sideways rather than wrapping into three lines of pills, so the filter block stays
-     one screen's worth tall and the list starts at the same place whatever the counts are. */
-  .chips { overflow-x: auto; padding-bottom: 0.25rem; scrollbar-width: none; }
-  .chips::-webkit-scrollbar { display: none; }
+  /* The pills wrap onto a second line instead of scrolling sideways. Sideways scrolling hid the
+     counts you hadn't scrolled to — on a phone the chips are the only way to see that anything
+     failed at all, and a pill off the right edge is a pill you never learn about. */
+  .chips { flex-wrap: wrap; }
 
   .finished { flex-direction: column; }
   .finished-actions { width: 100%; }
