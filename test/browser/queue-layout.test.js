@@ -467,14 +467,15 @@ test("the clear empties the record and never touches the queue", () => {
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /The files are still on disk\.`/);
 });
 
-test("the clear is disabled while a save owns the grid, and hidden while the section is closed", () => {
+test("the clear is disabled while a save owns the grid, and hidden while the record is closed or empty", () => {
   // A batch is moving clips into the record as it goes; emptying it underneath would drop the ones
   // already written, and the write scheduler refuses the op anyway. The button says so rather than
   // pressing to nothing.
   assert.match(RENDER, /elements\.clearDoneButton\.disabled = busy;/);
   // It sits on the heading, outside the collapsible body, so nothing else puts it away — and offering
-  // to empty a list the user can't see is worse than not offering.
-  assert.match(RENDER, /elements\.clearDoneButton\.hidden = !doneOpen;/);
+  // to empty a list the user can't see is worse than not offering. Now that the panel stays on the
+  // page with an empty record, an empty one gets the same treatment: there's nothing there to clear.
+  assert.match(RENDER, /elements\.clearDoneButton\.hidden = !doneOpen \|\| total === 0;/);
 });
 
 // ---- the settings drawer ----

@@ -394,8 +394,11 @@
 .finished-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .finished-actions .btn { min-height: 38px; }
 
-/* ---- Done this session ---- */
-.done { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 0.4rem; }
+/* ---- Done this session ----
+
+   Its own panel below the queue, so the record doesn't appear and disappear with the first download
+   and doesn't read as a footnote of the list it came from. `.panel` gives it the surface, the border
+   and the padding; all that's left here is the heading row and the fold. */
 
 /*
   The section's heading row: the expander on the left, the record's own clear at the right end.
@@ -429,19 +432,25 @@
 .done-toggle:hover { color: var(--text); }
 .done-toggle .chevron { transition: transform 0.18s ease; flex: none; }
 .done.open .done-toggle .chevron { transform: rotate(90deg); }
-.done-toggle-label { font-weight: 600; color: var(--text); }
+/*
+  The label is the panel's heading, so it's the size and weight the queue's own `<h2>` is. It has to be
+  set here rather than by using an `<h2>`: the heading *is* the expander, and a heading that's also a
+  button can't be one element. The count and the caveat stay at the toggle's 0.9rem — they're
+  annotations on the heading, not the heading.
+*/
+.done-toggle-label { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 .done-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 /* The "cleared when the server restarts" tail is a caveat about the count, not something anyone quotes.
    It rides inside the expander button, so dragging across it to copy the numbers also dragged the
-   whole sentence out — and the hint under the heading already says it in a line you *can* select. */
+   whole sentence out. It's the only place the page says how long the record lasts, so it stays put —
+   but it stays unselectable. */
 .done-count-note { user-select: none; }
 /* The clear never breaks its own label across lines; the toggle's count does the wrapping instead. */
 #clear-done-button { flex: none; white-space: nowrap; }
 
 /*
-  The hint sits under the heading, and the clear hangs at the heading's right end. Rather than wrapping
-  the hint around the button, the line simply starts below it: the top margin is the button's height
-  plus a little air, so the sentence never runs up under a control.
+  The hint sits under the heading. It used to have to dodge the clear button, which hung at the
+  heading's right end; the button is on the heading row now, so the line simply starts below it.
 */
 .done-hint { margin: 0.9rem 0 0.4rem; font-size: 0.8rem; color: var(--text-dim); }
 .done-hint b { color: var(--text); font-weight: 600; }
