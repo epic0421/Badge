@@ -430,12 +430,19 @@ test("the drawer slides in and out without the dialog logic changing", () => {
   // The animation is CSS's, not the dialog's: `settings-drawer.js` still opens and closes by flipping
   // `hidden`, which is what keeps the drawer out of the tab order and the accessibility tree while
   // it's shut. Trading `hidden` for a class to make the transition easier would quietly undo that.
-  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transform: translateX\(100%\);[^}]*transition: transform [^;]*,\s*display [^;]*allow-discrete;/s);
-  assert.match(FILENAME_CSS, /\.drawer:not\(\[hidden\]\) \{ transform: translateX\(0\); \}/);
-  // `@starting-style` is what gives the browser a "before" value to animate from out of `display:
-  // none`; without it the drawer simply appears. `allow-discrete` is what keeps it painted long
-  // enough to slide *out*.
-  assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer:not\(\[hidden\]\) \{ transform: translateX\(100%\); \}/);
+  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transform: translateX\(100%\);[^}]*visibility: hidden;/s);
+  assert.match(FILENAME_CSS, /\.drawer:not\(\[hidden\]\) \{ transform: translateX\(0\); opacity: 1; visibility: visible; \}/);
+  // What buys the slide *out* is that hidden means `visibility: hidden`, not `display: none`: a
+  // `display: none` element is gone before a transition can start, and `base.css`'s
+  // `[hidden] { display: none !important }` would delete the drawer on the frame `hidden` lands.
+  // `visibility` is transitionable and is held at `visible` for the whole visible→hidden transition.
+  assert.match(FILENAME_CSS, /\.drawer\[hidden\] \{ display: flex !important; \}/);
+  assert.match(FILENAME_CSS, /\.drawer-backdrop\[hidden\] \{ display: block !important; \}/);
+  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transition:\n\s*transform [^;]*,\n\s*opacity [^;]*,\n\s*visibility [^;]*;/s);
+  assert.doesNotMatch(FILENAME_CSS, /allow-discrete/, "the close no longer depends on `transition-behavior: allow-discrete`");
+  // `@starting-style` stays as belt-and-braces for the way *in*, though the hidden drawer's own
+  // computed `translateX(100%)` is already the "before" value.
+  assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer:not\(\[hidden\]\) \{ transform: translateX\(100%\); opacity: 0; \}/);
   assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer-backdrop:not\(\[hidden\]\) \{ opacity: 0; \}/);
   // A slide is motion, and motion is the thing `prefers-reduced-motion` exists to stop.
   const reduced = FILENAME_CSS.slice(FILENAME_CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
