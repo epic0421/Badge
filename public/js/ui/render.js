@@ -1187,7 +1187,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * string that would have to be kept in step with the markup.
    */
   function onPageChosen(pages, index) {
-    if (pages === elements.pagerPages) applyPage(index, true);
+    if (pages === elements.pagerPages) applyPage(index);
     else applyDonePage(index);
   }
 
@@ -1434,12 +1434,19 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.actionBar.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
   }
 
-  /** Move to page `n` (clamped) and redraw; `scroll` brings the queue back into view. */
-  function applyPage(n, scroll) {
+  /*
+    Move to page `n` (clamped) and redraw.
+
+    It deliberately does *not* scroll. Turning a page is a small edit to a list you're already looking
+    at, and yanking the queue back to the top on every press threw away wherever you'd scrolled to —
+    with a pager under the list, you're at the bottom when you press it, so the jump was the whole
+    length of the list each time. `revealGrid` stays for the moments that do want the jump: a fetch
+    that just dropped new clips at the top.
+  */
+  function applyPage(n) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
     page = Math.min(Math.max(n, 0), pageCount - 1);
     render();
-    if (scroll) revealGrid();
   }
 
   /** Jump back to the first page (used after a fetch, so the newest clips are visible). */
@@ -1447,8 +1454,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     page = 0;
   }
 
-  elements.pagerPrev.onclick = () => applyPage(page - 1, true);
-  elements.pagerNext.onclick = () => applyPage(page + 1, true);
+  elements.pagerPrev.onclick = () => applyPage(page - 1);
+  elements.pagerNext.onclick = () => applyPage(page + 1);
   // Wired here rather than in main.js because the dismissed flag is this module's business.
   elements.finishedClose.onclick = dismissFinished;
 

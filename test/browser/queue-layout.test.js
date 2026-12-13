@@ -328,7 +328,7 @@ test("the pagers offer the page numbers, not just Prev and Next", () => {
   // The page you're on is painted, not offered.
   assert.match(RENDER, /if \(index === current\) button\.setAttribute\("aria-current", "page"\);\n\s*else button\.onclick = \(\) => onPageChosen\(pages, index\);/);
   // Both pagers are drawn by the same function, so a click has to be matched back to its own counter.
-  assert.match(RENDER, /function onPageChosen\(pages, index\) \{\n\s*if \(pages === elements\.pagerPages\) applyPage\(index, true\);\n\s*else applyDonePage\(index\);\n\s*\}/);
+  assert.match(RENDER, /function onPageChosen\(pages, index\) \{\n\s*if \(pages === elements\.pagerPages\) applyPage\(index\);\n\s*else applyDonePage\(index\);\n\s*\}/);
 });
 
 test("the page numbers fold, and never fold the front of the run", () => {
