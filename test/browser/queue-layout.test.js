@@ -134,7 +134,12 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   assert.match(danger, /:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/);
   assert.doesNotMatch(CONTROLS_CSS, /danger-outline/, "…and there is no outline variant left to fall back to");
   // The count on the button is the count a press would take, so the two can't disagree.
-  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`;/);
+  assert.match(RENDER, /elements\.downloadLabel\.textContent =\n\s*\(chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`\) \+ sizeClause;/);
+  // ...and the size beside it is the size of those same clips, held back until every one of them has
+  // been counted, so the button never promises a total that's about to grow.
+  assert.match(RENDER, /const chosenSize = chosen\.reduce\(\(sum, clip\) => sum \+ \(clip\.sizeBytes \|\| 0\), 0\);/);
+  assert.match(RENDER, /const chosenCounting = chosen\.some\(\(clip\) => !clip\.sizeProbed\);/);
+  assert.match(RENDER, /const sizeClause = chosen\.length && !chosenCounting && chosenSize \? ` · \$\{formatBytes\(chosenSize\)\}` : "";/);
   // ...and it's written *below* the "a batch is running" return, not in `updateSummary` where it used
   // to sit. A batch calls `updateSummary` through the size probes landing under it, and that rewrote
   // "Cancel download" back to a Download label over a batch that was still running.
