@@ -33,15 +33,23 @@ async function loadConfig(env) {
   }
 }
 
-test("a declared-but-empty PORT, HOST, ALLOWED_HOSTS, USER_AGENT or TZ refuses to start", async () => {
+test("a declared-but-empty PORT, ALLOWED_HOSTS or TZ refuses to start", async () => {
   // The point of the check: under Docker these arrive from a required .env, so a blank line is a
   // half-edited file, and a server that comes up anyway looks healthy while failing every request.
-  for (const name of ["PORT", "ALLOWED_HOSTS", "USER_AGENT", "TZ"]) {
+  for (const name of ["PORT", "ALLOWED_HOSTS", "TZ"]) {
     const { error } = await loadConfig({ [name]: "" });
     assert.ok(error instanceof Error, `${name}: expected a throw`);
     assert.match(error.message, new RegExp(`^${name} is set but empty`));
     assert.match(error.message, /Remove the line to use the default/);
   }
+});
+
+test("a declared-but-empty USER_AGENT falls back to the default rather than refusing to start", async () => {
+  // Unlike the settings above, a blank UA has a working default, so emptying the line is a
+  // deliberate "use the default" and must not abort the server.
+  const { config, error } = await loadConfig({ USER_AGENT: "" });
+  assert.equal(error, null);
+  assert.equal(config.USER_AGENT, config.DEFAULT_USER_AGENT);
 });
 
 test("whitespace-only counts as empty, and a padded real value is trimmed", async () => {
