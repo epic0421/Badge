@@ -38,8 +38,10 @@ const clipIdOf = (href) => href.match(/clips\/([^/?#]+)/)?.[1] ?? "";
 /**
  * Stubs the CDN's range request. `size(id)` is what a clip's file reports, or 0 for a CDN that won't
  * say. `delay(id)` makes a probe slow, which is how a case gets a pass that's still running.
+ * `status(id)` answers with something other than a file, which is how a case gets a probe that never
+ * learned anything.
  */
-function stubCdn(size = () => 2_048, { delay = () => 0 } = {}) {
+function stubCdn(size = () => 2_048, { delay = () => 0, status = () => 206 } = {}) {
   const original = globalThis.fetch;
   const asked = [];
   let inFlight = 0;
@@ -52,6 +54,11 @@ function stubCdn(size = () => 2_048, { delay = () => 0 } = {}) {
       inFlight += 1;
       await new Promise((resolve) => setTimeout(resolve, wait));
       inFlight -= 1;
+    }
+    const code = await status(id);
+    if (code !== 206) {
+      // An error page: a few hundred bytes of HTML, whose length is nothing to do with the clip.
+      return new Response("x".repeat(400), { status: code, headers: { "content-length": "400" } });
     }
     // A probe asks for one byte and reads the total out of `content-range`.
     const bytes = await size(id);
@@ -246,6 +253,58 @@ test("a pass with nothing owed starts nothing", async () => {
     assert.deepEqual(startSizeJob([link("nope")]), { ok: false, reason: "empty" }, "or a clip the grid lacks");
   } finally {
     cdn.restore();
+  }
+});
+
+test("a probe that never got a file leaves the clip owed, and settles nothing", async () => {
+  reset();
+  seed(["aaa", "bbb"]);
+  // `aaa`'s signed link has expired: the CDN answers 403 with an error page a few hundred bytes long.
+  const cdn = stubCdn(() => 2_048, { status: (id) => (id === "aaa" ? 403 : 206) });
+  try {
+    const { job } = startSizeJob(null);
+    await settle(job);
+
+    // The bug: reading 400 off the error page's content-length would have stored it as the clip's
+    // size and marked the clip settled — so the collection's total is permanently short, and no later
+    // pass (which might hold a fresher url) would ever ask again.
+    assert.equal(storedSize("aaa"), 0, "a failed probe stores no size");
+    assert.equal(
+      collectionStore.get().find((card) => clipIdOf(card.link) === "aaa").probed,
+      false,
+      "and does not settle the clip",
+    );
+    assert.equal(storedSize("bbb"), 2_048, "the clip that did answer is still sized and settled");
+
+    const answers = snapshotPayload(findJob(job.id)).sizes;
+    assert.deepEqual(
+      answers.find((entry) => clipIdOf(entry.link) === "aaa"),
+      { link: link("aaa"), size: 0, probed: false },
+      "the page is told the answer isn't final, so its card keeps saying calculating",
+    );
+  } finally {
+    cdn.restore();
+  }
+});
+
+test("a clip left owed by a failed probe is asked again by the next pass", async () => {
+  reset();
+  seed(["aaa"]);
+  const failing = stubCdn(() => 2_048, { status: () => 500 });
+  try {
+    await settle(startSizeJob(null).job);
+    assert.equal(collectionStore.get()[0].probed, false);
+  } finally {
+    failing.restore();
+  }
+
+  // A second pass, this time with a CDN that answers, is what the unsettled card is there for.
+  const working = stubCdn();
+  try {
+    await settle(startSizeJob(null).job);
+    assert.equal(storedSize("aaa"), 2_048, "the retry measured it");
+  } finally {
+    working.restore();
   }
 });
 

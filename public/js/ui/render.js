@@ -868,13 +868,18 @@ export function createRenderer({ state }) {
   }
 
   /**
-   * Record a clip's probed file size (0 if unknown) and mark it as probed so the summary knows this
-   * clip's size is final. Always call once per clip, even on failure, or the summary waits forever on
-   * a size that will never come.
+   * Record a clip's file size (0 if unknown) and whether that answer is final.
+   *
+   * `settled` is false when the CDN never stated a size — a dropped connection, or a 403/404 off an
+   * expired signed link — and the clip stays "calculating" so a later pass is asked again. Passing
+   * true (the default) closes the clip out for good, which is right for the answers that *are*
+   * final: a stated size, a stated zero, or a clip we've given up on linking. Without the split, a
+   * probe that failed would settle the clip at 0 and the collection's total would stay short with
+   * nothing left to retry it.
    */
-  function setClipSize(clip, bytes) {
+  function setClipSize(clip, bytes, settled = true) {
     clip.sizeBytes = bytes;
-    clip.sizeProbed = true;
+    clip.sizeProbed = settled !== false;
     paintRow(clip);
     updateSummary();
   }

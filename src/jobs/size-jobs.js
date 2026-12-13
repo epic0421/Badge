@@ -147,32 +147,40 @@ async function runJob(job) {
  * Asks the CDN for one clip's size, stores the answer, and reports it.
  *
  * A url that isn't Medal's CDN is answered 0 without a request: the grid holds whatever the user
- * pasted, and a third-party link is not something to go probing. `probeSize` never throws either — a
- * clip that won't answer comes back 0 — so there's no error path here beyond counting.
+ * pasted, and a third-party link is not something to go probing. `probeSize` never throws either, so
+ * there's no error path here beyond counting.
  *
- * `probed` is true for every answer, including the 0s, because "asked and got nothing" is a settled
- * answer: it's what stops the summary's "still counting" sign coming back for the same clip on every
- * reload.
+ * `probed` says whether the clip's size is *final*, and it's only true when the CDN actually stated
+ * one — including a 0 it stated, because "asked, and there's nothing there" is a settled answer and
+ * it's what stops the summary's "still counting" sign coming back for the same clip on every reload.
+ * A probe that never got a file (a dropped connection, or a 403/404 off an expired signed link) is
+ * not settled: it's reported with `probed: false` and written nowhere, so the next pass — which may
+ * hold a fresher url — asks again. Settling it on the failure would leave the clip permanently short
+ * in the collection's total with nothing left to retry it.
  */
 async function probeOne(job, target) {
-  const size = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
-  // A probe this job cancelled comes back 0, and recording that as "asked, and there's no answer"
+  const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
+  // A probe this job cancelled answers null, and recording that as "asked, and there's no answer"
   // would settle the clip for good: the next pass would skip it, and it would never be measured. A
   // real answer is still worth storing — it's paid for either way.
-  if (job.aborted && !size) return;
-  if (size) job.probed += 1;
+  if (job.aborted && answer === null) return;
+
+  const settled = answer !== null;
+  const update = { link: target.link, size: settled ? answer : 0, probed: settled };
+  if (settled) job.probed += 1;
   else job.unknown += 1;
 
-  const update = { link: target.link, size, probed: true };
   // The grid write is the whole reason this is a server job. A size goes into the stored grid the
   // moment it's known, which is what lets a tab that closed mid-pass still find the numbers there on
-  // the next load.
+  // the next load. `stampSizes` ignores an unprobed zero, so a failed probe writes nothing at all.
   //
   // `stampSizes` only ever updates a card that is already on the grid, so a probe that lands after
   // "Clear queue" is harmless — the clip it names isn't there any more and the write is a no-op.
   // That's what makes this safe without a `job.discard` check like the lookup's; an insert here would
   // not be, so don't turn a stamp into an add.
   collectionStore.stampSizes([update]);
+  // Pushed either way: `results.length` is the cursor every page's `?seen=` counts against, so a
+  // clip that was asked about has to occupy a slot whether or not the answer was a size.
   job.results.push(update);
 }
 
