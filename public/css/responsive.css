@@ -52,7 +52,7 @@
   .empty-examples li { flex-direction: column; align-items: flex-start; gap: 0.15rem; }
   .empty-examples code { font-size: 0.7rem; }
 
-  /* The file-name line. On a wide panel the sentence, the dot and the "Change this in Settings" link
+  /* The file-name line. On a wide panel the sentence, the dot and the "Change in Settings" link
      share one line. On a phone the file name alone is wider than the panel, so it wraps and the dot is
      left dangling at the end of a line with the link dropped under it. Below 640px the parts stack: the
      sentence, then the link on its own line. The dot goes with the break — the break now does the

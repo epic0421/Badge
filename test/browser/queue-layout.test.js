@@ -525,7 +525,7 @@ test("the drawer behaves like a dialog rather than a fixed div", () => {
   assert.match(DRAWER, /documentElement\.classList\.add\("drawer-open"\);/);
   assert.match(DRAWER, /documentElement\.classList\.remove\("drawer-open"\);/);
   assert.match(DRAWER, /backdrop\.onclick = close;/);
-  // The bar's "Change this in Settings" opens the same dialog the masthead's button does.
+  // The bar's "Change in Settings" opens the same dialog the masthead's button does.
   const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
   assert.match(main, /openers: \[document\.getElementById\("settings-button"\), templateEditButton\]/);
 });

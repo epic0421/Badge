@@ -1457,7 +1457,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // `.mp4` and no full stop: the sentence is a file name, and the thing it's compared against on
     // disk has the extension and not the period. The drawer's preview already spells it this way —
     // both are built by shared/filename.js and both append the extension the writer appends.
-    elements.templateText.textContent = text ? `Files are named ${text}.mp4` : "";
+    //
+    // "named like", not "named": what follows is a worked example with a stand-in username and title,
+    // not the literal name of any file, so the sentence shouldn't assert it as fact.
+    elements.templateText.textContent = text ? `Files are named like ${text}.mp4` : "";
     elements.templateLine.hidden = !text;
   }
 
