@@ -20,20 +20,15 @@
 // than being told.
 
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { OUTPUT_DIR, SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
-import { isAllowedVideoUrl } from "../cdn/client.js";
-import { writeClipToDisk } from "../cdn/stream.js";
+import { SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
 import { runPool } from "../utils/concurrency.js";
-import { realVideoUrl } from "../medal/clip-url.js";
-import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
-import { clipIdFrom } from "../../shared/medal-links.js";
 import { buildFilename } from "../../shared/filename.js";
-import { resolveTimeZone, zonedParts } from "../../shared/timezone.js";
+import { resolveTimeZone } from "../../shared/timezone.js";
 import { collectionStore } from "../collection/store.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { createJobStore } from "./job-store.js";
+import { createJobLifecycle } from "./job-lifecycle.js";
+import { batchOutputDir, saveClip, uniqueFileName } from "./download-file.js";
 import { createLogger, redactUrl } from "../log.js";
 
 const log = createLogger("batch");
@@ -45,13 +40,18 @@ const PROGRESS_INTERVAL_MS = 300; // cap how often one clip's byte count is reco
 // of them slow, since they share the one CDN socket pool anyway.
 const MAX_ACTIVE_JOBS = 1;
 
-const store = createJobStore({ isRunning: (job) => job.status === "running" });
+const isRunning = (job) => job.status === "running";
+const store = createJobStore({ isRunning });
 
-/**
- * Set once the process has been asked to stop. It refuses new batches (see `startJob`) and is what
- * makes `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
- */
-let shuttingDown = false;
+// The shared shutdown gate: refuses new batches once the process is stopping, and waits for the
+// running ones to let go of their files. See ./job-lifecycle.js for why that's one place.
+const lifecycle = createJobLifecycle({
+  store,
+  isRunning,
+  cancel: (job) => cancelJob(job),
+  log,
+  noun: "batches",
+});
 
 /**
  * A job: the clips to fetch, the counters a page reads from its snapshot, and the clips currently
@@ -109,7 +109,7 @@ export function startJob(clips, timeZone) {
   // A batch asked for during shutdown would never get to finish, so it's refused rather than
   // started and immediately cancelled — the caller gets a refusal it can explain rather than a
   // batch that dies mid-clip.
-  if (shuttingDown) return { ok: false, reason: "stopping" };
+  if (lifecycle.isShuttingDown()) return { ok: false, reason: "stopping" };
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
   const job = store.add(createJob(clips, timeZone));
@@ -178,26 +178,12 @@ export function cancelJob(job) {
  * Stops every batch for shutdown and resolves once they have let go of their files.
  *
  * A batch runs on the server's clock, not the request's, so closing the HTTP server says nothing
- * about it: without this, `docker stop` kills a save that nobody is watching, and — worse —
- * kills it *between* writing a clip's last byte and renaming its temp file into place, which
- * leaves a hidden `.badge-*.part` in the output folder and a clip nobody was told about.
- *
- * Cancelling is not enough on its own either. `runTask` deletes the temp file in its `catch`, so
- * the abort has to be followed by the batch's own promise before the process may exit.
+ * about it: without this, `docker stop` kills a save that nobody is watching, and — worse — kills
+ * it *between* writing a clip's last byte and renaming its temp file into place, which leaves a
+ * hidden `.badge-*.part` in the output folder and a clip nobody was told about. Hence the wait on
+ * `job.settled` rather than just the cancel: `runTask` deletes the temp file in its `catch`.
  */
-export async function shutdownJobs() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-
-  const running = [...store.all()].filter((job) => job.status === "running");
-  if (!running.length) return;
-
-  log.info("stopping batches for shutdown", { jobs: running.length });
-  for (const job of running) cancelJob(job);
-  // runBatch swallows everything, so this never rejects; the catch is only here so a future change
-  // that lets it throw can't strand the shutdown in an unhandled rejection.
-  await Promise.all(running.map((job) => job.settled.catch(() => {})));
-}
+export const shutdownJobs = lifecycle.shutdownJobs;
 
 /**
  * Drives a job to the end: a small pool of workers pulls clips off the queue, each writing one file
@@ -237,71 +223,15 @@ async function runBatch(job) {
 }
 
 /**
- * The folder one batch writes into: `OUTPUT_DIR` plus a subfolder stamped with the moment the batch
- * was fetched, in the same shape as the default filename's date and time (`2026-12-07_02.55.13`).
- * The stamp is the fetch time — the moment Download all was pressed — not the clips' recorded dates,
- * so everything one batch saves shares one folder regardless of when the clips were made.
+ * Saves one clip and records the outcome on the job and on the queue's card.
  *
- * Only one batch runs at a time, but a fresh batch can start the same second a previous one ended,
- * so a name already on disk gets `_1`, `_2`, … rather than having two batches share a folder. The
- * first `mkdir` is the batch's first await, which is what lets a caller that starts a job and
- * polls in the same tick can't miss the fact that it started.
- *
- * Rejects when the folder can't be made, which `runBatch` turns into a failed batch.
- */
-async function batchOutputDir(timeZone) {
-  const stamp = fetchStamp(new Date(), timeZone);
-  for (let n = 0; ; n += 1) {
-    const name = n === 0 ? stamp : `${stamp}_${n}`;
-    const dir = path.join(OUTPUT_DIR, name);
-    try {
-      // Not `recursive: true`: that resolves happily when `dir` already exists, which would let a
-      // second batch in the same second share the first one's folder and rename straight over its
-      // files. Creating the parent separately keeps this call strict about the last component.
-      await fs.promises.mkdir(path.dirname(dir), { recursive: true });
-      await fs.promises.mkdir(dir);
-      return dir;
-    } catch (error) {
-      if (error.code === "EEXIST") continue; // a batch already claimed this second
-      // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
-      // There is deliberately no fallback that saves into OUTPUT_DIR itself: it could never rescue
-      // anything, since the same permissions that blocked the `mkdir` block the flat write too, so
-      // all it would do is trade a clear failure for a silent one — `fs.rename` overwrites, so a
-      // batch landing there quietly replaces the previous batch's identically-named clips.
-      // The OS message already names the path, so it isn't repeated here.
-      throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
-    }
-  }
-}
-
-/**
- * `2026-12-07_02.55.13` — date and time, filename-safe, matching the default filename parts.
- *
- * `timeZone` is an IANA zone name — the requesting browser's, or this server's own when the caller
- * didn't send one (see `readTimeZone` in ../routes/download.js). The fields are read through
- * `Intl` in that zone, so the stamp is that zone's wall clock whatever `process.env.TZ` happens to
- * be.
- *
- * It used to take a UTC offset in minutes and shift the instant, then read the shifted instant's
- * **UTC** fields — a two-step that cancelled out only when the server ran in UTC, and that was wrong
- * for half the year in any zone with daylight saving, because one offset is a fact about one moment
- * rather than about a place.
- */
-function fetchStamp(date, timeZone) {
-  const p = zonedParts(date, resolveTimeZone(timeZone, TIMEZONE));
-  return `${p.year}-${p.month}-${p.day}_${p.hour}.${p.minute}.${p.second}`;
-}
-
-/**
- * Downloads one clip to a temporary file, then atomically renames it to its final name and stamps
- * the original clip date as its modified time. A stale page URL is retried once against the
- * authoritative clip endpoint. Failures are counted on the job and the partial file removed.
+ * The writing itself is ./download-file.js; everything here is the bookkeeping a page reads: the
+ * counters, the in-flight entry the progress caption is built from, the `savedAs`/`failed` marks the
+ * snapshot echoes, and the same facts stamped onto the stored card so a tab that wasn't here still
+ * knows.
  */
 async function runTask(job, task, dir) {
   const { clip, index, fileName } = task;
-  const finalPath = path.join(dir, fileName);
-  const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
-  const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
   const progress = makeProgressReporter(job, index, fileName);
   const { signal } = job.controller;
 
@@ -309,27 +239,8 @@ async function runTask(job, task, dir) {
   log.debug("clip started", { job: job.id, index, file: fileName });
   const startedAt = Date.now();
   try {
-    // A clip with no url is the normal state of one Medal disguises, not an error: the page
-    // stays selectable and the lookup happens here, so one clip we hadn't resolved yet costs
-    // that clip and not the batch.
-    const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip);
-    if (!target) throw new Error("Couldn't find a video link for this clip.");
+    const bytes = await saveClip(clip, { fileName, dir, index, signal, onProgress: progress, log, context: { job: job.id } });
 
-    let bytes;
-    try {
-      bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, progress);
-    } catch (error) {
-      if (signal.aborted) throw error;
-      // A stale signed url is the usual reason, and the retry succeeding is the normal outcome —
-      // so this is info rather than a warning, but it's the line that explains a slow clip.
-      log.info("clip retrying with a fresh url", { job: job.id, index, file: fileName, error: error.message });
-      const freshUrl = await recoverUrl(clip);
-      if (!freshUrl) throw error;
-      bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, progress);
-    }
-
-    await fs.promises.rename(tmpPath, finalPath);
-    await applyClipDate(finalPath, clip.date);
     job.done += 1;
     // Recorded on the task so the snapshot can echo it, which is how a page learns this clip is
     // already on disk. It's the *name that was written*, not one re-derived from the page's template:
@@ -347,7 +258,6 @@ async function runTask(job, task, dir) {
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
   } catch (error) {
-    await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
     // Aborting a job throws for every clip it had in flight; those aren't failures, they're clips
     // the user asked to stop, and counting them would report a cancelled batch as a broken one.
     if (!signal.aborted) {
@@ -481,55 +391,6 @@ function track(job, event) {
 }
 
 /**
- * Turns a built stem into a unique, safe `<base>.mp4` filename within the output folder. Only the
- * final path component is used and all path separators and control characters are stripped, so the
- * result can never be a path that leaves the folder. `used` tracks names already handed out in this
- * batch so duplicates get a numeric suffix instead of overwriting each other.
- *
- * The base is bounded in *bytes*, not characters: a path component may be at most 255 bytes of UTF-8
- * on Linux and macOS, and 120 CJK characters is 360 bytes. Trimming by character count let the final
- * rename fail with ENAMETOOLONG — after the clip had already been downloaded in full.
- * `buildFilename` already trims to the same number, so this is the backstop that keeps the promise
- * whatever the stem's provenance turns out to be.
- */
-function uniqueFileName(name, used) {
-  let base = String(name ?? "")
-    .replace(/\\/g, "/")
-    .split("/")
-    .pop()
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
-    .replace(/^\.+/, "")
-    .trim()
-    .replace(/\.mp4$/i, "");
-  base = truncateToBytes(base, MAX_STEM_BYTES);
-  if (!base) base = "clip";
-
-  let candidate = `${base}.mp4`;
-  for (let n = 1; used.has(candidate.toLowerCase()); n += 1) {
-    candidate = `${base}_${n}.mp4`;
-  }
-  used.add(candidate.toLowerCase());
-  return candidate;
-}
-
-/**
- * Sets a saved file's modified (and access) time to the clip's original date, so the file on disk
- * carries the moment the clip was recorded rather than the moment it was downloaded. Silently does
- * nothing if the clip has no usable date.
- */
-async function applyClipDate(filePath, dateValue) {
-  const date = toValidDate(dateValue);
-  if (!date) return;
-  await fs.promises.utimes(filePath, date, date).catch(() => {});
-}
-
-function toValidDate(value) {
-  if (value == null) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-/**
  * Builds a throttled progress callback that streams at most one `progress` line per clip per
  * interval — the byte counts only ever leave the job inside a snapshot, so recomputing them faster
  * than a page can ask for them is work nobody uses.
@@ -542,23 +403,4 @@ function makeProgressReporter(job, index, fileName) {
     last = now;
     track(job, { index, file: fileName, status: "progress", bytes, total: Number.isFinite(total) ? total : null });
   };
-}
-
-/**
- * When a download fails, asks Medal for the clip's authoritative URL and returns it if it differs
- * from the one we tried and is still an allowed host. Returns null if the clip id is unknown, the
- * lookup itself fails, or the URL is unchanged — in which case the original error stands.
- */
-async function recoverUrl(clip) {
-  const clipId = clip.link ? clipIdFrom(clip.link) : "";
-  if (!clipId) return null;
-  let freshUrl;
-  try {
-    // useCache: false — the url we just failed on is still inside its signature window, so a
-    // cached answer would be that same dead url handed straight back.
-    freshUrl = await realVideoUrl(clipId, { useCache: false });
-  } catch {
-    return null;
-  }
-  return freshUrl && freshUrl !== clip.url && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
 }

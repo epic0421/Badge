@@ -1,0 +1,197 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// The file-writing half of a save, on its own: no job, no snapshot, no page.
+//
+// What's worth pinning here is the two rules the split rests on — a clip is never written to its
+// final name, and a failure leaves nothing behind — because both are now enforced in one place
+// (`saveClip`) rather than by the job's `catch` block agreeing with the writer.
+
+const clipUrl = "https://cdn.medal.tv/mediac/aaa.mp4?auth=exp=9999999999~hmac=abc";
+const clip = (over = {}) => ({ url: clipUrl, title: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "badge-save-"));
+}
+
+/** Replaces `fetch` for the duration of `body`, counting the calls. */
+function stubFetch(makeResponse) {
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    asked.push(String(url));
+    return makeResponse(url, init);
+  };
+  return { asked, restore: () => (globalThis.fetch = original) };
+}
+
+const { saveClip, uniqueFileName } = await import("../../src/jobs/download-file.js");
+const { clearUrlCache } = await import("../../src/medal/url-cache.js");
+
+/**
+ * A `fetch` that answers like Medal: the clip page hands back JSON-LD naming a signed file, and
+ * the CDN serves it. Anything else is a 404, so a request the code has no business making shows up
+ * as a missing url rather than silently succeeding.
+ */
+function medalStub() {
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    asked.push(target);
+    if (target.includes("/clips/")) {
+      const body = `<script type="application/ld+json">${JSON.stringify({
+        "@type": "VideoObject",
+        contentUrl: clipUrl,
+      })}</script>`;
+      return new Response(body, { status: 200 });
+    }
+    return new Response(new Uint8Array([9, 9]), { status: 200, headers: { "content-length": "2" } });
+  };
+  return { asked, restore: () => (globalThis.fetch = original) };
+}
+
+test("a saved clip lands at its final name and carries the clip's own date", async () => {
+  const dir = tempDir();
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const stub = stubFetch(() => new Response(bytes, { status: 200, headers: { "content-length": String(bytes.length) } }));
+  try {
+    const written = await saveClip(clip(), { fileName: "one.mp4", dir, index: 0, signal: null });
+
+    assert.equal(written, bytes.length);
+    assert.deepEqual([...fs.readFileSync(path.join(dir, "one.mp4"))], [...bytes]);
+    // No `.part` survives a successful save.
+    assert.deepEqual(fs.readdirSync(dir), ["one.mp4"]);
+    // The modified time is the clip's recorded date, not the download's.
+    const mtime = fs.statSync(path.join(dir, "one.mp4")).mtime;
+    assert.equal(new Date(mtime).toISOString(), new Date("2024-05-01T12:00:00.000Z").toISOString());
+  } finally {
+    stub.restore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed save leaves no partial file behind", async () => {
+  const dir = tempDir();
+  // A body that dies part way through: the file stream is destroyed mid-write, which is exactly the
+  // case a truncated `.part` would otherwise be mistaken for a saved clip.
+  const stub = stubFetch(
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]));
+            controller.error(new Error("connection reset"));
+          },
+        }),
+        { status: 200 }
+      )
+  );
+  try {
+    await assert.rejects(() => saveClip(clip(), { fileName: "one.mp4", dir, index: 0, signal: null }));
+    assert.deepEqual(fs.readdirSync(dir), [], "the temp file is removed and nothing was renamed into place");
+  } finally {
+    stub.restore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a clip with no url is looked up before it is fetched", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const stub = medalStub();
+  try {
+    // A disguised clip arrives with an empty url; the lookup happens here, so one unresolved clip
+    // costs that clip rather than the batch.
+    const written = await saveClip(clip({ url: "", link: "https://medal.tv/clips/needslookup" }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: null,
+    });
+    assert.equal(written, 2);
+    assert.ok(stub.asked.some((url) => url.includes("/clips/needslookup")), "the clip page was asked for the real url");
+    assert.deepEqual(fs.readdirSync(dir), ["one.mp4"]);
+  } finally {
+    stub.restore();
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a clip with no url and nothing to look up fails with a message the page can show", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const stub = medalStub();
+  try {
+    await assert.rejects(
+      () => saveClip(clip({ url: "", link: "" }), { fileName: "one.mp4", dir, index: 0, signal: null }),
+      /Couldn't find a video link/
+    );
+    assert.equal(stub.asked.length, 0, "nothing is fetched when there's no clip id to ask about");
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally {
+    stub.restore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a file that can't be moved into place is not retried as a dead url", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  // A different signed url each time the clip page is asked, so `recoverUrl` accepts the answer
+  // and a retry would genuinely go back to the CDN.
+  const other = "https://cdn.medal.tv/mediac/bbb.mp4?auth=exp=9999999999~hmac=abc";
+  const asked = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    asked.push(target);
+    if (target.includes("/clips/")) {
+      const body = `<script type="application/ld+json">${JSON.stringify({ "@type": "VideoObject", contentUrl: other })}</script>`;
+      return new Response(body, { status: 200 });
+    }
+    return new Response(bytes, { status: 200, headers: { "content-length": String(bytes.length) } });
+  };
+  try {
+    // A name the filesystem refuses — an existing directory in the way here, a name too long in
+    // practice. The download succeeded; only the move failed, and a fresh CDN url cannot help.
+    fs.mkdirSync(path.join(dir, "one.mp4"));
+
+    // `size: 4` matches the body, so the downloader takes its single-request path.
+    await assert.rejects(() =>
+      saveClip(clip({ size: 4, link: "https://medal.tv/clips/retryable" }), { fileName: "one.mp4", dir, index: 0, signal: null })
+    );
+    // One CDN request, not two: the retry exists for a stale signed url, and paying for a whole
+    // second download to fail the same move again is the expensive way to report a filesystem
+    // problem — and it's the wrong line in the log besides.
+    assert.deepEqual(asked.filter((url) => url.includes("cdn.medal.tv")), [clipUrl]);
+    assert.deepEqual(fs.readdirSync(dir), ["one.mp4"], "the temp file is removed");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("two clips sharing a title get different names", () => {
+  const used = new Set();
+  const first = uniqueFileName("Best clip", used);
+  const second = uniqueFileName("Best clip", used);
+
+  assert.equal(first, "Best clip.mp4");
+  assert.equal(second, "Best clip_1.mp4");
+});
+
+test("a clip field can't escape the output folder", () => {
+  const used = new Set();
+  const name = uniqueFileName("../../../../etc/passwd", used);
+
+  // Only the final path component survives, so the worst a hostile title can do is name itself.
+  assert.equal(name, "passwd.mp4");
+  assert.ok(!name.includes("/"));
+});
