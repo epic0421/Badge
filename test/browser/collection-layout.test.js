@@ -12,9 +12,10 @@ import { PUBLIC_DIR } from "../../src/config.js";
 // 500-clip queue was 125 scrolls; and a bar stuck to the bottom of a list that's taller than the
 // viewport is only reachable when you've already scrolled to the end of the thing it controls.
 //
-// So: rows (twelve to a page), and one sticky bar at the *top* of the queue section. What's pinned
-// down here is the parts of that which a later edit can quietly break — the shared row template, the
-// two independent pagers, the drawer clearing the bar's stacking context, and the phone row.
+// So: rows (twelve to a page), and one bar at the *top* of the queue section. The bar used to stick
+// to the viewport while the list scrolled under it; it scrolls away with the page now, and the tests
+// below say so. What's pinned down here is the parts of the layout a later edit can quietly break —
+// the shared row template, the two independent pagers, the drawer's stacking levels, and the phone row.
 //
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
 // its half is checked against the source, the way ./collection-sync.test.js checks main.js.
@@ -37,10 +38,10 @@ function zIndex(css, selector) {
   return value ? Number(value[1]) : null;
 }
 
-// ---- the sticky action bar ----
+// ---- the action bar ----
 
 test("the queue's controls live in one bar at the top of the section", () => {
-  assert.match(INDEX, /<div class="action-bar-wrap">\s*<div id="action-bar" class="action-bar">/);
+  assert.match(INDEX, /<div id="action-bar" class="action-bar">/);
   // Everything the bar is meant to hold is inside it, not scattered back through the panel.
   const bar = INDEX.slice(INDEX.indexOf('<div id="action-bar"'), INDEX.indexOf('<div id="filters"'));
   for (const id of ["queue-heading", "summary", "status", "clear-queue-button", "download-button", "cancel-lookup-button", "progress", "progress-caption", "template-line"]) {
@@ -66,29 +67,19 @@ test("Clear queue is a button beside Download, not an item behind a menu", () =>
   assert.doesNotMatch(RENDER, /setMenu|moreButton|moreMenu/, "and the renderer has no menu left to open");
 });
 
-test("the bar is written before the rows, and sticks to the top", () => {
-  // `position: sticky; top: 0` engages the moment the element's own place in the flow reaches the top
-  // of the viewport, so a bar written *after* the list would never move — that was the old layout.
+test("the bar is written before the rows, and scrolls with the page", () => {
   const bar = INDEX.indexOf('id="action-bar"');
   const rows = INDEX.indexOf('id="clips"');
   const done = INDEX.indexOf('id="done-section"');
-  assert.ok(bar < rows, "the bar precedes the rows, or it can never stick");
+  assert.ok(bar < rows, "the bar precedes the rows, so the controls sit above the list they act on");
   assert.ok(bar < done, "…and precedes the record, so the queue's controls stay with the queue");
 
-  // The wrapper is what sticks and what carries the page-coloured background, so rows pass under a
-  // surface rather than through a gap in the panel.
-  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
-  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*background:\s*var\(--bg\);/s);
-});
-
-test("the sticky wrapper keeps the panel's rounded top corners", () => {
-  // The wrapper is page-coloured and pulled out to the panel's edges with a negative margin, so
-  // without a radius of its own it paints a square block of `--bg` across the round top corners of
-  // the panel it sits in — which is exactly what it looked like.
-  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*border-radius:\s*calc\(var\(--radius\) - 1px\) calc\(var\(--radius\) - 1px\) 0 0;/s);
-  // The radius only clips if something clips it. `clip` rather than `hidden` because `hidden` makes a
-  // scroll container, which would trap a row's focus ring.
-  assert.match(COLLECTION_CSS, /\.action-bar-wrap\s*\{[^}]*overflow:\s*clip;/s);
+  // It used to stick: the bar lived in a page-coloured wrapper pinned to the top of the viewport, so
+  // the list scrolled under it. The wrapper needed a stacking level, a radius to match the panel's
+  // corners and a clip to apply it — and the drawer needed a level above *that*. None of it earns its
+  // keep any more, so the wrapper is gone and nothing in the queue section sticks.
+  assert.doesNotMatch(INDEX, /action-bar-wrap/);
+  assert.doesNotMatch(COLLECTION_CSS, /\.action-bar-wrap|position:\s*sticky/, "no sticky anything in the queue's stylesheet");
 });
 
 test("the bar holds one status line, and only that line is announced", () => {
@@ -169,7 +160,13 @@ test("both lists share one row template, so their columns line up", () => {
   // the two lists' rows sit at different x's, which reads as two unrelated tables.
   const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS);
   assert.ok(shared, "the header and the rows must share one grid template");
-  assert.equal(shared[1].trim(), "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem auto");
+  // Every column but the title is a fixed width. The last one used to be `auto`, which sized it to
+  // whatever a row put there — and a row carrying an extra button ("Ask again" on a clip Medal
+  // refused, "Download again" on a done row) took that width out of the flexible title column and slid
+  // its Size and State (and the badge in them) left of the header's. The headers' empty action cells
+  // are the other half of the fix.
+  assert.equal(shared[1].trim(), "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem");
+  assert.doesNotMatch(INDEX, /cell-action-spacer/, "…and the invisible spacers the `auto` column needed are gone");
   // …and one builder, because two copies of the markup is how a change lands on one list only.
   assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
   assert.match(RENDER, /elements\.clipsList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "queue"\)\)\);/);
@@ -329,6 +326,22 @@ test("the state chips carry counts and are buttons with aria-pressed", () => {
   assert.match(RENDER, /function matchesChip\(clip\) \{\n\s*return chip === "all" \|\| clipState\(clip\) === chip;/);
 });
 
+test("a clip the batch is fetching leads the queue", () => {
+  // The byte count is the thing a user goes looking for during a save, and in a long queue it sat on
+  // whatever page the clip's position happened to fall on. So the visible list is partitioned, not
+  // sorted: downloading first, everything else in the order the queue already had.
+  assert.match(
+    RENDER,
+    /function visibleClips\(\) \{[\s\S]*?const fetching = shown\.filter\(\(clip\) => clipState\(clip\) === "downloading"\);[\s\S]*?return fetching\.concat\(shown\.filter\(\(clip\) => clipState\(clip\) !== "downloading"\)\);/,
+  );
+  // A snapshot that only moves a byte counter repaints in place; only one that changes *which* clips
+  // are in flight pays for the rebuild that puts them in the new order.
+  assert.match(
+    RENDER,
+    /const key = \[\.\.\.activeTasks\.keys\(\)\]\.sort\(\(a, b\) => a - b\)\.join\(","\);[\s\S]*?if \(key !== downloadingKey\) \{\n\s*downloadingKey = key;\n\s*\/\/ `render\(\)` redraws the rows in their new order and, through `updateSummary`, the chips too\.\n\s*render\(\);\n\s*\} else \{\n\s*repaintRows\(\);\n\s*renderChips\(stateCounts\(\)\);\n\s*\}/,
+  );
+});
+
 test("the Failed chip brings up a bulk bar that acts on every failure, not just this page", () => {
   assert.match(RENDER, /const show = chip === "failed" && failed\.length > 0;/);
   assert.match(RENDER, /const failedClips = \(\) => state\.clips\.filter\(\(clip\) => clip\.failed === true\);/);
@@ -417,13 +430,14 @@ test("the clear is disabled while a save owns the grid, and hidden while the sec
 
 // ---- the settings drawer ----
 
-test("the drawer and its backdrop clear the sticky bar", () => {
-  const bar = zIndex(COLLECTION_CSS, ".action-bar-wrap");
+test("the drawer sits above its backdrop, and above everything in the queue", () => {
   const backdrop = zIndex(FILENAME_CSS, ".drawer-backdrop");
   const drawer = zIndex(FILENAME_CSS, ".drawer");
-  assert.ok(bar !== null, "the bar needs a stacking level");
-  assert.ok(backdrop > bar, "a bar showing through the dimming is a bar you can still click");
   assert.ok(drawer > backdrop, "the drawer is above its own backdrop");
+  // The queue's bar used to have a stacking level of its own (it stuck to the viewport, so rows had
+  // to pass under it); the drawer had to be raised above that. The bar scrolls now and sets none.
+  assert.equal(zIndex(COLLECTION_CSS, ".action-bar"), null, "the bar takes no stacking level");
+  assert.ok(backdrop !== null && backdrop > 0, "the backdrop still floats over the page");
 });
 
 test("the drawer slides in and out without the dialog logic changing", () => {
@@ -533,12 +547,10 @@ test("the record's clear folds to a square on a phone, and the count drops its t
   assert.match(INDEX, /<span class="done-count-note"> · cleared when the server restarts<\/span>/);
 });
 
-test("the phone keeps the bar sticky, the primary action full-width, and the chips wrapping", () => {
+test("the phone keeps the primary action full-width and the chips wrapping", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  // The wrapper still sticks — it's the bar's contents that change, not its position.
-  assert.doesNotMatch(phone, /\.action-bar-wrap \{[^}]*position: static/s);
   assert.match(phone, /\.action-bar-controls \.btn \{ flex: 1 1 auto; min-width: 0; \}/);
-  // A wrapped label doubles the button's height, and the bar is pinned.
+  // A wrapped label doubles the button's height for no reason.
   assert.match(phone, /\.action-bar \.btn \{ white-space: nowrap; \}/);
   // The chips wrap onto a second line. They used to scroll sideways, which hid the counts you hadn't
   // scrolled to — and on a phone the chips are the only way to learn that anything failed at all.
@@ -590,19 +602,17 @@ test("a running job leaves the links box alone", () => {
   assert.match(RENDER, /elements\.addFull\.hidden = false;/);
   const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
   assert.doesNotMatch(main, /setAddMode\("collapsed"\)/);
-  assert.match(main, /function syncAddMode\(\) \{\n\s*const large = state\.clips\.length === 0 && state\.done\.length === 0;\n\s*const rowsChanged = setAddMode\(large \? "large" : "full"\);/);
+  assert.match(main, /function syncAddMode\(\) \{\n\s*setAddMode\(state\.clips\.length === 0 && state\.done\.length === 0 \? "large" : "full"\);/);
 });
 
-test("the links box is re-measured when the panel's shape changes, but never shrinks under text", () => {
-  // The box's height is set inline by `autoGrowLinks`, and an inline height doesn't follow the `rows`
-  // attribute. So emptying the box — which takes the panel out of "large" and back to "full" — left the
-  // box at the height the *other* shape had measured, which is why "Clear text" left a box neither the
-  // default size nor the grown one.
-  assert.match(RENDER, /const rows = large \? 5 : 2;\n\s*const changed = elements\.linksBox\.rows !== rows;\n\s*elements\.linksBox\.rows = rows;\n\s*return changed;/);
-  // Pressing Add is what moves the page out of "large", so the re-measure used to fold the box from
-  // five rows to two under a cursor the user had just parked in it. A box with something in it is only
-  // re-measured when the new shape is the taller one.
-  assert.match(mainSync(), /if \(rowsChanged && \(large \|\| !linksBox\.value\.trim\(\)\)\) autoGrowLinks\(\);/);
+test("the links box is five rows in both shapes, so it never shrinks when a queue appears", () => {
+  // The box used to be five rows on an empty page and two once anything was queued. The fold read as
+  // the box shrinking on its own the moment a clip landed — and worse, the box's height is set inline
+  // by `autoGrowLinks`, so an inline height didn't follow the new `rows` and the box could end up
+  // smaller than either shape's default. It's five rows always, so there's nothing left to re-measure.
+  assert.match(INDEX, /<textarea id="links" rows="5"/);
+  assert.doesNotMatch(RENDER, /linksBox\.rows/, "the renderer no longer moves the row count at all");
+  assert.doesNotMatch(mainSync(), /autoGrowLinks/, "…and the page no longer re-measures on a shape change");
 });
 
 /** The page's `syncAddMode`, sliced out of main.js. */

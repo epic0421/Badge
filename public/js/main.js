@@ -334,19 +334,12 @@ store.subscribe(({ fetching, saving }) => {
  * decides it, so this is called wherever membership changes as well as from the subscriber above. A
  * running job used to fold the box into one line; it doesn't any more, because the box is where the
  * next paste goes while the current one is still arriving.
+ *
+ * The shape no longer touches the box's size — it's five rows in either shape — so there's nothing
+ * here beyond the class.
  */
 function syncAddMode() {
-  const large = state.clips.length === 0 && state.done.length === 0;
-  const rowsChanged = setAddMode(large ? "large" : "full");
-  // The box's height is inline, so it doesn't follow `rows`: re-measure whenever the shape moved the
-  // row count, or the box keeps the height the other shape gave it.
-  //
-  // But not when the move is a *shrink* over text the user is still looking at. Pressing Add is what
-  // takes the page out of "large", so the box used to fold from five rows to two directly under a
-  // cursor the user had just parked in it — the one moment the box is the thing you're reading. So a
-  // box with something in it is only ever re-measured when the new shape is the taller one; an empty
-  // box has nothing to protect, and it still folds down over a queue.
-  if (rowsChanged && (large || !linksBox.value.trim())) autoGrowLinks();
+  setAddMode(state.clips.length === 0 && state.done.length === 0 ? "large" : "full");
 }
 
 /**

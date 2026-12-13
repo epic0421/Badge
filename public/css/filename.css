@@ -1,8 +1,9 @@
 /* The settings drawer: the dialog itself, its backdrop, and the file-name controls inside it.
 
-   The drawer is the only thing on the page that floats over the sticky action bar, so its z-index has
-   to clear the bar's — and the backdrop's job is partly to prove that: a bar showing through the
-   dimming would be a bar you could still click while a dialog was open.
+   The drawer floats over everything on the page, and the backdrop's job is partly to prove that: any
+   control showing through the dimming would be a control you could still click while a dialog was
+   open. (The queue's action bar used to sit in a sticky wrapper with its own stacking level, which
+   the drawer had to be raised above; the bar scrolls now, so it has none.)
 
    The slide. `settings-drawer.js` opens and closes the dialog by flipping `hidden`, and it should go
    on doing that: `hidden` is what takes the drawer out of the tab order, out of the accessibility
