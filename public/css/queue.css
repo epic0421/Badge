@@ -367,14 +367,29 @@
 /* The finished card is deliberately *not* coloured: it's a summary of what happened, not a success
    banner, and it sits in the same surface as everything else on the page. */
 .finished {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 0.85rem;
   margin-top: 1rem;
   padding: 0.9rem 1rem;
+  /* The X is pinned to the corner rather than parked in the button row, so the content has to stop
+     short of it — otherwise a long save path runs underneath the button. */
+  padding-right: 3.15rem;
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
+}
+/* Pinned to the corner instead of sitting in the flow beside "Download again": a dismiss control
+   belongs to the card as a whole, not to whichever buttons happen to be next to it, and tucking it
+   into the corner is where every other card on the page puts it. */
+#finished-close {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  /* `.row-action` carries that offset to separate the X from the word button to its left in a row;
+     pinned to a corner there's nothing to its left. */
+  margin-left: 0;
 }
 .finished-mark {
   display: grid;
