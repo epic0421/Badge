@@ -2,7 +2,8 @@
 node_modules/
 npm-debug.log*
 
-# Local config — copy .env.example instead
+# Local config — the app reads plain environment variables, and Compose reads this one from the
+# docker folder (`cp docker/.env.example docker/.env`).
 .env
 
 # Saved clips. These are downloaded media, not source, and they're bind-mounted into the

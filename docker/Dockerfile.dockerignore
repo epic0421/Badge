@@ -22,8 +22,11 @@ docker/
 Dockerfile
 docker-compose.yml
 
+# None of these are read at runtime: the app has no build step, so the editor's type-checking config
+# and the project's prose and tests have nothing to do in the image.
 README.md
 docs
+jsconfig.json
 test
 *.log
 .DS_Store
@@ -37,7 +40,10 @@ public-secret
 # them into an image.
 downloads/
 
-# The clip grid lives in ./data (or ./docker/state, bind-mounted to /data/state). Runtime state,
-# never part of the image.
+# The server's own state folder, which holds one file: `settings.json`, the filename template. The
+# clip queue is *not* in it — that's memory only, and a restart empties it (see
+# src/collection/store.js). Defaults to ./data outside Docker and ./docker/state (bind-mounted to
+# /data/state) inside it; the latter is already covered by `docker/` above, but both are spelled out
+# to match `.gitignore`. Runtime data, never part of the image.
 data/
 docker/state/
