@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Badge">
-  <!-- Medal mark: a ribbon (lanyard) holding a double-ring medallion with a download arrow.
-       "Badge" = a Medal.tv medal + a bulk downloader. Stroke style mirrors the app's own icons
-       (round caps/joins); the lime accent (#cbf644) sits on the app's dark surface so the tile
-       reads on any background. -->
+<!-- Medal mark: a lanyard (two crossing straps) holding a medallion with a download arrow.
+     "Badge" = a Medal.tv medal + a bulk downloader. The arrow is stroked with round
+     caps/joins to mirror the app's own icons; the lime accent (#cbf644) sits on the app's
+     dark surface so the tile reads on any background. -->
   <rect width="64" height="64" rx="14" fill="#121212"/>
   <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#303030" stroke-width="1.5"/>
-  <g stroke="#cbf644" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <!-- ribbon tails, filled with the tile colour so the medallion sits cleanly on top -->
-    <path d="M18 6 L26 6 L34 28 L28 30 Z" fill="#121212"/>
-    <path d="M46 6 L38 6 L30 28 L36 30 Z" fill="#121212"/>
-    <!-- medallion -->
-    <circle cx="32" cy="40" r="16" fill="#121212"/>
-    <circle cx="32" cy="40" r="10.5" fill="none"/>
-    <!-- download arrow (shaft reaches into the inner ring but not past it) -->
-    <path d="M32 31 V43" fill="none"/>
-    <path d="M27 38 L32 44 L37 38" fill="none"/>
-    <path d="M26 48 H38" fill="none"/>
+  <circle cx="32.00" cy="39.83" r="17.02" fill="#cbf644"/>
+  <path d="M32.00 13.91 L47.96 33.67 L16.04 33.67Z" fill="#cbf644"/>
+  <path d="M36.79 7.07L37.55 7.07Q36.79 7.07 36.33 7.68L25.96 21.51Q24.13 23.94 27.17 23.94L34.09 23.94Q34.85 23.94 35.31 23.34L45.68 9.50Q47.50 7.07 44.46 7.07Z" fill="#cbf644"/>
+  <path d="M38.29 9.66L38.74 9.66Q38.29 9.66 38.02 10.02L29.47 21.26Q28.36 22.73 30.19 22.73L31.85 22.73Q32.31 22.73 32.58 22.37L41.13 11.12Q42.24 9.66 40.40 9.66Z" fill="#121212"/>
+  <path d="M16.50 7.07L19.54 7.07Q16.50 7.07 18.32 9.50L28.69 23.34Q29.15 23.94 29.91 23.94L36.83 23.94Q39.87 23.94 38.04 21.51L27.67 7.68Q27.21 7.07 26.45 7.07Z" fill="#cbf644"/>
+  <path d="M21.76 9.66L23.60 9.66Q21.76 9.66 22.87 11.12L31.42 22.37Q31.69 22.73 32.15 22.73L33.81 22.73Q35.64 22.73 34.53 21.26L25.98 10.02Q25.71 9.66 25.26 9.66Z" fill="#121212"/>
+  <circle cx="32.00" cy="39.83" r="14.52" fill="#121212"/>
+  <g fill="none" stroke="#cbf644" stroke-width="2.66" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32.00 32.30 L32.00 43.25"/>
+    <path d="M27.44 37.78 L32.00 43.25 L36.56 37.78"/>
+    <path d="M26.83 46.82 L37.17 46.82"/>
   </g>
 </svg>
