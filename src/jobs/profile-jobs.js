@@ -25,6 +25,7 @@
 import { randomUUID } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
+import { createJobLifecycle } from "./job-lifecycle.js";
 import { scrapeProfile } from "../medal/profile.js";
 import { createLogger } from "../log.js";
 
@@ -32,13 +33,18 @@ const log = createLogger("profile");
 
 const MAX_ACTIVE_JOBS = 4;
 
-const store = createJobStore({ isRunning: (job) => job.state === "running" });
+const isRunning = (job) => job.state === "running";
+const store = createJobStore({ isRunning });
 
-/**
- * Set once the process has been asked to stop: refuses new scrapes (see `startProfileJob`) and
- * makes `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
- */
-let shuttingDown = false;
+// The shared shutdown gate: refuses new jobs once the process is stopping, and waits for the
+// running ones to notice. See ./job-lifecycle.js for why that's one place.
+const lifecycle = createJobLifecycle({
+  store,
+  isRunning,
+  cancel: (job) => cancelJob(job.id),
+  log,
+  noun: "profile fetches",
+});
 
 function normalizeUrl(url) {
   return String(url || "").trim();
@@ -177,7 +183,7 @@ function createJob(url) {
 export function startProfileJob(url) {
   // Asked to stop: a scrape started now would be cancelled before it could report anything, so
   // refuse it the same way the capacity limit does.
-  if (shuttingDown) {
+  if (lifecycle.isShuttingDown()) {
     log.warn("profile fetch refused, server is stopping", { url: normalizeUrl(url) });
     return { ok: false, reason: "stopping" };
   }
@@ -218,17 +224,7 @@ export function cancelProfileJob(id) {
  * the scrape's own promise rather than just flipping the flag. A scrape that ignores the signal for
  * one more page is still bounded by the caller's shutdown deadline.
  */
-export async function shutdownJobs() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-
-  const running = [...store.all()].filter((job) => job.state === "running");
-  if (!running.length) return;
-
-  log.info("stopping profile fetches for shutdown", { jobs: running.length });
-  for (const job of running) cancelJob(job.id);
-  await Promise.all(running.map((job) => job.settled.catch(() => {})));
-}
+export const shutdownJobs = lifecycle.shutdownJobs;
 
 // Test hook: how many scrapes are still running. A case that ends while one is in flight would
 // otherwise hand the next case a scrape it never asked for.
