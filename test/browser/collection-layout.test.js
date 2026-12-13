@@ -597,26 +597,21 @@ test("a running job leaves the links box alone", () => {
   assert.doesNotMatch(CONTROLS_CSS, /\.add-collapsed/, "and the collapsed row's styles went with it");
   assert.doesNotMatch(RENDER, /addCollapsed|expandAddButton/, "…and so did the renderer's handles");
 
-  // The panel has two shapes left, and neither of them is a job.
-  assert.match(RENDER, /function setAddMode\(mode\) \{\n\s*const large = mode === "large";/);
-  assert.match(RENDER, /elements\.addFull\.hidden = false;/);
+  // The panel has one shape now. It used to have a "large" look (both lists empty) that spaced its
+  // parts wider than "full" — but that gap was the only difference left, so clearing or filling the
+  // queue nudged the whole clip-links area. One shape means nothing to toggle, so the whole
+  // large/full machinery is gone rather than merely inert.
   const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
-  assert.doesNotMatch(main, /setAddMode\("collapsed"\)/);
-  assert.match(main, /function syncAddMode\(\) \{\n\s*setAddMode\(state\.clips\.length === 0 && state\.done\.length === 0 \? "large" : "full"\);/);
+  assert.doesNotMatch(RENDER, /setAddMode|addPanel|addFull/, "the renderer holds no add-panel shape state");
+  assert.doesNotMatch(main, /setAddMode|syncAddMode/, "…and neither does the page");
+  assert.doesNotMatch(CONTROLS_CSS, /\.add-panel\.large/, "…and the stylesheet has no large variant");
 });
 
-test("the links box is five rows in both shapes, so it never shrinks when a queue appears", () => {
+test("the links box is five rows, so it never shrinks when a queue appears", () => {
   // The box used to be five rows on an empty page and two once anything was queued. The fold read as
   // the box shrinking on its own the moment a clip landed — and worse, the box's height is set inline
   // by `autoGrowLinks`, so an inline height didn't follow the new `rows` and the box could end up
   // smaller than either shape's default. It's five rows always, so there's nothing left to re-measure.
   assert.match(INDEX, /<textarea id="links" rows="5"/);
   assert.doesNotMatch(RENDER, /linksBox\.rows/, "the renderer no longer moves the row count at all");
-  assert.doesNotMatch(mainSync(), /autoGrowLinks/, "…and the page no longer re-measures on a shape change");
 });
-
-/** The page's `syncAddMode`, sliced out of main.js. */
-function mainSync() {
-  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
-  return main.slice(main.indexOf("function syncAddMode()"), main.indexOf("/**\n * The add button"));
-}
