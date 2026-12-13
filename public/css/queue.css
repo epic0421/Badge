@@ -277,9 +277,10 @@
   cursor: pointer;
 }
 /* Removing a clip is not a destructive act — the file stays on disk, and the clip can be re-added — so
-   the button doesn't wear the red that means "stop". It takes the same neutral lift as every other
-   icon button; the round shape and the X are enough to say what it does. */
-.row-action:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
+   the button doesn't wear the red that means "stop". Hovering only brightens the X: a filled round chip
+   behind it read as a button-in-a-button and drew a circle around a mark that's meant to sit quietly in
+   the row. The X brightening is enough to say the mark is live. */
+.row-action:hover:not(:disabled) { color: var(--text); }
 .row-action:disabled { opacity: 0.45; cursor: not-allowed; }
 /* "Download again" is a word, not an icon, so it sits beside the round remove button rather than in it. */
 .row-again {
