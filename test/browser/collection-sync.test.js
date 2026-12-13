@@ -686,8 +686,8 @@ test("requeueing a clip with no link sends nothing", async (t) => {
 // ---- clearing the record ----
 
 test("clearing the done list is one op, and resolves once the server has taken it", async (t) => {
-  // The page sits on a confirm that must not close until the record is really gone, so unlike a requeue
-  // this one hands back a promise.
+  // The button is taken out for the length of the write and only comes back once the record is really
+  // gone, so unlike a requeue this one hands back a promise the page can wait on.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
@@ -717,8 +717,8 @@ test("a clear of the record is refused while a save owns the grid", async (t) =>
 });
 
 test("a clear the server refused is reported as not done", async (t) => {
-  // The confirm has to come back rather than sit there over a record the server never emptied, so the
-  // page needs `false` — and the retry-and-report behaviour is the scheduler's, unchanged.
+  // The button has to come back rather than stay disabled over a record the server never emptied, so
+  // the page needs `false` — and the retry-and-report behaviour is the scheduler's, unchanged.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch({ respond: () => ({ ok: false, status: 500 }) });
   t.after(http.restore);
