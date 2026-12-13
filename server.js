@@ -21,11 +21,7 @@ import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
-import { shutdownJobs as shutdownDownloadJobs } from "./src/jobs/download-jobs.js";
-import { shutdownJobs as shutdownProfileJobs } from "./src/jobs/profile-jobs.js";
-import { shutdownJobs as shutdownLinkJobs } from "./src/jobs/link-jobs.js";
-import { shutdownJobs as shutdownLookupJobs } from "./src/jobs/lookup-jobs.js";
-import { shutdownJobs as shutdownSizeJobs } from "./src/jobs/size-jobs.js";
+import { shutdownAllJobs } from "./src/jobs/shutdown.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
@@ -355,14 +351,9 @@ async function shutdown(signal) {
   deadline.unref();
 
   // Stop new jobs and unwind the running ones before closing the sockets, so a viewer attached to
-  // a cancelled batch sees its terminal line instead of a stream that simply stops.
-  await Promise.all([
-    shutdownDownloadJobs(),
-    shutdownProfileJobs(),
-    shutdownLinkJobs(),
-    shutdownLookupJobs(),
-    shutdownSizeJobs(),
-  ]);
+  // a cancelled batch sees its terminal line instead of a stream that simply stops. Which jobs
+  // there are is the job layer's business, not this file's (see src/jobs/shutdown.js).
+  await shutdownAllJobs();
 
   // Nothing to flush: the queue, the done list and the links-box draft are memory only, so a restart
   // is expected to find them empty. The clips a batch already wrote are files on disk and are not
