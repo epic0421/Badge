@@ -312,9 +312,9 @@ The phrases worth knowing:
 | Message | Meaning |
 | --- | --- |
 | `Reading @name… 412 clips so far` | A profile is streaming in. The count climbs as pages land. |
-| `Added 167 clips to your collection.` | The headline result of a Fetch. |
+| `Added 167 clips to your queue.` | The headline result of a Fetch. |
 | `Nothing new to fetch.` | Every link in the box is already queued or saved. |
-| `Nothing new to add — those clips are already in your collection.` | The links were fetched, but added nothing. |
+| `Nothing new to add — those clips are already in your queue.` | The links were fetched, but added nothing. |
 | `Paste some Medal links first.` | The box was empty. |
 | `3 links couldn't be read` | Medal wouldn't hand those pasted links over. |
 | `Getting clip links 412/932` | The server is still chasing video links in the background. |

@@ -18,13 +18,13 @@ import { PUBLIC_DIR } from "../../src/config.js";
 // the shared row template, the two independent pagers, the drawer's stacking levels, and the phone row.
 //
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
-// its half is checked against the source, the way ./collection-sync.test.js checks main.js.
+// its half is checked against the source, the way ./queue-sync.test.js checks main.js.
 
 const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
 const DRAWER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "settings-drawer.js"), "utf8");
 const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
-const COLLECTION_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "collection.css"), "utf8");
+const QUEUE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "queue.css"), "utf8");
 const CONTROLS_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "controls.css"), "utf8");
 const FILENAME_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "filename.css"), "utf8");
 const RESPONSIVE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "responsive.css"), "utf8");
@@ -79,7 +79,7 @@ test("the bar is written before the rows, and scrolls with the page", () => {
   // corners and a clip to apply it — and the drawer needed a level above *that*. None of it earns its
   // keep any more, so the wrapper is gone and nothing in the queue section sticks.
   assert.doesNotMatch(INDEX, /action-bar-wrap/);
-  assert.doesNotMatch(COLLECTION_CSS, /\.action-bar-wrap|position:\s*sticky/, "no sticky anything in the queue's stylesheet");
+  assert.doesNotMatch(QUEUE_CSS, /\.action-bar-wrap|position:\s*sticky/, "no sticky anything in the queue's stylesheet");
 });
 
 test("the bar holds one status line, and only that line is announced", () => {
@@ -95,7 +95,7 @@ test("the bar holds one status line, and only that line is announced", () => {
 test("the progress bar sits inside the bar, under the buttons", () => {
   // A batch runs while you're looking at the far end of a long queue; a bar you have to scroll up for
   // is a bar you watch by scrolling back and forth.
-  assert.match(COLLECTION_CSS, /\.action-bar \.progress \{[^}]*grid-column: 1 \/ -1;/s);
+  assert.match(QUEUE_CSS, /\.action-bar \.progress \{[^}]*grid-column: 1 \/ -1;/s);
   assert.match(
     INDEX,
     /<div id="progress" class="progress" hidden>\s*<p id="progress-caption" class="progress-caption"><\/p>\s*<div class="progress-line">\s*<div class="progress-track">\s*<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/,
@@ -166,7 +166,7 @@ test("the bar's buttons are the actions for the state the page is in", () => {
 test("both lists share one row template, so their columns line up", () => {
   // The done list leaves the tick column empty rather than dropping it. Dropping a column would make
   // the two lists' rows sit at different x's, which reads as two unrelated tables.
-  const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS);
+  const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS);
   assert.ok(shared, "the header and the rows must share one grid template");
   // Every column but the title is a fixed width. The last one used to be `auto`, which sized it to
   // whatever a row put there — and a row carrying an extra button ("Ask again" on a clip Medal
@@ -186,9 +186,9 @@ test("the action column is wide only for a list that's showing a word button", (
   // The narrow template is sized for the remove button alone, which is all a healthy row puts there,
   // and hands the rest back to the title — which is what pushes Size and State toward the right edge.
   // The wide one is sized for "Download again" beside the remove button.
-  const wide = /\.list-head\.actions-wide,\n\.rows\.actions-wide \.row \{ grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS);
+  const wide = /\.list-head\.actions-wide,\n\.rows\.actions-wide \.row \{ grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS);
   assert.ok(wide, "there is a wide variant of the row grid");
-  const narrow = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS)[1].trim().split(/\s+/);
+  const narrow = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS)[1].trim().split(/\s+/);
   const wideCols = wide[1].trim().split(/\s+/);
   assert.equal(narrow.length, wideCols.length, "the two templates differ only in width, not in shape");
   assert.notEqual(narrow.at(-1), wideCols.at(-1), "the action column is the one that changes");
@@ -212,7 +212,7 @@ test("the action column is wide only for a list that's showing a word button", (
 test("there is no cards-versus-rows toggle anywhere", () => {
   assert.doesNotMatch(INDEX, /view-toggle|layout-toggle|data-view=/);
   assert.doesNotMatch(RENDER, /viewMode|setView|cardsOnly|rowsOnly/);
-  assert.doesNotMatch(BASE_CSS + COLLECTION_CSS, /\.clips\s*\{/, "the card grid's container is gone from the CSS too");
+  assert.doesNotMatch(BASE_CSS + QUEUE_CSS, /\.clips\s*\{/, "the card grid's container is gone from the CSS too");
 });
 
 test("the header row labels the columns, and its checkbox speaks for the whole queue", () => {
@@ -230,11 +230,11 @@ test("Size and State read left, like the columns before them", () => {
   // The header's cells are grid items in their own right, so they need the flex treatment the rows'
   // cells get — otherwise `justify-content` on them does nothing at all, which is how the old rule
   // survived while doing nothing.
-  assert.match(COLLECTION_CSS, /\.list-head > \.cell \{ display: flex;/);
-  assert.match(COLLECTION_CSS, /\.list-head > \.cell-size,\n\.list-head > \.cell-state \{ justify-content: flex-start; \}/);
+  assert.match(QUEUE_CSS, /\.list-head > \.cell \{ display: flex;/);
+  assert.match(QUEUE_CSS, /\.list-head > \.cell-size,\n\.list-head > \.cell-state \{ justify-content: flex-start; \}/);
   // ...and so do the numbers underneath them. They were right-aligned while the header was left, which
   // left a column whose label and values started at opposite ends.
-  assert.match(COLLECTION_CSS, /\.row > \.cell-size \{ justify-content: flex-start; \}/);
+  assert.match(QUEUE_CSS, /\.row > \.cell-size \{ justify-content: flex-start; \}/);
 });
 
 test("a row's remove button is always visible, round, and not dressed as a stop", () => {
@@ -242,10 +242,10 @@ test("a row's remove button is always visible, round, and not dressed as a stop"
   // an invisible square that was still tappable and still in the tab order.
   // It's a small round button now, and it hovers to the same neutral surface as every other icon
   // button — removing a clip isn't destructive (the file stays on disk), so it doesn't wear the red.
-  assert.match(COLLECTION_CSS, /\.row-action \{[^}]*border-radius: 999px;[^}]*\}/s);
-  assert.doesNotMatch(/\.row-action:hover[^{]*\{[^}]*\}/.exec(COLLECTION_CSS)[0], /danger/, "…and its hover isn't red");
-  assert.doesNotMatch(COLLECTION_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
-  assert.doesNotMatch(COLLECTION_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
+  assert.match(QUEUE_CSS, /\.row-action \{[^}]*border-radius: 999px;[^}]*\}/s);
+  assert.doesNotMatch(/\.row-action:hover[^{]*\{[^}]*\}/.exec(QUEUE_CSS)[0], /danger/, "…and its hover isn't red");
+  assert.doesNotMatch(QUEUE_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
+  assert.doesNotMatch(QUEUE_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
   // Focus is visible on everything, from one rule.
   assert.match(BASE_CSS, /:focus-visible \{ outline: 2px solid var\(--accent\); outline-offset: 2px; \}/);
 });
@@ -261,7 +261,7 @@ test("every state badge carries words, so colour is never the only signal", () =
 
 test("a downloading row carries its own bar, and no row is rebuilt to move one", () => {
   assert.match(RENDER, /const progress = makeElement\("div", "row-progress"\);/);
-  assert.match(COLLECTION_CSS, /\.row-progress\s*\{[^}]*position:\s*absolute;/s);
+  assert.match(QUEUE_CSS, /\.row-progress\s*\{[^}]*position:\s*absolute;/s);
   // A poll that only changes a number repaints the parts it changed. Rebuilding twelve rows every
   // second and a half would drop the checkbox a user is aiming at.
   assert.match(RENDER, /function paintRow\(clip, entry = rows\.get\(clip\)\) \{/);
@@ -387,7 +387,7 @@ test("the Failed chip brings up a bulk bar that acts on every failure, not just 
 });
 
 test("removing every failure is one operation, not a queue of them", () => {
-  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8"), /const removeClips = \(clips\) => \{[\s\S]*send\(\{ op: "remove", links \}\);/);
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8"), /const removeClips = \(clips\) => \{[\s\S]*send\(\{ op: "remove", links \}\);/);
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /grid\.removeClips\(failed\);/);
 });
 
@@ -395,7 +395,7 @@ test("the finished card is a state, not a celebration", () => {
   assert.match(INDEX, /<div id="finished" class="finished" hidden>/);
   // Same surface as every other panel — a green success card would be the loudest thing on the page
   // for the one state that needs no action.
-  const block = /\.finished \{([^}]*)\}/.exec(COLLECTION_CSS)[1];
+  const block = /\.finished \{([^}]*)\}/.exec(QUEUE_CSS)[1];
   // A neutral surface and a neutral border — the same pair every other panel and row is drawn with.
   assert.match(block, /background:\s*var\(--surface-2\);/);
   assert.match(block, /border:\s*1px solid var\(--border-strong\);/);
@@ -451,7 +451,7 @@ test("the clear acts on the first press, with no confirm in front of it", () => 
   assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?void clearDoneAsked\(\);/);
   assert.doesNotMatch(INDEX, /clear-done-confirm|done-confirm/);
   assert.doesNotMatch(RENDER, /clearDoneConfirm|showClearDoneConfirm|cancelClearDone|clearDoneQuestion/);
-  assert.doesNotMatch(COLLECTION_CSS, /\.done-confirm/);
+  assert.doesNotMatch(QUEUE_CSS, /\.done-confirm/);
   // The button is taken out while the write is in flight, so a second press can't ask twice, and it
   // comes back through `clearDoneSettled` rather than by being un-hidden.
   assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?elements\.clearDoneButton\.disabled = true;\n\s*void clearDoneAsked\(\);/);
@@ -462,7 +462,7 @@ test("the clear empties the record and never touches the queue", () => {
   // The whole point of the op: the card cap counts both lists, so a record that only shrinks one row
   // at a time eventually refuses every add. The queue is a different list and a different button.
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /onClearDone\(async \(\) => \{[\s\S]*?await grid\.clearDone\(\);/);
-  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8"), /async function clearDone\(\) \{[\s\S]*?send\(\{ op: "clearDone" \}\);/);
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8"), /async function clearDone\(\) \{[\s\S]*?send\(\{ op: "clearDone" \}\);/);
   // The status line says the files are still there, because that's the fear the button answers.
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /The files are still on disk\.`/);
 });
@@ -485,7 +485,7 @@ test("the drawer sits above its backdrop, and above everything in the queue", ()
   assert.ok(drawer > backdrop, "the drawer is above its own backdrop");
   // The queue's bar used to have a stacking level of its own (it stuck to the viewport, so rows had
   // to pass under it); the drawer had to be raised above that. The bar scrolls now and sets none.
-  assert.equal(zIndex(COLLECTION_CSS, ".action-bar"), null, "the bar takes no stacking level");
+  assert.equal(zIndex(QUEUE_CSS, ".action-bar"), null, "the bar takes no stacking level");
   assert.ok(backdrop !== null && backdrop > 0, "the backdrop still floats over the page");
 });
 
@@ -608,9 +608,9 @@ test("the record's count tail can't be dragged out with the number", () => {
   // The tail rides inside the expander button, so dragging across "12 clips" to copy the count also
   // dragged " · cleared when the server restarts" out of it. The hint under the heading already says
   // the same thing in a line a user can select on purpose.
-  assert.match(COLLECTION_CSS, /\.done-count-note \{ user-select: none; \}/);
+  assert.match(QUEUE_CSS, /\.done-count-note \{ user-select: none; \}/);
   // Only the tail, not the count: "12 clips" is the thing worth copying.
-  const count = /\.done-count \{([^}]*)\}/.exec(COLLECTION_CSS)[1];
+  const count = /\.done-count \{([^}]*)\}/.exec(QUEUE_CSS)[1];
   assert.doesNotMatch(count, /user-select/, "the count itself stays selectable");
 });
 

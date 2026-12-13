@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// Sizing a collection is a CDN round trip per clip, and it used to happen inside the page — so a tab
+// Sizing a queue is a CDN round trip per clip, and it used to happen inside the page — so a tab
 // that closed halfway through had paid for every probe already made and got nothing to show for it.
 // These cases are about the two promises that make the job worth anything: a measured size is written
 // into the *stored* grid the moment it's known, and a second caller joins the pass rather than starting
@@ -28,7 +28,7 @@ const {
   activeSizeJobCount,
   resetSizeJobs,
 } = await import("../../src/jobs/size-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const link = (id) => `https://medal.tv/clips/${id}`;
@@ -73,12 +73,12 @@ function stubCdn(size = () => 2_048, { delay = () => 0, status = () => 206 } = {
 
 /** Puts `ids` on the grid with a url each, which is what makes a clip worth sizing. */
 function seed(ids) {
-  collectionStore.addClips(ids.map((id) => ({ link: link(id), title: `clip ${id}`, url: url(id) })));
+  queueStore.addClips(ids.map((id) => ({ link: link(id), title: `clip ${id}`, url: url(id) })));
 }
 
 function reset() {
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
 }
 
 /** Waits for a pass's own workers to come home, so a case never hands the next one a job in flight. */
@@ -87,7 +87,7 @@ async function settle(job) {
   return findJob(job.id);
 }
 
-const storedSize = (id) => collectionStore.get().find((card) => clipIdOf(card.link) === id)?.size;
+const storedSize = (id) => queueStore.get().find((card) => clipIdOf(card.link) === id)?.size;
 
 test("a measured size is in the stored grid the moment it's known, not only in the answer", async () => {
   reset();
@@ -101,7 +101,7 @@ test("a measured size is in the stored grid the moment it's known, not only in t
     // load, because the server wrote them as it learned them.
     assert.equal(storedSize("aaa"), 2_048);
     assert.equal(storedSize("bbb"), 2_048);
-    assert.ok(collectionStore.get().every((card) => card.probed === true), "and settled, so the next pass skips them");
+    assert.ok(queueStore.get().every((card) => card.probed === true), "and settled, so the next pass skips them");
     assert.equal(snapshotPayload(findJob(job.id)).sizes.length, 2);
   } finally {
     cdn.restore();
@@ -112,8 +112,8 @@ test("a pass with no links covers every clip the grid owes, and skips the ones a
   reset();
   seed(["aaa", "bbb"]);
   // A clip the page already closed out at 0 — Medal wouldn't link it, so there's nothing to ask.
-  collectionStore.addClips([{ link: link("nolink"), title: "no link" }]);
-  collectionStore.stampSizes([{ link: link("bbb"), size: 4_096, probed: true }]);
+  queueStore.addClips([{ link: link("nolink"), title: "no link" }]);
+  queueStore.stampSizes([{ link: link("bbb"), size: 4_096, probed: true }]);
   const cdn = stubCdn();
   try {
     const { job } = startSizeJob(null);
@@ -174,12 +174,12 @@ test("a clip the grid has forgotten is not probed and not settled", async () => 
   const cdn = stubCdn();
   try {
     const { job } = startSizeJob(null);
-    collectionStore.removeClips([link("aaa")]);
+    queueStore.removeClips([link("aaa")]);
     const joined = startSizeJob([link("aaa")]);
     assert.equal(joined.added, 0, "a clip the grid no longer holds isn't queued");
 
     await settle(job);
-    assert.equal(collectionStore.get().length, 0, "and nothing was written back for it");
+    assert.equal(queueStore.get().length, 0, "and nothing was written back for it");
   } finally {
     cdn.restore();
   }
@@ -193,7 +193,7 @@ test("a cancelled pass keeps the sizes it had measured and settles nothing it ca
   const cdn = stubCdn(() => 2_048, { delay: () => 10 });
   try {
     const { job } = startSizeJob(null);
-    while (collectionStore.get().filter((card) => card.probed).length === 0) {
+    while (queueStore.get().filter((card) => card.probed).length === 0) {
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
     cancelSizeJob(job.id);
@@ -207,7 +207,7 @@ test("a cancelled pass keeps the sizes it had measured and settles nothing it ca
     while (cdn.busy() > 0) await new Promise((resolve) => setTimeout(resolve, 2));
     await settle(job);
 
-    const settled = collectionStore.get().filter((card) => card.probed);
+    const settled = queueStore.get().filter((card) => card.probed);
     assert.ok(settled.length > 0, "the sizes already measured are on the grid");
     assert.ok(settled.length < 200, "and the rest of the grid is still owed");
     assert.ok(
@@ -248,7 +248,7 @@ test("a pass with nothing owed starts nothing", async () => {
   try {
     assert.deepEqual(startSizeJob(null), { ok: false, reason: "empty" }, "an empty grid owes nothing");
     seed(["aaa"]);
-    collectionStore.stampSizes([{ link: link("aaa"), size: 1, probed: true }]);
+    queueStore.stampSizes([{ link: link("aaa"), size: 1, probed: true }]);
     assert.deepEqual(startSizeJob(null), { ok: false, reason: "empty" }, "and a settled grid owes nothing");
     assert.deepEqual(startSizeJob([link("nope")]), { ok: false, reason: "empty" }, "or a clip the grid lacks");
   } finally {
@@ -266,11 +266,11 @@ test("a probe that never got a file leaves the clip owed, and settles nothing", 
     await settle(job);
 
     // The bug: reading 400 off the error page's content-length would have stored it as the clip's
-    // size and marked the clip settled — so the collection's total is permanently short, and no later
+    // size and marked the clip settled — so the queue's total is permanently short, and no later
     // pass (which might hold a fresher url) would ever ask again.
     assert.equal(storedSize("aaa"), 0, "a failed probe stores no size");
     assert.equal(
-      collectionStore.get().find((card) => clipIdOf(card.link) === "aaa").probed,
+      queueStore.get().find((card) => clipIdOf(card.link) === "aaa").probed,
       false,
       "and does not settle the clip",
     );
@@ -293,7 +293,7 @@ test("a clip left owed by a failed probe is asked again by the next pass", async
   const failing = stubCdn(() => 2_048, { status: () => 500 });
   try {
     await settle(startSizeJob(null).job);
-    assert.equal(collectionStore.get()[0].probed, false);
+    assert.equal(queueStore.get()[0].probed, false);
   } finally {
     failing.restore();
   }

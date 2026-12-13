@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createCollectionSync, cardForClip, mergeStoredLists, mergeSavedLists } from "../../public/js/app/collection.js";
+import { createQueueSync, cardForClip, mergeStoredLists, mergeSavedLists } from "../../public/js/app/queue.js";
 import { state } from "../../public/js/app/state.js";
 
-// The write scheduler is the part of the collection code that can actually be wrong in a way you'd
+// The write scheduler is the part of the queue code that can actually be wrong in a way you'd
 // notice: send a membership change twice and a clip the user just deleted comes back, send them out
 // of order and the same, drop one on the floor and a reload loses work the user can see.
 //
@@ -55,8 +55,8 @@ function harness(clips = [], options = {}) {
   const statuses = [];
   const caps = [];
   let locked = false;
-  const sync = createCollectionSync({
-    announce: () => announced.push("collection"),
+  const sync = createQueueSync({
+    announce: () => announced.push("queue"),
     setStatus: (text) => statuses.push(text),
     setCapNotice: (dropped) => caps.push(Number(dropped) || 0),
     isLocked: () => locked,
@@ -168,7 +168,7 @@ test("nothing is sent while a save owns the grid", async (t) => {
   sync.persistSelection([clip()]);
   t.mock.timers.tick(10_000);
   await settle();
-  assert.deepEqual(http.calls, [], "the tiles under a progress bar are the batch's work list, not the user's collection");
+  assert.deepEqual(http.calls, [], "the tiles under a progress bar are the batch's work list, not the user's queue");
 });
 
 test("a refused write is reported, retried a bounded number of times, then left alone", async (t) => {
@@ -267,7 +267,7 @@ test("a successful write tells the other tabs", async (t) => {
 
   sync.removeClip(clip());
   await settle();
-  assert.deepEqual(announced, ["collection"]);
+  assert.deepEqual(announced, ["queue"]);
 });
 
 test("a write the server capped warns the user how many clips were lost", async (t) => {
@@ -698,7 +698,7 @@ test("clearing the done list is one op, and resolves once the server has taken i
   assert.equal(http.calls.length, 1, "one request, not one per saved clip");
   assert.equal(http.calls[0].body.op, "clearDone");
   assert.deepEqual(http.calls[0].body, { op: "clearDone" }, "it names no clips, so it carries nothing");
-  assert.deepEqual(announced, ["collection"], "the other tabs are told, exactly as for any other op");
+  assert.deepEqual(announced, ["queue"], "the other tabs are told, exactly as for any other op");
 });
 
 test("a clear of the record is refused while a save owns the grid", async (t) => {

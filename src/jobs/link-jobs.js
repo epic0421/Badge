@@ -8,7 +8,7 @@
 //
 // So the walk runs on the server's clock, exactly like a profile scrape or a download batch: it
 // keeps going when nobody is watching, it writes each url straight into the stored grid as it lands
-// (`collectionStore.stampUrl`) so the answer outlives the tab that asked for it, and a page finds
+// (`queueStore.stampUrl`) so the answer outlives the tab that asked for it, and a page finds
 // out how far it has got by asking.
 //
 // The registry and the finished-job sweep live in ./job-store.js. What's here is the walk itself
@@ -23,7 +23,7 @@
 //
 // `urls` is sliced the same way whether the walk is running or over. It's tempting to send nothing
 // once it's finished — every url is already in the stored grid, so a page that comes back late could
-// read them off `/collection` — and that's wrong in one case that happens constantly: the page that
+// read them off /queue — and that's wrong in one case that happens constantly: the page that
 // *started* the walk. Its own cards don't have the urls; the server wrote them into its copy of the
 // grid. If the walk finishes between that page's POST and its first poll, an empty answer means it
 // never learns what it just paid for, and its cards sit saying "getting link…" over clips that are
@@ -35,7 +35,7 @@ import { randomBytes } from "node:crypto";
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
 import { drainQueue, stopAtLimit } from "./job-queue.js";
-import { collectionStore } from "../collection/store.js";
+import { queueStore } from "../queue/store.js";
 import { clipPageUrl } from "../medal/clip-url.js";
 import { MAX_PARALLEL_URL_LOOKUPS } from "../medal/records.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
@@ -213,7 +213,7 @@ function record(job, link, url) {
   // way the lookup does — but an insert here would, so don't turn a stamp into an add.
   if (url) {
     job.results.push({ link, url });
-    collectionStore.stampUrl(link, url);
+    queueStore.stampUrl(link, url);
     return;
   }
   // A refusal is written into the grid too, with the moment it was refused. It used to be left out on
@@ -223,7 +223,7 @@ function record(job, link, url) {
   if (url === "") {
     const at = new Date().toISOString();
     job.failed += 1;
-    collectionStore.stampLinkFailed(link, at);
+    queueStore.stampLinkFailed(link, at);
     // `at` travels with the answer so a page that was told about the refusal — rather than the one
     // that just paid for it — stamps the time it really happened, not the time it got round to
     // drawing it. A reload mid-walk is the case that matters: the refusal may be hours old.
@@ -254,7 +254,7 @@ function createJob(links) {
   // What the stored grid already says about those clips, read once here rather than per clip: the
   // walk would otherwise scan the whole grid for every link it works through. `appendLinks` extends
   // it for links a joining caller adds later.
-  job.gridState = collectionStore.linkStateById(links);
+  job.gridState = queueStore.linkStateById(links);
   // Clip ids already queued, so a joining caller's list can't make the walk pay for one clip twice.
   job.ids = new Set(links.map((link) => clipIdFrom(link)).filter(Boolean));
   job.cursor = 0;
@@ -301,7 +301,7 @@ export function startLinkJob(links, { force = false } = {}) {
   // Before the job is built, so both the fresh job's initial read and a joining walk's appended read
   // see the cleared marks. A refusal that is being re-asked is not a refusal any more — if the new
   // attempt fails too, `record` stamps a fresh one with a fresh time.
-  if (force) collectionStore.clearLinkFailed(wanted);
+  if (force) queueStore.clearLinkFailed(wanted);
 
   const existing = store.running();
   if (existing) {
@@ -338,7 +338,7 @@ function appendLinks(job, links) {
   }
   // The new links need the same grid lookup the job did when it started, or a clip refused an hour
   // ago would be re-paid for by whichever tab joined late rather than by the one that started the walk.
-  for (const [id, state] of collectionStore.linkStateById(fresh)) job.gridState.set(id, state);
+  for (const [id, state] of queueStore.linkStateById(fresh)) job.gridState.set(id, state);
   return fresh.length;
 }
 

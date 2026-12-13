@@ -16,7 +16,7 @@ process.env.DATA_DIR = STATE_DIR;
 
 const { handleLookup, handleLookupStatus, handleLookupCancel } = await import("../../src/routes/lookup.js");
 const { resetLookupJobs } = await import("../../src/jobs/lookup-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 const REAL = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
@@ -148,7 +148,7 @@ const body = (text) => JSON.parse(text);
  */
 async function withLookup(stub, run) {
   resetLookupJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
   const active = stub || instantClips();
   const server = await startServer();
@@ -204,7 +204,7 @@ test("a POST answers 202 with the lookup's snapshot, and polling to the end repo
     );
     // The point of the whole exercise: the clips are in the stored grid, not only in the answer.
     assert.deepEqual(
-      collectionStore.get().map((card) => clipIdOf(card.link)).sort(),
+      queueStore.get().map((card) => clipIdOf(card.link)).sort(),
       ["aaa", "bbb"],
     );
   });

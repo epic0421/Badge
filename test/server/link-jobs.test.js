@@ -30,7 +30,7 @@ const {
 } = await import("../../src/jobs/link-jobs.js");
 // The walk's own bounds, quoted rather than retyped so a case can't drift from the number it checks.
 const { MAX_LINKS_PER_JOB } = await import("../../shared/link-walk-limits.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 // Medal's url cache is module-global and keyed by clip id, so a clip resolved by one case would be
 // handed to the next for free and never reach the stub.
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
@@ -81,9 +81,9 @@ async function settle(job) {
 /** Fresh grid, empty registry and empty url cache, so nothing leaks between cases. */
 function reset(cards = []) {
   resetLinkJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
-  if (cards.length) collectionStore.addClips(cards);
+  if (cards.length) queueStore.addClips(cards);
 }
 
 function card(id, extra = {}) {
@@ -98,7 +98,7 @@ test("a resolved url is stamped into the stored grid as it lands", async () => {
     const { job } = startLinkJob([link("aaa"), link("bbb")]);
     await settle(job);
 
-    assert.deepEqual(collectionStore.get().map((c) => c.url), [REAL, REAL], "both clips hold the url");
+    assert.deepEqual(queueStore.get().map((c) => c.url), [REAL, REAL], "both clips hold the url");
     const snap = snapshotPayload(findJob(job.id));
     assert.equal(snap.done, 2);
     assert.equal(snap.failed, 0);
@@ -120,7 +120,7 @@ test("a clip that isn't on the grid is still answered, and nothing is stamped", 
     const { job } = startLinkJob([link("aaa"), link("ghost")]);
     await settle(job);
 
-    assert.equal(collectionStore.get().length, 1, "a walk must not invent cards");
+    assert.equal(queueStore.get().length, 1, "a walk must not invent cards");
     assert.equal(snapshotPayload(findJob(job.id)).done, 2, "both clips were still walked");
   } finally {
     pages.restore();
@@ -144,7 +144,7 @@ test("the three answers are counted apart, because they mean different things do
     assert.equal(snap.failed, 1, "a refusal is a permanent no");
     assert.equal(snap.unanswered, 1, "a fetch that never completed says nothing about the clip");
 
-    const stored = Object.fromEntries(collectionStore.get().map((c) => [c.link, c.url]));
+    const stored = Object.fromEntries(queueStore.get().map((c) => [c.link, c.url]));
     assert.equal(stored[link("ok")], REAL);
     assert.equal(stored[link("no")] || "", "", "a refusal is deliberately not stamped as a blank");
     assert.equal(stored[link("silent")] || "", "", "an unanswered clip stays chaseable");
@@ -168,7 +168,7 @@ test("a refusal is stamped into the grid with the moment it was refused", async 
     const { job } = startLinkJob([link("aaa")]);
     await settle(job);
 
-    const [saved] = collectionStore.get();
+    const [saved] = queueStore.get();
     assert.equal(saved.linkFailed, true);
     assert.ok(saved.linkFailedAt, "a refusal without a time is a refusal forever");
     assert.ok(Date.parse(saved.linkFailedAt) >= before, "the time is when it happened, not a placeholder");
@@ -227,7 +227,7 @@ test("a refusal older than the wait is asked about again", async () => {
 
     assert.deepEqual(pages.asked, ["aaa"], "a day is long enough to be worth another page");
     assert.equal(snapshotPayload(findJob(job.id)).skipped, 0);
-    assert.equal(collectionStore.get()[0].url, REAL, "and the new answer replaces the old verdict");
+    assert.equal(queueStore.get()[0].url, REAL, "and the new answer replaces the old verdict");
   } finally {
     pages.restore();
   }
@@ -244,7 +244,7 @@ test("a refusal with no time on it is asked about once", async () => {
     await settle(job);
 
     assert.deepEqual(pages.asked, ["aaa"]);
-    assert.ok(collectionStore.get()[0].linkFailedAt, "and the re-attempt leaves a proper timestamp behind");
+    assert.ok(queueStore.get()[0].linkFailedAt, "and the re-attempt leaves a proper timestamp behind");
   } finally {
     pages.restore();
   }
@@ -263,7 +263,7 @@ test("`force` re-asks a clip the user asked about, inside the wait", async () =>
 
     assert.deepEqual(pages.asked, ["aaa"]);
     assert.equal(snapshotPayload(findJob(job.id)).skipped, 0);
-    assert.equal(collectionStore.get()[0].url, REAL);
+    assert.equal(queueStore.get()[0].url, REAL);
   } finally {
     pages.restore();
   }
@@ -279,7 +279,7 @@ test("`force` only clears the clips it was asked about", async () => {
     await settle(job);
 
     assert.deepEqual(pages.asked, ["ask"], "re-paying for every refusal the grid holds is the cost the wait exists to avoid");
-    const byId = Object.fromEntries(collectionStore.get().map((c) => [c.link, c]));
+    const byId = Object.fromEntries(queueStore.get().map((c) => [c.link, c]));
     assert.equal(byId[link("leave")].linkFailed, true, "the others are still inside the wait");
   } finally {
     pages.restore();
@@ -374,7 +374,7 @@ test("a second caller joins the running walk and only the new clips are queued",
     assert.equal(snap.total, 3, "aaa, bbb and ccc — not aaa twice");
     assert.equal(snap.done, 3);
     assert.equal(pages.asked.filter((id) => id === "aaa").length, 1, "one clip page per clip");
-    assert.equal(collectionStore.get().filter((c) => c.url === REAL).length, 3);
+    assert.equal(queueStore.get().filter((c) => c.url === REAL).length, 3);
   } finally {
     pages.restore();
   }
@@ -397,8 +397,8 @@ test("a caller arriving after the walk finished gets a new job, not a revived on
     assert.notEqual(second.job.id, first.job.id);
 
     await settle(second.job);
-    assert.equal(collectionStore.get().find((c) => c.link === link("aaa")).url, REAL);
-    assert.equal(collectionStore.get().find((c) => c.link === link("bbb")).url, REAL);
+    assert.equal(queueStore.get().find((c) => c.link === link("aaa")).url, REAL);
+    assert.equal(queueStore.get().find((c) => c.link === link("bbb")).url, REAL);
   } finally {
     pages.restore();
   }
@@ -421,7 +421,7 @@ test("`seen` returns only the answers a caller hasn't reported yet", async () =>
     assert.equal(snapshotPayload(done, 99).urls.length, 0);
     // The same slicing applies after the walk is over, which is the case that matters most: the page
     // that started it and only now got round to asking.
-    assert.equal(collectionStore.get().filter((c) => c.url).length, 3);
+    assert.equal(queueStore.get().filter((c) => c.url).length, 3);
   } finally {
     pages.restore();
   }
@@ -450,7 +450,7 @@ test("a cancelled walk stops pulling new pages and reports where it stopped", as
     assert.equal(snap.total, links.length, "the total stays honest about what was asked for");
     // A page already paid for is still worth stamping into the grid.
     assert.ok(snap.done > 0, "an in-flight clip should still be answered");
-    assert.equal(collectionStore.get().filter((c) => c.url === REAL).length, snap.done);
+    assert.equal(queueStore.get().filter((c) => c.url === REAL).length, snap.done);
   } finally {
     pages.restore();
   }

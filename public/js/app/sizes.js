@@ -1,7 +1,7 @@
 // @ts-check
 // Starting and watching the server's size pass, from the page.
 //
-// A clip's file size costs a range request against Medal's CDN, and a collection of a few hundred
+// A clip's file size costs a range request against Medal's CDN, and a queue of a few hundred
 // un-sized clips costs a few hundred of them. That used to happen inside the page: a pump pulled 150
 // clips at a time, POSTed them to `/sizes`, and drew each answer as it streamed back — so a reload
 // threw away every request already paid for and started the queue again from the top.

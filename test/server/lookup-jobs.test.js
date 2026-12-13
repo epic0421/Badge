@@ -29,7 +29,7 @@ const {
   activeLookupJobCount,
   resetLookupJobs,
 } = await import("../../src/jobs/lookup-jobs.js");
-const { collectionStore, MAX_CARDS } = await import("../../src/collection/store.js");
+const { queueStore, MAX_CARDS } = await import("../../src/queue/store.js");
 // Medal's url cache is module-global and keyed by clip id, so a clip resolved by one case would be
 // handed to the next for free and never reach the stub.
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
@@ -94,7 +94,7 @@ function stubClips(answer = () => REAL, { delay = () => 0 } = {}) {
 
 function reset() {
   resetLookupJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
 }
 
@@ -104,7 +104,7 @@ async function settle(job) {
   return findJob(job.id);
 }
 
-const storedIds = () => collectionStore.get().map((card) => clipIdOf(card.link));
+const storedIds = () => queueStore.get().map((card) => clipIdOf(card.link));
 
 test("a scraped clip is in the stored grid the moment it's known, not only in the answer", async () => {
   reset();
@@ -116,7 +116,7 @@ test("a scraped clip is in the stored grid the moment it's known, not only in th
     // This is the whole point of the job: a tab that closed mid-paste finds these cards on its next
     // load, because the server wrote them as it learned them.
     assert.deepEqual(storedIds().sort(), ["aaa", "bbb"]);
-    assert.ok(collectionStore.get().every((card) => card.url === REAL), "with the video link, so they're savable");
+    assert.ok(queueStore.get().every((card) => card.url === REAL), "with the video link, so they're savable");
     assert.equal(snapshotPayload(findJob(job.id)).added, 2);
   } finally {
     pages.restore();
@@ -209,7 +209,7 @@ test("a clip Medal refuses is counted, reported, and kept off the grid", async (
 
 test("a clip the grid already holds is reported as a duplicate, not drawn as a second card", async () => {
   reset();
-  collectionStore.addClips([{ link: link("aaa"), title: "already here", url: REAL }]);
+  queueStore.addClips([{ link: link("aaa"), title: "already here", url: REAL }]);
   const pages = stubClips();
   try {
     const { job } = startLookupJob([link("aaa"), link("bbb")]);
@@ -220,7 +220,7 @@ test("a clip the grid already holds is reported as a duplicate, not drawn as a s
     // The stored card stays exactly where it was and keeps what it held; the new one lands above it,
     // where a paste goes.
     assert.deepEqual(storedIds(), ["bbb", "aaa"], "and the grid still holds one card for the clip");
-    assert.equal(collectionStore.get().find((card) => card.link === link("aaa")).title, "already here");
+    assert.equal(queueStore.get().find((card) => card.link === link("aaa")).title, "already here");
 
     const dup = snap.clips.find((entry) => entry.link === link("aaa"));
     assert.equal(dup.duplicate, true, "so the page doesn't draw a second tile for a clip it's drawing");
@@ -236,7 +236,7 @@ test("clips the grid's cap won't hold are reported as dropped, not quietly trunc
   try {
     // Fill the grid directly rather than by pasting: the cap is what's under test, not the scrape, and
     // 5 000 stub scrapes to get there would cost more than the case is worth.
-    collectionStore.addClips(
+    queueStore.addClips(
       Array.from({ length: MAX_CARDS - 1 }, (_, i) => ({ link: link(`held${i}`), title: "held" })),
     );
     const { job } = startLookupJob([link("new1"), link("new2"), link("new3")]);
@@ -245,7 +245,7 @@ test("clips the grid's cap won't hold are reported as dropped, not quietly trunc
     const snap = snapshotPayload(findJob(job.id));
     assert.equal(snap.added, 1, "the grid kept the one card it had room for");
     assert.equal(snap.dropped, 2, "and said so about the two it didn't");
-    assert.equal(collectionStore.get().length, MAX_CARDS);
+    assert.equal(queueStore.get().length, MAX_CARDS);
   } finally {
     pages.restore();
   }
@@ -275,7 +275,7 @@ test("a cancelled lookup keeps the clips it had already scraped and buys no more
   try {
     const { job } = startLookupJob(Array.from({ length: 200 }, (_, i) => link(`c${i}`)));
     // Let a few land, then stop it.
-    while (collectionStore.get().length === 0) await new Promise((resolve) => setTimeout(resolve, 2));
+    while (queueStore.get().length === 0) await new Promise((resolve) => setTimeout(resolve, 2));
     cancelLookupJob(job.id);
 
     assert.equal(findJob(job.id).state, "cancelled");
@@ -286,7 +286,7 @@ test("a cancelled lookup keeps the clips it had already scraped and buys no more
     while (pages.busy() > 0) await new Promise((resolve) => setTimeout(resolve, 2));
     await settle(job);
 
-    const kept = collectionStore.get().length;
+    const kept = queueStore.get().length;
     assert.ok(kept > 0, "the clips already paid for are on the grid");
     assert.ok(pages.asked.length < 200, "and the rest of the paste was never asked about");
     assert.equal(pages.asked.length, kept, "every scrape that ran is on the grid, and nothing else is");

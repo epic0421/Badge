@@ -6,7 +6,7 @@
 //
 // This module is the asking half. `startProfileFetch` begins a scrape; `watchRunningProfile` follows
 // one this request didn't start, which is how a page comes back to one it lost by reloading. Both
-// call `onSnapshot` for every answer so the caller can drop clips into the collection as they land.
+// call `onSnapshot` for every answer so the caller can drop clips into the queue as they land.
 // The asking itself — the timer, the job id, giving up when the server stops answering — is shared
 // with the download reader (see ../lib/job-poll.js), and so is the fold below, because the two
 // readers have to agree on what an answer means.

@@ -1,9 +1,9 @@
-// GET   /collection                       -> the queue and the done list
-// POST  /collection  { op: …, … }         -> change them, and get the result back
-// DELETE /collection                       -> empty the queue, leaving the done list
+// GET   /queue                 -> the queue and the done list
+// POST  /queue  { op: …, … }   -> change them, and get the result back
+// DELETE /queue                 -> empty the queue, leaving the done list
 //
 // The queue the page shows, held on the server so it survives a reload and appears in a tab that was
-// never there. ../collection/store.js explains why the server is the right place for it, and why
+// never there. ../queue/store.js explains why the server is the right place for it, and why
 // nothing here is written to disk.
 //
 //   {"clips":[…],"done":[…]}   the queue, and the clips this server has saved
@@ -32,8 +32,8 @@
 // what it doesn't name, so no tab needs to be current to write safely.
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
-import { collectionStore, MAX_CARDS } from "../collection/store.js";
-import { MAX_CARD_BYTES } from "../collection/cards.js";
+import { queueStore, MAX_CARDS } from "../queue/store.js";
+import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { cancelRunningJobs } from "../jobs/link-jobs.js";
 import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
 import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
@@ -54,10 +54,10 @@ const MAX_UPDATES = MAX_CARDS;
 const payload = (store) => ({ clips: store.get(), done: store.getDone() });
 
 /**
- * Answers one collection request against the single queue.
+ * Answers one `/queue` request against the single pair of lists.
  */
-export function createCollectionHandler({ store = collectionStore } = {}) {
-  return async function handleCollection(request, response) {
+export function createQueueHandler({ store = queueStore } = {}) {
+  return async function handleQueue(request, response) {
     switch (request.method) {
       case "GET":
         return sendJson(response, payload(store));
@@ -153,7 +153,7 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         // that started one may be closed, or may be a second tab that never sees this clear at all.
         // Each module logs the jobs it stops, so there's nothing to add here beyond calling them.
         //
-        // The links-box draft is left alone: it's the user's typing, not part of the collection, and
+        // The links-box draft is left alone: it's the user's typing, not part of the queue, and
         // the button that empties it says "Clear text".
         //
         // The done list is left alone too, and the answer carries it: the page re-reads from this
@@ -169,4 +169,4 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
   };
 }
 
-export const handleCollection = createCollectionHandler();
+export const handleQueue = createQueueHandler();

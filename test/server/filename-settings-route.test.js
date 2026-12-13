@@ -55,7 +55,7 @@ async function startServer() {
     handleDraftStatus: notReached,
     handleFilenameSettings,
     handleFilenameSettingsStatus,
-    handleCollection: notReached,
+    handleQueue: notReached,
     serveStatic: notReached,
   });
 

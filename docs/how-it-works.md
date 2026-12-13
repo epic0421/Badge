@@ -19,7 +19,7 @@ flowchart LR
     CDN["cdn.medal.tv<br/>video files"]
 
     UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
-    UI -->|"GET / POST / DELETE<br/>/collection · GET / PUT /draft"| R
+    UI -->|"GET / POST / DELETE<br/>/queue · GET / PUT /draft"| R
     UI -->|"GET / PUT<br/>/filename-settings"| R
     UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
     R --> J
@@ -209,7 +209,7 @@ page link and retried once before being skipped.
 
 **Who says a clip has been saved.** The server does, and the page never does. As each file lands, the
 save moves that clip out of the queue and onto the done list (`markSaved` in
-`src/collection/store.js`), and as each one fails it marks the clip still sitting in the queue
+`src/queue/store.js`), and as each one fails it marks the clip still sitting in the queue
 (`markFailed`). It has to be that way round: a batch runs on the server's clock and can finish with
 every tab closed, so a page that stamped its own cards from the snapshots it happened to be watching
 would leave a reload showing a saved clip as unsaved, and a second tab would never hear the batch
@@ -284,7 +284,7 @@ They then part company, because they write to different places. A profile scrape
 so once it's over the whole sorted list goes out regardless of `seen` — finishing is the moment the
 order becomes the one the queue is meant to read. A lookup, a size pass and a link walk each write
 their answers into the queue as they land, so their `seen` slicing never stops, and a page
-that comes back late can read the clips, sizes or urls off `/collection` instead of polling at all.
+that comes back late can read the clips, sizes or urls off `/queue` instead of polling at all.
 
 That difference is the reason all three are jobs at all. A disguised clip's url costs a whole clip page
 (~285 KB, ~7 a second), a pasted link costs a Medal request, and a size costs a CDN round trip — and all
@@ -296,10 +296,10 @@ keep going with nobody watching, and a page that arrives halfway through is told
 
 ## The queue
 
-What the page shows is held **on the server**, in memory (`src/collection/`,
-`src/routes/collection.js`). That's the difference between a page that remembers and a page that
+What the page shows is held **on the server**, in memory (`src/queue/`,
+`src/routes/queue.js`). That's the difference between a page that remembers and a page that
 imitates one: the browser is a renderer of server state, so a reload, a duplicated tab, or a tab
-opened an hour later all ask `GET /collection` and get the same answer. Nothing is mirrored between
+opened an hour later all ask `GET /queue` and get the same answer. Nothing is mirrored between
 tabs, because there's nothing to mirror — they're all looking at the same thing.
 
 There are two lists, and the server decides which one a clip is on. The **queue** is what the user is
@@ -343,7 +343,7 @@ written by the server as the work happens rather than by a page reporting it aft
 work outlives the page — a batch can finish with every tab closed, and so can a link walk. A page that
 echoed them back would be claiming a fact it only ever heard from the server, and the one moment it
 could get that wrong is the moment it matters: mid-batch, from a snapshot it joined late. So
-`cardForClip` in `public/js/app/collection.js` doesn't send them.
+`cardForClip` in `public/js/app/queue.js` doesn't send them.
 
 A clip that has been saved is queued again by naming it: an `add` that matches a clip on the done list
 moves the server's card back onto the queue and drops its row from the record, which is the same move
@@ -435,7 +435,7 @@ enforces and the other has to describe:
 | --- | --- |
 | `link-retry.js` | the walk, before it buys a clip page for a refused clip; the page, before it hands the walk a list |
 | `link-walk-limits.js` | the walk and the lookup enforce their page and time bounds; the status line quotes them |
-| `collection-limit.js` | the store cuts the queue and the done list off at 5,000 together; the page explains the dropped tail |
+| `queue-limit.js` | the store cuts the queue and the done list off at 5,000 together; the page explains the dropped tail |
 | `grid-insert.js` | the store places new clips in the queue; the page reproduces the same order in its own copy, so the tiles don't jump as a paste arrives a run at a time |
 
 `shared/filename.js` and `shared/timezone.js` are shared the same way, and more tightly: the panel's

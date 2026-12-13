@@ -1,12 +1,12 @@
 // Resumable size probing.
 //
-// A clip's file size costs a range request against Medal's CDN, and a collection of a few hundred
+// A clip's file size costs a range request against Medal's CDN, and a queue of a few hundred
 // un-sized clips costs a few hundred of them. That used to happen inside the page — a pump pulled 150
 // clips at a time out of a queue, POSTed them to `/sizes`, and drew each answer as it streamed back —
 // so a reload threw away every request already paid for and started the queue again from the top.
 //
 // Now the server works the queue on its own clock: it keeps going with no page attached, it writes
-// each size into the stored grid the moment it's known (`collectionStore.stampSizes`), and a page finds
+// each size into the stored grid the moment it's known (`queueStore.stampSizes`), and a page finds
 // out how far it has got by asking. That's the whole file.
 //
 // The registry and the finished-job sweep live in ./job-store.js.
@@ -20,14 +20,14 @@
 //
 // The job writes the sizes into the grid itself *and* echoes them. The write is what makes the work
 // survive; the echo is what lets the page that started the job draw them without waiting for the next
-// read of the collection.
+// read of the queue.
 
 import { randomBytes } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
 import { drainQueue, stopAtLimit } from "./job-queue.js";
-import { collectionStore } from "../collection/store.js";
+import { queueStore } from "../queue/store.js";
 import { probeSize } from "../cdn/size.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { clipKey } from "../../shared/medal-links.js";
@@ -156,7 +156,7 @@ async function runJob(job) {
  * A probe that never got a file (a dropped connection, or a 403/404 off an expired signed link) is
  * not settled: it's reported with `probed: false` and written nowhere, so the next pass — which may
  * hold a fresher url — asks again. Settling it on the failure would leave the clip permanently short
- * in the collection's total with nothing left to retry it.
+ * in the queue's total with nothing left to retry it.
  */
 async function probeOne(job, target) {
   const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
@@ -178,7 +178,7 @@ async function probeOne(job, target) {
   // "Clear queue" is harmless — the clip it names isn't there any more and the write is a no-op.
   // That's what makes this safe without a `job.discard` check like the lookup's; an insert here would
   // not be, so don't turn a stamp into an add.
-  collectionStore.stampSizes([update]);
+  queueStore.stampSizes([update]);
   // Pushed either way: `results.length` is the cursor every page's `?seen=` counts against, so a
   // clip that was asked about has to occupy a slot whether or not the answer was a size.
   job.results.push(update);
@@ -234,7 +234,7 @@ export function startSizeJob(links = null) {
     return { ok: true, job: existing, joined: true, added };
   }
 
-  const targets = collectionStore.sizeTargets(links);
+  const targets = queueStore.sizeTargets(links);
   if (!targets.length) return { ok: false, reason: "empty" };
 
   const job = createJob(targets);
@@ -262,7 +262,7 @@ export function startSizeJob(links = null) {
  * never be measured. Re-asking the grid for what it owes is what catches those up.
  */
 function appendLinks(job, links) {
-  const wanted = collectionStore.sizeTargets(links ?? undefined);
+  const wanted = queueStore.sizeTargets(links ?? undefined);
   let added = 0;
   for (const target of wanted) {
     const key = clipKey(target.link);

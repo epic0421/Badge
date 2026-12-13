@@ -1,6 +1,6 @@
 // Resumable pasted-link lookups.
 //
-// A pasted list of clip links has to be scraped before it's a collection: each link costs a call to
+// A pasted list of clip links has to be scraped before it's a queue: each link costs a call to
 // Medal's content API and, when that doesn't answer, a whole clip page. On a long paste that's
 // minutes, and it used to happen inside the page — `POST /metadata` streamed records back and the
 // page drew them, which meant a reload threw away every lookup already paid for and started buying
@@ -8,7 +8,7 @@
 //
 // So the lookup runs on the server's clock, exactly like a profile read or a link walk: it keeps
 // going when nobody is watching, it writes each clip into the stored grid as it lands
-// (`collectionStore.addClips`) so the answer outlives the tab that asked for it, and a page finds out
+// (`queueStore.addClips`) so the answer outlives the tab that asked for it, and a page finds out
 // how far it has got by asking.
 //
 // The registry and the finished-job sweep live in ./job-store.js. What's here is the scrape itself
@@ -34,7 +34,7 @@ import { randomBytes } from "node:crypto";
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
 import { drainQueue, stopAtLimit } from "./job-queue.js";
-import { collectionStore, MAX_CARDS } from "../collection/store.js";
+import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { scrapeClip } from "../medal/clip.js";
 import { clipKey } from "../../shared/medal-links.js";
 import { MAX_JOB_MS } from "../../shared/link-walk-limits.js";
@@ -185,7 +185,7 @@ async function answerOne(job, index, link) {
   // clip it describes is one the user has just deleted, so the answer goes nowhere: not into the
   // buffer, not into the grid, and not into `results`, which is what a page would draw as a card.
   if (job.discard) return;
-  // A refusal is an answer about a clip that isn't in the collection, so it's reported as a bare
+  // A refusal is an answer about a clip that isn't in the queue, so it's reported as a bare
   // `{ link }` with nothing in it: the page counts it for its "N links couldn't be read" and there is
   // nothing to draw.
   if (!record.url) {
@@ -200,7 +200,7 @@ async function answerOne(job, index, link) {
 /**
  * Stores and reports the longest run of answers that has arrived in the order the links were pasted.
  *
- * Scrapes land out of order, but where a clip lands in the collection is decided by the order it was
+ * Scrapes land out of order, but where a clip lands in the queue is decided by the order it was
  * pasted — so an answer can't simply be appended the moment it arrives, or a paste would end up in
  * whatever order Medal happened to answer in. Each answer waits in the buffer until every link ahead
  * of it has been answered, and then the whole run goes in at once, in paste order.
@@ -242,7 +242,7 @@ function flushBuffer(job, force) {
   // run at the top would put the paste in reverse, handful by handful, because the second handful
   // would arrive above the first.
   const { added = 0, inserted = [], dropped = 0 } = fresh.length
-    ? collectionStore.addClips(fresh, job.lastLink ? { at: "start", after: job.lastLink } : { at: "start" })
+    ? queueStore.addClips(fresh, job.lastLink ? { at: "start", after: job.lastLink } : { at: "start" })
     : {};
   job.added += added;
   job.dropped += dropped;
@@ -279,7 +279,7 @@ function createJob(links) {
   job.results = [];
   job.added = 0;
   job.failed = 0;
-  // Valid clips the grid's cap refused. Reported the way the collection route reports its own drops,
+  // Valid clips the grid's cap refused. Reported the way the queue route reports its own drops,
   // because a paste that quietly stops growing looks like the app losing clips at random.
   job.dropped = 0;
   // The last card this lookup put on the grid, as a link. It's the cursor the next handful is added

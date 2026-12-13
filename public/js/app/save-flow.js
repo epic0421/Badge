@@ -1,10 +1,10 @@
-// Saving the collection: starting a batch, following it, and coming back to one this page lost.
+// Saving the queue: starting a batch, following it, and coming back to one this page lost.
 //
 // A save runs on the server's clock (see ../../../src/jobs/download-jobs.js), which is what makes
 // this file mostly about *watching*. The page asks for a batch, is handed its id, and then polls; a
 // refresh, a closed tab, or a second tab costs nothing beyond a re-attach, and a batch that finishes
 // with every tab closed still moves its own clips out of the queue and into the done list (see
-// `markSaved` in ../../../src/collection/store.js). So the interesting parts here are the page's
+// `markSaved` in ../../../src/queue/store.js). So the interesting parts here are the page's
 // *state* around a batch — what the buttons say, who's allowed to stop it, and which clips the batch
 // has written or failed — rather than the transfer itself.
 //
@@ -16,14 +16,14 @@
 // why a second tab's request is refused rather than queued, and why the page's Save button is the
 // only way to stop a batch another tab started.
 //
-// The page's controls come in as collaborators, exactly as `createCollectionSync` takes its own, so
+// The page's controls come in as collaborators, exactly as `createQueueSync` takes its own, so
 // the whole flow can be driven from a test with no page. The one thing it doesn't take is a callback
 // per control: the flow publishes `saving` to `store` and the page's subscriber re-syncs everything
 // that depends on it, including the freeze the grid goes behind while a batch runs.
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard } from "./download.js";
-import { loadCollection, mergeSavedLists } from "./collection.js";
+import { loadQueue, mergeSavedLists } from "./queue.js";
 import { createProgress } from "./save-progress.js";
 import { watchServerJobs } from "../lib/job-watch.js";
 
@@ -36,13 +36,13 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes* `saving`
  *                         and reads `fetching` (the idle watch stands down if a fetch is busy) and
  *                         `linksFrozen` (whose freeze it inherits when a batch ends).
- *   `grid`              — the grid's write scheduler (see ./collection.js)
+ *   `grid`              — the grid's write scheduler (see ./queue.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setSaveButtonMode`,
  *                         `setSaveState`, `render`, `resetPage`. One object because they're one
  *                         module's exports and always travel together.
  *   `selectedClips`     — the clips a Download press would take
- *   `adoptStoredCollection` — re-read the server's grid once a batch has handed the page back
+ *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back
  *   `missingLinks` / `probeAllSizes` — refilling a resumed batch's cards
  */
 export function createSaveFlow({
@@ -50,7 +50,7 @@ export function createSaveFlow({
   grid,
   ui = {},
   selectedClips,
-  adoptStoredCollection = async () => {},
+  adoptStoredQueue = async () => {},
   missingLinks = () => [],
   probeAllSizes = () => {},
 } = {}) {
@@ -95,7 +95,7 @@ let savedReading = false;
 /**
  * Moves the clips the server has written out of the queue and into the record, while the batch runs.
  *
- * The server moves each card the moment its file lands (`markSaved`), so `GET /collection` already
+ * The server moves each card the moment its file lands (`markSaved`), so `GET /queue` already
  * knows before the page does; the snapshot only says *how many* have landed. Reading the record back
  * on that change is what makes a saved clip leave the list and appear under "Done this session" while
  * the rest of the batch is still going, instead of all of them arriving together at the end.
@@ -107,7 +107,7 @@ async function pullSavedCards() {
   if (savedReading) return;
   savedReading = true;
   try {
-    const lists = await loadCollection();
+    const lists = await loadQueue();
     if (!lists) return;
     const merged = mergeSavedLists(state.clips, state.done, lists.done);
     const changed = merged.done.length !== state.done.length || merged.clips.length !== state.clips.length;
@@ -124,7 +124,7 @@ const paintSnapshot = (progress) => (snapshot) => {
   setSaveState(snapshot);
   const done = Number(snapshot.done) || 0;
   // Only while the batch is still going. A finished snapshot carries the cards itself, and
-  // `drainSave` re-reads the whole collection afterwards, so a read here would be a third look at
+  // `drainSave` re-reads the whole queue afterwards, so a read here would be a third look at
   // the same thing.
   if (snapshot.running === false) return;
   // A count that went backwards is a different batch — the counter belongs to the job, and a second
@@ -248,7 +248,7 @@ async function drainSave(download, progress, { locked }) {
   // The grid is the user's again. A save replaced it with the batch's own work list, and while that
   // was up the page's own changes were held back — so the working list is restored from the server
   // rather than left showing a finished batch's tiles.
-  if (locked) await adoptStoredCollection();
+  if (locked) await adoptStoredQueue();
 
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");
@@ -418,14 +418,14 @@ async function lookForRunningSave() {
   const locked = ready.running !== false;
   painting = locked;
   if (locked) {
-    // Locked first, so the size probes `restoreCollection` starts know the save owns the progress
+    // Locked first, so the size probes `restoreQueue` starts know the save owns the progress
     // bar and keep their own count off it (see `linkProgress`).
     enterSavingState(download.cancel);
     // The batch's own cards. Without them the progress bar is attached to a batch whose clips nobody
     // can see, and the counts on screen have nothing to point at. Painted before the bar so both
     // appear together — a bar that shows up a frame ahead of the cards it's downloading reads as two
     // separate things happening.
-    restoreCollection(ready.clips);
+    restoreQueue(ready.clips);
     // Paint now, from the counts the first snapshot carried. It arrived while `painting` was still
     // false, so it was folded into the counts and then dropped — without this the bar stays hidden
     // until the *next* poll, a second and a half of a page that looks like it lost the download.
@@ -458,14 +458,14 @@ async function lookForRunningSave() {
  * looking up that link itself; it just has no reason to tell the page it did.)
  *
  * The grid is replaced, not merged. A tab that already shows something — an earlier batch it
- * followed, or a collection it fetched itself — has to show *this* batch, because the progress bar
+ * followed, or a queue it fetched itself — has to show *this* batch, because the progress bar
  * it's about to draw is counting this batch's clips. Leaving the old cards up means a bar reading
  * "3/167" over fifteen tiles that have nothing to do with it.
  *
  * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid
  * to show nothing would be a worse outcome than a bar with the previous tiles under it.
  */
-function restoreCollection(cards) {
+function restoreQueue(cards) {
   if (!cards?.length) return;
   state.clips = cards.map(clipFromCard);
   resetPage();

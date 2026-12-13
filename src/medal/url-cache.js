@@ -3,7 +3,7 @@
 // Resolving a disguised clip's real file costs a whole clip page (~285 KB) against a rate limit
 // of roughly seven a second, and 1,323 of a 1,440-clip profile are disguised — so this is the
 // most expensive per-clip request in the app. Anything that stops us paying for the same clip
-// twice is worth having: the browser re-resolves a collection after a reload, a download retries
+// twice is worth having: the browser re-resolves a queue after a reload, a download retries
 // a clip it already looked up, and the same link can arrive from two different passes.
 //
 // Two halves, because they stop two different wastes:
@@ -53,7 +53,7 @@ function expiryOf(url) {
  *
  * Eviction is least-recently-used: reading an entry re-inserts it, and a Map iterates in
  * insertion order, so the entries nobody has asked for in a while are the ones that go. That
- * matters for a user paging back and forth through a big collection — a plain FIFO would evict
+ * matters for a user paging back and forth through a big queue — a plain FIFO would evict
  * exactly the clips they keep coming back to.
  */
 function createUrlCache() {

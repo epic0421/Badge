@@ -2,7 +2,7 @@
 // GET  /sizes[?job=…][&seen=N]   ->  one JSON snapshot of the pass.
 // DELETE /sizes?job=…            ->  stop a pass the page can no longer reach.
 //
-// The collection's "127 MB" total needs each clip's file size, and Medal's API doesn't report one —
+// The queue's "127 MB" total needs each clip's file size, and Medal's API doesn't report one —
 // the only way to get it is to ask the CDN (see ../cdn/size.js). Doing that from the browser is slow:
 // the browser will only hold a handful of HTTP/1.1 connections to us, so a 137-clip profile trickles
 // through four at a time and each probe pays for a browser→server→CDN round trip. Asking us instead
@@ -24,7 +24,7 @@
 // clip the grid has forgotten is skipped rather than probed.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
-import { MAX_CARDS } from "../collection/store.js";
+import { MAX_CARDS } from "../queue/store.js";
 import { cancelSizeJob, findJob, runningJob, snapshotPayload, startSizeJob } from "../jobs/size-jobs.js";
 
 // A pass covers at most the whole grid, so the largest list the page can build is the largest grid

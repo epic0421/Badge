@@ -1,5 +1,5 @@
 // @ts-check
-// Title matching for the collection's filter box.
+// Title matching for the queue's filter box.
 //
 // Split out from ui.js purely so the rules can be tested without a DOM — the rest of the filter
 // (rendering, paging) is all presentation.
@@ -19,7 +19,7 @@ export function parseFilter(value) {
  * True when every word in `terms` appears in the clip's title, in any order.
  *
  * Titles only: the box is for finding a clip you remember the name of. Matching the game or
- * uploader too would mean typing a game name and getting half the collection back.
+ * uploader too would mean typing a game name and getting half the queue back.
  *
  * @param {{ title?: string } | null | undefined} clip
  * @param {string[]} terms

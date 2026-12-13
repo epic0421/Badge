@@ -1,9 +1,9 @@
 // The card: the one shape a clip takes when the server hands it back to a page.
 //
 // Two places produce cards. A save job echoes its work list so a tab that joined mid-batch can draw
-// the tiles the progress bar is counting (`cardFor` in ../jobs/download-jobs.js); a saved collection
-// stores the cards a page sent it (`./store.js`). Both are the same thing — enough of a clip to
-// paint a card — so the field list and its limits live here rather than being written twice.
+// the tiles the progress bar is counting (`cardFor` in ../jobs/download-jobs.js); the store keeps
+// the cards a page sent it (`./store.js`). Both are the same thing — enough of a clip to paint a
+// card — so the field list and its limits live here rather than being written twice.
 //
 // The fields are listed rather than spread from whatever arrived, on purpose. Everything here goes
 // back out to a page, and a page renders clip text with `textContent` and clip urls through
@@ -25,7 +25,7 @@ export const MAX_FAILURE_CHARS = 200;
 /**
  * The ceiling a card carrying real Medal data occupies once serialised.
  *
- * The routes that accept a whole collection derive their body limit from this, so the cap on *cards*
+ * The routes that accept a whole queue derive their body limit from this, so the cap on *cards*
  * and the cap on *bytes* can't drift apart — and if they drift the wrong way, the store is accepting
  * cards the route refuses to receive, which a queue the page loses with nothing to show for it.
  * Measured: a card from a real profile is 761 bytes, and the widest one a genuine clip can produce —

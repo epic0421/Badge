@@ -2,7 +2,7 @@
 // PUT /draft {text}   -> replace it
 //
 // The links box is the one thing on the page that holds text nothing on the server can re-derive: the
-// queue comes back from the queue, but the paste that produced it does not. So the server holds it,
+// clips come back from the server, but the paste that produced them does not. So the server holds it,
 // the same way it holds the queue — one string, in memory, shared by every tab that reaches this
 // instance.
 //
@@ -12,7 +12,7 @@
 // a page reload or a new tab does not, because the server still has it.
 //
 // There is no identity, exactly as with the queue: whoever can reach the port is the same person (see
-// ../collection/store.js). Two tabs both typing is last-write-wins, and the page is what keeps that
+// ../queue/store.js). Two tabs both typing is last-write-wins, and the page is what keeps that
 // from being a surprise — it declines to overwrite a box the user is actually in (see `adoptDraft` in
 // public/js/app/draft.js).
 //

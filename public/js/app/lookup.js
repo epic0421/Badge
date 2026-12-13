@@ -106,7 +106,7 @@ function createLookupView({
    * `cancelled` comes from the job's own `state` rather than from how the watch ended: a cancelled
    * lookup ends its poll exactly like a completed one (the snapshot says `running: false`), so the
    * only thing that tells them apart is the reason the job recorded for itself. Without it a page
-   * that stopped a paste reports "Added 40 clips to your collection" over a lookup the user just
+   * that stopped a paste reports "Added 40 clips to your queue" over a lookup the user just
    * asked it to stop.
    */
   function lastish() {

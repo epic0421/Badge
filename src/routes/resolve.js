@@ -8,7 +8,7 @@
 //
 // It doubles as the fix for stale links. Medal signs its cdn.medal.tv urls, and the signature
 // carries its own deadline: a content list's url is good for an hour, while one obtained from a
-// clip page is good for about six. Either way a collection left open long enough stops
+// clip page is good for about six. Either way a queue left open long enough stops
 // downloading. The browser routes a failed clip back through here to get a fresh url and retry.
 //
 // One JSON object per line, flushed as soon as it's ready, so the caller can render progress without
@@ -22,7 +22,7 @@
 import { readJsonBody, sendError, openNdjsonStream } from "../http/helpers.js";
 import { resolveLinks } from "../medal/records.js";
 
-// A collection can only grow as large as the largest profile, and each link is ~50 bytes, so
+// A queue can only grow as large as the largest profile, and each link is ~50 bytes, so
 // this comfortably fits the default 1 MB body cap while ruling out an unbounded request.
 const MAX_LINKS_PER_REQUEST = 2000;
 

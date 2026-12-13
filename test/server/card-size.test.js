@@ -7,13 +7,13 @@ import {
   MAX_TITLE_CHARS,
   MAX_URL_CHARS,
   sanitizeCard,
-} from "../../src/collection/cards.js";
-import { MAX_CARDS } from "../../src/collection/store.js";
+} from "../../src/queue/cards.js";
+import { MAX_CARDS } from "../../src/queue/store.js";
 
 // The cap on cards and the cap on bytes are read by the same two routes, and they used to be two
 // numbers picked separately. A card from a real profile measured 761 bytes, so a full 5 000-card
-// collection was 3.81 MB — within 5% of the flat 4 MB the routes allowed. One more field's worth of
-// title text and the server was refusing a collection it had just promised it could hold, and the
+// queue was 3.81 MB — within 5% of the flat 4 MB the routes allowed. One more field's worth of
+// title text and the server was refusing a queue it had just promised it could hold, and the
 // page threw the answer away. These tests keep the pair honest.
 
 /** A card as a page would send it, with `title` as the only variable part. */
@@ -49,14 +49,14 @@ test("a card at every field cap fits the per-card budget", () => {
 });
 
 test("the per-card budget is not so loose that it swallows the field caps", () => {
-  // A budget far above what the fields can produce would let a scripted client grow a collection
+  // A budget far above what the fields can produce would let a scripted client grow a queue
   // past the point the routes were sized for. Two field caps' worth of slack is the most that's
   // still honest about what a card is.
   const fieldTotal = (MAX_TITLE_CHARS * 2 + MAX_URL_CHARS * 3 + 200) * 3;
   assert.ok(MAX_CARD_BYTES < fieldTotal, `${MAX_CARD_BYTES} is looser than the fields allow (${fieldTotal})`);
 });
 
-test("a full collection of the widest cards fits the body the routes allow", () => {
+test("a full queue of the widest cards fits the body the routes allow", () => {
   // The assertion that used to be false. This is the exact arithmetic the routes do.
   const widest = cardWith("\u4e2d".repeat(MAX_TITLE_CHARS));
   assert.ok(MAX_CARDS * wireBytes(widest) <= MAX_CARDS * MAX_CARD_BYTES);

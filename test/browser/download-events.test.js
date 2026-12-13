@@ -512,7 +512,7 @@ test("a card whose size was never learned is still open", () => {
 });
 
 test("a stored card carries back the selection the user left it in", () => {
-  // A saved collection is the user's working list, so unticking a clip has to survive a reload. A
+  // A saved queue is the user's working list, so unticking a clip has to survive a reload. A
   // job's cards have no `selected` field (see the test above); a stored card does.
   const off = clipFromCard({ link: "https://medal.tv/clips/abc", selected: false });
   const on = clipFromCard({ link: "https://medal.tv/clips/abc", selected: true });
@@ -541,7 +541,7 @@ test("a card missing fields still becomes a usable clip", () => {
 });
 
 test("a stored card has no index, so its row can't claim to be downloading", () => {
-  // Only a batch's cards carry a position. A stored collection card has none, and a clip that picked
+  // Only a batch's cards carry a position. A card from the stored lists has none, and a clip that picked
   // one up anyway would match against a running batch's `active` list and show a percentage for a
   // download that isn't its own.
   const clip = clipFromCard({ file: "a.mp4", title: "A" });

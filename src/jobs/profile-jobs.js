@@ -19,7 +19,7 @@
 // `username`, `note` and `error` are only filled in once the scrape is over. The clips arrive without
 // their video urls (most of a profile's clips are disguised); the browser fills those in from
 // a link job afterwards. The finished list is the sorted one, so a page that comes back late
-// gets the order the collection is meant to read rather than the order the pages happened to
+// gets the order the queue is meant to read rather than the order the pages happened to
 // arrive in.
 
 import { randomUUID } from "node:crypto";
@@ -75,7 +75,7 @@ export function runningJob() {
  *
  * While the scrape runs, only the unseen part is sent — a thousand-clip profile would otherwise be
  * re-serialised to every open tab on every poll. Once it's over, the whole list goes out
- * regardless: finishing is the moment the order becomes the one the collection is meant to read
+ * regardless: finishing is the moment the order becomes the one the queue is meant to read
  * (the scrape works from both ends of the feed and then game by game, so pages land out of order),
  * and a page holding 100 clips in arrival order has to be handed the sorted list rather than told
  * to keep what it guessed.
@@ -114,7 +114,7 @@ function finish(job, result) {
   job.state = "finished";
   job.result = result;
   // The finished list is the sorted one, so a page that comes back later gets it in the order the
-  // collection is meant to read rather than the order the pages happened to arrive in.
+  // queue is meant to read rather than the order the pages happened to arrive in.
   job.collected = Array.isArray(result.clips) ? result.clips : job.collected;
   job.finishedAt = Date.now();
 

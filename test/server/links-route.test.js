@@ -16,7 +16,7 @@ process.env.DATA_DIR = STATE_DIR;
 
 const { handleLinks, handleLinksStatus, handleLinksCancel } = await import("../../src/routes/links.js");
 const { resetLinkJobs } = await import("../../src/jobs/link-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 const REAL = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
@@ -117,9 +117,9 @@ const body = (text) => JSON.parse(text);
  */
 async function withLinks(stub, cards, run) {
   resetLinkJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
-  if (cards?.length) collectionStore.addClips(cards);
+  if (cards?.length) queueStore.addClips(cards);
   const active = stub || instantPages();
   const server = await startServer();
   try {
@@ -169,7 +169,7 @@ test("a POST answers 202 with the walk's snapshot, and polling to the end report
       { running: false, total: 2, done: 2, failed: 0, unanswered: 0 },
     );
     // The point of the whole exercise: the urls are in the stored grid, not only in the answer.
-    assert.deepEqual(collectionStore.get().map((c) => c.url), [REAL, REAL]);
+    assert.deepEqual(queueStore.get().map((c) => c.url), [REAL, REAL]);
   });
 });
 
@@ -240,7 +240,7 @@ test("`?seen=` sends only the answers the caller hasn't reported", async () => {
     assert.equal(snap.urls.length, 3);
     assert.equal(body((await server.get(started.job, 1)).text).urls.length, 2);
     assert.equal(body((await server.get(started.job, 3)).text).urls.length, 0);
-    assert.equal(collectionStore.get().filter((c) => c.url === REAL).length, 3);
+    assert.equal(queueStore.get().filter((c) => c.url === REAL).length, 3);
   });
 });
 
@@ -257,7 +257,7 @@ test("a finished walk is still addressable, and still answers with its urls", as
     assert.deepEqual(done.urls, [{ link: link("aaa"), url: REAL }]);
     // A caller that has reported it gets nothing more.
     assert.deepEqual(body((await server.get(started.job, 1)).text).urls, []);
-    assert.equal(collectionStore.get()[0].url, REAL);
+    assert.equal(queueStore.get()[0].url, REAL);
   });
 });
 

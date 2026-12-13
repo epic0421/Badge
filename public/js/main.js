@@ -1,11 +1,11 @@
 // The wiring: the page's controls, and the two long-running jobs they start.
 //
 // The two jobs themselves live in app/fetch-flow.js and app/save-flow.js. What's left here is the
-// page: the controls both flows share, the collection's link to the server, the settings drawer, and
+// page: the controls both flows share, the queue's link to the server, the settings drawer, and
 // the moment-to-moment question of who currently owns the list.
 //
 // Both flows are built by a factory and handed the page's controls as collaborators, the same way
-// app/collection.js's write scheduler does. That's what lets either half be driven from a test with
+// app/queue.js's write scheduler does. That's what lets either half be driven from a test with
 // no DOM, and it keeps the page's own state (the tab bridge, the buttons, the links box) in one place
 // instead of duplicated across both flows.
 //
@@ -19,7 +19,7 @@ import { state } from "./app/state.js";
 import { createStore } from "./lib/store.js";
 import { createDraftSync } from "./app/draft.js";
 import { createFilenameSettingsSync, LEGACY_STORAGE_KEY } from "./app/filename-settings.js";
-import { loadCollection, clearStoredCollection, createCollectionSync, mergeStoredLists } from "./app/collection.js";
+import { loadQueue, clearStoredQueue, createQueueSync, mergeStoredLists } from "./app/queue.js";
 import { createFetchFlow } from "./app/fetch-flow.js";
 import { createSaveFlow } from "./app/save-flow.js";
 import { createTabBridge } from "./lib/tab-bridge.js";
@@ -31,7 +31,7 @@ import { initFilenamePanel, setFilenameLock, markFilenameSaved, templateExample 
 // map, the two page counters and the filter — all of which used to be module state that importing the
 // file created. It's handed `state` rather than a clip list because the lists are replaced wholesale
 // (a re-read, a clear), and a renderer holding a snapshot of them would be drawing last week's
-// collection.
+// queue.
 const renderer = createRenderer({ state });
 
 const {
@@ -56,7 +56,7 @@ const {
   resetPage,
   resetFilter,
   revealGrid,
-  onCollectionChange,
+  onQueueChange,
   onLinkAskAgain,
   onRetryDownload,
   onDoneAction,
@@ -109,7 +109,7 @@ const store = createStore({
 
 // ---- The queue and the draft, as the server holds them ----
 //
-// Both live on the server, one per instance (see ../../../src/collection/store.js and
+// Both live on the server, one per instance (see ../../../src/queue/store.js and
 // ../../../src/routes/draft.js). That's what makes a reload, a duplicated tab, and a tab opened hours
 // later all draw the same queue and show the same typed text without anything being copied between
 // them — and it's what lets the page be a renderer of server state rather than the one place either
@@ -127,7 +127,7 @@ const store = createStore({
 const tabBridge = createTabBridge({
   // A sibling changed the queue. Re-read it rather than trying to apply their change here: two tabs
   // inventing the same merge is how the two of them drift apart.
-  onCollection: () => adoptStoredCollection(),
+  onQueue: () => adoptStoredQueue(),
   // A sibling changed the links box. Whether this tab adopts is the draft sync's call, not this one's:
   // a box the user is typing in is not overwritten, however the change arrived.
   onDraft: () => draft.adopt(),
@@ -137,22 +137,22 @@ const tabBridge = createTabBridge({
   onFilename: () => void filenameSettings.adopt(),
 });
 
-// When the writes happen, and what happens when the server refuses one, lives in app/collection.js
+// When the writes happen, and what happens when the server refuses one, lives in app/queue.js
 // beside the writes it drives. It takes its collaborators here, which is the only place the page's own
 // state (the tab bridge, the status line, whether a save owns the list) is visible to it.
-const grid = createCollectionSync({
-  announce: () => tabBridge.announceCollection(),
+const grid = createQueueSync({
+  announce: () => tabBridge.announceQueue(),
   setStatus: reportWriteFailure,
   setCapNotice,
   isLocked: () => store.get("saving"),
 });
 
 /**
- * A collection write the server didn't take goes in the banner, not only the status line.
+ * A queue write the server didn't take goes in the banner, not only the status line.
  *
- * "Your collection isn't saved yet" is still true a minute later, and it's the sort of thing the next
+ * "Your queue isn't saved yet" is still true a minute later, and it's the sort of thing the next
  * sentence — usually a size probe finishing — would otherwise erase. It's resolved by the next
- * successful read of the collection (see `adoptStoredCollection`), which is the page's actual evidence
+ * successful read of the queue (see `adoptStoredQueue`), which is the page's actual evidence
  * that the server is answering again.
  */
 function reportWriteFailure(message) {
@@ -211,7 +211,7 @@ initFilenamePanel(filenameSettings);
 // renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
 // Everything else it reports (a re-render, a filter, a re-read) is the page reacting to the server,
 // and sending anything back for those is how a stale tab used to overwrite a newer one.
-onCollectionChange((kind, changed) => {
+onQueueChange((kind, changed) => {
   if (kind === "selection") grid.persistSelection(changed ?? []);
   else if (kind === "remove") grid.removeClip(changed);
 });
@@ -228,9 +228,9 @@ onCollectionChange((kind, changed) => {
  * the queue is asked about — a saved clip's size is already final, and re-probing one would be paying
  * a CDN round trip for a number the done list is already showing.
  */
-async function adoptStoredCollection() {
+async function adoptStoredQueue() {
   if (store.get("saving") || store.get("fetching")) return;
-  const lists = await loadCollection();
+  const lists = await loadQueue();
   if (!lists || store.get("saving") || store.get("fetching")) return;
   // The server answered, and told us what it has. That's the evidence a refused write was waiting
   // for: whatever the scheduler still owes, this read says what actually landed.
@@ -249,7 +249,7 @@ async function adoptStoredCollection() {
 /**
  * Lays the server's cards over both lists, keeping the clip objects the page already has.
  *
- * The merge itself lives in app/collection.js beside the queue's other rules; this is the page's half,
+ * The merge itself lives in app/queue.js beside the queue's other rules; this is the page's half,
  * which is only about deciding *when* the queue may be replaced.
  */
 function adoptStoredLists(lists) {
@@ -302,7 +302,7 @@ const save = createSaveFlow({
   grid,
   ui,
   selectedClips,
-  adoptStoredCollection,
+  adoptStoredQueue,
   missingLinks: fetchFlow.missingLinks,
   probeAllSizes: fetchFlow.probeAllSizes,
 });
@@ -398,13 +398,13 @@ async function onClearQueueClicked() {
   if (clearInFlight) return;
   clearInFlight = true;
   try {
-    await doClearCollection();
+    await doClearQueue();
   } finally {
     clearInFlight = false;
   }
 }
 
-async function doClearCollection() {
+async function doClearQueue() {
   // Stop anything in flight first: a running probe would otherwise keep writing sizes into
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
   // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
@@ -418,19 +418,19 @@ async function doClearCollection() {
   // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
   // would put them back on the server's queue.
   grid.stopPending();
-  // The collection is the browser's, not this tab's, so clearing it clears it for every tab — which
+  // The queue is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
   //
   // Wait for the server to confirm both lists are empty before telling the other tabs. Announcing
   // first would have a sibling re-read a queue the server hasn't cleared yet and repopulate it; and
   // if the clear fails outright, the others must not be told about a clear that didn't happen.
-  const cleared = await clearStoredCollection();
-  if (cleared) tabBridge.announceCollection();
+  const cleared = await clearStoredQueue();
+  if (cleared) tabBridge.announceQueue();
   resetFilter();
   resetPage();
   render();
-  setStatus(cleared ? "Cleared your collection." : "Couldn't clear your collection — the server didn't confirm it.");
+  setStatus(cleared ? "Cleared your queue." : "Couldn't clear your queue — the server didn't confirm it.");
 }
 
 /**
@@ -450,10 +450,10 @@ onDoneAction((kind, clip) => {
   else if (kind === "remove") grid.removeClip(clip);
   else return;
   // The write is awaited before the page re-reads, and the scheduler announces the change to the
-  // other tabs as it lands (see `drain` in app/collection.js). Adopting first would read back the
+  // other tabs as it lands (see `drain` in app/queue.js). Adopting first would read back the
   // lists as they were a moment ago and paint the clip the user just took off the list straight back
   // onto it.
-  void grid.flushPending().then(() => adoptStoredCollection());
+  void grid.flushPending().then(() => adoptStoredQueue());
 });
 
 /**
@@ -477,14 +477,14 @@ onClearDone(async () => {
     // user would type in next.
     clearDoneSettled(linksBox);
     setStatus(`Cleared ${count.toLocaleString("en-US")} saved clip${count === 1 ? "" : "s"} from the list. The files are still on disk.`);
-    await adoptStoredCollection();
+    await adoptStoredQueue();
     return;
   }
   // Either a save owns the grid, or the server wouldn't take the write. Either way the record comes
   // back on the next read, and the button comes back with it so the user can see it didn't happen.
   clearDoneSettled();
   setStatus("Couldn't clear the done list — the server didn't confirm it.");
-  await adoptStoredCollection();
+  await adoptStoredQueue();
 });
 
 // ---- the bulk bar and the finished card ----
@@ -520,7 +520,7 @@ async function removeFailed() {
   setStatus(`Took ${failed.length} failed clip${failed.length === 1 ? "" : "s"} off the queue.`);
   grid.removeClips(failed);
   await grid.flushPending();
-  await adoptStoredCollection();
+  await adoptStoredQueue();
 }
 
 // ---- Page setup ----
@@ -607,7 +607,7 @@ window.addEventListener("pagehide", (event) => {
  */
 window.addEventListener("pageshow", (event) => {
   if (!event.persisted) return;
-  adoptStoredCollection();
+  adoptStoredQueue();
   // Another tab may have changed the links box while this one sat frozen. Whether this tab adopts is
   // the draft sync's call — a box the user is standing in is not overwritten.
   void draft.adopt();
@@ -689,9 +689,9 @@ async function loadFilenameSettings() {
  */
 async function resumeRunningJobs() {
   // Awaited rather than fired alongside the probes, for the reason above. It resolves even when the
-  // server is unreachable — `loadCollection` swallows the failure — so a dead server costs a failed
+  // server is unreachable — `loadQueue` swallows the failure — so a dead server costs a failed
   // request, not a page that never asks about its jobs.
-  await adoptStoredCollection();
+  await adoptStoredQueue();
   // Only now. The idle watch asks its first question the instant it starts, and a save it found
   // would attach mid-adoption and have the two overwrite each other's list.
   save.startJobWatch();

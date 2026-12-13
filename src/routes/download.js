@@ -24,8 +24,8 @@
 // when the clip was recorded rather than when it was downloaded.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
-import { MAX_CARD_BYTES } from "../collection/cards.js";
-import { MAX_CARDS } from "../collection/store.js";
+import { MAX_CARD_BYTES } from "../queue/cards.js";
+import { MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { isValidTimeZone } from "../../shared/timezone.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";

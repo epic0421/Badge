@@ -11,7 +11,7 @@ npm-debug.log*
 downloads/
 
 # The server's own state folder. The clip queue is *not* in it — that's memory only, and a restart
-# empties it (see src/collection/store.js) — but the folder and its bind mount stay for the settings
+# empties it (see src/queue/store.js) — but the folder and its bind mount stay for the settings
 # file that belongs there. Defaults to ./data outside Docker and ./docker/state (bind-mounted to
 # /data/state) inside it. Runtime data, not source.
 data/

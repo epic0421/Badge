@@ -101,7 +101,7 @@ export const OUTPUT_DIR = readSetting("OUTPUT_DIR", path.join(APP_ROOT, "downloa
  * Where the server keeps its own small state.
  *
  * The clip queue is *not* in it — that's memory only, and a restart empties it (see
- * `src/collection/store.js`). The folder stays because it's where a settings file the user *should*
+ * `src/queue/store.js`). The folder stays because it's where a settings file the user *should*
  * keep belongs, and because the Docker bind mount and the `mkdir -p downloads state` setup step are
  * already there for it.
  *

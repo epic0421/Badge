@@ -1,6 +1,6 @@
 // The queue, as the server holds it.
 //
-// The page asks the server for its clip lists (see ../../../src/collection/store.js), which means a
+// The page asks the server for its clip lists (see ../../../src/queue/store.js), which means a
 // reload, a duplicated tab, and a tab opened hours later all draw the same queue and the same done
 // list without anything being copied between them — and the page stops being the place a clip list
 // can be lost.
@@ -26,12 +26,12 @@
 // user just did, and there's nothing to gain from batching them. Sizes are the one thing batched,
 // because a big profile's sizes land a hundred at a time and each report is a write.
 //
-// Every function here is best-effort. A collection is a convenience: if the server is unreachable, the
+// Every function here is best-effort. A queue is a convenience: if the server is unreachable, the
 // page still shows whatever it's holding and the user can still start a save. So nothing throws — a
 // failed read means "nothing stored", and a failed write comes back as `{ ok: false, reason }` so the
 // caller can decide whether to say anything.
 //
-// `createCollectionSync` at the bottom is the machinery that decides *when* those writes happen: the
+// `createQueueSync` at the bottom is the machinery that decides *when* those writes happen: the
 // debounced size report, the retry-and-report behaviour when a write is refused, and the guard that
 // stops the page writing back the grid it has just painted from the server. It takes its collaborators
 // (the tab bridge, the status line, whether a save owns the grid) as arguments so it can be driven
@@ -105,7 +105,7 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
   const useKeepalive = keepalive === "auto" ? body.length <= KEEPALIVE_BODY_BUDGET_BYTES : keepalive;
   let response;
   try {
-    response = await fetch("/collection", {
+    response = await fetch("/queue", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
@@ -237,9 +237,9 @@ export function mergeSavedLists(queue, done, cards) {
  * refused to draw a queue it had been handed would be a worse outcome than a done list that looks
  * empty for a reload.
  */
-export async function loadCollection({ signal } = {}) {
+export async function loadQueue({ signal } = {}) {
   try {
-    const response = await fetch("/collection", { signal });
+    const response = await fetch("/queue", { signal });
     if (!response.ok) return null;
     const body = await response.json();
     if (!Array.isArray(body.clips)) return null;
@@ -256,9 +256,9 @@ export async function loadCollection({ signal } = {}) {
  * reports whether the server agreed, because the page already dropped its own queue and has no reason
  * to re-read a done list it isn't changing.
  */
-export async function clearStoredCollection({ signal } = {}) {
+export async function clearStoredQueue({ signal } = {}) {
   try {
-    const response = await fetch("/collection", { method: "DELETE", signal });
+    const response = await fetch("/queue", { method: "DELETE", signal });
     return response.ok;
   } catch {
     return false;
@@ -292,15 +292,15 @@ export const sizeUpdate = (clip) => ({ link: clip.link ?? "", size: clip.sizeByt
  * back), the batched size report, and the retry-and-report behaviour when a write is refused.
  *
  * Collaborators come in as arguments so this can be driven from a test with no page:
- *   `announce`     — tell sibling tabs the grid changed (the tab bridge's `announceCollection`)
+ *   `announce`     — tell sibling tabs the grid changed (the tab bridge's `announceQueue`)
  *   `setStatus`    — put a sentence in the status line when a write fails
- *   `setCapNotice` — show or hide the line saying the collection is over the ceiling (see
+ *   `setCapNotice` — show or hide the line saying the queue is over the ceiling (see
  *                    `setCapNotice` in ../ui/render.js). Separate from the status line on purpose: the
  *                    status line is a running commentary, and a lost-clips warning that disappears
  *                    because a size probe happened to finish is a warning nobody read.
  *   `isLocked`     — true while a save owns the grid, which blocks membership writes (see `addClips`)
  */
-export function createCollectionSync({
+export function createQueueSync({
   announce = () => {},
   setStatus = () => {},
   setCapNotice = () => {},
@@ -330,8 +330,8 @@ export function createCollectionSync({
 
   const describe = (reason) =>
     reason === "unreachable"
-      ? "Can't reach the server — your collection isn't saved yet."
-      : `The server wouldn't store your collection (HTTP ${reason}) — it may be too large.`;
+      ? "Can't reach the server — your queue isn't saved yet."
+      : `The server wouldn't store your queue (HTTP ${reason}) — it may be too large.`;
 
   function armOwed(delay = 0) {
     if (owedTimer !== null || !owed.length) return;
@@ -380,7 +380,7 @@ export function createCollectionSync({
       owed.shift();
       attempts = 0;
       announce();
-      // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a collection
+      // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a queue
       // that quietly stops growing looks like the app is dropping clips at random. It goes in the cap
       // notice rather than the status line so it survives whatever the page says next, and it's the
       // renderer that clears it once the grid is back under the ceiling.
@@ -410,9 +410,9 @@ export function createCollectionSync({
    * Queues one membership operation and starts it.
    *
    * Refused while a save owns the grid: the tiles under a progress bar are the *batch's* work list,
-   * not the user's working list, and writing that over their collection would quietly mark every clip
+   * not the user's working list, and writing that over their queue would quietly mark every clip
    * in the batch selected (a job's cards carry no selection — the batch *is* what they chose). The
-   * batch is already durable as a job, so nothing is lost by leaving the stored collection alone until
+   * batch is already durable as a job, so nothing is lost by leaving the stored queue alone until
    * it ends.
    */
   function send(op) {
