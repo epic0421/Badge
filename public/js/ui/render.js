@@ -350,6 +350,9 @@ export function createRenderer({ state }) {
 
   let busy = false; // a bulk save is running: individual controls are locked
   let saveMode = "save"; // "save" | "cancel": what the bar's main button currently does
+  // True when the last thing the user did to the ticks was leave nothing ticked. The line telling
+  // them to tick something is an answer to that act, so it's written once, then dropped.
+  let untickJustHappened = false;
   // True while a lookup or a profile read is running. Unlike `busy` it locks nothing in the rows —
   // the cards arriving are the point of the job, and hiding their controls would be silly — but a
   // Download press during one would start a batch over a queue that's still being written.
@@ -465,6 +468,9 @@ export function createRenderer({ state }) {
       clip.selected = value;
       checkbox.checked = value;
       row.classList.toggle("selected", value);
+      // The hint belongs to this act and to nothing else, so it's armed here and spent in
+      // `syncSelection`. An untick that leaves other clips ticked spends it on nothing.
+      if (!value) untickJustHappened = true;
       syncSelection();
       collectionChanged("selection", [clip]);
     };
@@ -646,6 +652,33 @@ export function createRenderer({ state }) {
     }
   }
 
+  /**
+   * Says, on the buttons a running job has taken away, why they can't be pressed.
+   *
+   * A disabled control is a mystery when the screen never states the reason: "Clear queue" going grey
+   * beside a live "Cancel lookup" reads as a broken button, not as a queue that's still being written.
+   * `title` is what a hover or a long-press shows, and `aria-description` is what a screen reader
+   * announces after the label — a disabled button is skipped by tab, so the tooltip alone never reaches
+   * someone using a keyboard.
+   *
+   * Cleared whenever nothing is running, so a button that's simply pressable doesn't keep claiming it
+   * isn't.
+   */
+  function explainBarLocks() {
+    const why = fetching ? "Stop the lookup first" : busy ? "Stop the download first" : "";
+    // Only a button that's actually disabled gets the reason. "Select all" is locked by a save but not
+    // by a lookup, so a blanket sentence would have it claiming it's stuck on a job that isn't.
+    for (const button of [elements.clearQueueButton, elements.selectAll, elements.clearDoneButton]) {
+      if (why && button.disabled) {
+        button.setAttribute("title", why);
+        button.setAttribute("aria-description", why);
+      } else {
+        button.removeAttribute("title");
+        button.removeAttribute("aria-description");
+      }
+    }
+  }
+
   /** Reflects selection in the header box and the Download button. */
   function syncSelection() {
     const total = state.clips.length;
@@ -659,6 +692,7 @@ export function createRenderer({ state }) {
     elements.selectAll.checked = total > 0 && chosen.length === total;
     elements.selectAll.indeterminate = chosen.length > 0 && chosen.length < total;
     elements.selectAll.setAttribute("aria-label", `Select all ${total.toLocaleString("en-US")} clips in the queue`);
+    explainBarLocks();
 
     if (saveMode === "cancel") return;
     // The number on the button is the number a press would take, so the two can't disagree. It says
@@ -671,11 +705,18 @@ export function createRenderer({ state }) {
     elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`;
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
     elements.clearQueueButton.disabled = busy || fetching;
+    // Telling the user to tick something is the answer to *that* act, not a standing caption under a
+    // button. It used to be written on every pass, which meant a size probe, a poll or a chip click
+    // could overwrite "Added 112 clips" or a failed add with a hint about a box they weren't reaching
+    // for. So it's written once, by the untick that left nothing ticked, and dropped.
+    if (untickJustHappened) {
+      untickJustHappened = false;
+      if (chosen.length === 0 && total) setStatus("Tick at least one clip to download.");
+    }
     // A filtered or chipped-away view can hide the clips a press would take; say so rather than
     // letting the number on the button look wrong. Only when nothing else has just spoken — the
     // status line is one sentence, and a job's progress outranks a standing hint.
-    if (chosen.length === 0 && total) setStatus("Tick at least one clip to download.");
-    else if (chosen.length && visible.length !== chosen.length && !elements.statusText.textContent) {
+    if (chosen.length && visible.length !== chosen.length && !elements.statusText.textContent) {
       const shown = visible.length.toLocaleString("en-US");
       // Two different mismatches, and they want different sentences: everything is ticked but the view
       // is narrowed (a press takes *more* than the screen shows), or the user has unticked clips (a
@@ -842,6 +883,8 @@ export function createRenderer({ state }) {
   function setAllSelected(selected) {
     const changed = state.clips.filter((clip) => (clip.selected !== false) !== selected);
     for (const clip of changed) clip.selected = selected;
+    // Unticking from the header box is the same act as unticking a row's box, and gets the same answer.
+    if (!selected && state.clips.length) untickJustHappened = true;
     for (const [clip, entry] of rows) {
       if (entry.checkbox) entry.checkbox.checked = clip.selected !== false;
       entry.row.classList.toggle("selected", clip.selected !== false);
@@ -1064,6 +1107,10 @@ export function createRenderer({ state }) {
     // membership change while it owns the grid — so a clear asked for mid-batch could not land. The
     // button says so instead of pressing to nothing.
     elements.clearDoneButton.disabled = busy;
+    // Again rather than earlier: `setBusy` reaches `syncSelection` before this line, so the reason
+    // written there was read against the button's previous state. Cheap, and it keeps the sentence and
+    // the disabled flag in step.
+    explainBarLocks();
     if (!doneOpen) {
       doneDirty = true;
       return;

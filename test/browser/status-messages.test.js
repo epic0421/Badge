@@ -278,3 +278,40 @@ test("the row treatment is in the stylesheet the page loads", () => {
   assert.match(CSS, /\.bulk-bar\b/);
   assert.match(CSS, /\.finished\b/);
 });
+
+// ---- the tick hint doesn't overwrite a more useful message ----
+
+test("the tick hint is written by the untick, not by every render", () => {
+  // The bug: `syncSelection` ran on every render — a size probe, a poll, a chip click — and each pass
+  // rewrote "Tick at least one clip to download." over whatever the page had just said, including the
+  // result of a failed add. So the hint is armed only by the act of leaving nothing ticked, and spent
+  // once. A render that isn't an untick must not write it.
+  //
+  // Armed in the two places a tick can be cleared (a row's box, and the header's Select-all), and read
+  // behind a flag in `syncSelection` — never unconditionally.
+  assert.match(RENDER, /if \(!value\) untickJustHappened = true;/, "a row's untick arms it");
+  assert.match(RENDER, /if \(!selected && state\.clips\.length\) untickJustHappened = true;/, "the header's untick arms it");
+  const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
+  assert.match(sync, /if \(untickJustHappened\) \{\n\s*untickJustHappened = false;\n\s*if \(chosen\.length === 0 && total\) setStatus\("Tick at least one clip to download\."\);\n\s*\}/, "…and it's spent once, guarded by the flag");
+});
+
+// ---- a disabled bar button says why ----
+
+test("a bar button disabled by a running job explains itself", () => {
+  // A disabled control is a mystery when the screen never says why: "Clear queue" greyed beside a live
+  // "Cancel lookup" reads as a broken button, not as a queue still being written. `title` is the hover
+  // text; `aria-description` is what a screen reader says after the label, and it's needed because a
+  // disabled button is skipped by tab, so the tooltip alone never reaches a keyboard user.
+  assert.match(RENDER, /const why = fetching \? "Stop the lookup first" : busy \? "Stop the download first" : "";/);
+  assert.match(RENDER, /button\.setAttribute\("title", why\);/);
+  assert.match(RENDER, /button\.setAttribute\("aria-description", why\);/);
+  // Only a button that's actually disabled gets the reason — "Select all" is locked by a save but not a
+  // lookup, so a blanket sentence would have it claim a job that isn't running.
+  assert.match(RENDER, /if \(why && button\.disabled\) \{/);
+  // And it's cleared when nothing runs, so a pressable button doesn't keep saying it isn't.
+  assert.match(RENDER, /button\.removeAttribute\("title"\);\n\s*button\.removeAttribute\("aria-description"\);/);
+  // It's called from `syncSelection`, the one place every render passes through, so the reason can't go
+  // stale behind a state change.
+  const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
+  assert.match(sync, /explainBarLocks\(\);/);
+});
