@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listenerCount } from "node:events";
 
-import { isAllowedVideoUrl, fetchRange } from "../../src/cdn/client.js";
+import { DisallowedRedirectError, isAllowedVideoUrl, fetchRange, fetchVideo } from "../../src/cdn/client.js";
 import { CDN_CONNECTIONS } from "../../src/config.js";
 
 test("only https cdn.medal.tv on the default port is allowed", () => {
@@ -84,6 +84,69 @@ test("a piece cancelled while queued for a socket never fetches", async () => {
     await Promise.all(holders);
     await queued;
     assert.equal(asked, CDN_CONNECTIONS + 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+// `redirect: "manual"` hands back every hop as a live response. A hop we decline to read — because
+// we're following it, or refusing it — still owns a connection until its body is settled, so a
+// five-hop chain used to park five sockets, and the CDN pool is the whole budget the next clip is
+// waiting on.
+test("every redirect hop is released, whether it's followed or refused", async () => {
+  const original = globalThis.fetch;
+  const hops = [
+    { status: 302, location: "https://cdn.medal.tv/a.mp4" },
+    { status: 301, location: "https://cdn.medal.tv/b.mp4" },
+  ];
+  const bodies = [];
+
+  globalThis.fetch = async (url) => {
+    const hop = hops.shift();
+    const body = new ReadableStream({ cancel: () => bodies.push("cancelled") });
+    if (hop) {
+      // A 3xx with a body is unusual but legal, and it's the one that leaks.
+      return new Response(body, { status: hop.status, headers: { location: hop.location } });
+    }
+    return new Response(new Uint8Array([1]), { status: 206 });
+  };
+
+  let response;
+  try {
+    response = await fetchVideo("https://cdn.medal.tv/start.mp4", undefined, new AbortController().signal);
+    assert.equal(response.status, 206);
+    assert.deepEqual(bodies, ["cancelled", "cancelled"], "both hops gave their socket back");
+  } finally {
+    await response?.body?.cancel().catch(() => {});
+    globalThis.fetch = original;
+  }
+});
+
+test("a refused off-host hop releases its body before the error is thrown", async () => {
+  const original = globalThis.fetch;
+  let cancelled = false;
+  globalThis.fetch = async () =>
+    new Response(new ReadableStream({ cancel: () => (cancelled = true) }), {
+      status: 302,
+      headers: { location: "https://evil.test/clip.mp4" },
+    });
+  try {
+    await assert.rejects(() => fetchVideo("https://cdn.medal.tv/a.mp4", undefined, new AbortController().signal), DisallowedRedirectError);
+    assert.equal(cancelled, true, "the hop's socket is released even on the refusal path");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("fetchRange releases a refused range's body", async () => {
+  const original = globalThis.fetch;
+  let cancelled = false;
+  globalThis.fetch = async () =>
+    new Response(new ReadableStream({ cancel: () => (cancelled = true) }), { status: 200 });
+  try {
+    // A CDN that ignores Range answers 200; `fetchRange` reports that as "this file won't split".
+    assert.equal(await fetchRange("https://cdn.medal.tv/a.mp4", 0, 9, new AbortController().signal), null);
+    assert.equal(cancelled, true);
   } finally {
     globalThis.fetch = original;
   }

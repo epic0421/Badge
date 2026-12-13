@@ -8,6 +8,7 @@
 
 import { CDN_CONNECTIONS, USER_AGENT } from "../config.js";
 import { MEDAL_CDN_HOST } from "../../shared/medal-links.js";
+import { drainBody } from "../utils/response.js";
 
 const MAX_REDIRECTS = 5;
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -164,6 +165,10 @@ export async function fetchVideo(url, range, signal) {
     const isRedirect = upstream.status >= 300 && upstream.status < 400 && location;
     if (!isRedirect) return upstream;
 
+    // Every hop we decline to read is a live response holding a socket, so it's released before
+    // the next hop is asked — or before the chain is refused.
+    await drainBody(upstream);
+
     // A Location we can't even parse is a CDN misbehaving, not a security event.
     let next;
     try {
@@ -242,9 +247,9 @@ export async function fetchRange(target, start, end, signal) {
       return bytes;
     } finally {
       if (onAbort) signal.removeEventListener("abort", onAbort);
-      // Only reached when the body was never read to the end (a refused range, or a throw
-      // before getReader()); cancel() on an already-exhausted body rejects, hence the catch.
-      upstream?.body?.cancel().catch(() => {});
+      // Only reached when the body was never read to the end (a refused range, or a throw before
+      // getReader()); a body that's already been drained makes this a no-op.
+      await drainBody(upstream);
     }
   }, signal);
 }

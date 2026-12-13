@@ -21,6 +21,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { USER_AGENT, FETCH_TIMEOUT_MS } from "../config.js";
+import { drainBody } from "../utils/response.js";
 
 export const API = "https://medal.tv/api";
 
@@ -83,7 +84,7 @@ export async function fetchWithRetry(url, options = {}) {
       // Ask the server how long, when it's willing to say: its window is fixed, so an early
       // retry is a wasted request. Drained so the socket goes back to the pool.
       const asked = honorRetryAfter ? retryAfterSeconds(response) : null;
-      await response.body?.cancel().catch(() => {});
+      await drainBody(response);
       if (asked !== null) {
         await sleep(Math.min(asked * 1000, maxRetryWaitMs));
         continue;
@@ -291,7 +292,7 @@ export async function apiGet(path, session = createSession()) {
     const throttled = response.status === 401 || response.status === 429;
     if (!throttled || rotation === MAX_GUEST_ROTATIONS) return response;
 
-    await response.body?.cancel().catch(() => {});
+    await drainBody(response);
     session.used = GUEST_REQUEST_BUDGET; // this guest answered its last thing
   }
 }
