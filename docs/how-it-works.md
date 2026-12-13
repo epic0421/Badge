@@ -346,12 +346,16 @@ could get that wrong is the moment it matters: mid-batch, from a snapshot it joi
 `cardForClip` in `public/js/app/queue.js` doesn't send them.
 
 A clip that has been saved is queued again by naming it: an `add` that matches a clip on the done list
-moves the server's card back onto the queue and drops its row from the record, which is the same move
-**Download again** makes with `requeue`. It used to refuse instead, on the theory that re-reading a
-profile you'd half-downloaded shouldn't quietly put the saved ones back — but that turned a paste that
-overlapped a finished batch into a silent no-op, and a clip you've downloaded is a clip you may well
-want again: a second copy, a different file-name template, or the file back after deleting it. Moving
-it keeps the invariant that mattered, which is that a clip is never in both lists at once.
+puts a fresh card on the queue and leaves the done row exactly where it is, so the clip now sits in both
+lists at once. It used to refuse, on the theory that re-reading a profile you'd half-downloaded shouldn't
+quietly put the saved ones back — but that turned a paste that overlapped a finished batch into a silent
+no-op, and a clip you've downloaded is a clip you may well want again: a second copy, a different
+file-name template, or the file back after deleting it. It then moved the card and dropped the row, which
+kept a clip out of both lists but threw away the record of the copy you already had. Keeping the row is
+the better trade: the fresh card inherits the resolved `url`/`size` the record already paid for, and the
+old row survives as its own history. Each save mints a fresh `doneId` on the card, so downloading the
+same clip twice grows a second row rather than overwriting the first, and **Remove** and **Download
+again** act on one row at a time by naming its `doneId` — the rows for a clip are independent.
 
 Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so

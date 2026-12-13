@@ -43,8 +43,8 @@ A few things the box forgives, because people paste in a hurry:
   same clip — `/clips/abc`, `/clips/abc/embed`, `/games/x/clips/abc` — counts as one clip.
 
 Re-fetching is cheap and safe. Clips already in the queue are skipped, so re-reading a profile only
-adds what's new. A clip you've already downloaded is different: fetching it again puts it back on the
-queue and takes its row off **Done this session**, the same as pressing **Download again** on it — so a
+adds what's new. A clip you've already downloaded is different: fetching it again puts a fresh copy on
+the queue and leaves its row on **Done this session**, so the clip sits in both places at once — a
 paste that overlaps a finished batch does exactly what you asked for rather than quietly dropping the
 clips you already have. The links box is left exactly as you typed it — clearing it
 is the **Clear text** button's job, not Fetch's — and it comes back after a reload or in a second tab,
@@ -261,12 +261,15 @@ the template may have changed since, and a batch de-dups name collisions with `_
 writer saw), and has two actions:
 
 - **Download again** puts the clip back in the queue, so the next **Download** press takes it. That's
-  what you want after editing the filename template, or after deleting the file by hand.
-- **Remove** (the × on the row) takes it off the list. The file stays on disk; this only forgets the record.
+  what you want after editing the filename template, or after deleting the file by hand. It moves that
+  one row — if the clip has more than one row, the others stay put.
+- **Remove** (the × on the row) takes that one row off the list. The file stays on disk; this only
+  forgets the record.
 
-Any way you ask for a saved clip again — **Download again**, re-pasting its link, or re-reading the
-profile that produced it — puts the clip back on the queue and takes its row off the list, so the same
-clip is never sitting in both places at once. Half-download a profile and read it again and the clips
+Each time you save a clip it earns its own row, so downloading the same clip twice leaves two rows —
+two files, two names, two histories — and **Remove** or **Download again** on one row never touches the
+others. Re-pasting a saved clip's link, or re-reading the profile that produced it, queues a fresh copy
+while its existing rows stay on the list. Half-download a profile and read it again and the clips
 you already have come back on the queue: that's deliberate, because a clip you've downloaded is a clip
 you may want again (a second copy, a different file name, the file back after deleting it), and a paste
 that quietly dropped the ones you already had would leave you guessing which ones it skipped.

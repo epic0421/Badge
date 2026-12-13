@@ -6,10 +6,10 @@ import { state } from "../../public/js/app/state.js";
 import { createStore } from "../../public/js/lib/store.js";
 
 // A clip that saved earlier this session sits on the done list, not the queue, and asking for it again
-// is a request rather than a mistake: the page queues it and takes its row out of the record, the same
-// move "Download again" makes. Every page-side "is this already here?" test therefore looks at the
-// queue only — and the ones here also pin that the record doesn't keep a copy of a clip that's back on
-// the list, which is how a clip ends up with two tiles.
+// is a request rather than a mistake: the page queues a fresh card and leaves the record's row exactly
+// where it was, so the clip can be on the list and in the record at once. Every page-side "is this
+// already here?" test therefore looks at the queue only — and the ones here also pin that the record
+// keeps its row, which is the whole point of letting a saved clip be asked for again.
 //
 // These drive the real `onFetchClicked` with a stubbed server, so the guard is the code path the button
 // runs rather than a copy of its filter.
@@ -112,7 +112,7 @@ const emptyPage = () => {
   state.done = [];
 };
 
-test("a profile re-fetch puts a saved clip back on the queue and off the record", async () => {
+test("a profile re-fetch queues a saved clip and leaves its record row alone", async () => {
   emptyPage();
   // The clip is on the done list, exactly as a save leaves it.
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4", savedAt: "2026-01-02T00:00:00.000Z" }];
@@ -123,7 +123,7 @@ test("a profile re-fetch puts a saved clip back on the queue and off the record"
     await flow.onFetchClicked();
 
     assert.deepEqual(state.clips.map((clip) => clip.link), [CLIP], "a saved clip is the user's to ask for again");
-    assert.deepEqual(state.done, [], "and the record's copy goes with it, so the clip has one tile");
+    assert.equal(state.done.length, 1, "and the record's row stays — the clip is in both lists at once");
     assert.match(status.at(-1) ?? "", /Added 1 clip/, "and the page says so rather than calling it a duplicate");
   } finally {
     server.restore();
@@ -142,7 +142,7 @@ test("a profile re-fetch queues a saved clip alongside a new one", async () => {
     await flow.onFetchClicked();
 
     assert.deepEqual(state.clips.map((clip) => clip.link).sort(), [CLIP, other].sort(), "both clips land");
-    assert.deepEqual(state.done, [], "and only the re-asked clip left the record");
+    assert.equal(state.done.length, 1, "and the re-asked clip's record row stayed put");
     assert.match(status.at(-1) ?? "", /Added 2 clips/, "and the count says two");
   } finally {
     server.restore();
@@ -165,19 +165,19 @@ test("a pasted link that's already saved is still fetched", async () => {
       "a saved clip is a clip the user asked for, so it's worth a lookup",
     );
     assert.deepEqual(state.clips.map((clip) => clip.link), [CLIP]);
-    assert.deepEqual(state.done, []);
+    assert.equal(state.done.length, 1, "and the record's row stayed");
   } finally {
     server.restore();
     emptyPage();
   }
 });
 
-test("a lookup's card for a saved clip is drawn on the queue, not beside its record row", async () => {
+test("a lookup's card for a saved clip is drawn on the queue beside its record row", async () => {
   emptyPage();
   state.done = [{ link: CLIP, title: "A clip", url: "", savedAs: "a-clip.mp4" }];
 
   // The box holds a link the page didn't know was saved — a second tab saved it — so the lookup runs
-  // and echoes the card back. `adoptLookupCards` is the half that has to move the record's copy out.
+  // and echoes the card back. `adoptLookupCards` is the half that queues it without disturbing the row.
   const second = "https://medal.tv/games/medal/clips/qQwWeErTyUiIoPpAs";
   const server = stubServer({ profileClips: [], lookupCards: [record(), record(second)] });
   try {
@@ -185,7 +185,7 @@ test("a lookup's card for a saved clip is drawn on the queue, not beside its rec
     await flow.onFetchClicked();
 
     assert.deepEqual(state.clips.map((clip) => clip.link).sort(), [CLIP, second].sort(), "both clips land");
-    assert.deepEqual(state.done, [], "and the record doesn't keep a copy of a clip now on the list");
+    assert.equal(state.done.length, 1, "and the record keeps its row beside the new tile");
   } finally {
     server.restore();
     emptyPage();

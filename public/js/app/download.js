@@ -392,6 +392,11 @@ export function clipFromCard(card) {
     // back because "already saved" is a fact about the past that nothing on the page can re-derive:
     // the name depends on the template that save used, not the one showing now.
     ...(card.savedAs ? { savedAs: card.savedAs, savedAt: card.savedAt ?? "" } : {}),
+    // The record row's own handle, present only on a clip in the done list. The same clip can hold
+    // several rows now (it saved, was asked for again, and saved again), and "remove this row" /
+    // "download this row again" are per-row — so the page has to carry the id back on the row it's
+    // drawing. A queue tile has none, and gets no field.
+    ...(card.doneId ? { doneId: card.doneId } : {}),
     // Whether the last batch to try this clip couldn't write it, and what it said. A failed clip stays
     // in the queue, so without these a reload shows it as just another clip nobody has tried — and a
     // second tab never learns the batch happened at all.

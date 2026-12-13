@@ -235,6 +235,27 @@ test("a remove whose links aren't a list is refused", async () => {
   }
 });
 
+test("a remove by doneIds takes one record row and leaves the clip's queue tile and other rows", async () => {
+  // The page's X on a record row names the row by its `doneId`, so the same clip can hold several rows
+  // and the user deletes exactly the one they clicked.
+  const server = await startServer();
+  try {
+    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+    const before = await server.call("GET", "/queue");
+    const firstRow = before.json.done[0];
+
+    const response = await server.call("POST", "/queue", { op: "remove", links: [], doneIds: [firstRow.doneId] });
+    assert.equal(response.json.removed, 1);
+    assert.deepEqual(response.json.done.map((c) => c.savedAs), ["abc_2.mp4"], "only the named row left");
+    assert.equal(response.json.clips.length, 0, "the queue was already empty here");
+  } finally {
+    await server.close();
+  }
+});
+
 // ---- select / sizes ----
 
 test("ticking a clip changes only the tick", async () => {
@@ -371,18 +392,19 @@ test("clearing empties the queue and keeps the record of what was saved", async 
   }
 });
 
-test("a cleared queue can be filled again, and a saved clip comes back off the record to join it", async () => {
+test("a cleared queue can be filled again, and a saved clip can be queued again beside its row", async () => {
   const server = await startServer();
   try {
     await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
     await server.call("DELETE", "/queue");
 
-    // A clip that's already on disk is a clip the user can ask for again. It lands on the queue and its
-    // row leaves the record, so the grid never holds it twice. (`added` is only sent when it's non-zero.)
+    // A clip that's already on disk is a clip the user can ask for again. It lands on the queue as a
+    // fresh card and its record row stays put, so the grid and the record can hold it at once.
+    // (`added` is only sent when it's non-zero.)
     const again = await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     assert.equal(again.json.added, 1);
-    assert.deepEqual(again.json.done, [], "the record's copy went with it");
+    assert.equal(again.json.done.length, 1, "the record's row stayed");
     assert.equal((await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/def")] })).json.added, 1);
   } finally {
     await server.close();
@@ -391,11 +413,11 @@ test("a cleared queue can be filled again, and a saved clip comes back off the r
 
 // ---- the stale tab ----
 
-test("an add from a stale tab re-queues a saved clip with the server's card, not its own", async () => {
+test("an add from a stale tab queues a saved clip again with the server's url, not its own", async () => {
   // A tab that's been open a while holds a clip it knows nothing about having been saved or resolved,
-  // and it will name that clip when it next adds anything. The clip comes back — asking for a saved clip
-  // is a request, not a mistake — but as the card the server holds, so the url a link walk paid a clip
-  // page for survives and the queue gets one tile, not two.
+  // and it will name that clip when it next adds anything. The clip is queued again — asking for a
+  // saved clip is a request, not a mistake — as a fresh card seeded with the url a link walk paid a
+  // clip page for, and the record's row stays where it was.
   const server = await startServer();
   try {
     await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
@@ -405,9 +427,9 @@ test("an add from a stale tab re-queues a saved clip with the server's card, not
     const again = await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     const back = await server.call("GET", "/queue");
     assert.equal(again.json.added, 1, "the stale tab's add landed");
-    assert.equal(back.json.clips.length, 1, "one tile, not two");
-    assert.equal(back.json.clips[0].url, "https://cdn.medal.tv/abc.mp4", "and it kept the resolved url");
-    assert.deepEqual(back.json.done, [], "the record's copy followed it back onto the queue");
+    assert.equal(back.json.clips.length, 1, "one queue card");
+    assert.equal(back.json.clips[0].url, "https://cdn.medal.tv/abc.mp4", "and it inherited the resolved url");
+    assert.equal(back.json.done.length, 1, "the record's row stayed put");
   } finally {
     await server.close();
   }
@@ -439,6 +461,25 @@ test("a requeue without a link is refused", async () => {
       const response = await server.call("POST", "/queue", body);
       assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
     }
+  } finally {
+    await server.close();
+  }
+});
+
+test("a requeue by doneId moves that one record row and leaves the clip's other rows", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+    const before = await server.call("GET", "/queue");
+    const firstRow = before.json.done[0];
+
+    const response = await server.call("POST", "/queue", { op: "requeue", link: "https://medal.tv/clips/abc", doneId: firstRow.doneId });
+    assert.equal(response.json.requeued, true);
+    assert.equal(response.json.clips.length, 1);
+    assert.deepEqual(response.json.done.map((c) => c.savedAs), ["abc_2.mp4"], "only the named row left the record");
   } finally {
     await server.close();
   }

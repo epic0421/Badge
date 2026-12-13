@@ -870,6 +870,42 @@ test("a stored reply with no done list is an empty done list, not a failure", ()
   assert.deepEqual(merged.done, []);
 });
 
+test("two record rows of one clip stay two rows, on two objects", () => {
+  // The same clip can save, be asked for again, and save again — so the server answers with two cards
+  // that share a link. Matching by `doneId` is what keeps them from collapsing onto one page object.
+  const first = clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t1", doneId: "row-1" });
+  const second = clip({ link: "https://medal.tv/clips/aaa", savedAs: "A_2.mp4", savedAt: "t2", doneId: "row-2" });
+  const merged = mergeStoredLists([], [first, second], {
+    clips: [],
+    done: [
+      stored({ savedAs: "A.mp4", savedAt: "t1", doneId: "row-1" }),
+      stored({ savedAs: "A_2.mp4", savedAt: "t2", doneId: "row-2" }),
+    ],
+  });
+
+  assert.equal(merged.done.length, 2);
+  assert.equal(merged.done[0], first, "the first row kept its object");
+  assert.equal(merged.done[1], second, "and the second kept its own, not a copy of the first");
+});
+
+test("a clip on the queue and in the record at once keeps two objects", () => {
+  // Asked for again after saving, the clip is in both lists. The queue card takes the queued object and
+  // the record card takes the record object — neither is pulled sideways into the other list.
+  const queued = clip({ link: "https://medal.tv/clips/aaa" });
+  const row = clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t", doneId: "row-1" });
+  const merged = mergeStoredLists([queued], [row], {
+    clips: [stored()],
+    done: [stored({ savedAs: "A.mp4", savedAt: "t", doneId: "row-1" })],
+  });
+
+  assert.equal(merged.clips.length, 1);
+  assert.equal(merged.clips[0], queued, "the queue kept the queued object");
+  assert.equal(queued.savedAs, "", "…and it isn't wearing the save's name");
+  assert.equal(merged.done.length, 1);
+  assert.equal(merged.done[0], row, "the record kept the record object");
+  assert.equal(row.savedAs, "A.mp4");
+});
+
 // ---- mergeSavedLists: the mid-batch move ----
 //
 // While a batch runs, the queue on screen is the batch's own work list and the progress bar is
@@ -930,4 +966,22 @@ test("a mid-batch merge never puts a clip back on the queue", () => {
   const merged = mergeSavedLists([], [], [stored({ link: "https://medal.tv/clips/aaa" })]);
 
   assert.deepEqual(merged.clips, []);
+});
+
+test("a clip already in the record that saves again mid-batch grows a second row", () => {
+  // The clip had a row from an earlier save, was asked for again, and this batch wrote it a second
+  // time. The server answers with two cards for the one clip; the page keeps both rows rather than
+  // collapsing them onto the object it already had.
+  const earlier = clip({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t0", doneId: "row-1" });
+  const justSaved = clip({ link: "https://medal.tv/clips/aaa" });
+  const merged = mergeSavedLists([justSaved], [earlier], [
+    stored({ link: "https://medal.tv/clips/aaa", savedAs: "A.mp4", savedAt: "t0", doneId: "row-1" }),
+    stored({ link: "https://medal.tv/clips/aaa", savedAs: "A_2.mp4", savedAt: "t1", doneId: "row-2" }),
+  ]);
+
+  assert.deepEqual(merged.clips, [], "the clip that was queueing left the queue");
+  assert.equal(merged.done.length, 2, "the old row stayed and a new one joined");
+  assert.equal(merged.done[0], earlier, "the earlier row kept its object");
+  assert.equal(merged.done[1], justSaved, "the just-saved clip became the new row");
+  assert.equal(justSaved.savedAs, "A_2.mp4");
 });

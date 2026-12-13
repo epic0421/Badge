@@ -683,18 +683,18 @@ they now stand:
 
 | `op` | Body | What it does |
 | --- | --- | --- |
-| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that aren't already queued, moving any that are on `done` back onto `clips` |
-| `remove` | `{"links":[…]}` | Takes those clips out of **both** lists |
+| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that aren't already queued; a clip that's on `done` gets a fresh queue card beside its row |
+| `remove` | `{"links":[…],"doneIds":[…]}` | Takes those queue tiles (by link) and record rows (by `doneId`) out |
 | `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
 | `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
-| `requeue` | `{"link":"…"}` | Moves a saved clip from `done` back onto `clips` |
+| `requeue` | `{"link":"…","doneId":"…"}` | Moves one record row from `done` back onto `clips` |
 | `clearDone` | — | Empties `done` |
 
 ```bash
 curl -X POST --data-binary @clips.json http://localhost:21475/queue   # {"op":"add","clips":[…]}
 curl -X POST --data '{"op":"select","updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/queue
-curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc"}' http://localhost:21475/queue
+curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc","doneId":"…"}' http://localhost:21475/queue
 curl -X POST --data '{"op":"clearDone"}' http://localhost:21475/queue
 ```
 
@@ -708,15 +708,20 @@ doesn't name, so no tab needs to be current to write safely:
 - `add` **skips** a clip that's already queued rather than overwriting it, so a tab that has never
   heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
   It's also what makes re-fetching a profile cheap: only what's new is added.
-- A clip that's on `done` instead is **moved** back onto the queue, as `requeue` would have moved it:
-  the server's card comes back (so a resolved url and a measured size survive a stale tab's add), the
-  old `savedAs`/`savedAt` and any failure mark are cleared, and the row leaves `done`. Asking for a
-  clip you already downloaded is a request, not a mistake — you may want a second copy, a different
-  file-name template, or the file back after deleting it — and a clip is never in both lists at once.
+- A clip that's on `done` instead is **queued again beside its row**: a fresh card lands on `clips`,
+  seeded with the resolved url and measured size the record's copy already holds (so a stale tab's add
+  doesn't re-pay for them), while the old `savedAs`/`savedAt` and any failure mark stay on the row, not
+  the new card. Asking for a clip you already downloaded is a request, not a mistake — you may want a
+  second copy, a different file-name template, or the file back after deleting it — and the clip can now
+  be on both lists at once, and can save again and grow a second row.
 - `select` touches `selected` and nothing else; `sizes` touches `size` and `probed` and nothing else.
-- `remove` names the clips that left, so it can't delete what another tab added in the meantime.
-- `requeue` is the same move, asked for by link rather than by an add. It stays an operation because
-  the **Download again** button has to name one clip.
+- `remove` names what left, so it can't delete what another tab added in the meantime. A queue tile is
+  named by `link` (a clip is only ever queued once); a record row is named by its `doneId`, because the
+  same clip can hold several rows and the user's X is on one of them. Removing a tile leaves the clip's
+  rows alone, and vice versa — they're different facts about the clip.
+- `requeue` is **Download again** on one row: it names the row by `doneId` and moves just that row back
+  onto the queue, leaving the clip's other rows in the record. A caller that only knows the clip can
+  send `link` alone, and the server takes the newest row for it.
 - `clearDone` is the done list's own clear. It names no clips, so it carries no payload, and what it
   frees is the room the card cap counts: a record that only shrinks one row at a time eventually
   refuses every new add. It touches nothing on disk, and it stops no jobs: the running jobs write into
@@ -744,8 +749,9 @@ all. The server is the only place that knows the queue is gone.
 The done list is left alone because it's the record of what this instance actually wrote, and the one
 button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
 file name is shown. `clearDone` is the operation that empties it. A previously-saved clip doesn't need
-the record cleared to come back: naming it in an `add` moves it onto the queue, which is what
-**Download again** does. A restart forgets the record too, as it forgets everything else in memory.
+the record cleared to come back: naming it in an `add` queues a fresh card beside its existing rows, and
+**Download again** (`requeue`) moves one row back onto the queue. A restart forgets the record too, as it
+forgets everything else in memory.
 
 It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` with `""`.
 
