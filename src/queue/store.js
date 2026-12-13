@@ -36,6 +36,8 @@
 // didn't receive means "removed" or "hasn't heard yet" — which is exactly the guess that used to need
 // a pile of carry-across rules to get wrong safely.
 
+import { randomUUID } from "node:crypto";
+
 import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
 import { insertAt } from "../../shared/grid-insert.js";
 import { MAX_CARDS } from "../../shared/queue-limit.js";
@@ -104,17 +106,21 @@ export function createQueueStore() {
    *
    * The done list is deliberately *not* part of the match. A saved clip is a clip the user has, not a
    * clip they can't ask for again — they may want a second copy, a different file-name template, or the
-   * file back after deleting it — and "Download again" already lets them re-queue a saved clip by hand,
-   * so refusing the same thing from a paste was a rule that only ever got in the way. Asking for one
-   * makes the same move "Download again" makes: the record's card comes back onto the queue and its row
-   * leaves the record, so a clip is never in both lists at once.
+   * file back after deleting it. Asking for a saved clip puts a fresh card on the queue and leaves the
+   * record's row exactly where it was, so the same clip can be on the queue and in the record at once,
+   * and can save a second time and grow a second row. "Download again" is the other way to ask: it
+   * moves *that row* back onto the queue instead of adding a card beside it (see `requeue`).
    *
-   * A clip that's already queued is *left alone*, not overwritten, and a clip that's in the record comes
-   * back as the server's card rather than the caller's. That's what makes an add from a stale tab
-   * harmless: a page that has never heard of a clip can name it all it likes and can't replace the
-   * stored card with its own blank one, so it can't undo a link a job paid for. Anything the page might
-   * want to change about a clip it didn't add has its own operation, and each of those only ever touches
-   * the fields it's named for.
+   * The fresh card is *seeded* from the record's copy for the two facts that cost money to rediscover —
+   * a video url a link walk paid a whole clip page for, and a size a CDN probe measured — so re-asking
+   * for a saved clip doesn't re-pay for work the server already bought. It is not seeded with the
+   * save's name or the row's handle: those belong to the record, and a queue card is not a row.
+   *
+   * A clip that's already queued is *left alone*, not overwritten. That's what makes an add from a
+   * stale tab harmless: a page that has never heard of a clip can name it all it likes and can't
+   * replace the stored card with its own blank one, so it can't undo a link a job paid for. Anything
+   * the page might want to change about a clip it didn't add has its own operation, and each of those
+   * only ever touches the fields it's named for.
    *
    * `at` is "start" or "end" — a profile read and a paste both go above what's already showing (see
    * docs/usage.md: new clips land on top), and "end" is for a caller that wants them below. The page
@@ -137,27 +143,33 @@ export function createQueueStore() {
    */
   function addClips(incoming, { at = "end", after = "" } = {}) {
     const known = byClipKey(queue);
-    const recorded = byClipKey(done);
+    // The record's newest card per clip. A clip asked for again gets a *fresh* queue card, but the
+    // record's copy carries the url a link walk paid a whole clip page for and the size a probe
+    // measured — and the tab asking is exactly the kind that has never heard of either. Seeding the
+    // new card from it means re-asking for a saved clip doesn't re-pay for work already bought.
+    const recorded = new Map();
+    for (const card of done) {
+      const key = clipKey(card.link);
+      if (key) recorded.set(key, card);
+    }
     const fresh = [];
-    // The record's own cards, in the order they were asked for, moved back rather than replaced.
-    const moved = [];
     for (const raw of Array.isArray(incoming) ? incoming : []) {
       const clean = sanitizeCard(raw);
       if (!clean) continue;
       const key = clipKey(clean.link);
       // A card with nothing to identify it can't be matched against anything, so it can only be new.
       if (key && known.has(key)) continue;
-      // A clip the record holds goes back as the card the server has, not the one that asked: the
-      // record's copy carries the url a link walk paid a clip page for and the size a probe measured,
-      // and the tab asking is exactly the kind that has never heard of either. This is `requeue`'s move,
-      // and "Download again" and a re-paste are the same request.
-      const stored = key ? recorded.get(key) : null;
-      if (stored) {
-        recorded.delete(key);
-        known.set(key, stored);
-        moved.push(stored);
-        fresh.push(stored);
-        continue;
+      const saved = key ? recorded.get(key) : null;
+      if (saved) {
+        // Only the two things that cost money to rediscover, and the refusal that goes with them. Not
+        // `savedAs`/`savedAt`/`doneId` — those belong to the row, and a queue card isn't a row.
+        if (!clean.url && saved.url) clean.url = saved.url;
+        if (!clean.size && saved.size) clean.size = saved.size;
+        clean.probed = clean.probed || saved.probed;
+        if (!clean.url && saved.linkFailed) {
+          clean.linkFailed = true;
+          clean.linkFailedAt = saved.linkFailedAt;
+        }
       }
       if (key) known.set(key, clean);
       fresh.push(clean);
@@ -166,29 +178,19 @@ export function createQueueStore() {
 
     // The cap counts both lists. A queue capped on its own would let a session that saved 5 000 clips
     // accept 5 000 more, and the page's notice ("the newest N weren't saved") would be describing a
-    // total the server never agreed to hold.
-    //
-    // A clip moving back out of the record needs no slot of its own — it already occupies one — so only
-    // a clip that isn't in either list is refused for room.
-    const moving = new Set(moved);
+    // total the server never agreed to hold. A clip that's already saved and is asked for again is a
+    // *new* queue card beside the record's row, so it needs a slot of its own — the row it left in the
+    // record still occupies one.
     let slots = Math.max(0, MAX_CARDS - queue.length - done.length);
     const kept = [];
     for (const card of fresh) {
-      if (moving.has(card)) kept.push(card);
-      else if (slots > 0) {
+      if (slots > 0) {
         slots--;
         kept.push(card);
       }
     }
     const dropped = fresh.length - kept.length;
     if (!kept.length) return { cards: queue, added: 0, dropped, inserted: [] };
-
-    // The record's copy goes with the card that came back for it. Leaving it would put the same clip in
-    // both lists at once — two tiles, and two rows in the record the moment it saved again.
-    if (moved.length) {
-      for (const card of moved) unsave(card);
-      done = done.filter((card) => !moving.has(card));
-    }
 
     // The same rule the page applies to its own copy of the queue, so a paste that arrives in runs
     // lands in the same order in both places. See shared/grid-insert.js.
@@ -197,26 +199,33 @@ export function createQueueStore() {
   }
 
   /**
-   * Takes clips out of the queue *and* the done list, by link.
+   * Takes clips out of the queue (by link) and out of the record (by `doneId`).
    *
    * Removal is its own operation rather than a side effect of a write that omits them, which is the
    * whole reason the queue used to need a whole-grid write: a page had to say "these are all the clips"
    * for a clip to be able to disappear. Naming the clips that left says the same thing in a few bytes,
    * and it can't accidentally delete what another tab added in the meantime.
    *
-   * Both lists, because "remove this clip" means the same thing whichever one it's in — leaving a
-   * hidden copy behind in the done list would be a clip the user deleted that still counts against the
-   * cap and still shows up when they expand it.
+   * The two lists are addressed by different handles, and that's deliberate now that a clip can be in
+   * both at once. A queue tile is removed by *link* — a clip is only ever queued once, so its link names
+   * the one tile. A record row is removed by its `doneId`, because the same clip can sit in the record
+   * several times (it saved, was asked for again, and saved again), and "delete this row" has to mean
+   * this row, not every row the clip has. The page sends whichever handle the row it's drawing carries.
    *
-   * A link that isn't in either list is ignored — it may already have gone, from this tab or another.
+   * So removing a queue tile leaves any record rows the clip has untouched, and vice versa: they're
+   * different facts about the clip — "it's waiting to download" and "it's already on disk" — and the
+   * user deleting one has said nothing about the other.
+   *
+   * A link or id that isn't in its list is ignored — it may already have gone, from this tab or another.
    */
-  function removeClips(links) {
+  function removeClips(links, doneIds = []) {
     const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipKey(link)).filter(Boolean));
-    if (!wanted.size) return { cards: queue, removed: 0 };
+    const rows = new Set((Array.isArray(doneIds) ? doneIds : []).filter((id) => typeof id === "string" && id));
+    if (!wanted.size && !rows.size) return { cards: queue, removed: 0 };
 
     const before = queue.length + done.length;
-    queue = queue.filter((card) => !wanted.has(clipKey(card.link)));
-    done = done.filter((card) => !wanted.has(clipKey(card.link)));
+    if (wanted.size) queue = queue.filter((card) => !wanted.has(clipKey(card.link)));
+    if (rows.size) done = done.filter((card) => !rows.has(card.doneId));
     return { cards: queue, removed: before - queue.length - done.length };
   }
 
@@ -312,6 +321,12 @@ export function createQueueStore() {
     // A clip that just saved isn't also a clip that failed, and leaving the old mark beside the new
     // badge would tell the user two things that can't both be true.
     clearFailure(card);
+    // A fresh id for this save, and nothing else. The same clip can save again and land a second row,
+    // and each row has to be addressable on its own — "delete this one" and "download this one again"
+    // are per-row, not per-clip. It's minted here rather than accepted from a page because the record
+    // is the server's, and a page that made up an id could collide two rows or delete one it never
+    // earned. A card that's requeued and saved again gets a new one; the old id is gone with the row.
+    card.doneId = randomUUID();
     done.push(card);
     return card;
   }
@@ -356,30 +371,51 @@ export function createQueueStore() {
    * Makes a record card into a queue card again: the old save's name goes, and so does any older
    * failure mark. A stale name reads as "this is already on disk under this name" for a file the next
    * batch may not write, and a "failed" badge on a card nobody has re-attempted yet is a verdict on a
-   * batch that hasn't run. Shared by `requeue` and by an add that pulls a clip back out of the record.
+   * batch that hasn't run. Only `requeue` calls it now — an add of a saved clip no longer pulls the
+   * record's card back, it queues a fresh one beside it.
    */
   function unsave(card) {
     card.savedAs = "";
     card.savedAt = "";
+    // The row's handle goes with the row. A queue tile isn't a record row, so it carries no `doneId`;
+    // if the card saves again it earns a fresh one.
+    card.doneId = "";
     clearFailure(card);
   }
 
   /**
-   * Moves a done clip back into the queue, by link.
+   * Moves one record row back into the queue, by `doneId` (or, failing that, by clip link).
    *
-   * This is the whole of "Download again": the clip leaves the done list and sits in the queue like
-   * any other clip, so the next Download press takes it.
+   * This is "Download again" on a *row*: that row leaves the record and sits in the queue like any
+   * other clip, so the next Download press takes it. It's the counterpart to removing a row — both
+   * name the row by its `doneId`, because the same clip can hold several rows and the user pressed the
+   * button on one of them.
+   *
+   * A `link` with no `doneId` (a caller that only knows the clip, or an older page) requeues the
+   * newest row for that clip, which is the one a page with a stale view is most likely pointing at.
    *
    * It lands at the top of the queue, with the other newest clips, which is where a clip the user just
    * asked for belongs.
    *
-   * Returns `{ cards, requeued }`: the queue and whether the clip was there to move.
+   * Returns `{ cards, requeued }`: the queue and whether a row was there to move.
    */
-  function requeue(link) {
-    const key = clipKey(link);
-    if (!key) return { cards: queue, requeued: false };
-
-    const index = done.findIndex((card) => clipKey(card.link) === key);
+  function requeue(link, doneId = "") {
+    const id = typeof doneId === "string" ? doneId : "";
+    let index = -1;
+    if (id) {
+      index = done.findIndex((card) => card.doneId === id);
+    } else {
+      const key = clipKey(link);
+      if (!key) return { cards: queue, requeued: false };
+      // Newest row for the clip, so a page that only knows the clip moves the row it's most likely
+      // looking at. Scanning from the back is the record's own newest-first order.
+      for (let i = done.length - 1; i >= 0; i -= 1) {
+        if (clipKey(done[i].link) === key) {
+          index = i;
+          break;
+        }
+      }
+    }
     if (index < 0) return { cards: queue, requeued: false };
 
     const [card] = done.splice(index, 1);

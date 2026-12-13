@@ -409,9 +409,6 @@ function adoptLookupCards(records, cursor) {
   }
   if (!fresh.length) return { added: 0, cursor };
 
-  // The job queued these on the server's grid, which took their record copies with them; the page's
-  // copy of the grid has to make the same move. See `dropFromDone`.
-  dropFromDone(fresh);
   state.clips = insertAt(state.clips, (clip) => clipKey(clip.link), fresh, { at: "start", after: cursor });
   // A paste's clips arrive with their video link already in hand, so they can be sized straight away
   // rather than waiting for the pass at the end of the fetch. The server folds them into the pass
@@ -947,21 +944,6 @@ function resumeLinks() {
   });
 }
 /**
- * Takes the record's copy of any of `clips` out, because those clips are going back on the queue.
- *
- * One clip, one row. Leaving the saved copy behind would show the same clip twice — once ticking in
- * the queue, once in the record — and the queue's copy would then save a second time and put a second
- * row in the record. It's the same move "Download again" makes, and the server makes it in
- * `addClips` (see ../../../src/queue/store.js); this keeps the page's copy of the grid in step
- * with the server's rather than waiting for a reload to correct it.
- */
-function dropFromDone(clips) {
-  const keys = new Set(clips.map((clip) => clipKey(clip.link)).filter(Boolean));
-  if (!keys.size) return;
-  state.done = state.done.filter((clip) => !keys.has(clipKey(clip.link)));
-}
-
-/**
  * Insert `clips` into the list at `at`, skipping anything already there, and return the ones that
  * were genuinely new.
  *
@@ -975,9 +957,10 @@ function dropFromDone(clips) {
  * (`needsUrl`); a clip that came back blank is a link we couldn't read, and stays out.
  *
  * "Already there" means the queue, not the record. A clip that saved earlier this session is a clip
- * the user can ask for again — the server queues it and drops its copy from the record, the same move
- * "Download again" makes — and this page has to make the same two moves or it draws a tile the record
- * still shows until the next reload.
+ * the user can ask for again — the server queues a fresh card beside the record's row, and the row
+ * stays put — so this page does the same: it only skips a clip it's already *queueing*, and leaves
+ * whatever the record holds alone. That's the one clip that can be on the grid and in the record at
+ * once, and it's the point of the whole change.
  */
 function addClips(clips, at = "start") {
   const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
@@ -986,11 +969,6 @@ function addClips(clips, at = "start") {
 
   // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
   for (const clip of fresh) clip.selected = clip.selected !== false;
-  // A clip being queued again replaces its copy in the record rather than joining it, which is what
-  // the server does and what "Download again" already did — see `addClips` in
-  // ../../../src/queue/store.js. Without this the page would draw the same clip twice until the
-  // next reload corrected it.
-  dropFromDone(fresh);
   // The same placement rule the server applies to its own copy of the grid, so the tiles don't jump
   // as a scrape streams in. See shared/grid-insert.js.
   state.clips = insertAt(state.clips, (clip) => clipKey(clip.link), fresh, { at });

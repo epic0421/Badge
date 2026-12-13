@@ -142,6 +142,13 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
  * list, or a "Download again" that moved it back, lands on the same object the page was already
  * drawing. Rebuilding it would drop the size the pump is about to write into it.
  *
+ * Matching is one-object-per-card, and that's the whole trick now that a clip can hold several record
+ * rows. A queue tile is matched by clip key (a clip is only ever queued once, so its key names the one
+ * tile); a record row is matched by its `doneId` first and by clip key only as a fallback, and each
+ * page object is claimed by at most one card. So two rows of one clip land on two objects instead of
+ * collapsing onto one — and a clip that's on the queue *and* in the record at once (asked for again
+ * after saving) keeps its two separate objects.
+ *
  * Fields are copied rather than the object replaced, with one exception following one rule: a value
  * this page has and the server's copy doesn't is kept. That's how a video link resolved a moment
  * before a sibling's write landed survives without re-paying a whole clip page for it. Everything the
@@ -149,37 +156,83 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
  * save wrote it and this page only ever heard about it second-hand.
  */
 export function mergeStoredLists(queue, done, cards) {
-  const known = new Map();
-  for (const clip of [...queue, ...done]) {
+  // The page's objects, bucketed by clip key and by which list they're in, so a queue card prefers a
+  // queued object and a record card prefers a record object — and a clip that's in both lists keeps
+  // both of its objects rather than one being pulled sideways into the other list.
+  const queued = new Map();
+  const recorded = new Map();
+  const byDoneId = new Map();
+  const bucket = (map, clip) => {
     const key = clipKey(clip.link);
-    if (key && !known.has(key)) known.set(key, clip);
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(clip);
+  };
+  for (const clip of queue) bucket(queued, clip);
+  for (const clip of done) {
+    bucket(recorded, clip);
+    if (clip.doneId) byDoneId.set(clip.doneId, clip);
   }
 
-  const merge = (list) =>
-    (Array.isArray(list) ? list : []).map((card) => {
-      const fresh = clipFromCard(card);
-      const clip = known.get(clipKey(fresh.link));
-      if (!clip) return fresh;
-      if (fresh.url || !clip.url) clip.url = fresh.url;
-      clip.title = fresh.title;
-      clip.game = fresh.game;
-      clip.username = fresh.username;
-      clip.thumbnail = fresh.thumbnail;
-      clip.date = fresh.date;
-      clip.sizeBytes = fresh.sizeBytes;
-      clip.sizeProbed = fresh.sizeProbed;
-      clip.linkFailed = fresh.linkFailed;
-      clip.linkFailedAt = fresh.linkFailedAt ?? "";
-      clip.selected = fresh.selected;
-      clip.savedAs = fresh.savedAs ?? "";
-      clip.savedAt = fresh.savedAt ?? "";
-      clip.failed = fresh.failed === true;
-      clip.failedAt = fresh.failedAt ?? "";
-      clip.failedMessage = fresh.failedMessage ?? "";
-      return clip;
-    });
+  // Hands out the first not-yet-claimed object in a bucket, marking it claimed so no second card can
+  // take it. Returns null when the bucket is empty or everything in it is already spoken for.
+  const claimed = new Set();
+  const take = (map, key) => {
+    const list = map.get(key);
+    if (!list) return null;
+    for (const clip of list) {
+      if (!claimed.has(clip)) {
+        claimed.add(clip);
+        return clip;
+      }
+    }
+    return null;
+  };
 
-  return { clips: merge(cards?.clips), done: merge(cards?.done) };
+  // Copies the server's card onto a page object. `doneId` follows the card: a queue tile carries none,
+  // a record row carries its own.
+  const adopt = (clip, fresh, doneId) => {
+    if (fresh.url || !clip.url) clip.url = fresh.url;
+    clip.title = fresh.title;
+    clip.game = fresh.game;
+    clip.username = fresh.username;
+    clip.thumbnail = fresh.thumbnail;
+    clip.date = fresh.date;
+    clip.sizeBytes = fresh.sizeBytes;
+    clip.sizeProbed = fresh.sizeProbed;
+    clip.linkFailed = fresh.linkFailed;
+    clip.linkFailedAt = fresh.linkFailedAt ?? "";
+    clip.selected = fresh.selected;
+    clip.savedAs = fresh.savedAs ?? "";
+    clip.savedAt = fresh.savedAt ?? "";
+    clip.doneId = doneId;
+    clip.failed = fresh.failed === true;
+    clip.failedAt = fresh.failedAt ?? "";
+    clip.failedMessage = fresh.failedMessage ?? "";
+    return clip;
+  };
+
+  const clips = (Array.isArray(cards?.clips) ? cards.clips : []).map((card) => {
+    const fresh = clipFromCard(card);
+    const key = clipKey(fresh.link);
+    // A queue tile prefers a queued object, then falls back to a record object — which is the move
+    // case: a "Download again" the server has already made, whose card the page still holds in `done`.
+    const clip = (key && (take(queued, key) ?? take(recorded, key))) || null;
+    return clip ? adopt(clip, fresh, "") : fresh;
+  });
+
+  const mergedDone = (Array.isArray(cards?.done) ? cards.done : []).map((card) => {
+    const fresh = clipFromCard(card);
+    const key = clipKey(fresh.link);
+    // A record row prefers its own object by `doneId` — the only handle that survives a clip holding
+    // several rows — then any unclaimed record object for the clip, then a queued one (the save that
+    // just moved a clip out of the queue).
+    const byId = card.doneId ? byDoneId.get(card.doneId) : null;
+    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || take(recorded, key) || take(queued, key) || null;
+    return clip ? adopt(clip, fresh, fresh.doneId ?? "") : fresh;
+  });
+
+  return { clips, done: mergedDone };
 }
 
 /**
@@ -193,30 +246,62 @@ export function mergeStoredLists(queue, done, cards) {
  * order and every clip object it already had alone, and it never adds a clip to the queue — a card the
  * user took off the list mid-batch stays off.
  *
+ * Matching is one-object-per-card, exactly as in `mergeStoredLists`: a saved row prefers the page's
+ * object with its `doneId`, then an unclaimed record object for the clip, then a queued one (the save
+ * that just moved a clip out of the queue). So a clip that already had a row in the record and is
+ * saved again this batch keeps its old row *and* gains a new one, rather than the two collapsing.
+ *
  * Only the two facts the server owns are copied across (`savedAs`/`savedAt`) and the failure mark it
  * clears. A size is deliberately left as the page has it: the page probed that number, and the
  * batch's card echoes the claim it was given rather than something fresher.
  */
 export function mergeSavedLists(queue, done, cards) {
   const saved = Array.isArray(cards) ? cards : [];
-  const known = new Map();
-  for (const clip of [...done, ...queue]) {
+  const recorded = new Map();
+  const queued = new Map();
+  const byDoneId = new Map();
+  const bucket = (map, clip) => {
     const key = clipKey(clip.link);
-    if (key && !known.has(key)) known.set(key, clip);
+    if (!key) return;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(clip);
+  };
+  for (const clip of done) {
+    bucket(recorded, clip);
+    if (clip.doneId) byDoneId.set(clip.doneId, clip);
   }
+  for (const clip of queue) bucket(queued, clip);
+  const inQueue = new Set(queue);
+
+  const claimed = new Set();
+  const movedFromQueue = new Set();
+  const take = (map, key) => {
+    const list = map.get(key);
+    if (!list) return null;
+    for (const clip of list) {
+      if (!claimed.has(clip)) {
+        claimed.add(clip);
+        return clip;
+      }
+    }
+    return null;
+  };
 
   const merged = [];
-  const taken = new Set();
   for (const card of saved) {
     const key = clipKey(card.link);
-    if (key) taken.add(key);
-    const clip = known.get(key);
+    const byId = card.doneId ? byDoneId.get(card.doneId) : null;
+    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || take(recorded, key) || take(queued, key) || null;
     if (!clip) {
       merged.push(clipFromCard(card));
       continue;
     }
+    // Only a clip this page was *queueing* leaves the queue; one it already held in the record stays
+    // there and simply gains the save's marks.
+    if (inQueue.has(clip)) movedFromQueue.add(clip);
     clip.savedAs = card.savedAs ?? "";
     clip.savedAt = card.savedAt ?? "";
+    clip.doneId = card.doneId ?? "";
     // `markSaved` clears the failure server-side, so a clip that has since been written must not
     // still be wearing the badge of a batch that couldn't write it.
     clip.failed = false;
@@ -225,7 +310,7 @@ export function mergeSavedLists(queue, done, cards) {
     merged.push(clip);
   }
 
-  return { clips: queue.filter((clip) => !taken.has(clipKey(clip.link))), done: merged };
+  return { clips: queue.filter((clip) => !movedFromQueue.has(clip)), done: merged };
 }
 
 /**
@@ -436,8 +521,18 @@ export function createQueueSync({
     if (clips.length) send({ op: "add", at, clips: clips.map(cardForClip) });
   };
 
-  /** Takes one clip off the grid. */
+  /**
+   * Takes one clip off the grid.
+   *
+   * A queue tile is named by its link; a record row by its `doneId`, because the same clip can hold
+   * several rows and the X the user pressed is on one of them. The two handles are mutually exclusive
+   * on a given object — a queue tile carries no `doneId` — so this picks the right one from the clip.
+   */
   const removeClip = (clip) => {
+    if (clip?.doneId) {
+      send({ op: "remove", links: [], doneIds: [clip.doneId] });
+      return;
+    }
     const link = clip?.link ?? "";
     if (link) send({ op: "remove", links: [link] });
   };
@@ -445,13 +540,15 @@ export function createQueueSync({
   /**
    * Takes a whole set of clips off the grid in one operation.
    *
-   * The server's `remove` already takes a list and filters both lists by clip key, so "Remove all
-   * failed" is one request rather than a queue of them — and one request is one thing that can fail,
-   * rather than a hundred of which thirty-seven did.
+   * The server's `remove` takes both handles at once, so "Remove all failed" is one request rather
+   * than a queue of them — and one request is one thing that can fail, rather than a hundred of which
+   * thirty-seven did. Queue tiles go in `links`, record rows in `doneIds`; a set that's all one kind
+   * sends the other half empty.
    */
   const removeClips = (clips) => {
-    const links = [...new Set(clips.map((clip) => clip?.link ?? "").filter(Boolean))];
-    if (links.length) send({ op: "remove", links });
+    const links = [...new Set(clips.filter((clip) => !clip?.doneId).map((clip) => clip?.link ?? "").filter(Boolean))];
+    const doneIds = [...new Set(clips.map((clip) => clip?.doneId).filter(Boolean))];
+    if (links.length || doneIds.length) send({ op: "remove", links, doneIds });
   };
 
   /**
@@ -469,13 +566,18 @@ export function createQueueSync({
   /**
    * Puts a saved clip back in the queue — the whole of "Download again".
    *
+   * It names the record row by its `doneId` when the clip carries one, so pressing it on one of
+   * several rows of the same clip moves that row and leaves the others. A clip with no `doneId` (a
+   * queue tile, or an older page) falls back to naming it by link, and the server takes the newest row.
+   *
    * It goes through the same ordered queue as an add or a remove, which matters here in a way it
    * doesn't for a tick: a requeue and a later remove of the same clip have to reach the server that
    * way round, or the clip the user just took off the list comes back.
    */
   const requeueClip = (clip) => {
     const link = clip?.link ?? "";
-    if (link) send({ op: "requeue", link });
+    if (!link) return;
+    send(clip.doneId ? { op: "requeue", link, doneId: clip.doneId } : { op: "requeue", link });
   };
 
   /**

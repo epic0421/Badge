@@ -394,7 +394,7 @@ test("the Failed chip brings up a bulk bar that acts on every failure, not just 
 });
 
 test("removing every failure is one operation, not a queue of them", () => {
-  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8"), /const removeClips = \(clips\) => \{[\s\S]*send\(\{ op: "remove", links \}\);/);
+  assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8"), /const removeClips = \(clips\) => \{[\s\S]*send\(\{ op: "remove", links, doneIds \}\);/);
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /grid\.removeClips\(failed\);/);
 });
 

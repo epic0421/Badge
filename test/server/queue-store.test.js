@@ -184,19 +184,39 @@ test("an empty or missing remove list leaves the grid alone", () => {
   assert.equal(store.get().length, 1);
 });
 
-test("removing a clip takes it out of the done list too", () => {
-  // "Remove this clip" means the same thing whichever list it's in. Leaving a hidden copy behind in
-  // the done list would be a clip the user deleted that still counts against the cap and still shows
-  // up the next time they expand it.
+test("removing a queue tile leaves the record's rows for that clip alone", () => {
+  // A queue tile and a record row are different facts about a clip — "it's waiting to download" and
+  // "it's already on disk" — and deleting one says nothing about the other. A tile is removed by link;
+  // a row is removed by its `doneId`, so the two never collide.
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/keep")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  // The save moved `abc` out of the queue; ask for it again so it's in both lists at once.
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  assert.equal(store.get().length, 2);
   assert.equal(store.getDone().length, 1);
 
   const { removed } = store.removeClips(["https://medal.tv/clips/abc"]);
-  assert.equal(removed, 1);
-  assert.deepEqual(store.getDone(), []);
+  assert.equal(removed, 1, "only the tile left");
+  assert.deepEqual(store.getDone().map((c) => c.savedAs), ["abc.mp4"], "the record's row stayed");
   assert.deepEqual(links(store), ["https://medal.tv/clips/keep"]);
+});
+
+test("removing a record row by its doneId leaves the queue and the clip's other rows alone", () => {
+  // The same clip can hold several rows now, and "delete this row" has to mean this row. The handle is
+  // the row's `doneId`, which the page reads back off the card.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+  assert.equal(store.getDone().length, 2);
+  const [first, second] = store.getDone();
+
+  const { removed } = store.removeClips([], [first.doneId]);
+  assert.equal(removed, 1);
+  assert.deepEqual(store.getDone().map((c) => c.savedAs), ["abc_2.mp4"], "only the named row left");
+  assert.equal(second.doneId, store.getDone()[0].doneId, "the other row kept its own handle");
 });
 
 // ---- setSelection ----
@@ -318,9 +338,9 @@ test("clearing the queue lets every clip on it be queued again, saved ones inclu
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/xyz")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
-  // A saved clip is queued again by moving it out of the record, not by adding a second copy.
+  // A saved clip is queued again by adding a card beside the record's row, not by moving the row.
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
-  assert.deepEqual(store.getDone(), [], "the record's copy went with it");
+  assert.equal(store.getDone().length, 1, "the record's row stayed where it was");
 
   store.clearQueue();
   assert.equal(store.addClips([card("https://medal.tv/clips/xyz")]).added, 1);
@@ -331,8 +351,8 @@ test("clearing the queue lets every clip on it be queued again, saved ones inclu
 //
 // "Clear done list" is the record's own clear. Two things are pinned here: that it actually frees the
 // room (the cap counts both lists, so a record that only shrinks one row at a time eventually refuses
-// every add), and that it leaves the queue alone — which is the opposite of what an add of a saved clip
-// does, since that moves the clip's row back onto the queue.
+// every add), and that it leaves the queue alone — which is the opposite of what `requeue` does, since
+// that moves one row back onto the queue.
 
 test("clearing the done list empties it, leaves the queue, and twice is not an error", () => {
   const store = createQueueStore();
@@ -345,33 +365,34 @@ test("clearing the done list empties it, leaves the queue, and twice is not an e
   assert.deepEqual(store.clearDone(), { cleared: false });
 });
 
-test("adding a saved clip moves its row off the record, and clearing the record does the same in bulk", () => {
+test("adding a saved clip leaves its row in the record, and clearing the record empties it in bulk", () => {
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
 
   store.addClips([card("https://medal.tv/clips/abc")]);
-  assert.equal(store.getDone().length, 0, "the row followed the clip back onto the queue");
-  assert.equal(store.get().length, 1, "and there's one card, not two");
+  assert.equal(store.getDone().length, 1, "the row stayed in the record");
+  assert.equal(store.get().length, 1, "and there's one queue card beside it");
 
-  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+  assert.equal(store.getDone().length, 2, "the second save grew a second row");
   store.clearDone();
-  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1, "queueable again either way");
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1, "queueable either way");
 });
 
-test("removing one done clip takes its row with it, like everything else", () => {
-  // A removal and an add now say the same thing about the record: the clip isn't in it. What's pinned
-  // here is that neither leaves a row behind, so the record can't grow a copy of a clip the user has
-  // already asked for again.
+test("removing a record row by its handle leaves the clip's other rows and its queue card alone", () => {
+  // A row is removed by `doneId`, not by clip, so the record can hold several rows of one clip and the
+  // user can delete exactly the one they're looking at.
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/xyz")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
   store.markSaved("https://medal.tv/clips/xyz", "xyz.mp4", "t");
+  const [abcRow] = store.getDone();
 
-  store.removeClips(["https://medal.tv/clips/abc"]);
+  store.removeClips([], [abcRow.doneId]);
   assert.equal(store.getDone().length, 1);
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
-  assert.equal(store.getDone().length, 1, "nothing else moved — the removed clip had no row left");
+  assert.equal(store.getDone().length, 1, "nothing else moved — the removed row had no twin");
 
   store.clearDone();
   assert.equal(store.addClips([card("https://medal.tv/clips/xyz")]).added, 1);
@@ -413,17 +434,19 @@ test("clearing the record leaves a requeued clip on the queue, and its own card 
 // stamped, or a disguised clip's url a link walk paid a whole clip page for. That's what this block
 // pins, and it's the reason there is no whole-grid write to get wrong.
 
-test("an add from a stale tab moves a saved clip back onto the queue instead of duplicating it", () => {
+test("an add from a stale tab queues a saved clip again and leaves its record row alone", () => {
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
 
   // The stale tab names the same clip, with no mark, because it left before the save finished. The
-  // clip is queued again and the record's row follows it, so the clip is never in both lists at once.
+  // clip is queued again as a fresh card, and the record's row stays where it was — the clip is now in
+  // both lists at once, which is exactly what it used to be forbidden from being.
   const { added } = store.addClips([card("https://medal.tv/clips/abc")]);
   assert.equal(added, 1);
-  assert.equal(store.get().length, 1, "one card, not two");
-  assert.deepEqual(store.getDone(), [], "and the record's copy went with it");
+  assert.equal(store.get().length, 1, "one queue card");
+  assert.equal(store.getDone().length, 1, "and the record's row is still there");
+  assert.equal(store.get()[0].savedAs, "", "the queue card isn't wearing the old save's name");
 });
 
 test("an add from a stale tab can't undo a resolved url", () => {
@@ -443,12 +466,12 @@ test("a save and a walk agree with the page across the two spellings of a link",
   store.stampUrl("https://medal.tv/games/fifa/clips/abc", "https://cdn.medal.tv/abc.mp4");
   store.markSaved("https://medal.tv/games/fifa/clips/abc", "abc.mp4", "t");
 
-  // Asked for again under the short spelling, the clip comes back as the card the server holds — the
-  // one the walk paid for — and its row leaves the record with it.
+  // Asked for again under the short spelling, the clip gets a fresh queue card seeded with the url the
+  // walk paid for, and the record's row stays put.
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
-  assert.deepEqual(store.getDone(), []);
+  assert.equal(store.getDone().length, 1, "the row stayed in the record");
   assert.equal(store.get()[0].savedAs, "", "the queue card isn't wearing the old save's name");
-  assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4");
+  assert.equal(store.get()[0].url, "https://cdn.medal.tv/abc.mp4", "but it did inherit the resolved url");
 });
 
 test("a tick from a stale tab can't undo a resolved url", () => {
@@ -542,20 +565,21 @@ test("marking a link with no clip id does nothing", () => {
   assert.equal(store.markSaved("https://medal.tv/u/Minism", "x.mp4", "t"), null);
 });
 
-test("a saved clip can be queued again, and saving it a second time puts a fresh row in the record", () => {
-  // The rule this pins is the one that replaced the saved-id set: a clip the record holds is not a clip
-  // the user has lost. Asking for it again moves the server's card back onto the queue, and the next
-  // save writes a new row with a new name — so the record always describes the last save, never both.
+test("a saved clip can be queued again, and saving it a second time grows a second row", () => {
+  // The rule this pins is the whole point of the change: a clip the record holds is not a clip the
+  // user has lost, and re-asking for it doesn't erase the row it already had. The next save writes a
+  // second row with a new name, so the record shows every save this session made, not just the last.
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/abc")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-12-11T01:00:00.000Z");
-  store.removeClips(["https://medal.tv/clips/abc"]);
-  assert.deepEqual(store.getDone(), []);
 
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
+  assert.equal(store.getDone().length, 1, "the first row is still there while the clip is queued again");
   store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "2026-12-11T02:00:00.000Z");
-  assert.equal(store.getDone().length, 1, "one row, not two");
-  assert.equal(store.getDone()[0].savedAs, "abc_2.mp4", "and it names the save that's on disk now");
+  assert.equal(store.getDone().length, 2, "two rows, one a clip");
+  assert.deepEqual(store.getDone().map((c) => c.savedAs), ["abc.mp4", "abc_2.mp4"], "oldest save first");
+  const [first, second] = store.getDone();
+  assert.notEqual(first.doneId, second.doneId, "and each row has its own handle");
 });
 
 // ---- markFailed ----
@@ -645,6 +669,36 @@ test("requeue matches by clip, so either spelling of the link works", () => {
 
   assert.equal(store.requeue("https://medal.tv/clips/abc").requeued, true);
   assert.equal(store.get().length, 1);
+});
+
+test("requeue by doneId moves that one row and leaves the clip's other rows in the record", () => {
+  // The same clip can hold several rows now, and "Download again" is pressed on one of them. The
+  // handle is the row's `doneId`; the other rows stay in the record.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+  const [first, second] = store.getDone();
+
+  const { requeued } = store.requeue("https://medal.tv/clips/abc", first.doneId);
+  assert.equal(requeued, true);
+  assert.deepEqual(store.getDone().map((c) => c.savedAs), ["abc_2.mp4"], "only the named row left the record");
+  assert.equal(store.get()[0].savedAs, "", "and the row that came back onto the queue lost its save mark");
+  assert.equal(store.get()[0].doneId, "", "…and its handle");
+  void second;
+});
+
+test("requeue with no doneId takes the newest row for the clip", () => {
+  // A caller that only knows the clip (an older page) gets the row it's most likely looking at.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
+
+  assert.equal(store.requeue("https://medal.tv/clips/abc").requeued, true);
+  assert.deepEqual(store.getDone().map((c) => c.savedAs), ["abc.mp4"], "the newest row went back onto the queue");
 });
 
 test("requeueing a clip that isn't done is a no-op", () => {

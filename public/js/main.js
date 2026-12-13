@@ -436,10 +436,11 @@ async function doClearQueue() {
 /**
  * What the done list's two buttons do.
  *
- * "Download again" is a `requeue`: the clip leaves the done list and joins the queue, so the next
+ * "Download again" is a `requeue`: that record row leaves the record and joins the queue, so the next
  * Download press takes it with whatever else is waiting. There's no separate retry path because there
- * was never a separate retry list. "remove" takes the clip out of both lists — the file stays on disk,
- * and a clip the user has deleted from the list is not this server's to keep counting against the cap.
+ * was never a separate retry list. "remove" takes just that row out of the record — the file stays on
+ * disk, and any other row the same clip holds stays too, because the user deleted the row they were
+ * looking at, not every copy of the clip.
  *
  * Both go through the write scheduler rather than fetching directly, so they're ordered against the
  * adds and removes already owed: a requeue followed by a remove has to reach the server that way

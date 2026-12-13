@@ -15,11 +15,11 @@
 //
 // A change is an *operation*, not a queue. `op` says which, and each one carries only what it's about:
 //
-//   {"op":"add","clips":[…],"at":"start"|"end"}  append/prepend, skipping clips already queued or saved
-//   {"op":"remove","links":[…]}                  take those clips out of both lists
+//   {"op":"add","clips":[…],"at":"start"|"end"}  append/prepend, skipping clips already queued
+//   {"op":"remove","links":[…],"doneIds":[…]}    take those queue tiles and record rows out
 //   {"op":"select","updates":[{"link":…,"selected":…}]}
 //   {"op":"sizes","updates":[{"link":…,"size":…,"probed":…}]}
-//   {"op":"requeue","link":"…"}                  move a saved clip back into the queue
+//   {"op":"requeue","link":"…","doneId":"…"}     move one record row back into the queue
 //   {"op":"clearDone"}                           empty the done list, and forget which clips saved
 //
 // Every one answers with the queue it now holds, so the page never has to guess what its write did —
@@ -83,10 +83,13 @@ export function createQueueHandler({ store = queueStore } = {}) {
         }
 
         if (op === "remove") {
-          if (!Array.isArray(body.links)) {
-            return sendError(response, 400, 'expected a JSON body like {"op":"remove","links":[…]}');
+          if (!Array.isArray(body.links) || (body.doneIds !== undefined && !Array.isArray(body.doneIds))) {
+            return sendError(response, 400, 'expected a JSON body like {"op":"remove","links":[…],"doneIds":[…]}');
           }
-          const { removed } = store.removeClips(body.links);
+          // `links` names queue tiles (a clip is only ever queued once, so its link is enough);
+          // `doneIds` names individual record rows, because the same clip can hold several and the
+          // page's X is on one of them. Either half may be empty, but at least one must be a list.
+          const { removed } = store.removeClips(body.links, body.doneIds);
           return sendJson(response, removed ? { ...payload(store), removed } : payload(store));
         }
 
@@ -106,10 +109,12 @@ export function createQueueHandler({ store = queueStore } = {}) {
           if (typeof body.link !== "string" || !body.link) {
             return sendError(response, 400, 'expected a JSON body like {"op":"requeue","link":"…"}');
           }
-          // "Download again": the clip leaves the done list and joins the queue, so the next Download
-          // press takes it. There's no separate retry endpoint because there's no separate retry list —
-          // a failed clip never left the queue in the first place.
-          const { requeued } = store.requeue(body.link);
+          // "Download again" on one record row: that row leaves the record and joins the queue, so the
+          // next Download press takes it. `doneId` names the row the user pressed it on — the same clip
+          // can hold several rows now — and a caller that only knows the clip leaves it out and gets the
+          // newest row for that clip. There's no separate retry endpoint because there's no separate
+          // retry list — a failed clip never left the queue in the first place.
+          const { requeued } = store.requeue(body.link, typeof body.doneId === "string" ? body.doneId : "");
           return sendJson(response, requeued ? { ...payload(store), requeued: true } : payload(store));
         }
 
