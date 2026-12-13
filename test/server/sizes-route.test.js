@@ -296,10 +296,12 @@ test("a request with nothing usable in it is refused before anything is paid for
     assert.equal((await server.postRaw("not json")).statusCode, 400);
     assert.equal((await server.postRaw(JSON.stringify({ links: "nope" }))).statusCode, 400);
     assert.equal((await server.postRaw(JSON.stringify({ links: [1, 2] }))).statusCode, 400);
-    // An empty grid owes nothing — an ordinary state, but with no job to poll.
+    // An empty grid owes nothing — an ordinary state, not a failure. It has to be answered rather
+    // than rejected: a page asks on every load, so a 400 here is a console error in every open tab
+    // forever. The answer is the same `{ idle: true }` a `GET` with nothing running gives.
     const nothing = await server.post({});
-    assert.equal(nothing.statusCode, 400);
-    assert.match(nothing.text, /No clips need a size/);
+    assert.equal(nothing.statusCode, 200);
+    assert.deepEqual(body(nothing.text), { idle: true, running: false });
     assert.deepEqual(body((await server.get()).text), { idle: true, running: false }, "and nothing started");
   });
 });
