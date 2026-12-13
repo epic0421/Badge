@@ -146,8 +146,16 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
   // …and while it runs, Download leaves the bar rather than sitting there greyed. A disabled primary
   // button still reads as the bar's action and still can't be pressed, so a lookup left a dead button
-  // beside a live "Cancel lookup". Hiding it is done in `setFetching`, the one place the flag flips.
-  assert.match(RENDER, /function setFetching\(value\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching;[\s\S]*?syncSelection\(\);/);
+  // beside a live "Cancel lookup". A link walk gets the same treatment, so the two flags feed one
+  // helper rather than each poking the button — otherwise a walk ending could leave Download hidden
+  // behind a lookup that had already handed the bar back.
+  assert.match(RENDER, /function setFetching\(value\) \{[^}]*syncDownloadVisibility\(\);/);
+  assert.match(RENDER, /function setLinkWalking\(value\) \{[^}]*syncDownloadVisibility\(\);/);
+  assert.match(
+    RENDER,
+    /function syncDownloadVisibility\(\) \{[\s\S]*?elements\.downloadButton\.hidden = busyBar && saveMode !== "cancel";/,
+    "…and Cancel download is never hidden, because it's the only way to stop a batch",
+  );
   // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
   // still writing into it.
   assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching;/);

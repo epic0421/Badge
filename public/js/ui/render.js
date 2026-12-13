@@ -379,6 +379,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // the cards arriving are the point of the job, and hiding their controls would be silly — but a
   // Download press during one would start a batch over a queue that's still being written.
   let fetching = false;
+  // True while the page is following a link walk. It's kept apart from `fetching` because the two
+  // answer different questions (see `publishFlags`), but they agree on the one thing the bar cares
+  // about: a Download press now would take clips whose links are still landing.
+  let linkWalking = false;
 
   // Pagination. Each list has its own page, because turning a page in the record must not move the
   // queue the user is working on.
@@ -795,16 +799,24 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.downloadButton.classList.toggle("primary", !cancel);
     elements.downloadButton.classList.toggle("danger", cancel);
     if (cancel) {
+      // The button is the only way to stop a batch, so it comes back even when a lookup or a walk has
+      // taken it out of the bar: a row's "Try again" (or another tab's batch, picked up by the idle
+      // watch) can start a save while a walk is still running, and a hidden Cancel is a batch nobody
+      // can stop.
+      elements.downloadButton.hidden = false;
       elements.downloadLabel.textContent = "Cancel download";
       elements.downloadButton.disabled = false;
       return;
     }
-    syncSelection();
+    // Back through the shared rule rather than `syncSelection` alone: a batch can end while a link
+    // walk is still running (a row's "Try again" starts one), and the Cancel branch above un-hid the
+    // button — so handing the bar back has to put the walk's hiding back on it.
+    syncDownloadVisibility();
   }
 
   /**
-   * The bar's second button: "Cancel lookup", shown only while a paste is being looked up or a
-   * profile is being read.
+   * The bar's second button: "Cancel lookup", shown while a paste is being looked up, a profile is
+   * being read, or a link walk is running.
    *
    * It lives in the bar rather than beside the links box because the bar is where the count the job is
    * changing is shown, and that's the number a decision to stop is made against.
@@ -865,7 +877,34 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
-    elements.downloadButton.hidden = fetching;
+    syncDownloadVisibility();
+  }
+
+  /**
+   * Says whether the page is following a link walk.
+   *
+   * A walk is the one job that runs on the server's clock and still locks the add side of the page:
+   * typing links, clearing them or queueing them while clips' links are landing means the next "Add to
+   * queue" is aimed at a grid that's still being written. So the walk takes the Download button out of
+   * the bar (the same treatment a lookup gets) and hands the bar to "Cancel lookup". The rows stay
+   * live — a walk only fills in links, it never reorders or removes a card.
+   */
+  function setLinkWalking(value) {
+    if (linkWalking === value) return;
+    linkWalking = value;
+    syncDownloadVisibility();
+  }
+
+  /**
+   * One rule for whether the Download button belongs in the bar: it's out whenever a lookup, a profile
+   * read or a link walk is running, because all three mean a Download press would take clips whose
+   * links are still arriving. Both flags feed it so the button can't be left hidden by one job after
+   * the other has already handed the bar back.
+   */
+  function syncDownloadVisibility() {
+    const busyBar = fetching || linkWalking;
+    // Unless the button is currently the batch's Cancel, in which case it's the only way to stop it.
+    elements.downloadButton.hidden = busyBar && saveMode !== "cancel";
     syncSelection();
   }
 
@@ -1381,6 +1420,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     setClipSize,
     setBusy,
     setFetching,
+    setLinkWalking,
     setAllSelected,
     resetFilter,
     resetPage,

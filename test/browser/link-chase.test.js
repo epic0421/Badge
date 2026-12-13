@@ -75,8 +75,9 @@ function stubFetch(handler = () => json(snapshot())) {
 function buildFlow({ ui = {}, claimed = "" } = {}) {
   const pushes = [];
   const stored = new Map(claimed ? [["medal.ownedLinkJob", claimed]] : []);
+  const store = createStore({ fetching: false, saving: false, linkWalking: false });
   const flow = createFetchFlow({
-    store: createStore({ fetching: false, saving: false }),
+    store,
     grid: { reportSizes: (clips) => pushes.push(clips.length), addClips: () => {} },
     ui: { setStatus: () => {}, setProgress: () => {}, setClipSize: () => {}, setClipUrl: () => {}, setLinksWaiting: () => {}, render: () => {}, ...ui },
     linksBox: null,
@@ -86,7 +87,7 @@ function buildFlow({ ui = {}, claimed = "" } = {}) {
       removeItem: (key) => stored.delete(key),
     },
   });
-  return { flow, pushes };
+  return { flow, pushes, store };
 }
 
 function setup(clips) {
@@ -305,6 +306,47 @@ test("a walk that simply finished with nothing wrong says nothing", async () => 
   try {
     await flow.resolveMissingLinks();
     assert.equal(calls, 0, "a clean walk doesn't owe the user a sentence");
+  } finally {
+    flow.stopEverything();
+    pages.restore();
+    state.clips = [];
+  }
+});
+
+test("a running walk locks the add side through `linkWalking`, and hands it back when it ends", async () => {
+  setup([clip("aaa")]);
+  const pages = stubFetch(() => json(snapshot({ total: 900, done: 400 })));
+  const { flow, store } = buildFlow();
+
+  try {
+    const walk = flow.resolveMissingLinks();
+    // The flag is false the instant the walk is *asked* for — the server hasn't confirmed anything yet
+    // — and only flips once a snapshot says a walk is really running. Locking on the guess would grey
+    // the links box on every reload, where the ordinary answer is "nothing is running".
+    assert.equal(store.get("linkWalking"), false, "not walking until the server confirms a walk");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(store.get("linkWalking"), true, "confirmed running, so the add side is locked");
+    // The walk is a different lock from a fetch: it fills in links on clips already there, so it must
+    // not be reported as `fetching` (which every reader treats as "this work dies if the tab closes").
+    assert.equal(store.get("fetching"), false, "a walk is not a fetch");
+
+    flow.stopEverything();
+    await walk;
+    assert.equal(store.get("linkWalking"), false, "the page hands the add side back when the walk ends");
+  } finally {
+    pages.restore();
+    state.clips = [];
+  }
+});
+
+test("reopening onto nothing running never locks the add side", async () => {
+  setup([clip("aaa")]);
+  const pages = stubFetch(() => json({ idle: true, running: false }));
+  const { flow, store } = buildFlow();
+
+  try {
+    await flow.resumeLinks();
+    assert.equal(store.get("linkWalking"), false, "a page that reopens onto an idle server is not walking");
   } finally {
     flow.stopEverything();
     pages.restore();
