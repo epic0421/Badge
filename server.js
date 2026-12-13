@@ -1,7 +1,7 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
 // Routes live in src/router.js: POST /profile, /lookup, /sizes, /resolve and /download; the GET and
-// DELETE halves of each of those; the GET, POST and DELETE halves of /collection; the GET and PUT
+// DELETE halves of each of those; the GET, POST and DELETE halves of /queue; the GET and PUT
 // halves of /draft; and GET /* for the static files.
 // This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
 // the routing table stays readable.
@@ -16,7 +16,7 @@ import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./sr
 import { handleLinks, handleLinksStatus, handleLinksCancel } from "./src/routes/links.js";
 import { handleDraft, handleDraftStatus } from "./src/routes/draft.js";
 import { handleFilenameSettings, handleFilenameSettingsStatus } from "./src/routes/filename-settings.js";
-import { handleCollection } from "./src/routes/collection.js";
+import { handleQueue } from "./src/routes/queue.js";
 import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
 import { checkAccess } from "./src/http/access.js";
@@ -134,7 +134,7 @@ const routes = createRoutes({
   handleDraftStatus,
   handleFilenameSettings,
   handleFilenameSettingsStatus,
-  handleCollection,
+  handleQueue,
   serveStatic,
 });
 

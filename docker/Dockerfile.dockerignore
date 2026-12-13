@@ -37,6 +37,6 @@ downloads/
 
 # The server's own state folder, which holds one file: `settings.json`, the filename template. The
 # clip queue is *not* in it — that's memory only, and a restart empties it (see
-# src/collection/store.js). Only the outside-Docker default needs listing: inside Docker the folder is
+# src/queue/store.js). Only the outside-Docker default needs listing: inside Docker the folder is
 # ./docker/state, which `docker/` above already covers. Runtime data, never part of the image.
 data/

@@ -61,7 +61,7 @@ export function createRoutes({
   handleDraftStatus,
   handleFilenameSettings,
   handleFilenameSettingsStatus,
-  handleCollection,
+  handleQueue,
   serveStatic,
 }) {
   const routes = new Map();
@@ -100,9 +100,9 @@ export function createRoutes({
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
   // The queue, one per instance: read it, change it with an operation, or empty both its lists.
-  add("GET", "/collection", { handler: handleCollection });
-  add("POST", "/collection", { handler: handleCollection });
-  add("DELETE", "/collection", { handler: handleCollection });
+  add("GET", "/queue", { handler: handleQueue });
+  add("POST", "/queue", { handler: handleQueue });
+  add("DELETE", "/queue", { handler: handleQueue });
   // The links box's text, one per instance. `PUT` because it replaces the whole string; there's
   // nothing to append to a draft and nothing to delete but writing "".
   add("GET", "/draft", { handler: handleDraftStatus });

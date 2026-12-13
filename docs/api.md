@@ -25,9 +25,9 @@ as `{"error":"…"}`.
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
-| `GET` | `/collection` | The queue and the done list |
-| `POST` | `/collection` | Change them with one operation: add, remove, select, sizes, requeue or clearDone |
-| `DELETE` | `/collection` | Empty the queue, leaving the done list |
+| `GET` | `/queue` | The queue and the done list |
+| `POST` | `/queue` | Change them with one operation: add, remove, select, sizes, requeue or clearDone |
+| `DELETE` | `/queue` | Empty the queue, leaving the done list |
 | `GET` | `/draft` | The links box's text |
 | `PUT` | `/draft` | Replace it |
 | `GET` | `/filename-settings` | The filename template the server builds names from |
@@ -37,7 +37,7 @@ as `{"error":"…"}`.
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
 falling through to the file lookup and reporting `404`.
 
-Both `/collection` and `/draft` are **server memory only**. Nothing about either is written to disk, so
+Both `/queue` and `/draft` are **server memory only**. Nothing about either is written to disk, so
 a server restart empties them and a page reload does not. `/filename-settings` is the exception: it's the
 one thing the server persists, in `settings.json` in its data folder.
 
@@ -625,7 +625,7 @@ than when it was downloaded.
 
 | Limit | Value |
 | --- | --- |
-| Body size | 14.1 MB — a batch is a subset of the queue, so this is the queue's cap (see [`POST /collection`](#collection)) |
+| Body size | 14.1 MB — a batch is a subset of the queue, so this is the queue's cap (see [`POST /queue`](#queue)) |
 | Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
 
 Filenames are sanitised — only the final path component of `name` is used, path separators and
@@ -657,7 +657,7 @@ because there's only ever one batch and reading about the wrong one costs nothin
 
 ---
 
-## `/collection`
+## `/queue`
 
 The queue the page is working on, and the list of what this instance has saved, both held in the
 server's memory. It's what makes a reload keep the tiles, and what lets a second tab — or a third, or a
@@ -665,7 +665,7 @@ tenth — open onto the same lists instead of empty ones. There is one pair of l
 and **a restart empties them**: nothing about either is written to disk.
 
 ```bash
-curl http://localhost:21475/collection
+curl http://localhost:21475/queue
 {"clips":[],"done":[]}                          # nothing queued, nothing saved
 ```
 
@@ -691,11 +691,11 @@ they now stand:
 | `clearDone` | — | Empties `done` |
 
 ```bash
-curl -X POST --data-binary @clips.json http://localhost:21475/collection   # {"op":"add","clips":[…]}
+curl -X POST --data-binary @clips.json http://localhost:21475/queue   # {"op":"add","clips":[…]}
 curl -X POST --data '{"op":"select","updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
-  http://localhost:21475/collection
-curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc"}' http://localhost:21475/collection
-curl -X POST --data '{"op":"clearDone"}' http://localhost:21475/collection
+  http://localhost:21475/queue
+curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc"}' http://localhost:21475/queue
+curl -X POST --data '{"op":"clearDone"}' http://localhost:21475/queue
 ```
 
 There is no whole-queue write, and that's the point. A page sending "this is the queue" forces the server
@@ -752,7 +752,7 @@ It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` wi
 Two fields are the server's to write, not the page's, because both cost something to rediscover:
 `savedAs`/`savedAt` (and the failure marks), stamped as each file lands or fails, and `url`/`linkFailed`/
 `linkFailedAt`, stamped as each clip page is paid for. A page only ever reads them back — `cardForClip`
-in `public/js/app/collection.js` doesn't send them. Withdrawing a
+in `public/js/app/queue.js` doesn't send them. Withdrawing a
 refusal is the one exception, and it goes through `POST /links` with `force` rather than through the
 queue — the walk decides whether a clip is worth a clip page by reading the stored mark, so the server
 has to clear it before that read.

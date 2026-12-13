@@ -11,7 +11,7 @@ import { state } from "../../public/js/app/state.js";
 // What the page says, and where it says it.
 //
 // The page used to report in five places: a status line beside the Fetch button, a status line
-// mirrored at the foot of the collection, a cap notice, progress text, and one-off hints. Two of them
+// mirrored at the foot of the queue, a cap notice, progress text, and one-off hints. Two of them
 // were wrong in the same way — a message that has to outlive the next sentence was being written into
 // a line whose whole job is the next sentence — and the rest were wrong in the way that anything
 // duplicated in two places is wrong: they eventually disagreed.
@@ -21,11 +21,11 @@ import { state } from "../../public/js/app/state.js";
 // bug: the Download press with nothing to take, and the over-the-cap warning.
 //
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
-// its half is checked against the source, the way ./collection-sync.test.js checks main.js.
+// its half is checked against the source, the way ./queue-sync.test.js checks main.js.
 
 const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
 const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
-const COLLECTION = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8");
+const QUEUE = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 
 const clip = (over = {}) => ({
@@ -154,7 +154,7 @@ test("there is no retry button and no skip-downloaded preference", () => {
 
 test("there is one status line, and nothing else on the page is a live region", () => {
   assert.match(INDEX, /<p id="status" class="status" role="status" aria-live="polite"><\/p>/);
-  // The mirror at the foot of the collection, and the cap notice beside the links box, are both gone.
+  // The mirror at the foot of the queue, and the cap notice beside the links box, are both gone.
   assert.doesNotMatch(INDEX, /id="status-mirror"|id="cap-notice"/);
   // The drawer's "Saved" note is the one exception, and it has to be: while the drawer is open the
   // status line is behind a backdrop, so a confirmation the user can't see isn't a confirmation.
@@ -171,15 +171,15 @@ test("there is one status line, and nothing else on the page is a live region", 
 test("the cap warning lives in the banner, not the status line", () => {
   // It used to go out through `setStatus`, so the next sentence the page wrote erased it — usually a
   // size probe finishing a second later.
-  assert.match(COLLECTION, /if \(op\.op === "add" && answer\.dropped\) setCapNotice\(answer\.dropped\);/);
-  assert.doesNotMatch(COLLECTION, /setStatus\(droppedSentence/, "the status line is no longer where it goes");
+  assert.match(QUEUE, /if \(op\.op === "add" && answer\.dropped\) setCapNotice\(answer\.dropped\);/);
+  assert.doesNotMatch(QUEUE, /setStatus\(droppedSentence/, "the status line is no longer where it goes");
   assert.match(RENDER, /function setCapNotice\(dropped\) \{[\s\S]*reportProblem\(\n\s*"cap",/);
 });
 
 test("the cap warning is only cleared once the list is back under the ceiling", () => {
   // Hiding it on any render would erase it again as soon as anything repainted, which is the bug.
   assert.match(RENDER, /if \(total < MAX_CARDS\) setCapNotice\(0\);/, "it goes away when the grid drops under the cap");
-  // And that check runs before the empty-list return, so clearing the collection clears it too.
+  // And that check runs before the empty-list return, so clearing the queue clears it too.
   const summary = RENDER.slice(RENDER.indexOf("function updateSummary()"));
   assert.ok(
     summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf('elements.summaryText.textContent = queued'),
@@ -208,11 +208,11 @@ test("problems are keyed, so two independent ones can't clear each other", () =>
 });
 
 test("a write the server refused goes to the banner as well as the status line", () => {
-  // "Your collection isn't saved yet" is still true a minute later, and it's exactly the sort of
+  // "Your queue isn't saved yet" is still true a minute later, and it's exactly the sort of
   // thing the next sentence — usually a size probe finishing — used to erase.
   assert.match(MAIN, /setStatus: reportWriteFailure,/);
   assert.match(MAIN, /function reportWriteFailure\(message\) \{\n\s*setStatus\(message\);\n\s*reportProblem\("writes", message\);/);
-  // A successful read of the collection is the evidence the problem has gone.
+  // A successful read of the queue is the evidence the problem has gone.
   assert.match(MAIN, /resolveProblem\("writes"\);/);
   // Same for the draft and the settings: both report through the banner, and the settings' problem is
   // resolved by the next write the server accepts.
@@ -301,7 +301,7 @@ test("a failed clip's row can be retried on its own", () => {
 });
 
 test("the row treatment is in the stylesheet the page loads", () => {
-  const CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "collection.css"), "utf8");
+  const CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "queue.css"), "utf8");
   assert.match(CSS, /\.row\.failed\b/);
   assert.match(CSS, /\.badge-failed\b/);
   assert.match(CSS, /\.row-reason\b/);

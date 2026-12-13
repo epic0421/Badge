@@ -1,7 +1,7 @@
-// The collection store: the download queue, held on the server, one per instance.
+// The queue store: the download queue, held on the server, one per instance.
 //
 // Holding the queue here rather than in the page makes the page a renderer of server state:
-// `GET /collection` answers "what's on screen", and a tab that opens, reloads, or was never there at
+// `GET /queue` answers "what's on screen", and a tab that opens, reloads, or was never there at
 // all gets the same answer. That matters because a save carries its own clip list — the server needs
 // to know it anyway, so it might as well be the place a clip list can't be lost.
 //
@@ -38,7 +38,7 @@
 
 import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
 import { insertAt } from "../../shared/grid-insert.js";
-import { MAX_CARDS } from "../../shared/collection-limit.js";
+import { MAX_CARDS } from "../../shared/queue-limit.js";
 import { sanitizeCard } from "./cards.js";
 
 // The cap lives in shared/ so the page that explains a dropped tail can quote the same number the
@@ -52,7 +52,7 @@ export { MAX_CARDS };
  * instance starts empty. The tests construct one directly; the server uses the singleton at the
  * bottom of this file.
  */
-export function createCollectionStore() {
+export function createQueueStore() {
   /** The queue: the clips waiting to be downloaded, in the order they sit. */
   let queue = [];
 
@@ -606,4 +606,4 @@ export function createCollectionStore() {
   };
 }
 
-export const collectionStore = createCollectionStore();
+export const queueStore = createQueueStore();

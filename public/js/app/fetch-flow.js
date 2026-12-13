@@ -16,11 +16,11 @@
 // its batch open while a link walk is still landing answers, the walk owns the progress bar the
 // scrape was showing — so they live in one file rather than three. What they deliberately can't reach are
 // the page's *controls*: the buttons, the status line, the progress bar. Those arrive as
-// collaborators, the same way `createCollectionSync` takes its own, so the whole flow can be driven
+// collaborators, the same way `createQueueSync` takes its own, so the whole flow can be driven
 // from a test with no page.
 //
 // The one thing it does *not* take is a callback per control. Whether a fetch is running, whether
-// the size pump is draining, whether a save has the collection frozen — those used to be read
+// the size pump is draining, whether a save has the queue frozen — those used to be read
 // through a getter handed in from the page, and written by calling `syncClearButton()` and
 // `syncFetchButton()` and `syncFilenameLock()` and `setBusy()` in a pack at the end of every step
 // (sixteen such calls in this file alone). Now the flow *publishes* its own flags to `store` and the
@@ -35,7 +35,7 @@ import { clipKey, profileNameFrom } from "../../../shared/medal-links.js";
 import { insertAt } from "../../../shared/grid-insert.js";
 import { linkIsChasable } from "../../../shared/link-retry.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
-import { MAX_CARDS } from "../../../shared/collection-limit.js";
+import { MAX_CARDS } from "../../../shared/queue-limit.js";
 import { clipFromCard } from "./download.js";
 import { startProfileFetch, watchRunningProfile } from "./profile.js";
 import { startLinkFetch, watchRunningLinks } from "./links.js";
@@ -45,13 +45,13 @@ import { createJobClaim, ownsJob, SCRAPE_JOB_KEY, LINK_JOB_KEY, LOOKUP_JOB_KEY }
 
 /**
  * The fetch side of the page: everything "Fetch clips" starts, and everything that has to be
- * stopped when the page goes away or the collection is cleared.
+ * stopped when the page goes away or the queue is cleared.
  *
  * Collaborators are the page's controls, which this module must not reach for itself:
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes*
  *                         `fetching`, and reads `saving` to know whether a save owns the grid and the
  *                         progress bar.
- *   `grid`              — the grid's write scheduler (see ./collection.js)
+ *   `grid`              — the grid's write scheduler (see ./queue.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setClipUrl`, `setLinksWaiting`, `render`,
  *                         `resetPage`. They arrive as one object because they're one module's
@@ -182,10 +182,10 @@ function reportScrapeProgress(snapshot, prefix) {
 }
 
 /**
- * Scrapes one profile as a server-side job, dropping each page of clips into the collection the
+ * Scrapes one profile as a server-side job, dropping each page of clips into the queue the
  * moment it lands.
  *
- * It runs as a job so the clips stream in and the collection fills up live, rather than appearing
+ * It runs as a job so the clips stream in and the queue fills up live, rather than appearing
  * all at once at the end. Leaving the page mid-scrape doesn't stop it: the scrape carries on on the
  * server's clock and the next load re-attaches to it (see `resumeRunningJobs` in ../main.js), so the
  * clips read so far are not thrown away.
@@ -209,7 +209,7 @@ async function fetchProfile(url, at = "start") {
  */
 async function watchScrape(makeHandle, name = "", at = "start") {
   // Which clips this profile put in the list, so the finished (sorted) list can be laid back over
-  // the slots they occupy without disturbing anything else that's in the collection.
+  // the slots they occupy without disturbing anything else that's in the queue.
   const keys = new Set();
   // A page that joined a scrape it didn't start has no url of its own, but the snapshot carries the
   // one the scrape is reading — and it arrives before the `ready` continuation below runs.
@@ -218,13 +218,13 @@ async function watchScrape(makeHandle, name = "", at = "start") {
   const record = (snapshot) => {
     if (!name && snapshot.url) name = profileNameFrom(snapshot.url) || name || snapshot.url;
     // A running answer carries only the clips this page hasn't been sent yet; a finished one carries
-    // the whole sorted list. Either way the collection grows in front of the user, and `addClips`
+    // the whole sorted list. Either way the queue grows in front of the user, and `addClips`
     // dedupes away anything already on the grid — which matters, because the answer that started the
     // watch and the poller's first answer can overlap.
     const incoming = snapshot.running === false ? snapshot.clips : snapshot.newClips;
     if (Array.isArray(incoming) && incoming.length) {
       for (const clip of addClips(incoming, at)) keys.add(clipKey(clip.link));
-      // The collection is growing in front of the user, so the grid has to follow it.
+      // The queue is growing in front of the user, so the grid has to follow it.
       render();
     }
     // And the status line has to keep pace with the grid. Without this the count sat on "0 clips
@@ -239,7 +239,7 @@ async function watchScrape(makeHandle, name = "", at = "start") {
 
   const ready = await scrape.ready;
   // A probe that found nothing running must not leave its handle behind. `isFetching()` reads the
-  // handle, and a page that looks busy while nothing is running declines to adopt its own collection
+  // handle, and a page that looks busy while nothing is running declines to adopt its own queue
   // — which is exactly how a refresh came back empty.
   if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
   profileOwned = ownsJob(ready, scrapeClaim.claimed());
@@ -364,7 +364,7 @@ function reportSizePass(snapshot) {
 
 // ---- Pasted links ----
 //
-// A paste of clip links has to be scraped before it's a collection, and each link costs a Medal
+// A paste of clip links has to be scraped before it's a queue, and each link costs a Medal
 // request, so a big one takes minutes. It used to happen inside the page: `POST /metadata` streamed
 // records back and the page drew them, which meant a reload threw away every lookup already paid for
 // and started buying the same pages again. It now runs on the server's clock
@@ -447,7 +447,7 @@ function lookupNotes(outcome) {
   const dropped = Number(outcome?.dropped) || 0;
   if (failed) notes.push(`${failed} link${failed === 1 ? "" : "s"} couldn't be read`);
   if (dropped) {
-    notes.push(`${dropped} couldn't be added — your collection is over ${MAX_CARDS.toLocaleString("en-US")} clips`);
+    notes.push(`${dropped} couldn't be added — your queue is over ${MAX_CARDS.toLocaleString("en-US")} clips`);
   }
   if (outcome?.stopped === "count") {
     notes.push(`the lookup stopped at its ${MAX_CARDS.toLocaleString("en-US")}-link limit`);
@@ -472,7 +472,7 @@ async function followLookup(makeHandle) {
   const record = (snapshot) => {
     const adopted = adoptLookupCards(snapshot.clips, cursor);
     cursor = adopted.cursor;
-    // The collection is growing in front of the user, so the grid has to follow it.
+    // The queue is growing in front of the user, so the grid has to follow it.
     if (adopted.added) render();
     if (snapshot.running === false) return;
     // The line only, never the bar: a scrape or a walk that's also running owns the bar and knows its
@@ -488,7 +488,7 @@ async function followLookup(makeHandle) {
 
   const ready = await lookup.ready;
   // A probe that found nothing running must not leave its handle behind: `isFetching()` reads the
-  // handle, and a page that looks busy while nothing is running declines to adopt its own collection.
+  // handle, and a page that looks busy while nothing is running declines to adopt its own queue.
   if (ready.status !== "attached" && lookupHandle === lookup) lookupHandle = null;
   lookupOwned = ownsJob(ready, lookupClaim.claimed());
   publishFlags();
@@ -537,7 +537,7 @@ function releaseLookup(message) {
  * stopped at a limit, or that half the links couldn't be read — is by asking about it once.
  */
 async function resumeLookup() {
-  // A page that started a lookup while the boot resume was still waiting on the collection already has
+  // A page that started a lookup while the boot resume was still waiting on the queue already has
   // the watch it needs, and a second one would draw the same cards twice.
   if (lookupHandle) return;
 
@@ -563,10 +563,10 @@ async function resumeLookup() {
   // tally of the cards this page happened to be sent, because a page that reloaded mid-lookup has no
   // memory of the ones it missed. Anything else goes after it as its own sentence.
   const summary = added
-    ? `Added ${added} clip${added === 1 ? "" : "s"} to your collection.`
+    ? `Added ${added} clip${added === 1 ? "" : "s"} to your queue.`
     : notes.length
       ? ""
-      : "Nothing new to add — those clips are already in your collection.";
+      : "Nothing new to add — those clips are already in your queue.";
   setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
 }
 
@@ -894,7 +894,7 @@ function resolveMissingLinks({ force = false } = {}) {
  */
 function resumeLinks() {
   // A page that is already watching one — a fetch started it while the boot resume was still waiting
-  // on the collection — has the walk it needs, and a second watch would give the page two bars.
+  // on the queue — has the walk it needs, and a second watch would give the page two bars.
   if (linkHandle) return linkHandle.promise;
 
   const claimed = linkClaim.claimed();
@@ -952,7 +952,7 @@ function resumeLinks() {
  * One clip, one row. Leaving the saved copy behind would show the same clip twice — once ticking in
  * the queue, once in the record — and the queue's copy would then save a second time and put a second
  * row in the record. It's the same move "Download again" makes, and the server makes it in
- * `addClips` (see ../../../src/collection/store.js); this keeps the page's copy of the grid in step
+ * `addClips` (see ../../../src/queue/store.js); this keeps the page's copy of the grid in step
  * with the server's rather than waiting for a reload to correct it.
  */
 function dropFromDone(clips) {
@@ -988,7 +988,7 @@ function addClips(clips, at = "start") {
   for (const clip of fresh) clip.selected = clip.selected !== false;
   // A clip being queued again replaces its copy in the record rather than joining it, which is what
   // the server does and what "Download again" already did — see `addClips` in
-  // ../../../src/collection/store.js. Without this the page would draw the same clip twice until the
+  // ../../../src/queue/store.js. Without this the page would draw the same clip twice until the
   // next reload corrected it.
   dropFromDone(fresh);
   // The same placement rule the server applies to its own copy of the grid, so the tiles don't jump
@@ -1165,13 +1165,13 @@ async function onFetchClicked() {
     // separate sentence rather than being crammed in with "·" separators, which read like one
     // run-on figure ("Added 167 clips · @Minism: 167") and repeated the total back.
     const summary = added
-      ? `Added ${added} clip${added === 1 ? "" : "s"} to your collection.`
+      ? `Added ${added} clip${added === 1 ? "" : "s"} to your queue.`
       : notes.length
         ? ""
-        : "Nothing new to add — those clips are already in your collection.";
+        : "Nothing new to add — those clips are already in your queue.";
     setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
     // Sizes and links fill in behind the list rather than before it, which is the whole point: the
-    // collection is visible straight away instead of after the slowest lookup. The lookup's clips are
+    // queue is visible straight away instead of after the slowest lookup. The lookup's clips are
     // sized as they land (see `adoptLookupCards`); this catches up anything else the grid still owes —
     // a profile's disguised clips, or clips a previous tab never got round to.
     probeAllSizes();
@@ -1219,7 +1219,7 @@ function stopFetch() {
   }
 }
 /**
- * Follows a scrape this page found rather than started, dropping its clips into the collection as
+ * Follows a scrape this page found rather than started, dropping its clips into the queue as
  * they land — the same thing a live fetch does, from the other side.
  *
  * If this tab started the scrape before it reloaded, it asks for that one by id: up to four reads

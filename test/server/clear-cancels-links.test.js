@@ -21,9 +21,9 @@ import path from "node:path";
 const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-clear-links-"));
 process.env.DATA_DIR = STATE_DIR;
 
-const { handleCollection } = await import("../../src/routes/collection.js");
+const { handleQueue } = await import("../../src/routes/queue.js");
 const { startLinkJob, findJob, runningJob, resetLinkJobs, activeLinkJobCount } = await import("../../src/jobs/link-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 const REAL = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
@@ -84,22 +84,22 @@ function gatedPages() {
   };
 }
 
-/** A server whose only real route is `/collection`, as server.js wires it. */
+/** A server whose only real route is /queue, as server.js wires it. */
 async function startServer() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    if (url.pathname !== "/collection") {
+    if (url.pathname !== "/queue") {
       response.writeHead(404).end();
       return;
     }
-    void handleCollection(request, response);
+    void handleQueue(request, response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const port = server.address().port;
   const call = async (method) => {
     const response = await new Promise((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port, method, path: "/collection", headers: { host: `127.0.0.1:${port}` } }, resolve);
+      const req = http.request({ host: "127.0.0.1", port, method, path: "/queue", headers: { host: `127.0.0.1:${port}` } }, resolve);
       req.on("error", reject);
       req.end();
     });
@@ -117,9 +117,9 @@ async function startServer() {
 
 function reset(...ids) {
   resetLinkJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
-  collectionStore.addClips(cards(...ids));
+  queueStore.addClips(cards(...ids));
 }
 
 /** Lets the walk answer one clip, so it is demonstrably mid-flight rather than already over. */
@@ -128,7 +128,7 @@ async function advance(pages) {
   for (let i = 0; i < 50 && pages.answered() === 0; i++) await new Promise((resolve) => setTimeout(resolve, 2));
 }
 
-test("clearing the collection stops a running walk", async () => {
+test("clearing the queue stops a running walk", async () => {
   const server = await startServer();
   const pages = gatedPages();
   // More clips than the walk has workers, so some are still queued when the clear lands — those are
@@ -209,7 +209,7 @@ test("a walk started after the clear is untouched", async () => {
   reset("a", "b");
   try {
     await server.call("DELETE");
-    collectionStore.addClips(cards("c", "d"));
+    queueStore.addClips(cards("c", "d"));
 
     const { job } = startLinkJob([link("c"), link("d")]);
     assert.equal(findJob(job.id).state, "running");

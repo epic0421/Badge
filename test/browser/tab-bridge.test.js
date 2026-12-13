@@ -48,7 +48,7 @@ function makeBridge() {
   const seen = [];
   const bridge = createTabBridge({
     broadcast: fakeChannel(),
-    onCollection: () => seen.push("collection"),
+    onQueue: () => seen.push("queue"),
     onDraft: () => seen.push("draft"),
     onFilename: () => seen.push("filename"),
   });
@@ -59,8 +59,8 @@ function makeBridge() {
 
 test("a sibling's announcement reaches the callback", () => {
   const { bus, seen } = makeBridge();
-  bus.emit({ type: "collection" });
-  assert.deepEqual(seen, ["collection"]);
+  bus.emit({ type: "queue" });
+  assert.deepEqual(seen, ["queue"]);
 });
 
 test("a sibling's draft change reaches the draft callback", () => {
@@ -103,7 +103,7 @@ test("closing stops announcements and is safe to repeat", () => {
   bridge.close();
   assert.equal(bus.closed, true);
   bridge.close();
-  bridge.announceCollection();
+  bridge.announceQueue();
   assert.deepEqual(bus.posted, [], "a closed bridge says nothing, and doesn't throw");
 });
 
@@ -112,13 +112,13 @@ test("announcing after the channel died quietly costs the announcement", () => {
   bus.postMessage = () => {
     throw new Error("channel torn down");
   };
-  bridge.announceCollection();
+  bridge.announceQueue();
 });
 
 test("a browser without BroadcastChannel still gets a working bridge object", () => {
   // A tab with no siblings is a normal case, not an error: it still talks to the server for itself.
-  const bridge = createTabBridge({ broadcast: undefined, onCollection: () => assert.fail("never called") });
-  bridge.announceCollection();
+  const bridge = createTabBridge({ broadcast: undefined, onQueue: () => assert.fail("never called") });
+  bridge.announceQueue();
   bridge.close();
 });
 
@@ -145,7 +145,7 @@ test("a page restored from the back/forward cache re-reads the server", () => {
   assert.ok(pageshow, "expected a pageshow handler");
   const body = pageshow[0];
   assert.match(body, /if\s*\(\s*!\s*event\.persisted\s*\)\s*return;/, "an ordinary load already resumes");
-  assert.match(body, /adoptStoredCollection\(\);/);
+  assert.match(body, /adoptStoredQueue\(\);/);
   assert.match(body, /refreshJobWatches\(\);/);
   // The template is server-held now, so a tab that froze while a sibling changed it has to re-read it
   // too — and unlike the links box there's nothing to protect, so it adopts unconditionally.

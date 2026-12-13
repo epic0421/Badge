@@ -2,7 +2,7 @@
 // GET  /lookup[?job=…][&seen=N]                        ->  one JSON snapshot of the lookup.
 // DELETE /lookup?job=…                                 ->  stop a lookup the page can no longer reach.
 //
-// Pasted clip links have to be scraped before they're a collection, and a paste of a few hundred
+// Pasted clip links have to be scraped before they're a queue, and a paste of a few hundred
 // takes minutes. It therefore runs as a job on the server's clock exactly like a profile read or a
 // link walk: it keeps going with nobody watching, it writes each clip into the stored grid as it
 // lands, and the page asks how far it's got. A blocking request — which is what `POST /metadata`
@@ -19,7 +19,7 @@
 // thousand.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
-import { MAX_CARDS } from "../collection/store.js";
+import { MAX_CARDS } from "../queue/store.js";
 import { cancelLookupJob, findJob, runningJob, snapshotPayload, startLookupJob } from "../jobs/lookup-jobs.js";
 
 // A lookup covers at most the whole grid, so the largest list the page can build is the largest grid

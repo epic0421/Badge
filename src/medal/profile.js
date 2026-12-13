@@ -301,7 +301,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
   return { clips: sortNewest(clips), stopReason };
 }
 
-/** Newest first, so the collection reads the way Medal's own grid does. */
+/** Newest first, so the queue reads the way Medal's own grid does. */
 function sortNewest(clips) {
   return clips.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }

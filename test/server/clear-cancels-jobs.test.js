@@ -20,10 +20,10 @@ import path from "node:path";
 const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-clear-jobs-"));
 process.env.DATA_DIR = STATE_DIR;
 
-const { handleCollection } = await import("../../src/routes/collection.js");
+const { handleQueue } = await import("../../src/routes/queue.js");
 const { startLookupJob, findJob, resetLookupJobs, activeLookupJobCount } = await import("../../src/jobs/lookup-jobs.js");
 const { startSizeJob, findJob: findSizeJob, resetSizeJobs, activeSizeJobCount } = await import("../../src/jobs/size-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 const REAL = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
@@ -31,16 +31,16 @@ const link = (id) => `https://medal.tv/clips/${id}`;
 const url = (id) => `https://cdn.medal.tv/mediac/${id}.mp4?auth=exp=9999999999~hmac=abc`;
 
 /**
- * A server whose only real route is `/collection`, as server.js wires it.
+ * A server whose only real route is /queue, as server.js wires it.
  */
 async function startServer() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    if (url.pathname !== "/collection") {
+    if (url.pathname !== "/queue") {
       response.writeHead(404).end();
       return;
     }
-    void handleCollection(request, response);
+    void handleQueue(request, response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
@@ -53,7 +53,7 @@ async function startServer() {
           host: "127.0.0.1",
           port,
           method,
-          path: "/collection",
+          path: "/queue",
           headers: {
             host: `127.0.0.1:${port}`,
             ...(payload ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) } : {}),
@@ -123,12 +123,12 @@ async function advance(network) {
   for (let i = 0; i < 50 && network.answered() === 0; i++) await new Promise((resolve) => setTimeout(resolve, 2));
 }
 
-test("clearing the collection stops a running clip lookup", async () => {
+test("clearing the queue stops a running clip lookup", async () => {
   const server = await startServer();
   const network = gatedNetwork();
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
 
   try {
@@ -159,17 +159,17 @@ test("clearing the collection stops a running clip lookup", async () => {
   }
 });
 
-test("clearing the collection stops a running size pass", async () => {
+test("clearing the queue stops a running size pass", async () => {
   const server = await startServer();
   const network = gatedNetwork();
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
 
   try {
     const ids = Array.from({ length: 60 }, (_, i) => `c${i}`);
-    collectionStore.addClips(ids.map((id) => ({ link: link(id), title: "t", url: url(id) })));
+    queueStore.addClips(ids.map((id) => ({ link: link(id), title: "t", url: url(id) })));
     const { job } = startSizeJob(null);
     await advance(network);
     assert.equal(activeSizeJobCount(), 1, "the pass is running before the clear");
@@ -201,14 +201,14 @@ test("clearing the record leaves a running lookup and size pass alone", async ()
   const network = gatedNetwork();
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
 
   try {
     const ids = Array.from({ length: 30 }, (_, i) => `c${i}`);
     const { job: lookup } = startLookupJob(ids.map((id) => link(id)));
     await advance(network);
-    collectionStore.addClips(ids.map((id) => ({ link: link(id), title: "t", url: url(id) })));
+    queueStore.addClips(ids.map((id) => ({ link: link(id), title: "t", url: url(id) })));
     const { job: sizing } = startSizeJob(null);
     await advance(network);
     assert.equal(activeLookupJobCount(), 1);
@@ -232,8 +232,8 @@ test("a clear with no lookup or pass running is still just an empty queue", asyn
   const server = await startServer();
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
-  collectionStore.addClips([{ link: link("a"), title: "t", url: url("a") }]);
+  queueStore.reset();
+  queueStore.addClips([{ link: link("a"), title: "t", url: url("a") }]);
   try {
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
@@ -252,11 +252,11 @@ test("a lookup or pass started after the clear is untouched", async () => {
   const network = gatedNetwork();
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
   try {
     await server.call("DELETE");
-    collectionStore.addClips([{ link: link("c"), title: "t", url: url("c") }]);
+    queueStore.addClips([{ link: link("c"), title: "t", url: url("c") }]);
 
     const lookup = startLookupJob([link("c"), link("d")]);
     const sizes = startSizeJob(null);
@@ -327,7 +327,7 @@ async function settle(rounds = 12) {
 function freshLookupState() {
   resetLookupJobs();
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   clearUrlCache();
 }
 
@@ -348,7 +348,7 @@ test("a clear with scrapes in flight does not put the deleted clips back", async
     network.releaseAll();
     await settle();
 
-    assert.deepEqual(collectionStore.get(), [], "no scraped clip is added back to the emptied grid");
+    assert.deepEqual(queueStore.get(), [], "no scraped clip is added back to the emptied grid");
     const snap = snapshotPayload(findJob(job.id));
     assert.equal(snap.added, 0, "the job does not claim it added anything");
     assert.deepEqual(snap.clips, [], "and it echoes nothing back for a page to draw");
@@ -372,7 +372,7 @@ test("a clear drops answers already sitting in the reorder buffer", async () => 
     network.release("c2");
     await settle();
     assert.equal(findJob(job.id).buffer.size, 1, "the out-of-order answer is waiting in the buffer");
-    assert.deepEqual(collectionStore.get(), [], "and nothing has been stored yet");
+    assert.deepEqual(queueStore.get(), [], "and nothing has been stored yet");
 
     const cleared = await server.call("DELETE");
     assert.equal(cleared.status, 200);
@@ -381,7 +381,7 @@ test("a clear drops answers already sitting in the reorder buffer", async () => 
     network.release("c1");
     await settle();
 
-    assert.deepEqual(collectionStore.get(), [], "neither the buffered answer nor the later ones are stored");
+    assert.deepEqual(queueStore.get(), [], "neither the buffered answer nor the later ones are stored");
     const snap = snapshotPayload(findJob(job.id));
     assert.equal(snap.added, 0);
     assert.deepEqual(snap.clips, []);
@@ -404,7 +404,7 @@ test("a user Cancel still stores the clips a lookup has already paid for", async
     const { job } = startLookupJob([link("c0"), link("c1"), link("c2")]);
     network.release("c0");
     await settle();
-    assert.equal(collectionStore.get().length, 1, "the first clip is on the grid");
+    assert.equal(queueStore.get().length, 1, "the first clip is on the grid");
 
     assert.ok(cancelLookupJob(job.id), "the page cancels the lookup it owns");
     assert.equal(findJob(job.id).discard, false, "a Cancel does not mark the answers for the bin");
@@ -414,7 +414,7 @@ test("a user Cancel still stores the clips a lookup has already paid for", async
     await settle();
 
     assert.deepEqual(
-      collectionStore.get().map((card) => card.link).sort(),
+      queueStore.get().map((card) => card.link).sort(),
       [link("c0"), link("c1"), link("c2")],
       "the two scrapes already in flight are stored when they land",
     );

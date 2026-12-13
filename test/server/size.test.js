@@ -51,7 +51,7 @@ test("a probe refuses to follow a redirect off the CDN host", async () => {
 
 // The bug these cases pin: a size is written into the stored grid and marks the clip settled, so the
 // next pass never asks again. Reading a size off a response that isn't the file — a 403 page a few
-// hundred bytes long, a 404 for an expired signed link — permanently shortens the collection's
+// hundred bytes long, a 404 for an expired signed link — permanently shortens the queue's
 // total, and there's nothing left to retry it.
 test("a 403 is not read as the size of its error page", async () => {
   const cdn = stubCdn(() => new Response("Access Denied", { status: 403, headers: { "content-length": "13" } }));

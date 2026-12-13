@@ -56,7 +56,7 @@ or newer) with `node server.js` — no dependencies to install.
 ## What it's good at
 
 - **Whole profiles, not just single clips** — paste one link and grab everything someone's posted.
-- **Handles big collections** — even very long profiles, and batches of a thousand clips, without
+- **Handles big queues** — even very long profiles, and batches of a thousand clips, without
   hogging your memory.
 - **A queue, not a one-shot** — clips you've already saved leave the queue and go on a list, so
   re-fetching a profile only queues what's new, and a clip that failed is still there waiting.
@@ -70,7 +70,7 @@ The details live in the `docs` folder:
 
 | Doc | What's in it |
 | --- | --- |
-| [Using Badge](docs/usage.md) | Adding clips, the collection, filtering, saving |
+| [Using Badge](docs/usage.md) | Adding clips, the queue, filtering, saving |
 | [How it works](docs/how-it-works.md) | The story behind the scenes |
 | [API reference](docs/api.md) | For talking to Badge programmatically |
 | [Configuration](docs/configuration.md) | Settings and tuning |

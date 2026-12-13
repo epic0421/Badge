@@ -16,7 +16,7 @@
 import { titleCase } from "@shared/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
-import { MAX_CARDS } from "@shared/collection-limit.js";
+import { MAX_CARDS } from "@shared/queue-limit.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
 import { formatBytes, formatDate } from "../lib/format.js";
@@ -67,7 +67,7 @@ export function failureSentence(message) {
  *
  * `state` is the page's clip lists. It's handed in rather than imported so this file doesn't own a
  * private copy of the truth, and it's read as `state.clips` on every pass rather than captured once:
- * the page *replaces* that array when it adopts the server's collection or clears the queue.
+ * the page *replaces* that array when it adopts the server's lists or empties them.
  *
  * `storage` is `sessionStorage`: it remembers whether the "Done this session" section was left open,
  * so a reload puts it back the way the user had it. It's handed in rather than reached for directly so
@@ -159,7 +159,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // ---- the error banner ----
   //
   // The status line is a running commentary, so it's the wrong home for anything that has to outlive
-  // the next sentence: "the server refused your collection" is still true a minute later, and a size
+  // the next sentence: "the server refused your queue" is still true a minute later, and a size
   // probe finishing must not erase it. Problems are keyed, so two independent ones (a write that
   // didn't land, a queue over the ceiling) can't clear each other — the banner shows the first one
   // still open and disappears when the last one closes.
@@ -348,9 +348,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   const rows = new Map();
 
   /** Called whenever the *user* changes the grid — a tick, a removal, select-all. */
-  let collectionChanged = () => {};
-  function onCollectionChange(listener) {
-    collectionChanged = listener;
+  let queueChanged = () => {};
+  function onQueueChange(listener) {
+    queueChanged = listener;
   }
 
   /** Called when the user asks for one refused clip's link again. */
@@ -476,7 +476,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
         state.clips = state.clips.filter((other) => other !== clip);
         render();
         // Named rather than "structure" so the page knows this one is the server's to undo too.
-        collectionChanged("remove", clip);
+        queueChanged("remove", clip);
         return;
       }
       doneAction("remove", clip);
@@ -512,7 +512,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       // `syncSelection`. An untick that leaves other clips ticked spends it on nothing.
       if (!value) untickJustHappened = true;
       syncSelection();
-      collectionChanged("selection", [clip]);
+      queueChanged("selection", [clip]);
     };
     checkbox.onchange = () => setSelected(checkbox.checked);
     return checkbox;
@@ -981,7 +981,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * expired signed link — and the clip stays "calculating" so a later pass is asked again. Passing
    * true (the default) closes the clip out for good, which is right for the answers that *are*
    * final: a stated size, a stated zero, or a clip we've given up on linking. Without the split, a
-   * probe that failed would settle the clip at 0 and the collection's total would stay short with
+   * probe that failed would settle the clip at 0 and the queue's total would stay short with
    * nothing left to retry it.
    */
   function setClipSize(clip, bytes, settled = true) {
@@ -1004,7 +1004,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     syncSelection();
     // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one
     // patch, not a thousand.
-    if (changed.length) collectionChanged("selection", changed);
+    if (changed.length) queueChanged("selection", changed);
   }
 
   // ---- the title filter ----
@@ -1239,7 +1239,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       // An emptied list is collapsed again, so a clear doesn't leave a big open hole where the last
       // session's saves were listed — and reopening it later can't show rows from before the clear.
       // Only on a real non-empty→empty transition (`doneDrawn > 0`): at boot the list is empty before
-      // the collection has been read, and collapsing then would throw away an "open" the user left.
+      // the queue has been read, and collapsing then would throw away an "open" the user left.
       if (doneOpen && doneDrawn > 0) setDoneOpen(false);
       doneDirty = true;
       doneDrawn = 0;
@@ -1468,7 +1468,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     resetFilter,
     resetPage,
     revealGrid,
-    onCollectionChange,
+    onQueueChange,
     onLinkAskAgain,
     onRetryDownload,
     onDoneAction,

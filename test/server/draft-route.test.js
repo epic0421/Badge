@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 
 import { createRoutes } from "../../src/router.js";
-import { createCollectionHandler } from "../../src/routes/collection.js";
-import { createCollectionStore } from "../../src/collection/store.js";
+import { createQueueHandler } from "../../src/routes/queue.js";
+import { createQueueStore } from "../../src/queue/store.js";
 import { MAX_DRAFT_BYTES, getDraft, resetDraft, handleDraft, handleDraftStatus } from "../../src/routes/draft.js";
 import { checkAccess } from "../../src/http/access.js";
 import { sendError } from "../../src/http/helpers.js";
@@ -14,11 +14,11 @@ import { sendError } from "../../src/http/helpers.js";
 // truncates, and the fact that a new instance holds nothing — which is what "a restart empties the
 // draft" means.
 //
-// Like collection-route.test.js, this file imports router.js and the handlers by name, so a typo in
+// Like queue-route.test.js, this file imports router.js and the handlers by name, so a typo in
 // either leaves the suite red rather than green-with-a-server-that-won't-boot.
 
 /**
- * A server whose only real routes are `/draft` and `/collection`, behind the same access gate
+ * A server whose only real routes are `/draft` and /queue, behind the same access gate
  * server.js runs — so a cross-site `PUT` is refused by the pipeline a browser actually hits.
  */
 async function startServer() {
@@ -41,7 +41,7 @@ async function startServer() {
     handleLinksCancel: notReached,
     handleDraft,
     handleDraftStatus,
-    handleCollection: createCollectionHandler({ store: createCollectionStore() }),
+    handleQueue: createQueueHandler({ store: createQueueStore() }),
     serveStatic: notReached,
   });
 
@@ -237,16 +237,16 @@ test("a cross-site page cannot write the draft", async () => {
   }
 });
 
-test("clearing the collection leaves the draft alone", async () => {
+test("clearing the queue leaves the draft alone", async () => {
   // Two different buttons, two different things. "Clear queue" empties the queue and leaves the done
   // list; only "Clear text" touches the box.
   resetDraft();
   const server = await startServer();
   try {
     await server.call("PUT", "/draft", { text: "https://medal.tv/u/someone" });
-    await server.call("POST", "/collection", { op: "add", clips: [{ link: "https://medal.tv/clips/abc" }] });
+    await server.call("POST", "/queue", { op: "add", clips: [{ link: "https://medal.tv/clips/abc" }] });
 
-    const cleared = await server.call("DELETE", "/collection");
+    const cleared = await server.call("DELETE", "/queue");
     assert.deepEqual(cleared.json, { clips: [], done: [] });
     assert.equal((await server.call("GET", "/draft")).json.text, "https://medal.tv/u/someone");
   } finally {

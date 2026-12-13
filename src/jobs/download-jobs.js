@@ -26,7 +26,7 @@ import { SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
 import { runPool } from "../utils/concurrency.js";
 import { buildFilename } from "../../shared/filename.js";
 import { resolveTimeZone } from "../../shared/timezone.js";
-import { collectionStore } from "../collection/store.js";
+import { queueStore } from "../queue/store.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
@@ -271,7 +271,7 @@ async function runTask(job, task, dir) {
     // it — so the server moves it itself, and a queue re-read later already shows the clip in the
     // done list rather than still waiting. A clip the user removed from the queue mid-batch is simply
     // not found, which is the right answer: a card they threw away isn't this server's to put back.
-    collectionStore.markSaved(clip.link, task.savedAs, task.savedAt);
+    queueStore.markSaved(clip.link, task.savedAs, task.savedAt);
     // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
     // long batch, which is otherwise invisible from outside a container.
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
@@ -286,7 +286,7 @@ async function runTask(job, task, dir) {
       // The same fact, on the queued card as it happens. A failed clip stays in the queue — "retry"
       // is pressing Download again — so the mark is what tells a reload, or a tab that wasn't here,
       // that this clip has already been tried and what went wrong.
-      collectionStore.markFailed(clip.link, error.message, task.failedAt);
+      queueStore.markFailed(clip.link, error.message, task.failedAt);
       log.warn("clip failed", {
         job: job.id,
         index,

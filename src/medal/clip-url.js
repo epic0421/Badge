@@ -122,7 +122,7 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
  *
  * A url Medal has already handed over is reused while its own signature still holds, and a clip
  * being resolved right now by someone else is waited on rather than bought again (see
- * ./url-cache.js), which is what makes a re-resolve of a collection the user already looked at
+ * ./url-cache.js), which is what makes a re-resolve of a queue the user already looked at
  * nearly free. `useCache: false` skips both and pays for the page again — the caller retrying a
  * failed download wants a *different* url, and handing it back the one that just failed, or the
  * one someone else is mid-way through fetching, is useless.

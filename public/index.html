@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/controls.css">
-  <link rel="stylesheet" href="/css/collection.css">
+  <link rel="stylesheet" href="/css/queue.css">
   <link rel="stylesheet" href="/css/filter.css">
   <link rel="stylesheet" href="/css/pager.css">
   <link rel="stylesheet" href="/css/filename.css">
@@ -83,7 +83,7 @@
       </div>
     </section>
 
-    <section class="panel collection" id="queue" aria-label="Queue">
+    <section class="panel queue" id="queue" aria-label="Queue">
       <!--
         The queue's status area, at the top of the panel and *not* pinned: it used to stick while you
         scrolled, on the theory the button that starts the work should always be reachable. It cost a
@@ -217,7 +217,7 @@
         <span class="cell cell-state">State</span>
         <!--
           Empty, and it can be: the last column is a fixed width (see the grid template in
-          collection.css), so the header's Size and State sit over the rows' whatever a row's action
+          queue.css), so the header's Size and State sit over the rows' whatever a row's action
           cell holds. It used to be `auto`, which meant the header had to carry an invisible copy of a
           row's buttons to reserve the space — and it still got it wrong for any row with an extra one.
         -->

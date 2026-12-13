@@ -7,12 +7,12 @@ import { startSizePass } from "../../public/js/app/sizes.js";
 // What's worth pinning here is the two ways this differs from the other jobs the page follows.
 //
 // First, there is no cancel. A size pass is not something the user asked for by name, and "Clear
-// collection" stops it on the server — so the only thing a page can do is stop drawing it, and a page
+// queue" stops it on the server — so the only thing a page can do is stop drawing it, and a page
 // that got cleared must not leave the pass running by accident *or* stop a pass another tab started.
 //
 // Second, a pass that has nothing to do is an ordinary answer rather than a failure. A page asks for
 // sizes on every load, and treating "nothing owed" as an error would put a message on the page for a
-// collection that's already fully sized.
+// queue that's already fully sized.
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -85,7 +85,7 @@ test("a pass with nothing owed is an ordinary answer, not an error", async () =>
   const { restore } = stubFetch(() => json({ message: "No clips need a size." }, 400));
   try {
     const end = await startSizePass({ timer: frozenTimer() }).promise;
-    assert.equal(end.status, "idle", "so the page says nothing about a collection that's already sized");
+    assert.equal(end.status, "idle", "so the page says nothing about a queue that's already sized");
   } finally {
     restore();
   }

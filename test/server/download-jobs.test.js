@@ -28,7 +28,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-jobs-data-")
 const { handleDownload, handleDownloadStatus, handleDownloadCancel } = await import("../../src/routes/download.js");
 // The queue the save moves cards out of itself. It's the module singleton (the same one `runTask`
 // writes into), and it's purely in memory — nothing here can touch a real data folder.
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -554,8 +554,8 @@ test("a finished save moves the clip from the queue to the done list, with no pa
   await withCdn(videoCdn(), async (server) => {
     // The queue the user is looking at, spelled the way a profile link spells it. The save reports
     // the clip with the bare /clips/ form, so this also pins the id-matching across the two.
-    collectionStore.reset();
-    collectionStore.addClips([
+    queueStore.reset();
+    queueStore.addClips([
       { link: "https://medal.tv/games/rl/clips/aaa", title: "one", selected: true },
       { link: "https://medal.tv/clips/zzz", title: "not in this batch", selected: true },
     ]);
@@ -563,16 +563,16 @@ test("a finished save moves the clip from the queue to the done list, with no pa
     const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
     await finish(server, job);
 
-    const saved = collectionStore.getDone().find((c) => c.link.endsWith("/clips/aaa"));
+    const saved = queueStore.getDone().find((c) => c.link.endsWith("/clips/aaa"));
     assert.ok(saved, "the server moved the card out of the queue as the file landed");
     assert.equal(saved.savedAs, "one.mp4", "under the name it actually wrote");
     assert.ok(Number.isFinite(Date.parse(saved.savedAt)), "and it stamped when");
     assert.deepEqual(
-      collectionStore.get().map((c) => c.link),
+      queueStore.get().map((c) => c.link),
       ["https://medal.tv/clips/zzz"],
       "the queue is only what's left — the saved clip is gone from it",
     );
-    collectionStore.reset();
+    queueStore.reset();
   });
 });
 
@@ -580,16 +580,16 @@ test("a clip the user removed from the queue mid-batch is not put back", async (
   // The batch reports the clip as saved, because the file really is on disk, but the card the user
   // threw away is not this server's to resurrect.
   await withCdn(videoCdn(), async (server) => {
-    collectionStore.reset();
-    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "one", selected: true }]);
+    queueStore.reset();
+    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "one", selected: true }]);
 
     const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
-    collectionStore.removeClips(["https://medal.tv/clips/aaa"]);
+    queueStore.removeClips(["https://medal.tv/clips/aaa"]);
     await finish(server, job);
 
-    assert.deepEqual(collectionStore.get(), [], "nothing came back into the queue");
-    assert.deepEqual(collectionStore.getDone(), [], "and nothing was added to the done list");
-    collectionStore.reset();
+    assert.deepEqual(queueStore.get(), [], "nothing came back into the queue");
+    assert.deepEqual(queueStore.getDone(), [], "and nothing was added to the done list");
+    queueStore.reset();
   });
 });
 
@@ -597,25 +597,25 @@ test("a failed clip stays in the queue", async () => {
   // "Retry" is pressing Download again, so a failure has to leave the clip where the next press can
   // see it. Nothing is moved, nothing is marked.
   await withCdn(brokenCdn(), async (server) => {
-    collectionStore.reset();
-    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "gone", selected: true }]);
+    queueStore.reset();
+    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "gone", selected: true }]);
 
     const { job } = await start(server, [clip({ title: "gone", link: "https://medal.tv/clips/aaa", url: clipUrl("aaa") })]);
     const final = await finish(server, job);
 
     assert.equal(final.failed, 1);
-    assert.equal(collectionStore.get().length, 1, "still queued");
-    assert.equal(collectionStore.get()[0].savedAs, "", "and unmarked");
-    assert.deepEqual(collectionStore.getDone(), []);
-    collectionStore.reset();
+    assert.equal(queueStore.get().length, 1, "still queued");
+    assert.equal(queueStore.get()[0].savedAs, "", "and unmarked");
+    assert.deepEqual(queueStore.getDone(), []);
+    queueStore.reset();
   });
 });
 
 test("a cancelled save leaves the queue where it was", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
-    collectionStore.reset();
-    collectionStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
+    queueStore.reset();
+    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
 
     const { job } = await start(server, [clip({ title: "stopped", link: "https://medal.tv/clips/aaa" })]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
@@ -623,9 +623,9 @@ test("a cancelled save leaves the queue where it was", async () => {
     gate.release();
     await finish(server, job);
 
-    assert.equal(collectionStore.get().length, 1, "a clip discarded mid-write is still owed a download");
-    assert.equal(collectionStore.get()[0].savedAs, "");
-    assert.deepEqual(collectionStore.getDone(), []);
-    collectionStore.reset();
+    assert.equal(queueStore.get().length, 1, "a clip discarded mid-write is still owed a download");
+    assert.equal(queueStore.get()[0].savedAs, "");
+    assert.deepEqual(queueStore.getDone(), []);
+    queueStore.reset();
   });
 });

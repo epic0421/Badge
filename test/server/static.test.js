@@ -182,7 +182,7 @@ test("content-length on the page is the length of the body actually sent", async
 });
 
 test("every other file forbids inline scripts entirely", async () => {
-  for (const pathname of ["/js/main.js", "/css/collection.css", "/shared/medal-links.js"]) {
+  for (const pathname of ["/js/main.js", "/css/queue.css", "/shared/medal-links.js"]) {
     const res = await get(pathname);
     const csp = res.headers["content-security-policy"];
     assert.equal(csp.includes("unsafe-inline"), false, `${pathname} must not allow inline scripts`);

@@ -20,13 +20,13 @@
 // A size pass writes its answer into the stored grid and marks the clip settled, which is what stops
 // the next pass asking again. A 403 or 404 from an expired signed link is not "this clip is 0 bytes"
 // — its body is a few hundred bytes of error page, and a size read off that would leave the
-// collection's total permanently short with nothing left to retry it. So a probe that never got a
+// queue's total permanently short with nothing left to retry it. So a probe that never got a
 // file answers `null`, and the caller leaves the clip owed.
 
 import { fetchVideo } from "./client.js";
 
 // The CDN occasionally kills a concurrent HTTP/2 probe stream ("NGHTTP2_INTERNAL_ERROR"),
-// and a swallowed failure would silently count that clip as 0 bytes and leave the collection
+// and a swallowed failure would silently count that clip as 0 bytes and leave the queue
 // total short. Probes are one byte, so retrying is nearly free — two extra tries almost
 // always lands the size.
 const PROBE_ATTEMPTS = 3;

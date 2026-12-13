@@ -1,5 +1,5 @@
 /* The queue's filter: the search box and the row of state chips beside it. The chips themselves are
-   styled in collection.css, next to the badges they select for. */
+   styled in queue.css, next to the badges they select for. */
 
 .filter-row { position: relative; display: flex; align-items: center; }
 .filter-icon {

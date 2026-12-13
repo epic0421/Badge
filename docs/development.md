@@ -19,7 +19,7 @@ A good test here is named for the behaviour rather than the function, and says w
 without it — the same rule the comments follow. The browser tests import the DOM-free modules
 directly and inject their collaborators (`fetchImpl`, `timer`, `now`), so the timing failures can be
 driven from a fake clock instead of waiting on a real one. That includes the two long-running flows
-(`app/fetch-flow.js`, `app/save-flow.js`), the queue's write scheduler (`app/collection.js`) and the links box's draft sync (`app/draft.js`): each
+(`app/fetch-flow.js`, `app/save-flow.js`), the queue's write scheduler (`app/queue.js`) and the links box's draft sync (`app/draft.js`): each
 is a factory that takes the page's controls as arguments, so a test hands in fakes and drives the
 whole flow. `main.js` and `ui/render.js` are the two files a test can't import — they need the import
 map and a live DOM (`render.js` is a factory now, so the DOM lookup at least happens on demand rather
@@ -56,7 +56,7 @@ shared/
   filename.js            the parts, the date formats, the validity rules, and buildFilename — same reason
   timezone.js            a clip's calendar fields in a named IANA zone, via Intl — same reason
   filename-limit.js      the 255-byte path-component limit — same reason
-  collection-limit.js    the 5,000-clip cap over queue + done list — same reason
+  queue-limit.js         the 5,000-clip cap over queue + done list — same reason
   link-walk-limits.js    how far one link walk or lookup may go — same reason
   grid-insert.js         where new clips land in the queue — same reason
 
@@ -71,7 +71,7 @@ src/                     the server
     links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
     resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
-    collection.js        GET/POST/DELETE /collection (the queue and done list; changes by operation)
+    queue.js             GET/POST/DELETE /queue (the queue and done list; changes by operation)
     draft.js             GET/PUT /draft (the links box's text, one string in memory)
     filename-settings.js GET/PUT /filename-settings (the filename template, the one thing on disk)
 
@@ -79,7 +79,7 @@ src/                     the server
     filename-settings.js the filename template in memory and in settings.json: validate on write,
                          atomic write, corrupt file moved aside, defaults when nothing is stored
 
-  collection/            the queue the page works on, held in the server's memory
+  queue/                 the queue the page works on, held in the server's memory
     cards.js             the one shape a clip takes when handed back to a page, and its limits
     store.js             the queue and the done list, in memory: add, remove, tick, sizes, requeue,
                          mark saved/failed, empty the queue, empty the done list, and the card cap
@@ -129,7 +129,7 @@ public/                  what the browser loads
   css/                   styles, one file per area (base.css first, responsive.css last)
     base.css             design tokens, reset, page shell, masthead, footer
     controls.css         panels, the links box, buttons, the "more" menu
-    collection.css       the sticky action bar, state chips, the rows (the queue and the done list
+    queue.css            the sticky action bar, state chips, the rows (the queue and the done list
                          share them), the bulk bar, the finished card, empty state
     filter.css           title filter and the state chips
     pager.css            pagination under a list (both pagers share the markup)
@@ -147,7 +147,7 @@ public/                  what the browser loads
                          watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
-      collection.js      reads the server's two lists and sends the operations that change them,
+      queue.js           reads the server's two lists and sends the operations that change them,
                          and decides when they go out (a tick at once, sizes batched, both retried)
       draft.js           the links box's text, kept on the server: the debounce, the byte cap, and
                          when to refuse to overwrite the box
@@ -171,8 +171,8 @@ public/                  what the browser loads
       filter.js          title matching for the queue's filter box
       format.js          formatBytes, formatDate
       http.js            one JSON request, and the three ways it can fail
-      job-poll.js         the loop that asks a server-side job how it's going, and the three ways it stops
-      job-watch.js        the idle page's slower ask: did another tab start a save?
+      job-poll.js        the loop that asks a server-side job how it's going, and the three ways it stops
+      job-watch.js       the idle page's slower ask: did another tab start a save?
       job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
       tab-bridge.js      tells sibling tabs the queue, the draft or the filename template changed, so
                          they re-read it

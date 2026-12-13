@@ -366,7 +366,7 @@ function buildDownloadEntries(clips) {
  * The fields that describe *work this page is doing* are still left out on purpose. `sizeQueued` would
  * claim a probe this page never started, and `linkWaiting` would claim a walk this page never asked for —
  * so a card whose link is still missing says "getting link…" only once the new page has actually
- * started one (see `restoreCollection`).
+ * started one (see `restoreQueue`).
  */
 export function clipFromCard(card) {
   return {
@@ -381,7 +381,7 @@ export function clipFromCard(card) {
     // A batch's cards carry their position in the batch, which is also the key the snapshot's
     // `active` list uses. Carrying it across is what lets a row show its own byte count: the page
     // can only match "clip 7 is at 40%" to a clip if the clip knows it is number 7. A stored
-    // collection card has no index, and gets no field.
+    // stored card has no index, and gets no field.
     ...(Number.isInteger(card.index) ? { index: card.index } : {}),
     // A card that came back with a size has already been asked; a card with none is still open, which
     // is what keeps the summary's "+" meaning something real rather than being permanently on.
@@ -397,7 +397,7 @@ export function clipFromCard(card) {
     // second tab never learns the batch happened at all.
     ...(card.failed ? { failed: true, failedAt: card.failedAt ?? "", failedMessage: card.failedMessage ?? "" } : {}),
     // A save job's work list is by definition the clips the user chose, so a card from one is always
-    // selected — those cards carry no `selected` field. A stored collection card does, and it's the
+    // selected — those cards carry no `selected` field. A card from the stored lists does, and it's the
     // user's own ticking that has to come back.
     selected: card.selected !== false,
   };

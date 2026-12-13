@@ -16,7 +16,7 @@ process.env.DATA_DIR = STATE_DIR;
 
 const { handleSizes, handleSizesStatus, handleSizesCancel } = await import("../../src/routes/sizes.js");
 const { resetSizeJobs } = await import("../../src/jobs/size-jobs.js");
-const { collectionStore } = await import("../../src/collection/store.js");
+const { queueStore } = await import("../../src/queue/store.js");
 
 const link = (id) => `https://medal.tv/clips/${id}`;
 const url = (id) => `https://cdn.medal.tv/mediac/${id}.mp4?auth=exp=9999999999~hmac=abc`;
@@ -102,9 +102,9 @@ const body = (text) => JSON.parse(text);
  */
 async function withSizes(ids, stub, run) {
   resetSizeJobs();
-  collectionStore.reset();
+  queueStore.reset();
   if (ids.length) {
-    collectionStore.addClips(ids.map((id) => ({ link: link(id), title: `clip ${id}`, url: url(id) })));
+    queueStore.addClips(ids.map((id) => ({ link: link(id), title: `clip ${id}`, url: url(id) })));
   }
   const active = stub || stubCdn();
   const server = await startServer();
@@ -151,8 +151,8 @@ test("a POST answers 202 with the pass's snapshot, and polling to the end report
     const snap = await drain(server, started.job);
     assert.deepEqual({ running: snap.running, total: snap.total, done: snap.done }, { running: false, total: 2, done: 2 });
     // The point of the whole exercise: the sizes are in the stored grid, not only in the answer.
-    assert.deepEqual(collectionStore.get().map((card) => card.size), [2_048, 2_048]);
-    assert.ok(collectionStore.get().every((card) => card.probed === true));
+    assert.deepEqual(queueStore.get().map((card) => card.size), [2_048, 2_048]);
+    assert.ok(queueStore.get().every((card) => card.probed === true));
   });
 });
 
@@ -163,7 +163,7 @@ test("a POST naming links narrows the pass to those clips", async () => {
 
     const snap = await drain(server, started.job);
     assert.deepEqual(snap.sizes, [{ link: link("bbb"), size: 2_048, probed: true }]);
-    const untouched = collectionStore.get().find((card) => clipIdOf(card.link) === "aaa");
+    const untouched = queueStore.get().find((card) => clipIdOf(card.link) === "aaa");
     assert.equal(untouched.probed, false, "the clip that wasn't named is still owed a size");
     assert.equal(untouched.size, 0);
   });

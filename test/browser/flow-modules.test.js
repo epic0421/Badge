@@ -87,7 +87,7 @@ test("a Download press stamps each clip with its position in the batch", async (
       store,
       grid: { flushPending: async () => {} },
       selectedClips: () => clips,
-      adoptStoredCollection: async () => {},
+      adoptStoredQueue: async () => {},
     });
     await save.startSave(clips);
   } finally {

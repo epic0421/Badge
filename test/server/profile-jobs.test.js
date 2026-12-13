@@ -270,7 +270,7 @@ test("each poll is sent only the clips that arrived since the last one", async (
 });
 
 test("once the scrape is over, the whole list is sent regardless of `seen`", async () => {
-  // Finishing is the moment the order becomes the one the collection is meant to read, so a page
+  // Finishing is the moment the order becomes the one the queue is meant to read, so a page
   // holding 120 clips in arrival order has to be handed the sorted list rather than the last page.
   const medal = fakeMedal({ holdFromOffset: 120 });
   await withMedal(medal, async (server) => {

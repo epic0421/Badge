@@ -19,7 +19,7 @@
 // wrong shape for a thousand.
 
 import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
-import { MAX_CARDS } from "../collection/store.js";
+import { MAX_CARDS } from "../queue/store.js";
 import { cancelLinkJob, findJob, runningJob, snapshotPayload, startLinkJob } from "../jobs/link-jobs.js";
 
 // A walk covers at most the whole grid, so the largest list the page can build is the largest grid

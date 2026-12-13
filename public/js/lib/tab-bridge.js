@@ -1,7 +1,7 @@
 // @ts-check
 // Tells this browser's other tabs that something they can see changed, so they re-read it.
 //
-// The queue and the links-box draft both live on the server (see ../../../src/collection/store.js and
+// The queue and the links-box draft both live on the server (see ../../../src/queue/store.js and
 // ../../../src/routes/draft.js), which is what makes a reload and a duplicated tab show the same
 // thing. But the server has no way to speak *back* to the tabs that didn't make the request: a tick in
 // one tab reaches the store and stops there, and every other tab would show a queue that's a step
@@ -25,12 +25,12 @@ export const TAB_CHANNEL = "badge.tabs";
  * @param {{
  *   channel?: string,
  *   broadcast?: (new (name: string) => BroadcastChannel) | undefined,
- *   onCollection?: () => void,
+ *   onQueue?: () => void,
  *   onDraft?: () => void,
  *   onFilename?: () => void,
  * }} [options]
  */
-export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onCollection = () => {}, onDraft = () => {}, onFilename = () => {} } = {}) {
+export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onQueue = () => {}, onDraft = () => {}, onFilename = () => {} } = {}) {
   /** @type {BroadcastChannel | null} */
   let bus = null;
 
@@ -46,7 +46,7 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
     try {
       bus = new broadcast(channel);
       bus.onmessage = (event) => {
-        if (event?.data?.type === "collection") onCollection();
+        if (event?.data?.type === "queue") onQueue();
         if (event?.data?.type === "draft") onDraft();
         if (event?.data?.type === "filename") onFilename();
       };
@@ -59,8 +59,8 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
 
   return {
     /** Says "the queue changed, come and look" — to this browser's tabs only. */
-    announceCollection() {
-      announce("collection");
+    announceQueue() {
+      announce("queue");
     },
     /**
      * Says "the links box changed, come and look" — to this browser's tabs only.
@@ -76,7 +76,7 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
     /**
      * Says "the filename template changed, come and look" — to this browser's tabs only.
      *
-     * A third type rather than a reuse of "collection", because the three are adopted by three
+     * A third type rather than a reuse of "queue", because the three are adopted by three
      * different pieces of code and a tab that heard "something changed" would have to ask which.
      * Unlike the draft, nothing here has to be polite: the panel holds no half-finished edit, so a
      * sibling always adopts.
