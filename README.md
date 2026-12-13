@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/favicon.svg" alt="Badge logo" width="96" height="96" />
+  <img src="public/assets/favicon.svg" alt="Badge logo" width="96" height="96" />
 </div>
 
 # Badge

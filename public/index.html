@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Badge</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/controls.css">
   <link rel="stylesheet" href="/css/collection.css">
@@ -25,7 +25,7 @@
   <div class="app">
     <header class="masthead">
       <div class="brand">
-        <img class="brand-mark" src="/favicon.svg" width="32" height="32" alt="" />
+        <img class="brand-mark" src="/assets/favicon.svg" width="32" height="32" alt="" />
         <h1>Badge</h1>
         <p class="tagline">Grab your Medal.tv clips in one go — batch downloads, no watermarks, straight from your browser.</p>
       </div>
@@ -59,9 +59,10 @@
 
     <section class="panel add-panel" id="add-panel" aria-label="Add links">
       <!--
-        Two looks, one panel. Full (the default): a label, a two-row box and the two buttons. Large
-        (both lists empty): a five-row box with examples under it, because there's nothing else on the
-        page to look at.
+        Two looks, one panel. Full (the default): a label, the box and the two buttons. Large (both
+        lists empty): the same box with examples under it, because there's nothing else on the page to
+        look at. The box is five rows tall either way — it used to fold to two once a queue appeared,
+        which just read as the box shrinking on its own.
 
         A running job used to fold the box into a single line. It didn't earn that: the box is the
         place a second paste goes while the first is still arriving, and taking it away mid-job meant
@@ -69,7 +70,7 @@
       -->
       <div id="add-full" class="add-full">
         <label class="field-label" id="links-label" for="links">Paste clip links or a profile</label>
-        <textarea id="links" rows="2" placeholder="https://medal.tv/u/username&#10;https://medal.tv/clips/…" spellcheck="false" autocomplete="off"></textarea>
+        <textarea id="links" rows="5" placeholder="https://medal.tv/u/username&#10;https://medal.tv/clips/…" spellcheck="false" autocomplete="off"></textarea>
         <div class="add-actions">
           <button id="clear-text-button" class="btn ghost" type="button">Clear text</button>
           <button id="add-button" class="btn primary" type="button" disabled>
@@ -84,70 +85,68 @@
 
     <section class="panel collection" id="queue" aria-label="Queue">
       <!--
-        The queue's one status area, pinned to the *top* of the panel: the list scrolls under it, so
-        the count, the sentence and the button that starts the work are all where you're looking when
-        you need them. The wrapper is opaque and page-coloured so rows pass under a surface rather than
-        through a hole in the page.
+        The queue's status area, at the top of the panel and *not* pinned: it used to stick while you
+        scrolled, on the theory the button that starts the work should always be reachable. It cost a
+        page-coloured band over the list and a stacking level to fight the drawer with, and the count
+        and the sentence it kept in view were the parts you never needed mid-scroll.
       -->
-      <div class="action-bar-wrap">
-        <div id="action-bar" class="action-bar">
-          <div class="action-bar-head">
-            <h2 id="queue-heading">Queue</h2>
-            <p id="summary" class="summary-line"></p>
-            <p id="status" class="status" role="status" aria-live="polite"></p>
-          </div>
-          <div class="action-bar-controls">
-            <!--
-              Clear queue sits to the left of the button that starts the work, and it is a button
-              rather than an item behind a "more" menu: it's the one queue-wide action besides the
-              download itself, and hiding it behind an icon meant two presses and a guess to do
-              something you can see you want to do.
-            -->
-            <button id="clear-queue-button" class="btn ghost" type="button">
-              <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-              </svg>
-              <span>Clear queue</span>
-            </button>
-            <button id="download-button" class="btn primary" type="button" disabled>
-              <svg class="icon" id="download-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
-              </svg>
-              <svg class="icon" id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-              </svg>
-              <span id="download-label">Download</span>
-            </button>
-            <!--
-              The control for a job you can watch filling the list. It's in the bar rather than beside
-              the links box because the bar is what's showing the count the job is changing.
-            -->
-            <button id="cancel-lookup-button" class="btn danger" type="button" hidden>
-              <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-              </svg>
-              <span>Cancel lookup</span>
-            </button>
-          </div>
-          <!--
-            The bar's own line of detail about the job the track is measuring. The status line above it
-            is a running commentary that a size probe or a filter hint can overwrite; this caption
-            belongs to the bar and is only ever written by whoever owns the bar, so a profile read can
-            say "312 of about 540 links looked up" for as long as that's true.
-          -->
-          <div id="progress" class="progress" hidden>
-            <p id="progress-caption" class="progress-caption"></p>
-            <div class="progress-line">
-              <div class="progress-track">
-                <div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
-              </div>
-              <span id="progress-percent" class="progress-percent"></span>
-            </div>
-          </div>
-          <p id="template-line" class="template-line">
-            <span id="template-text"></span><span class="template-sep" aria-hidden="true"> · </span><button id="template-edit-button" class="link-button" type="button">Change this in Settings</button>
-          </p>
+      <div id="action-bar" class="action-bar">
+        <div class="action-bar-head">
+          <h2 id="queue-heading">Queue</h2>
+          <p id="summary" class="summary-line"></p>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
         </div>
+        <div class="action-bar-controls">
+          <!--
+            Clear queue sits to the left of the button that starts the work, and it is a button
+            rather than an item behind a "more" menu: it's the one queue-wide action besides the
+            download itself, and hiding it behind an icon meant two presses and a guess to do
+            something you can see you want to do.
+          -->
+          <button id="clear-queue-button" class="btn ghost" type="button">
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+            </svg>
+            <span>Clear queue</span>
+          </button>
+          <button id="download-button" class="btn primary" type="button" disabled>
+            <svg class="icon" id="download-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
+            </svg>
+            <svg class="icon" id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+            </svg>
+            <span id="download-label">Download</span>
+          </button>
+          <!--
+            The control for a job you can watch filling the list. It's in the bar rather than beside
+            the links box because the bar is what's showing the count the job is changing.
+          -->
+          <button id="cancel-lookup-button" class="btn danger" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+            </svg>
+            <span>Cancel lookup</span>
+          </button>
+        </div>
+        <!--
+          The bar's own line of detail about the job the track is measuring. The status line above it
+          is a running commentary that a size probe or a filter hint can overwrite; this caption
+          belongs to the bar and is only ever written by whoever owns the bar, so a profile read can
+          say "312 of about 540 links looked up" for as long as that's true.
+        -->
+        <div id="progress" class="progress" hidden>
+          <p id="progress-caption" class="progress-caption"></p>
+          <div class="progress-line">
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+            </div>
+            <span id="progress-percent" class="progress-percent"></span>
+          </div>
+        </div>
+        <p id="template-line" class="template-line">
+          <span id="template-text"></span><span class="template-sep" aria-hidden="true"> · </span><button id="template-edit-button" class="link-button" type="button">Change this in Settings</button>
+        </p>
       </div>
 
       <div id="filters" class="filters">
@@ -206,14 +205,12 @@
         <span class="cell cell-size">Size</span>
         <span class="cell cell-state">State</span>
         <!--
-          Invisible, and it has to be: the last column is `auto`, so an empty one here would hand its
-          width back to the title column and slide Size and State left of the columns they name. This
-          is the queue row's action content — one square button — so the header's grid is the rows'
-          grid. See .cell-action-spacer in collection.css.
+          Empty, and it can be: the last column is a fixed width (see the grid template in
+          collection.css), so the header's Size and State sit over the rows' whatever a row's action
+          cell holds. It used to be `auto`, which meant the header had to carry an invisible copy of a
+          row's buttons to reserve the space — and it still got it wrong for any row with an extra one.
         -->
-        <span class="cell cell-action cell-action-spacer" aria-hidden="true">
-          <span class="row-actions"><span class="row-action"></span></span>
-        </span>
+        <span class="cell cell-action" aria-hidden="true"></span>
       </div>
 
       <div id="clips" class="rows" hidden></div>
@@ -292,11 +289,8 @@
             <span class="cell cell-title">Title</span>
             <span class="cell cell-size">Size</span>
             <span class="cell cell-state">State</span>
-            <!-- The done row's action content: "Download again" beside the square. Same reason as the
-                 queue header's spacer — see .cell-action-spacer in collection.css. -->
-            <span class="cell cell-action cell-action-spacer" aria-hidden="true">
-              <span class="row-actions"><span class="row-again">Download again</span><span class="row-action"></span></span>
-            </span>
+            <!-- Empty for the same reason as the queue header's: the last column is a fixed width. -->
+            <span class="cell cell-action" aria-hidden="true"></span>
           </div>
           <div id="done-list" class="rows"></div>
           <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>

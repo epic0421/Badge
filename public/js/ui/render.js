@@ -1,4 +1,4 @@
-// Everything that touches the page: the rows, the sticky action bar, the chips, the two pagers, the
+// Everything that touches the page: the rows, the action bar, the chips, the two pagers, the
 // empty/finished states and the one status line.
 //
 // This is a factory, not a module of singletons. Everything it owns — the element handles, the row
@@ -303,6 +303,17 @@ export function createRenderer({ state }) {
   /** Indices the running batch has in flight, as `index -> { bytes, total }`, filled by setSaveState. */
   let activeTasks = new Map();
 
+  /**
+   * The downloading clips the last snapshot left on screen, as a sorted index key.
+   *
+   * The list leads with whatever's downloading, so the moment a clip starts or stops fetching the rows
+   * have to be *reordered* — and only `render()` rebuilds the DOM in the new order; `repaintRows()`
+   * updates each row where it already sits. This remembers the in-flight set so a snapshot that merely
+   * moves a byte counter redraws in place, and only one that changes *which* clips are in flight pays
+   * for a rebuild.
+   */
+  let downloadingKey = "";
+
   function clipState(clip) {
     if (clip.failed === true) return "failed";
     if (typeof clip.index === "number" && activeTasks.has(clip.index)) return "downloading";
@@ -598,7 +609,15 @@ export function createRenderer({ state }) {
   }
 
   function visibleClips() {
-    return state.clips.filter((clip) => matchesChip(clip) && matchesFilter(clip, filterTerms));
+    const shown = state.clips.filter((clip) => matchesChip(clip) && matchesFilter(clip, filterTerms));
+    // A clip the batch is fetching right now leads the list. The byte count a user is watching is the
+    // thing they went looking for, and a long queue left it on whatever page its position happened to
+    // fall on — so a batch that started at the top of a 300-clip queue scrolled out of sight entirely.
+    // Everything else keeps the order the queue already had: two stable filters, not a sort, so a
+    // re-render never shuffles the clips that aren't moving.
+    const fetching = shown.filter((clip) => clipState(clip) === "downloading");
+    if (fetching.length === 0) return shown;
+    return fetching.concat(shown.filter((clip) => clipState(clip) !== "downloading"));
   }
 
   function stateCounts() {
@@ -770,23 +789,16 @@ export function createRenderer({ state }) {
    * "full" otherwise. A running job used to fold the box into a single line so the queue would stay
    * where it was; that traded the one place a second paste goes for the duration of the job, which is
    * exactly when a queue is long enough to want another batch queued behind it.
+   *
+   * The shape only moves the spacing now. The box used to be five rows on an empty page and two over a
+   * queue, but the fold read as the box shrinking on its own the moment a clip landed — and the box's
+   * height is set inline (it grows to fit what's typed), so an inline height didn't follow the new
+   * `rows` and the box could end up smaller than either shape's default. It's five rows always.
    */
   function setAddMode(mode) {
     const large = mode === "large";
     elements.addPanel.classList.toggle("large", large);
     elements.addFull.hidden = false;
-    // Five rows when the box is the biggest thing on the page, two when there's a queue under it to
-    // read. `rows` is a property, not an attribute, so it costs no style and no reflow of anything else.
-    //
-    // Returns whether the row count actually moved. The box's height is set inline by the page (it
-    // grows to fit what's typed), and an inline height doesn't follow `rows` — so a caller that
-    // changed the row count has to be told to re-measure, or the box keeps the height the *other*
-    // shape gave it. That's the bug this reports: fetch a profile on an empty page and the box stayed
-    // five rows tall over a queue that wanted two.
-    const rows = large ? 5 : 2;
-    const changed = elements.linksBox.rows !== rows;
-    elements.linksBox.rows = rows;
-    return changed;
   }
 
   /**
@@ -803,8 +815,19 @@ export function createRenderer({ state }) {
    */
   function setSaveState({ total = 0, done = 0, failed = 0, active = [], bytesDone = 0, bytesTotal = 0 } = {}) {
     activeTasks = new Map(active.map((task) => [task.index, task]));
-    repaintRows();
-    renderChips(stateCounts());
+    // The list leads with whatever's downloading, so a snapshot that changes *which* clips are in
+    // flight has to rebuild the rows in their new order; one that only moves a byte counter redraws
+    // them where they sit. The in-flight set is exactly the set of downloading clips, so its sorted
+    // indices are a cheap fingerprint of "did the order change?".
+    const key = [...activeTasks.keys()].sort((a, b) => a - b).join(",");
+    if (key !== downloadingKey) {
+      downloadingKey = key;
+      // `render()` redraws the rows in their new order and, through `updateSummary`, the chips too.
+      render();
+    } else {
+      repaintRows();
+      renderChips(stateCounts());
+    }
 
     if (!total) return;
     const parts = [`Downloading ${done + failed} of ${total}`];

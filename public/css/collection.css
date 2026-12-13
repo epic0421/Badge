@@ -1,28 +1,13 @@
-/* The queue: the sticky action bar, the state chips, the rows (queue and done share them), the
+/* The queue: the action bar, the state chips, the rows (queue and done share them), the
    empty/finished states, the bulk bar and the "Done this session" record. The filter box and the two
    pagers have their own files; the settings drawer lives in filename.css. */
 
-/* ---- the sticky action bar ----
+/* ---- the action bar ----
 
-   `top: 0` on a child inside a wrapper, rather than on the bar itself: the wrapper is what reserves
-   the space in the flow and carries the page-coloured background, so rows scrolling past go *under* a
-   surface instead of through a gap in the panel. The bar keeps the panel's own padding inside it.
-
-   The wrapper also needs the panel's own radius and a matching clip: it's page-coloured and it sits
-   over the panel's top corners, so without them a square block of `--bg` paints across the round
-   corner of the panel it lives in. `overflow: clip` (rather than `hidden`) gets the rounded corners
-   without creating a scroll container, which would otherwise trap the rows' focus rings. */
-.action-bar-wrap {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: var(--bg);
-  /* The panel's border-radius, so the wrapper doesn't square off the corner of the panel it sits in. */
-  margin: -1.25rem -1.25rem 0;
-  padding: 0.75rem 1.25rem 0.5rem;
-  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
-  overflow: clip;
-}
+   It used to be wrapped in a page-coloured band that stuck to the top of the viewport while the list
+   scrolled under it. The band needed a stacking level above the rows and a radius to match the panel's
+   corners, and the drawer had to be raised above it — all so a count and a button stayed in view
+   during a scroll they weren't being watched from. It scrolls away with the page now. */
 .action-bar {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -109,14 +94,21 @@
    One grid template, shared by the header row and every row in both lists, so the columns line up
    across the queue and the record and there is exactly one function that builds a row. The first
    column is the tick box; the done list leaves it empty rather than dropping it, because dropping a
-   column would make the two lists' rows sit at different x's. The last column is `auto` rather than a
-   fixed width because a queue row holds one square button and a done row holds a word and a square
-   button: every column before it is fixed, so both lists still line up on the left and on the numbers. */
+   column would make the two lists' rows sit at different x's. Every column but the title is a fixed
+   width, so the header's labels sit over the values they name no matter what a row's action cell holds. */
 /* The thumbnail column is 84px for a 76px thumb: the extra is the air between the thumb and the title,
    which a column cut to the thumb's own width left at nothing. The tick column gets its air from
-   `.cell-select`'s right padding instead, because that column is wider than the box it holds. */
+   `.cell-select`'s right padding instead, because that column is wider than the box it holds.
+
+   The last column is a fixed 10.5rem rather than `auto`. `auto` sized it to whatever a row put there,
+   and that varies *within* a list: a clip Medal refused a link for carries "Ask again" beside the
+   remove button, 82px wider than the button alone. Since the title is the flexible column, that width
+   came out of the title and slid the row's Size and State (and the badge in them) left of the header's
+   — so the header's labels sat over nothing, and a plain row and an "Ask again" row didn't even line up
+   with each other. One fixed width, sized for the widest content any row puts there ("Download again"
+   beside the remove button), and every column lines up. */
 .list-head,
-.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem auto; align-items: center; }
+.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem; align-items: center; }
 .list-head {
   margin-top: 0.9rem;
   /* 1px, not the rows' 0.35rem: a row's grid is inset by its own 1px border, and the header's cells
@@ -135,21 +127,6 @@
 .list-head > .cell { display: flex; align-items: center; min-width: 0; padding: 0 0.35rem; }
 .list-head > .cell-select { justify-content: center; padding-left: 0.5rem; }
 .list-head > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
-/* The last column is `auto`, so it sizes to its content — and a header's is empty. Left empty, the
-   header's Size and State columns sit a whole button's width left of the ones they name, because the
-   narrower last column hands that space back to the flexible title column.
-   So each header carries an invisible copy of the row's action content, built from the same classes:
-   it reserves exactly the width that content takes, with no magic number to keep in step. `visibility`
-   rather than `display: none` because it has to occupy the space to reserve it. */
-.cell-action-spacer {
-  visibility: hidden;
-  pointer-events: none;
-  /* The header is uppercase and letterspaced, and that inherits — "DOWNLOAD AGAIN" is wider than the
-     "Download again" it's standing in for, which would push the spacer's own width into the columns
-     to its left. */
-  text-transform: none;
-  letter-spacing: normal;
-}
 /* Size and State read left, like Clip and Title. The numbers in the rows under them stay right-aligned
    so they still compare by magnitude. */
 .list-head > .cell-size,
@@ -309,6 +286,10 @@
 .row-again:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
 .row-again:disabled { opacity: 0.45; cursor: not-allowed; }
 .row-actions { display: flex; align-items: center; gap: 0.3rem; }
+/* A little more air between the remove button and whatever sits to its left. The shared `.row-actions`
+   gap is what separates the action buttons from each other, and the X read as crowded against the
+   word button beside it; the extra goes on the X alone rather than widening the gap for every pair. */
+.row-action { margin-left: 0.35rem; }
 
 /* A downloading row carries its own 4px bar along its bottom edge, so the row you're watching and the
    number in the bar agree without your eye travelling between them. */
