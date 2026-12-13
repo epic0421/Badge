@@ -31,7 +31,7 @@ const pad2 = (/** @type {number} */ number) => String(number).padStart(2, "0");
  *
  * @param {string} text
  */
-const clean = (text) =>
+export const clean = (text) =>
   text
     .replace(/\s+/g, "-")
     .replace(/[^\p{L}\p{N}\p{M}-]/gu, "")

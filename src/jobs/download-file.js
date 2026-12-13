@@ -24,6 +24,7 @@ import { OUTPUT_DIR, TIMEZONE } from "../config.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { writeClipToDisk } from "../cdn/stream.js";
 import { realVideoUrl } from "../medal/clip-url.js";
+import { clean } from "../../shared/filename.js";
 import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
@@ -114,6 +115,51 @@ export async function batchOutputDir(timeZone) {
 function fetchStamp(date, timeZone) {
   const p = zonedParts(date, resolveTimeZone(timeZone, TIMEZONE));
   return `${p.year}-${p.month}-${p.day}_${p.hour}.${p.minute}.${p.second}`;
+}
+
+/**
+ * The per-profile subfolders inside a batch's dated folder, keyed by clip index.
+ *
+ * A batch that spans several profiles — the usual result of ticking clips from more than one page —
+ * used to drop every file into one dated folder, where the only thing telling two people's clips
+ * apart was the uploader buried in each filename. So when a batch carries more than one uploader,
+ * each uploader's clips get their own folder under the dated one. A single-profile batch (or one
+ * where nothing carries an uploader) keeps the flat layout: a lone folder for one profile is just a
+ * folder nobody asked to open.
+ *
+ * The name is the uploader run through the same `clean` the filename's Uploader part uses, so the
+ * folder reads like the file inside it; two uploaders that clean to the same name get `_1`, `_2` so
+ * one never files over another's. A clip with no uploader in a multi-profile batch isn't attributable
+ * to any profile, so it stays in the dated folder itself rather than in a folder of guesses.
+ *
+ * Returns an empty Map when the batch shouldn't be split, which is what lets the caller treat "no
+ * subfolder" and "one flat folder" as the same case.
+ */
+export function profileDirs(clips) {
+  const uploaders = new Set();
+  for (const clip of clips) {
+    const uploader = String(clip.username ?? "").trim();
+    if (uploader) uploaders.add(uploader);
+  }
+  // One profile (or none): nothing to split.
+  if (uploaders.size <= 1) return new Map();
+
+  const used = new Set();
+  const nameFor = new Map();
+  for (const uploader of uploaders) {
+    const base = clean(uploader) || "unknown";
+    let name = base;
+    for (let n = 1; used.has(name.toLowerCase()); n += 1) name = `${base}_${n}`;
+    used.add(name.toLowerCase());
+    nameFor.set(uploader, name);
+  }
+
+  const dirs = new Map();
+  for (const [index, clip] of clips.entries()) {
+    const uploader = String(clip.username ?? "").trim();
+    if (uploader) dirs.set(index, nameFor.get(uploader));
+  }
+  return dirs;
 }
 
 /**
