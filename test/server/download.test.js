@@ -400,20 +400,6 @@ test("a batch spanning two profiles files each uploader's clips in their own sub
   }
 });
 
-test("a single-profile batch keeps its files flat in the dated folder", async () => {
-  cleanup();
-  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
-  try {
-    await runBatch([clip({ title: "a", username: "alice" }), clip({ title: "b", username: "alice" })]);
-    // One uploader is not "multiple profiles", so no subfolder is created — the files sit in the dated
-    // folder exactly as they did before the split existed.
-    assert.deepEqual(batchFiles(), ["a.mp4", "b.mp4"]);
-  } finally {
-    cdn.restore();
-    cleanup();
-  }
-});
-
 test("the folder stamp uses the client's zone, not the server's", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));

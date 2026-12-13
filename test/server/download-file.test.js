@@ -198,16 +198,12 @@ test("a clip field can't escape the output folder", () => {
 
 // ---- profileDirs ----
 
-test("a single-profile batch is not split into subfolders", () => {
+test("a batch that isn't multi-profile is not split into subfolders", () => {
   // One uploader is the common case, and a folder holding one profile's files is just a folder nobody
-  // asked to open. The dated folder itself is the layout.
-  const dirs = profileDirs([{ username: "alice" }, { username: "alice" }]);
-  assert.equal(dirs.size, 0);
-});
-
-test("a batch with no uploader at all is not split", () => {
-  const dirs = profileDirs([{ username: "" }, { title: "no uploader field" }]);
-  assert.equal(dirs.size, 0);
+  // asked to open; a batch where nothing carries an uploader isn't attributable to anyone either. Both
+  // keep the dated folder itself as the layout.
+  assert.equal(profileDirs([{ username: "alice" }, { username: "alice" }]).size, 0, "one uploader");
+  assert.equal(profileDirs([{ username: "" }, { title: "no uploader field" }]).size, 0, "no uploader at all");
 });
 
 test("a multi-profile batch gives each uploader their own subfolder", () => {
