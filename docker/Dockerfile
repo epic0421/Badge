@@ -42,10 +42,11 @@ ENV HOST=0.0.0.0
 # repository's ./downloads folder here.
 ENV OUTPUT_DIR=/data/downloads
 
-# Where the server keeps its own state — the clip grid (see src/collection/store.js). Separate from
-# OUTPUT_DIR so clearing your clips doesn't clear the grid on screen, or vice versa. The root is
-# read-only, so the Compose files bind-mount ./state here; it must be writable by the same uid as
-# OUTPUT_DIR.
+# Where the server keeps its own files — today just `settings.json`, the filename template. The clip
+# queue is *not* there; it's held in memory, and a restart empties it (see src/collection/store.js).
+# Separate from OUTPUT_DIR so clearing your clips doesn't change what new ones are called, or vice
+# versa. The root is read-only, so the Compose files bind-mount ./state here; it must be writable by
+# the same uid as OUTPUT_DIR.
 ENV DATA_DIR=/data/state
 
 # Run as the image's built-in unprivileged `node` user (uid/gid 1000).
