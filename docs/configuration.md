@@ -12,49 +12,54 @@ docker compose up
 ```
 
 Omitting a variable is how you take a default. Leaving it *empty* is not the same thing, and for
-five of them it's a startup error: `PORT`, `HOST`, `ALLOWED_HOSTS`, `USER_AGENT` and `TZ` abort with a
-message naming the variable. A blank there is a half-edited file, not a choice — and a container that
-comes up with a blank `PORT` or `USER_AGENT` looks healthy while refusing every request, which is far
-slower to diagnose than a process that exits and says why. Delete the line instead of emptying it.
+four of them it's a startup error: `PORT`, `HOST`, `ALLOWED_HOSTS` and `TZ` abort with a message
+naming the variable. A blank there is a half-edited file, not a choice — and a container that comes
+up with a blank `PORT` looks healthy while refusing every request, which is far slower to diagnose
+than a process that exits and says why. Delete the line instead of emptying it. `USER_AGENT` is the
+one exception: a blank one falls back to the default user-agent, so emptying it is a harmless way to
+ask for the default.
 
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
 
 Rows are in alphabetical order. The "In `.env.example`" column shows how each setting appears in the
-example file: ✅ a live line, or 💬 commented out with its default (uncomment to change).
+example file: ✅ a live line, 💬 commented out with its default (uncomment to change), or ❌ left out
+because the image already sets it to a value the container needs.
 
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
 | `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
 | `BUFFER_BYTES` | `50331648` (48 MB) | 💬 | Ceiling on pieces downloaded but not yet handed to the browser. |
 | `CDN_CONNECTIONS` | `8` | 💬 | Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). |
-| `DATA_DIR` | `<app>/data` | 💬 | Where the server keeps its own files, separate from the clips. Today that's one file, `settings.json`, holding the filename template the Settings drawer edits; it survives a restart, unlike the queue and the links box's draft, which are held in memory. Separate from `OUTPUT_DIR` so clearing your clips doesn't touch the server's own files, or vice versa. The Docker image sets this to `/data/state`, bind-mounted from `docker/state` on the host. |
+| `DATA_DIR` | `<app>/data` | ❌ | Where the server keeps its own files, separate from the clips. Today that's one file, `settings.json`, holding the filename template the Settings drawer edits; it survives a restart, unlike the queue and the links box's draft, which are held in memory. Separate from `OUTPUT_DIR` so clearing your clips doesn't touch the server's own files, or vice versa. The Docker image sets this to `/data/state`, bind-mounted from `docker/state` on the host. |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | 💬 | Where a page that failed to parse is written. |
 | `FETCH_TIMEOUT_MS` | `20000` | 💬 | How long Medal may take to answer before a request gives up. |
-| `HOST` | `127.0.0.1` | 💬 | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
+| `HOST` | `127.0.0.1` | ❌ | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
 | `LOG_LEVEL` | `info` | 💬 | How much the server logs. See [Logging](#logging). |
 | `LOOKAHEAD` | `8` | 💬 | How many byte-range pieces of one clip are fetched ahead of the browser. |
-| `OUTPUT_DIR` | `<app>/downloads` | 💬 | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
+| `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `PORT` | `21475` | ✅ | Port to listen on. |
 | `SAVE_CONCURRENCY` | `4` | 💬 | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
 | `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it uses for file dates and the batch folder stamp when the browser sends no timezone name. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
-| `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
+| `USER_AGENT` | desktop Chrome | 💬 | The `User-Agent` sent to Medal. |
 
 Three more values appear in `.env` but are never read by the app, so they aren't in the table above:
 `PUID` and `PGID` are Docker build args that renumber the image's `node` user (see
 [Deployment](deployment.md#running-as-your-own-user)). `BIND_ADDRESS` is the one of the three that
 `.env.example` ships as a real line, above `PORT`: it is interpolated into the Compose `ports:` line
 and decides which host interface the port is published on, which is what keeps Badge to your own
-machine when it's `127.0.0.1`. The `ports:` line defaults it to `127.0.0.1` (and `PORT` to `21475`),
-so a missing or half-edited `.env` comes up loopback-only rather than publishing on every interface.
-Widen it only behind a reverse proxy with auth; see [Security](security.md#what-this-does-not-do).
+machine when it's `127.0.0.1`. The `ports:` line reads it and `PORT` straight from `.env` with no
+fallback, so a missing `PORT` fails outright while a missing `BIND_ADDRESS` publishes on every
+interface — keep both set. Widen it only behind a reverse proxy with auth; see
+[Security](security.md#what-this-does-not-do).
 
 Compose passes every variable in `.env` to the container, so a setting you add there does reach it
-— and it *overrides* the image's own default. Every setting ships in the example file, the optional
-ones commented out beside their defaults, so changing one is just uncommenting it. Two of them want
-care under Docker: `HOST` and `DATA_DIR` are already set by the image to values the container needs
-(`0.0.0.0` so the published port works, and the bind-mounted `/data/state`), so uncommenting them is
-only for running without Docker — see their notes in `.env.example`.
+— and it *overrides* the image's own default. Every setting the container can use ships in the
+example file, the optional ones commented out beside their defaults, so changing one is just
+uncommenting it. Three are left out entirely — `HOST`, `OUTPUT_DIR` and `DATA_DIR` — because the
+image already sets them to values the container needs (`0.0.0.0` so the published port works, and
+the bind-mounted `/data/downloads` and `/data/state`); uncommenting them only makes sense when
+running without Docker.
 
 ---
 
