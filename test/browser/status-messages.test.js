@@ -269,6 +269,22 @@ test("a failed clip says so on its own row, not only in the summary", () => {
   assert.match(RENDER, /entry\.reason\.setAttribute\("title", clip\.failedMessage \|\| reason\);/);
 });
 
+test("a failed clip's row can be retried on its own", () => {
+  // "Retry N failed" only shows under the Failed chip, so a lone failure in an "All" view had no way
+  // to be retried without taking the whole queue. The row carries its own "Try again", built like
+  // "Ask again" and painted only for a queue row whose last batch failed.
+  assert.match(RENDER, /const retryDownloadBtn = makeElement\("button", "row-again", "Try again"\);/);
+  assert.match(RENDER, /retryDownloadBtn\.onclick = \(\) => retryDownload\(clip\);/);
+  // Painted from the failure flag, and it wins over "Ask again" so the fixed action column never holds
+  // two word buttons at once.
+  assert.match(RENDER, /const retryable = entry\.mode === "queue" && clip\.failed === true;/);
+  assert.match(RENDER, /entry\.retryDownload\.hidden = !retryable;/);
+  assert.match(RENDER, /entry\.retryLink\.hidden = !askable \|\| retryable;/);
+  // The page wires it to a batch that takes just that clip.
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  assert.match(main, /onRetryDownload\(\(clip\) => void save\.startSave\(\[clip\]\)\);/);
+});
+
 test("the row treatment is in the stylesheet the page loads", () => {
   const CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "collection.css"), "utf8");
   assert.match(CSS, /\.row\.failed\b/);
