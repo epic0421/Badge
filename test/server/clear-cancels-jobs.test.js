@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-// "Clear collection" has to stop the jobs that were working for the grid the user just emptied, and
+// "Clear queue" has to stop the jobs that were working for the grid the user just emptied, and
 // it has to be the *server* that does it — a page only ever cancels a job it owns (see `ownsJob` in
 // public/js/lib/job-claim.js), and the tab that started one may be closed, or may be a second tab that
 // never sees the clear.

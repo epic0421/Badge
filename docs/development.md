@@ -82,7 +82,8 @@ src/                     the server
   collection/            the queue the page works on, held in the server's memory
     cards.js             the one shape a clip takes when handed back to a page, and its limits
     store.js             the queue and the done list, in memory: add, remove, tick, sizes, requeue,
-                         mark saved/failed, empty, and the card cap
+                         mark saved/failed, empty the queue, empty the done list (and the saved ids
+                         with it), and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep all five jobs share
@@ -153,8 +154,9 @@ public/                  what the browser loads
       sizes.js           follows the server's size pass and paints each size on its row
 
     ui/                  everything that touches the DOM
-      render.js          createRenderer(): finds the controls, draws the rows (queue and done list),
-                         the chips, the two pagers, the bulk bar, the finished card and the status line
+      render.js          createRenderer(): finds the controls, draws the rows (queue and done list,
+                         both paged at 12), the chips, the two pagers, the bulk bar, the finished
+                         card, the done list's "Clear done list" button and the status line
       settings-drawer.js the Settings dialog: opening, focus trap, Escape and backdrop close
       filename-panel.js  the drawer's file-name section: the tiles, the format menu, the
                          preview, and the status line a failed write puts a message in

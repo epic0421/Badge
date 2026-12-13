@@ -314,7 +314,7 @@ function createJob(links) {
   // behind, and it's what keeps a long paste in paste order rather than in reverse by run.
   job.lastLink = "";
   job.aborted = false;
-  // Set only when the grid this lookup writes into has been emptied ("Clear collection"). `aborted`
+  // Set only when the grid this lookup writes into has been emptied ("Clear queue"). `aborted`
   // means "stop buying more, keep what you have"; `discard` means "what you have is no longer
   // wanted". A Cancel sets the first alone, so a scrape already paid for still lands.
   job.discard = false;
@@ -398,7 +398,7 @@ export function cancelLookupJob(id) {
 /**
  * Stops every running lookup, because the grid they were working for has gone away.
  *
- * "Clear collection" is the caller. A lookup spends a Medal request per link and writes the clips into
+ * "Clear queue" is the caller. A lookup spends a Medal request per link and writes the clips into
  * the stored grid, so once the grid is empty there is nothing left to be useful about it — it is
  * scraping clips the user has just deleted.
  *

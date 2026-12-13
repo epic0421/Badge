@@ -110,7 +110,7 @@ function publishFlags() {
 // ---- Fetching ----
 
 // True while this page is working through one Fetch click — profiles, then the pasted-link lookup.
-// Neither handle covers the gap between them, and the flag is what keeps "Clear collection" disabled
+// Neither handle covers the gap between them, and the flag is what keeps "Clear queue" disabled
 // and the grid from being re-adopted underneath a fetch that's halfway through.
 let fetchInFlight = false;
 // Set by the Cancel button. The fetch's own sequence checks it at each phase boundary, because a
@@ -250,7 +250,7 @@ async function watchScrape(makeHandle, name = "", at = "start") {
     setStatus(`Reading ${label()}… ${ready.count || 0} clips so far`);
     // The page is watching a job now, and the controls have to say so. A page that came back to a
     // read on reload set `profileHandle` but never re-synced, so the button stayed on "Fetch clips"
-    // and "Clear collection" stayed live while a scrape was quietly filling the grid.
+    // and "Clear queue" stayed live while a scrape was quietly filling the grid.
     publishFlags();
   }
 
@@ -1247,7 +1247,7 @@ async function resumeScrape() {
     /**
      * Stops everything the fetch side owns, for good.
      *
-     * "Clear collection" needs this rather than `abortInFlight`: the grid is going away, so a walk
+     * "Clear queue" needs this rather than `abortInFlight`: the grid is going away, so a walk
      * that carries on is spending clip pages on clips that no longer exist, and a page must not keep
      * drawing a job's progress bar for a grid it isn't showing.
      *

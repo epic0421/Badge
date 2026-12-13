@@ -237,7 +237,7 @@ async function resolveOne(link) {
  */
 function record(job, link, url) {
   // Both grid writes below are stamps, not inserts: `stampUrl` and `stampLinkFailed` only touch a
-  // card that is already on the grid, so an answer arriving after "Clear collection" is a no-op
+  // card that is already on the grid, so an answer arriving after "Clear queue" is a no-op
   // rather than a deleted clip being put back. That's why this job needs no `job.discard` check the
   // way the lookup does — but an insert here would, so don't turn a stamp into an add.
   if (url) {
@@ -382,7 +382,7 @@ export function cancelLinkJob(id) {
 /**
  * Stops every running walk, because the grid they were working for has gone away.
  *
- * "Clear collection" is the caller. A walk spends a clip page per clip and writes the answers into
+ * "Clear queue" is the caller. A walk spends a clip page per clip and writes the answers into
  * the stored grid, so once the grid is empty there is nothing left for it to write into and nothing
  * left to be useful about it — it is fetching Medal pages about clips the user has just deleted.
  *

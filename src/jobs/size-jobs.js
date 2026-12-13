@@ -192,7 +192,7 @@ async function probeOne(job, target) {
   // the next load.
   //
   // `stampSizes` only ever updates a card that is already on the grid, so a probe that lands after
-  // "Clear collection" is harmless — the clip it names isn't there any more and the write is a no-op.
+  // "Clear queue" is harmless — the clip it names isn't there any more and the write is a no-op.
   // That's what makes this safe without a `job.discard` check like the lookup's; an insert here would
   // not be, so don't turn a stamp into an add.
   collectionStore.stampSizes([update]);
@@ -302,7 +302,7 @@ export function cancelSizeJob(id) {
 /**
  * Stops every running pass, because the grid it was sizing has gone away.
  *
- * "Clear collection" is the caller. A pass spends a CDN request per clip and writes the answers into
+ * "Clear queue" is the caller. A pass spends a CDN request per clip and writes the answers into
  * the stored grid, so once the grid is empty there is nothing left to be useful about it.
  *
  * It can't be left to the tab that started the pass, which is what the page's Cancel button does: a

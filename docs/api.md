@@ -26,8 +26,8 @@ as `{"error":"…"}`.
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
 | `GET` | `/collection` | The queue and the done list |
-| `POST` | `/collection` | Change them with one operation: add, remove, select, sizes or requeue |
-| `DELETE` | `/collection` | Empty both lists |
+| `POST` | `/collection` | Change them with one operation: add, remove, select, sizes, requeue or clearDone |
+| `DELETE` | `/collection` | Empty the queue, leaving the done list |
 | `GET` | `/draft` | The links box's text |
 | `PUT` | `/draft` | Replace it |
 | `GET` | `/filename-settings` | The filename template the server builds names from |
@@ -685,12 +685,14 @@ they now stand:
 | `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
 | `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
 | `requeue` | `{"link":"…"}` | Moves a saved clip from `done` back onto `clips` |
+| `clearDone` | — | Empties `done`, and forgets which clips have saved |
 
 ```bash
 curl -X POST --data-binary @clips.json http://localhost:21475/collection   # {"op":"add","clips":[…]}
 curl -X POST --data '{"op":"select","updates":[{"link":"https://medal.tv/games/x/clips/abc","selected":false}]}' \
   http://localhost:21475/collection
 curl -X POST --data '{"op":"requeue","link":"https://medal.tv/clips/abc"}' http://localhost:21475/collection
+curl -X POST --data '{"op":"clearDone"}' http://localhost:21475/collection
 ```
 
 There is no whole-queue write, and that's the point. A page sending "this is the queue" forces the server
@@ -708,6 +710,10 @@ doesn't name, so no tab needs to be current to write safely:
 - `requeue` is the page's only way to ask for a saved clip again. It's an operation rather than an
   `add` because the server is the one that knows the clip has saved, and an `add` deliberately refuses
   to re-queue a clip that has.
+- `clearDone` is the done list's own clear, and the only operation that forgets the saved ids. It names
+  no clips, so it carries no payload. Leaving the ids behind would empty the list on screen while the
+  next `add` still skipped every one of those clips, so the two halves go together. It touches nothing
+  on disk, and it stops no jobs: the running jobs write into the queue, which this leaves alone.
 
 Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
 one clip everywhere. `at` is a side rather than an index — an index is a claim about a queue this tab
@@ -720,15 +726,21 @@ is still sitting on `clips`. A clip removed from the queue while the batch ran i
 lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
 pressing **Download** again.
 
-`DELETE` empties **both** lists — and stops any link walk, clip lookup or size pass that's running. Each
+`DELETE` empties the **queue**, leaving `done` and the saved ids alone — and stops any link walk, clip
+lookup or size pass that's running. Each
 of them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into
 the queue, so once the queue is empty every request still to be made is spent on a card that no longer
 exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
 *owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
 all. The server is the only place that knows the queue is gone.
 
-It also forgets which clips have saved, which is the one thing that lets a previously-saved clip be
-queued again. It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` with `""`.
+The done list is left alone because it's the record of what this instance actually wrote, and the one
+button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
+file name is shown. `clearDone` is the operation that empties it, and the one that forgets which clips
+have saved — which is the thing that lets a previously-saved clip be queued again. A restart forgets
+it too, as it forgets everything else in memory.
+
+It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` with `""`.
 
 Two fields are the server's to write, not the page's, because both cost something to rediscover:
 `savedAs`/`savedAt` (and the failure marks), stamped as each file lands or fails, and `url`/`linkFailed`/
@@ -740,7 +752,7 @@ has to clear it before that read.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
 intent, plus a count of what actually happened: `added`/`dropped`, `removed`, `changed`, `stamped`,
-`requeued`. A
+`requeued`, `cleared`. A
 card needs a `link` or a `url` — anything else can't be opened, saved or sized, so it's dropped.
 `selected` is `true` unless sent as `false`, which is what lets a save job's work list (which carries
 no `selected` field at all) round-trip as "these are the clips the user chose".
