@@ -26,6 +26,16 @@
   .masthead .btn.icon-label { width: var(--tap); padding: 0; }
   .masthead .btn.icon-label .button-label { display: none; }
 
+  /* The record's clear does the same thing for the same reason. Beside the heading it shares a line
+     with the count, and a 152px "Clear done list" left too little room — the count wrapped to three
+     lines and the heading row grew to over 140px tall. The trash icon says what it does; the label is
+     still in the button's accessible name. */
+  #clear-done-button { width: var(--tap); padding: 0; }
+  #clear-done-button .button-label { display: none; }
+  /* And the count drops its "cleared when the server restarts" tail here — the hint under the heading
+     already says it, and it's the tail that made the heading wrap. */
+  .done-count-note { display: none; }
+
   /* The bar becomes a stack: heading line, status, then the buttons across the full width.
 
      It can't stay `1fr auto`. "Download 167 clips" and "Clear queue" are 335px of unbreakable label

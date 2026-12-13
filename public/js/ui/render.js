@@ -1102,7 +1102,12 @@ export function createRenderer({ state }) {
     }
     const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
     const size = sizeOf(state.done);
-    elements.doneCount.textContent = `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""} · cleared when the server restarts)`;
+    // Just the numbers. The "cleared when the server restarts" clause lives in its own span beside
+    // this one, so a phone can drop it without taking the count with it.
+    elements.doneCount.textContent = `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""})`;
+    // The button lives on the heading, outside the collapsible body, so it has to be put away by hand:
+    // offering to empty a list you can't see is worse than not offering at all.
+    elements.clearDoneButton.hidden = !doneOpen;
     // A running batch is moving clips into the record as it goes, and the write scheduler refuses a
     // membership change while it owns the grid — so a clear asked for mid-batch could not land. The
     // button says so instead of pressing to nothing.
