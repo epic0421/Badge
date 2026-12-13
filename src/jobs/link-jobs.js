@@ -33,6 +33,8 @@
 import { randomBytes } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
+import { createJobLifecycle } from "./job-lifecycle.js";
+import { drainQueue, stopAtLimit } from "./job-queue.js";
 import { collectionStore } from "../collection/store.js";
 import { clipPageUrl } from "../medal/clip-url.js";
 import { MAX_PARALLEL_URL_LOOKUPS } from "../medal/records.js";
@@ -43,13 +45,18 @@ import { createLogger } from "../log.js";
 
 const log = createLogger("links");
 
-const store = createJobStore({ isRunning: (job) => job.state === "running" });
+const isRunning = (job) => job.state === "running";
+const store = createJobStore({ isRunning });
 
-/**
- * Set once the process has been asked to stop: refuses new walks (see `startLinkJob`) and makes
- * `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
- */
-let shuttingDown = false;
+// The shared shutdown gate: refuses new jobs once the process is stopping, and waits for the
+// running ones to notice. See ./job-lifecycle.js for why that's one place.
+const lifecycle = createJobLifecycle({
+  store,
+  isRunning,
+  cancel: (job) => cancelJob(job.id),
+  log,
+  noun: "link fetches",
+});
 
 /** Whichever walk is running right now, for a `GET /links` with no job id. */
 export function runningJob() {
@@ -136,36 +143,16 @@ function cancelJob(id) {
 /**
  * Works through the job's queue, stamping each answer into the stored grid as it lands.
  *
- * The queue is read through a shared cursor rather than snapshotted, because `appendLinks` extends
- * it while the walk runs: a second tab, or this tab after a reload, adds the clips it's holding
- * without starting a second walk over the ones already in progress.
- *
- * One worker per lookup slot, and the slot count is the one `resolveLinks` uses — both walk the same
- * rate-limited page, so two walkers each at the limit would be double the traffic Medal allows.
+ * The cursor, the two limits and the worker pool are shared with the other queue-shaped jobs (see
+ * ./job-queue.js); what's here is only what one clip is worth.
  */
 async function runWalk(job) {
-  const worker = async () => {
-    while (!job.aborted && !job.stopped) {
-      // Checked before advancing, not after: a worker that finds nothing must leave the cursor where
-      // it is, or a link appended afterwards sits at an index every worker has already stepped over.
-      if (job.cursor >= job.links.length) return;
-      // The count bound is on the *cursor*, not on the length of the queue: a request over the cap is
-      // truncated where it arrives, while this is the guard against a walk that keeps being joined
-      // until it has bought more clip pages than any one job should. Checked before advancing rather
-      // than after so a walk answers exactly the cap and no further.
-      if (job.cursor >= MAX_LINKS_PER_JOB) {
-        stopAtLimit(job, "count");
-        return;
-      }
-      // The time limit is checked here rather than on a timer because a walk has no timer: it's a
-      // handful of workers and nothing else, and a deadline nobody can miss is worth more than one
-      // that has to be cleared on every exit path.
-      if (Date.now() - job.startedAt >= MAX_JOB_MS) {
-        stopAtLimit(job, "time");
-        return;
-      }
-      const link = job.links[job.cursor];
-      job.cursor += 1;
+  const { status, error } = await drainQueue(job, job.links, {
+    // One worker per lookup slot, and the slot count is the one `resolveLinks` uses — both walk the
+    // same rate-limited page, so two walkers each at the limit would be double the traffic Medal
+    // allows.
+    limit: MAX_PARALLEL_URL_LOOKUPS,
+    worker: async (_index, link) => {
       // The grid is asked before the page is, because the grid is what the last walk left behind: a
       // clip it resolved is answered for free, and one it was refused inside the wait isn't worth
       // another clip page yet. Both answers come from the stored card rather than from the caller's
@@ -175,30 +162,14 @@ async function runWalk(job) {
       if (known?.url) record(job, link, known.url);
       else if (known && !linkIsChasable(known)) recordSkipped(job, link);
       else record(job, link, await resolveOne(link));
-    }
-  };
+    },
+    maxCount: MAX_LINKS_PER_JOB,
+    maxMs: MAX_JOB_MS,
+    onStopped: (reason) => stopAtLimit(job, reason, log, "link fetch", job.links.length),
+  });
 
-  try {
-    await Promise.all(Array.from({ length: MAX_PARALLEL_URL_LOOKUPS }, worker));
-    // A cancelled walk has already been closed out; do not resurrect it.
-    if (!job.aborted) finish(job);
-  } catch (error) {
-    if (!job.aborted) fail(job, error?.message || "Link fetch failed.");
-  }
-}
-
-/**
- * Ends a walk that has run into one of its limits, naming the limit.
- *
- * Only the first worker to notice gets to say why: the others are already on their way out through
- * the `job.stopped` check, and letting them overwrite the reason would turn "this walk covered 2 000
- * of your 3 000 clips" into "this walk ran out of time", which is a different sentence to tell the
- * user.
- */
-function stopAtLimit(job, reason) {
-  if (job.stopped) return;
-  job.stopped = reason;
-  log.warn("link fetch hit its limit", { job: job.id, reason, done: job.results.length, total: job.links.length });
+  if (status === "finished") finish(job);
+  else if (status === "failed") fail(job, error);
 }
 
 /**
@@ -320,7 +291,7 @@ export function startLinkJob(links, { force = false } = {}) {
 
   // Asked to stop: a walk started now would be cancelled before it could stamp anything, so refuse
   // it the same way a full server would.
-  if (shuttingDown) {
+  if (lifecycle.isShuttingDown()) {
     log.warn("link fetch refused, server is stopping", { links: wanted.length });
     return { ok: false, reason: "stopping" };
   }
@@ -407,22 +378,12 @@ export function cancelRunningJobs() {
  * just flipping the flag. A walk that ignores the signal is still bounded by the caller's shutdown
  * deadline.
  */
-export async function shutdownJobs() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-
-  const running = [...store.all()].filter((job) => job.state === "running");
-  if (!running.length) return;
-
-  log.info("stopping link fetches for shutdown", { jobs: running.length });
-  for (const job of running) cancelJob(job.id);
-  await Promise.all(running.map((job) => job.settled.catch(() => {})));
-}
+export const shutdownJobs = lifecycle.shutdownJobs;
 
 // Test hook: how many walks are still running. A case that ends while one is in flight would
 // otherwise hand the next case a walk it never asked for.
 export function activeLinkJobCount() {
-  return [...store.all()].filter((job) => job.state === "running").length;
+  return store.activeCount();
 }
 
 // Test hook: forget every job so cases do not leak into each other.

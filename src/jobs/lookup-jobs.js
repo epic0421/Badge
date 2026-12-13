@@ -32,6 +32,8 @@
 import { randomBytes } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
+import { createJobLifecycle } from "./job-lifecycle.js";
+import { drainQueue, stopAtLimit } from "./job-queue.js";
 import { collectionStore, MAX_CARDS } from "../collection/store.js";
 import { scrapeClip } from "../medal/clip.js";
 import { clipKey } from "../../shared/medal-links.js";
@@ -47,13 +49,18 @@ const MAX_PARALLEL_SCRAPES = 20;
 // A paste is bounded by the grid it's being added to. Anything past that couldn't be stored anyway.
 const MAX_LINKS_PER_JOB = MAX_CARDS;
 
-const store = createJobStore({ isRunning: (job) => job.state === "running" });
+const isRunning = (job) => job.state === "running";
+const store = createJobStore({ isRunning });
 
-/**
- * Set once the process has been asked to stop: refuses new lookups (see `startLookupJob`) and makes
- * `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
- */
-let shuttingDown = false;
+// The shared shutdown gate: refuses new jobs once the process is stopping, and waits for the
+// running ones to notice. See ./job-lifecycle.js for why that's one place.
+const lifecycle = createJobLifecycle({
+  store,
+  isRunning,
+  cancel: (job) => cancelJob(job.id),
+  log,
+  noun: "clip lookups",
+});
 
 /** Whichever lookup is running right now, for a `GET /lookup` with no job id. */
 export function runningJob() {
@@ -143,61 +150,26 @@ function cancelJob(id, { discard = false } = {}) {
 /**
  * Works through the job's queue, storing each clip into the grid as it lands.
  *
- * The queue is read through a shared cursor rather than snapshotted, because `appendLinks` extends it
- * while the lookup runs: a second tab, or this tab after a reload, adds the links it's holding without
- * starting a second scrape over the ones already in progress.
+ * The cursor, the two limits and the worker pool are shared with the other queue-shaped jobs (see
+ * ./job-queue.js); what's here is only what one link is worth, and the reorder buffer that keeps a
+ * paste arriving in the order it was pasted.
  */
 async function runLookup(job) {
-  const worker = async () => {
-    while (!job.aborted && !job.stopped) {
-      // Checked before advancing, not after: a worker that finds nothing must leave the cursor where
-      // it is, or a link appended afterwards sits at an index every worker has already stepped over.
-      if (job.cursor >= job.links.length) return;
-      // The count bound is on the *cursor*, not on the length of the queue: a paste over the cap is
-      // truncated by the grid's own cap and reported from there, while this is the guard against a
-      // lookup that keeps being joined until it has bought more Medal pages than any one job should.
-      if (job.cursor >= MAX_LINKS_PER_JOB) {
-        stopAtLimit(job, "count");
-        return;
-      }
-      // The time limit is checked here rather than on a timer because a lookup has no timer: it's a
-      // handful of workers and nothing else, and a deadline nobody can miss is worth more than one
-      // that has to be cleared on every exit path.
-      if (Date.now() - job.startedAt >= MAX_JOB_MS) {
-        stopAtLimit(job, "time");
-        return;
-      }
-      const index = job.cursor;
-      job.cursor += 1;
-      await answerOne(job, index, job.links[index]);
-    }
-  };
+  const { status, error } = await drainQueue(job, job.links, {
+    limit: MAX_PARALLEL_SCRAPES,
+    worker: (index, link) => answerOne(job, index, link),
+    maxCount: MAX_LINKS_PER_JOB,
+    maxMs: MAX_JOB_MS,
+    onStopped: (reason) => stopAtLimit(job, reason, log, "lookup", job.links.length),
+  });
 
-  try {
-    await Promise.all(Array.from({ length: MAX_PARALLEL_SCRAPES }, worker));
-    // Whatever is still sitting in the reorder buffer is answered but couldn't be flushed in order —
-    // a cancelled lookup, or one that stopped at a limit. It goes out to pages anyway: the work is
-    // paid for, and a page that never hears about it can't explain the clips it's missing.
-    flushBuffer(job, true);
-    // A cancelled lookup has already been closed out; do not resurrect it.
-    if (!job.aborted) finish(job);
-  } catch (error) {
-    if (!job.aborted) fail(job, error?.message || "Clip lookup failed.");
-  }
-}
+  // Whatever is still sitting in the reorder buffer is answered but couldn't be flushed in order —
+  // a cancelled lookup, or one that stopped at a limit. It goes out to pages anyway: the work is
+  // paid for, and a page that never hears about it can't explain the clips it's missing.
+  if (status !== "failed") flushBuffer(job, true);
 
-/**
- * Ends a lookup that has run into one of its limits, naming the limit.
- *
- * Only the first worker to notice gets to say why: the others are already on their way out through
- * the `job.stopped` check, and letting them overwrite the reason would turn "this lookup covered 2 000
- * of your 3 000 links" into "this lookup ran out of time", which is a different sentence to tell the
- * user.
- */
-function stopAtLimit(job, reason) {
-  if (job.stopped) return;
-  job.stopped = reason;
-  log.warn("lookup hit its limit", { job: job.id, reason, done: job.results.length, total: job.links.length });
+  if (status === "finished") finish(job);
+  else if (status === "failed") fail(job, error);
 }
 
 /**
@@ -340,7 +312,7 @@ export function startLookupJob(links) {
 
   // Asked to stop: a lookup started now would be cancelled before it could store anything, so refuse
   // it the same way a full server would.
-  if (shuttingDown) {
+  if (lifecycle.isShuttingDown()) {
     log.warn("lookup refused, server is stopping", { links: wanted.length });
     return { ok: false, reason: "stopping" };
   }
@@ -425,22 +397,12 @@ export function cancelRunningJobs() {
  * runs to the end of that fetch — so this waits on the lookup's own promise rather than just flipping
  * the flag. A lookup that ignores the signal is still bounded by the caller's shutdown deadline.
  */
-export async function shutdownJobs() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-
-  const running = [...store.all()].filter((job) => job.state === "running");
-  if (!running.length) return;
-
-  log.info("stopping clip lookups for shutdown", { jobs: running.length });
-  for (const job of running) cancelJob(job.id);
-  await Promise.all(running.map((job) => job.settled.catch(() => {})));
-}
+export const shutdownJobs = lifecycle.shutdownJobs;
 
 // Test hook: how many lookups are still running. A case that ends while one is in flight would
 // otherwise hand the next case a lookup it never asked for.
 export function activeLookupJobCount() {
-  return [...store.all()].filter((job) => job.state === "running").length;
+  return store.activeCount();
 }
 
 // Test hook: forget every job so cases do not leak into each other.

@@ -25,6 +25,8 @@
 import { randomBytes } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
+import { createJobLifecycle } from "./job-lifecycle.js";
+import { drainQueue, stopAtLimit } from "./job-queue.js";
 import { collectionStore } from "../collection/store.js";
 import { probeSize } from "../cdn/size.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
@@ -38,13 +40,18 @@ const log = createLogger("sizes");
 // wider than anything that fetches a Medal page. It's the number the old `POST /sizes` used.
 const MAX_PARALLEL_PROBES = 32;
 
-const store = createJobStore({ isRunning: (job) => job.state === "running" });
+const isRunning = (job) => job.state === "running";
+const store = createJobStore({ isRunning });
 
-/**
- * Set once the process has been asked to stop: refuses new jobs (see `startSizeJob`) and makes
- * `shutdownJobs` idempotent, so a second SIGTERM doesn't restart the wait.
- */
-let shuttingDown = false;
+// The shared shutdown gate: refuses new jobs once the process is stopping, and waits for the
+// running ones to notice. See ./job-lifecycle.js for why that's one place.
+const lifecycle = createJobLifecycle({
+  store,
+  isRunning,
+  cancel: (job) => cancelSizeJob(job.id),
+  log,
+  noun: "size passes",
+});
 
 /** Whichever size job is running right now, for a `GET /sizes` with no job id. */
 export function runningJob() {
@@ -121,49 +128,19 @@ function cancelJob(id) {
 /**
  * Works through the job's queue, storing each size into the grid as it lands.
  *
- * The queue is read through a shared cursor rather than snapshotted, because `appendLinks` extends it
- * while the job runs: a link that lands late, or a second tab, adds its clip without starting a second
- * pass over the ones already in progress.
+ * The cursor, the time limit and the worker pool are shared with the other queue-shaped jobs (see
+ * ./job-queue.js); what's here is only what one probe is worth.
  */
 async function runJob(job) {
-  const worker = async () => {
-    while (!job.aborted && !job.stopped) {
-      // Checked before advancing, not after: a worker that finds nothing must leave the cursor where
-      // it is, or a link appended afterwards sits at an index every worker has already stepped over.
-      if (job.cursor >= job.queue.length) return;
-      // The time limit is checked here rather than on a timer because the job has no timer: it's a
-      // handful of workers and nothing else, and a deadline nobody can miss is worth more than one that
-      // has to be cleared on every exit path.
-      if (Date.now() - job.startedAt >= MAX_JOB_MS) {
-        stopAtLimit(job, "time");
-        return;
-      }
-      const index = job.cursor;
-      job.cursor += 1;
-      await probeOne(job, job.queue[index]);
-    }
-  };
+  const { status, error } = await drainQueue(job, job.queue, {
+    limit: MAX_PARALLEL_PROBES,
+    worker: (_index, target) => probeOne(job, target),
+    maxMs: MAX_JOB_MS,
+    onStopped: (reason) => stopAtLimit(job, reason, log, "size pass", job.queue.length),
+  });
 
-  try {
-    await Promise.all(Array.from({ length: MAX_PARALLEL_PROBES }, worker));
-    // A cancelled job has already been closed out; do not resurrect it.
-    if (!job.aborted) finish(job);
-  } catch (error) {
-    if (!job.aborted) fail(job, error?.message || "Size probing failed.");
-  }
-}
-
-/**
- * Ends a pass that has run into its time limit, naming the limit.
- *
- * Only the first worker to notice gets to say why: the others are already on their way out through the
- * `job.stopped` check, and letting them overwrite the reason would turn "this pass ran out of time"
- * into something else.
- */
-function stopAtLimit(job, reason) {
-  if (job.stopped) return;
-  job.stopped = reason;
-  log.warn("size pass hit its limit", { job: job.id, reason, done: job.results.length, total: job.queue.length });
+  if (status === "finished") finish(job);
+  else if (status === "failed") fail(job, error);
 }
 
 /**
@@ -237,7 +214,7 @@ function createJob(targets) {
 export function startSizeJob(links = null) {
   // Asked to stop: a pass started now would be cancelled before it could store anything, so refuse it
   // the same way a full server would.
-  if (shuttingDown) {
+  if (lifecycle.isShuttingDown()) {
     log.warn("size pass refused, server is stopping");
     return { ok: false, reason: "stopping" };
   }
@@ -325,22 +302,12 @@ export function cancelRunningJobs() {
  * promise rather than just flipping the flag. A pass that ignores the signal is still bounded by the
  * caller's shutdown deadline.
  */
-export async function shutdownJobs() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-
-  const running = [...store.all()].filter((job) => job.state === "running");
-  if (!running.length) return;
-
-  log.info("stopping size passes for shutdown", { jobs: running.length });
-  for (const job of running) cancelSizeJob(job.id);
-  await Promise.all(running.map((job) => job.settled.catch(() => {})));
-}
+export const shutdownJobs = lifecycle.shutdownJobs;
 
 // Test hook: how many passes are still running. A case that ends while one is in flight would
 // otherwise hand the next case a pass it never asked for.
 export function activeSizeJobCount() {
-  return [...store.all()].filter((job) => job.state === "running").length;
+  return store.activeCount();
 }
 
 // Test hook: forget every job so cases do not leak into each other.
