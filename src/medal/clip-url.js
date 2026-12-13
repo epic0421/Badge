@@ -40,7 +40,8 @@ import { isAllowedVideoUrl } from "../cdn/client.js";
 import { fromJsonLd } from "./clip-html.js";
 import { isStandInUrl } from "../../shared/medal-links.js";
 import { API, fetchWithRetry, apiHeaders } from "./guest-session.js";
-import { cachedVideoUrl, rememberVideoUrl } from "./url-cache.js";
+import { cachedVideoUrl, rememberVideoUrl, resolveVideoUrlOnce } from "./url-cache.js";
+import { drainBody } from "../utils/response.js";
 
 /** Medal's share render of a clip: a re-encode, not the file the clip plays from. */
 const SHARE_RENDER = "content-social";
@@ -76,7 +77,7 @@ async function fromRedirect(clipId) {
     });
     const url = response.headers.get("location") ?? "";
     // A redirect we decline to follow still owns a socket; release it either way.
-    await response.body?.cancel().catch(() => {});
+    await drainBody(response);
     return isUsableVideoUrl(url) ? url : "";
   } catch {
     return "";
@@ -119,24 +120,42 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
  * request is nothing — but not for a batch, where it's ~932 requests that answer usefully about
  * 1% of the time (measured: 2 of 197 disguised clips, 0 of 15 on another profile).
  *
- * A url Medal has already handed over is reused while its own signature still holds (see
+ * A url Medal has already handed over is reused while its own signature still holds, and a clip
+ * being resolved right now by someone else is waited on rather than bought again (see
  * ./url-cache.js), which is what makes a re-resolve of a collection the user already looked at
- * nearly free. `useCache: false` skips that and pays for the page again — the caller retrying a
- * failed download wants a *different* url, and handing it back the one that just failed is
- * useless.
+ * nearly free. `useCache: false` skips both and pays for the page again — the caller retrying a
+ * failed download wants a *different* url, and handing it back the one that just failed, or the
+ * one someone else is mid-way through fetching, is useless.
+ *
+ * Joining someone else's run is why the page is asked with `rethrow: true` here too, and the error
+ * is swallowed at *this* level instead: the shared answer has to say whether the page failed or
+ * Medal refused, because the other caller (`clipPageUrl`) tells those apart and must not be handed
+ * a "refused" for what was a dropped connection.
  */
 export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true } = {}) {
   if (!clipId) return "";
-  if (useCache) {
-    const cached = cachedVideoUrl(clipId);
-    if (cached) return cached;
+
+  // The fresh-url path still asks the redirect first: `useCache: false` says "don't hand me what
+  // you already have", not "don't use the cheap endpoint".
+  const ask = async () => {
+    const url = preferRedirect
+      ? (await fromRedirect(clipId)) || (await fromClipPage(clipId, { rethrow: true }))
+      : await fromClipPage(clipId, { rethrow: true });
+    rememberVideoUrl(clipId, url);
+    return url;
+  };
+
+  if (!useCache) {
+    try {
+      return await ask();
+    } catch {
+      return "";
+    }
   }
 
-  const url = preferRedirect
-    ? (await fromRedirect(clipId)) || (await fromClipPage(clipId))
-    : await fromClipPage(clipId);
-
-  rememberVideoUrl(clipId, url);
+  const { url, error } = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
+  // Best-effort, as this function has always been: a page nobody answered is one clip missing.
+  if (error) return "";
   return url;
 }
 
@@ -149,13 +168,27 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  * threw is still worth chasing. Recording the second group as a refusal is what a server restart
  * part way through a profile would do to the tail of a thousand-clip list — the page would mark
  * those cards unavailable and stop asking.
+ *
+ * Like `realVideoUrl`, a page already being fetched for this clip is joined rather than bought
+ * again: the link job and `POST /resolve` walk the same rate-limited page, so a shared page is
+ * one fewer 429 for everyone. The joined answer carries *why* it failed rather than a rejection,
+ * so a "Medal refused" is never turned into a "nobody answered" — or the other way round — by
+ * whichever caller happened to start the request.
  */
 export async function clipPageUrl(clipId) {
   if (!clipId) return "";
-  const cached = cachedVideoUrl(clipId);
-  if (cached) return cached;
 
-  const url = await fromClipPage(clipId, { rethrow: true });
-  rememberVideoUrl(clipId, url);
+  const { url, error } = await resolveVideoUrlOnce(clipId, async () => {
+    const cached = cachedVideoUrl(clipId);
+    if (cached) return cached;
+
+    const fresh = await fromClipPage(clipId, { rethrow: true });
+    rememberVideoUrl(clipId, fresh);
+    return fresh;
+  });
+
+  // A run that never answered rethrows, exactly as this function always has: the walk has to be
+  // able to tell that from Medal's "no".
+  if (error) throw error;
   return url;
 }
