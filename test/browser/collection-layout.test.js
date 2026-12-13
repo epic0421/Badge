@@ -493,6 +493,14 @@ test("the phone row keeps its thumbnail and sub line, and folds only size and st
   assert.doesNotMatch(RESPONSIVE_CSS, /@media \(min-width: 641px\)/, "one breakpoint, not a mirrored pair that can drift");
 });
 
+test("the phone's inline size gets the same text as the Size column", () => {
+  // The phone row has no Size column, so the inline copy is the only size a phone user sees. It was
+  // given the finished number and nothing else, so a clip whose size was still being worked out showed
+  // a blank where the column showed "calculating" — and the number appeared to never arrive.
+  assert.match(RENDER, /const sizeText = size \|\| \(counting \? "calculating" : ""\);\n\s*entry\.sizeEl\.textContent = sizeText;/);
+  assert.match(RENDER, /entry\.inlineSize\.textContent = sizeText;\n\s*entry\.inlineSize\.classList\.toggle\("calculating", counting && !size\);/);
+});
+
 test("the phone bar stacks, and the heading line keeps its width", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   // `1fr auto` is what collapsed the heading: two unbreakable button labels are wider than the panel,
