@@ -32,8 +32,15 @@
   #clear-done-button { width: var(--tap); padding: 0; }
   #clear-done-button .button-label { display: none; }
   /* And the count drops its "cleared when the server restarts" tail here — the hint under the heading
-     already says it, and it's the tail that made the heading wrap. */
-  .done-count-note { display: none; }
+     already says it, and it's the tail that made the heading wrap. The dot in front of it goes with it,
+     or the heading is left ending in a stray separator. */
+  .done-count-note,
+  .done-count-sep { display: none; }
+
+  /* The record panel keeps the shallower block padding it has on the desktop, rather than the queue's
+     1rem: folded, it's a single heading row, and 1rem above and below it is more air than the row needs.
+     `.panel.done` outranks the `.panel` rule above, so it has to be restated here. */
+  .panel.done { padding-block: 0.75rem; }
 
   /* The bar becomes a stack: heading line, status, then the buttons across the full width.
 
