@@ -349,7 +349,9 @@ function reportSizePass(snapshot) {
     if (!answer || typeof answer.link !== "string") continue;
     const clip = clipForLink(answer.link);
     if (!clip) continue;
-    setClipSize(clip, Number(answer.size) || 0);
+    // `probed: false` means the CDN never stated a size, so the clip stays owed: closing it out at 0
+    // would drop the "calculating" hint and the server would never ask again either.
+    setClipSize(clip, Number(answer.size) || 0, answer.probed !== false);
     painted = true;
   }
   // The sizes are already the server's — the job stamped them as it measured them — so there's nothing
