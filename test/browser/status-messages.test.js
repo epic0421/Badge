@@ -131,7 +131,7 @@ test("the summary line counts the failed clips still in the queue", () => {
 test("the Download button names what a press would take", () => {
   // Always a number, because "Download all" over a filtered view was a button that lied: the press
   // took the whole queue while the screen showed a tenth of it.
-  assert.match(RENDER, /elements\.downloadLabel\.textContent = chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`;/);
+  assert.match(RENDER, /elements\.downloadLabel\.textContent =\n\s*\(chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`\) \+ sizeClause;/);
   assert.doesNotMatch(RENDER, /"Download all"/);
   // The word the number counts is on the button too — "Download 279" reads as a version number as
   // easily as a count, and the singular is not "279 clips" with the s quietly missing.

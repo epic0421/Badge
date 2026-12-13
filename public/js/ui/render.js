@@ -793,7 +793,17 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // Below the `saveMode` guard rather than in `updateSummary`, where it used to sit: a batch calls
     // `updateSummary` through the size probes landing under it, and that rewrote "Cancel download"
     // back to a Download label over a batch that was still running.
-    elements.downloadLabel.textContent = chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`;
+    //
+    // The size rides on the button because the button is the press it describes: the count is how many
+    // clips a press takes and the size is how much those clips will write to disk, and both are the
+    // *selected* clips, so the two can't disagree. Like the queue's own total, the size waits until
+    // every selected clip has been counted — a total that's about to grow isn't a total — and stays
+    // hidden when nothing was ever measured, rather than claiming "0 B".
+    const chosenSize = chosen.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
+    const chosenCounting = chosen.some((clip) => !clip.sizeProbed);
+    const sizeClause = chosen.length && !chosenCounting && chosenSize ? ` · ${formatBytes(chosenSize)}` : "";
+    elements.downloadLabel.textContent =
+      (chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`) + sizeClause;
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
     elements.clearQueueButton.disabled = busy || fetching;
     // Telling the user to tick something is the answer to *that* act, not a standing caption under a
