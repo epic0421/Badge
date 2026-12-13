@@ -400,6 +400,9 @@
   /* The card's parts are top-aligned, but the mark is the card's one glyph, not a line of text, so it
      reads better held against the vertical middle of the summary than pinned to its first line. */
   align-self: center;
+  /* A touch more air between the mark and the summary than the shared `gap` gives — the gap also
+     separates the text from the buttons, and only the mark wanted the extra room. */
+  margin-right: 0.35rem;
   border-radius: 999px;
   background: var(--accent-tint);
   border: 1px solid rgba(203, 246, 68, 0.45);
