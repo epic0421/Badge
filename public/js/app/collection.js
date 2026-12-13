@@ -563,7 +563,7 @@ export function createCollectionSync({
     await flushSizes();
   }
 
-  /** Forgets everything waiting. Called by "Clear collection", so a queued add can't resurrect it. */
+  /** Forgets everything waiting. Called by "Clear queue", so a queued add can't resurrect it. */
   function stopPending() {
     if (owedTimer !== null) {
       clearTimeout(owedTimer);

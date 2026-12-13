@@ -259,9 +259,19 @@ writer saw), and has two actions:
   what you want after editing the filename template, or after deleting the file by hand.
 - **Remove** (the × on the row) takes it off the list. The file stays on disk; this only forgets the record.
 
-A clip that saved is never queued again by a re-fetch, even after you remove it from the done list —
-otherwise re-reading a profile you'd half-downloaded would quietly put the saved ones back. Only
-**Clear queue** or a server restart forgets that a clip has been saved.
+Removing a clip from the list does **not** make it eligible to be queued again. The server still
+remembers that it wrote the file, so re-pasting the profile that produced it will skip that clip —
+that's the point, or half-downloading a profile and re-reading it would quietly queue the clips you
+already have. **Download again** makes one clip queueable again; **Clear done list** makes all of them
+queueable again by emptying the record and the memory of it together. A server restart does the same,
+as it does to everything else in memory.
+
+**Clear done list** sits at the right end of the line above the list, and empties it in one press —
+no confirmation, because nothing it can undo is hard to get back: the files stay on disk, and pasting
+the profile again re-queues the clips. It's the other way out of a record that has grown large, since
+the 5,000-card ceiling counts the queue and the done list together, and a list that only shrinks one
+row at a time eventually refuses every new add. It's disabled while a batch is running, because a
+save is still moving clips into the record at that moment.
 
 ### Failed clips
 
@@ -331,9 +341,10 @@ once the queue and the done list together are back under 5,000.
 
 When a save finishes with nothing left ticked, a card appears above the list saying what got saved
 (`23 clips saved · 1 failed · 1.2 GB in total`) and where it went, with **Retry N failed** when the
-queue still holds failures and **Start a new queue** (which clears both lists and puts the cursor back
-in the links box). It's a state rather than a celebration, so it uses the same surface as every other
-panel; it disappears the moment there's something for a **Download** press to act on.
+queue still holds failures and **Start a new queue** (which empties the queue and puts the cursor back
+in the links box, leaving **Done this session** alone). It's a state rather than a celebration, so it
+uses the same surface as every other panel; it disappears the moment there's something for a
+**Download** press to act on.
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the queue comes back with it.

@@ -12,7 +12,7 @@
 // still gets the sizes on its next load, because they're in the grid.
 //
 // There's no cancel here. A size pass is not something the user asked for by name, it costs the CDN
-// small requests rather than Medal pages, and "Clear collection" stops it on the server. So the only
+// small requests rather than Medal pages, and "Clear queue" stops it on the server. So the only
 // thing a caller can do is stop watching (`abandon`), which leaves the pass running.
 //
 // Everything is injectable (`fetchImpl`, `timer`) because the interesting failures are timing

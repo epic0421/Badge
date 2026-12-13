@@ -238,7 +238,7 @@ test("a cross-site page cannot write the draft", async () => {
 });
 
 test("clearing the collection leaves the draft alone", async () => {
-  // Two different buttons, two different things. "Clear collection" empties the queue and the done
+  // Two different buttons, two different things. "Clear queue" empties the queue and leaves the done
   // list; only "Clear text" touches the box.
   resetDraft();
   const server = await startServer();

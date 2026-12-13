@@ -347,8 +347,8 @@ could get that wrong is the moment it matters: mid-batch, from a snapshot it joi
 
 A clip that has been saved is never queued again by an `add`, even after it leaves the done list —
 otherwise re-reading a profile you'd half-downloaded would quietly put the saved ones back on the
-queue. The set of ids that have saved outlives the card; only a clear or a restart forgets it, and
-**Download again** is the one thing that deliberately puts a saved clip back.
+queue. The set of ids that have saved outlives the card; only a server restart or **Clear done list**
+forgets it, and **Download again** is the one thing that deliberately puts a single saved clip back.
 
 Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so
