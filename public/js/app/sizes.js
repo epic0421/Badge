@@ -107,6 +107,59 @@ export function startSizePass({
     });
   }
 
+  // ---- Appends, batched --------------------------------------------------
+  //
+  // A link walk settles a profile's disguised clips in one go — 29 of them on the profile this was
+  // measured on — and each answer used to ask for its own clip's size, which is 29 POSTs in the
+  // same tick to say what one POST could. So an append only records what's owed and schedules one
+  // request for the end of the turn; everything the page learns about in the meantime rides along.
+  //
+  // A microtask rather than a timer: the answers all arrive inside one `onSnapshot`, so the batch
+  // is already complete by the time the turn ends, and waiting on a timer would only delay a clip
+  // whose size the CDN can answer in tens of milliseconds.
+
+  /** Links named since the last flush. */
+  const pending = new Set();
+  /** True when a caller has asked for the whole grid to be re-scanned, which supersedes any list. */
+  let rescan = false;
+  /** The flush already scheduled, so a hundred appends share it. */
+  let flushing = null;
+
+  async function sendPending() {
+    const links = [...pending];
+    const whole = rescan;
+    pending.clear();
+    rescan = false;
+    flushing = null;
+    if (abandoned || (!links.length && !whole)) return;
+
+    const answer = await requestJson(fetchImpl, "/sizes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      // An empty body means "whatever the grid owes", which is a superset of any list the page
+      // could name — so once a re-scan is owed, the list isn't sent.
+      body: JSON.stringify(whole || !links.length ? {} : { links }),
+    });
+    const snapshot = answer?.value;
+    // A different id means the pass this page follows has been forgotten and another one started in
+    // its place. That watch is somebody else's to follow; this page's clips are in it all the same.
+    if (!snapshot || (jobId && snapshot.job !== jobId)) return;
+    accept(snapshot);
+  }
+
+  /**
+   * Queues `links` (or, with `null`, a re-scan of the grid) for the next flush, and resolves once
+   * that flush has been answered.
+   */
+  function append(links) {
+    if (abandoned) return Promise.resolve();
+    if (links === null) rescan = true;
+    else for (const link of links ?? []) pending.add(link);
+    // Assigned before the microtask runs, so every append in the same turn joins this one.
+    flushing ??= Promise.resolve().then(sendPending);
+    return flushing;
+  }
+
   /** Applies the first snapshot: whether there's anything to watch, and what it has already found. */
   function follow(snapshot) {
     if (abandoned) return;
@@ -134,25 +187,15 @@ export function startSizePass({
     /** The job id, once known. */
     jobId: () => jobId,
     /**
-     * Adds `links` to the pass this page is following.
+     * Adds `links` to the pass this page is following, or asks for the whole grid to be re-scanned
+     * when called with `null`.
      *
-     * A clip whose link lands while a pass is running needs measuring, but not a second pass over the
-     * clips the first one is already probing. The server appends the ones it hasn't queued and answers
-     * with the same job, so this is one small request that paints whatever it happened to measure.
+     * A clip whose link lands while a pass is running needs measuring, but not a second pass over
+     * the clips the first one is already probing. The server appends the ones it hasn't queued and
+     * answers with the same job, so this is one small request that paints whatever it happened to
+     * measure — and one request however many clips land, because they're batched (see above).
      */
-    async append(links) {
-      if (abandoned || !links || !links.length) return;
-      const answer = await requestJson(fetchImpl, "/sizes", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ links }),
-      });
-      const snapshot = answer?.value;
-      // A different id means the pass this page follows has been forgotten and another one started in
-      // its place. That watch is somebody else's to follow; this page's clips are in it all the same.
-      if (!snapshot || (jobId && snapshot.job !== jobId)) return;
-      accept(snapshot);
-    },
+    append,
     /**
      * Stops watching, leaving the pass running.
      *

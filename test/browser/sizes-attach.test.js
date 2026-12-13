@@ -212,3 +212,65 @@ test("an append with nothing in it asks for nothing", async () => {
     restore();
   }
 });
+
+test("a burst of late clips costs one request, not one per clip", async () => {
+  const posts = [];
+  const { restore } = stubFetch(({ method, options }) => {
+    if (method === "POST") posts.push(body(options));
+    return json(running({ joined: true }));
+  });
+  try {
+    const handle = startSizePass({ timer: frozenTimer() });
+    await settle(20);
+    // What a link walk actually does: every disguised clip it settles arrives in one snapshot, and
+    // each one needs measuring.
+    await Promise.all(["a", "b", "c", "d", "e"].map((link) => handle.append([link])));
+
+    const appends = posts.slice(1);
+    assert.equal(appends.length, 1, "five clips, one request");
+    assert.deepEqual(appends[0], { links: ["a", "b", "c", "d", "e"] }, "and every clip is named in it");
+    handle.abandon();
+  } finally {
+    restore();
+  }
+});
+
+test("asking for the whole grid while a pass runs re-scans it", async () => {
+  const posts = [];
+  const { restore } = stubFetch(({ method, options }) => {
+    if (method === "POST") posts.push(body(options));
+    return json(running({ joined: true }));
+  });
+  try {
+    const handle = startSizePass({ timer: frozenTimer() });
+    await settle(20);
+    // A page that has just re-read the grid asks the server for whatever became owed since the pass
+    // queued its targets. An empty body is how that question is asked.
+    await handle.append(null);
+
+    assert.deepEqual(posts.slice(1), [{}], "the re-scan is sent rather than dropped");
+    handle.abandon();
+  } finally {
+    restore();
+  }
+});
+
+test("a whole-grid re-scan supersedes the clips still waiting to be sent", async () => {
+  const posts = [];
+  const { restore } = stubFetch(({ method, options }) => {
+    if (method === "POST") posts.push(body(options));
+    return json(running({ joined: true }));
+  });
+  try {
+    const handle = startSizePass({ timer: frozenTimer() });
+    await settle(20);
+    const clips = handle.append(["a", "b"]);
+    const rescan = handle.append(null);
+    await Promise.all([clips, rescan]);
+
+    assert.deepEqual(posts.slice(1), [{}], "one request, and it asks for everything the grid owes");
+    handle.abandon();
+  } finally {
+    restore();
+  }
+});
