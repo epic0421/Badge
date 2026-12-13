@@ -431,6 +431,10 @@
 .done.open .done-toggle .chevron { transform: rotate(90deg); }
 .done-toggle-label { font-weight: 600; color: var(--text); }
 .done-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* The "cleared when the server restarts" tail is a caveat about the count, not something anyone quotes.
+   It rides inside the expander button, so dragging across it to copy the numbers also dragged the
+   whole sentence out — and the hint under the heading already says it in a line you *can* select. */
+.done-count-note { user-select: none; }
 /* The clear never breaks its own label across lines; the toggle's count does the wrapping instead. */
 #clear-done-button { flex: none; white-space: nowrap; }
 

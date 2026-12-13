@@ -590,6 +590,16 @@ test("the record's clear folds to a square on a phone, and the count drops its t
   assert.match(INDEX, /<span class="done-count-note"> · cleared when the server restarts<\/span>/);
 });
 
+test("the record's count tail can't be dragged out with the number", () => {
+  // The tail rides inside the expander button, so dragging across "12 clips" to copy the count also
+  // dragged " · cleared when the server restarts" out of it. The hint under the heading already says
+  // the same thing in a line a user can select on purpose.
+  assert.match(COLLECTION_CSS, /\.done-count-note \{ user-select: none; \}/);
+  // Only the tail, not the count: "12 clips" is the thing worth copying.
+  const count = /\.done-count \{([^}]*)\}/.exec(COLLECTION_CSS)[1];
+  assert.doesNotMatch(count, /user-select/, "the count itself stays selectable");
+});
+
 test("the phone keeps the primary action full-width and the chips wrapping", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   assert.match(phone, /\.action-bar-controls \.btn \{ flex: 1 1 auto; min-width: 0; \}/);
