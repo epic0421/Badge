@@ -364,18 +364,22 @@ test("the finished card is a state, not a celebration", () => {
 
 // ---- clearing the done list ----
 
-test("the done list has its own clear, inside the section rather than on the bar", () => {
+test("the done list has its own clear, on the section's heading rather than on the bar", () => {
   // The record can hold thousands of clips and the card cap counts both lists, so a record that only
   // shrinks one row at a time eventually refuses every add. The cure belongs with the list it empties,
   // not in the strip beside the button that starts a download.
-  const body = INDEX.slice(INDEX.indexOf('<div id="done-body"'), INDEX.indexOf('<div id="done-head"'));
   // The same button as every other one on the page — same size, same colours, same press. A control
-  // that governs one list still shouldn't look like a different kind of thing.
-  assert.match(INDEX, /<button id="clear-done-button" class="btn ghost" type="button">/);
-  assert.ok(body.includes('id="clear-done-button"'), "it lives in the body, so it only shows while the section is expanded");
-  // The bar is not where it went.
-  const bar = INDEX.slice(INDEX.indexOf('<div class="action-bar-controls">'), INDEX.indexOf('id="progress"'));
-  assert.doesNotMatch(bar, /clear-done-button/);
+  // that governs one list still shouldn't look like a different kind of thing. It carries the
+  // `icon-label` treatment so it can fold to a square on a phone (see responsive.css), and its name
+  // is on the button itself, so the label can go without the control going unnamed.
+  assert.match(INDEX, /<button id="clear-done-button" class="btn ghost icon-label" type="button" aria-label="Clear done list" hidden>/);
+  // It sits on the heading row, beside the expander and above the collapsible body — so it's outside
+  // `done-body` and the renderer has to hide it by hand while the section is collapsed.
+  const bar = INDEX.slice(INDEX.indexOf('<div class="done-bar">'), INDEX.indexOf('<div id="done-body"'));
+  assert.ok(bar.includes('id="done-toggle"') && bar.includes('id="clear-done-button"'), "the expander and the clear share the heading row");
+  // The action bar is not where it went.
+  const actionBar = INDEX.slice(INDEX.indexOf('<div class="action-bar-controls">'), INDEX.indexOf('id="progress"'));
+  assert.doesNotMatch(actionBar, /clear-done-button/);
 });
 
 test("the clear acts on the first press, with no confirm in front of it", () => {
@@ -401,11 +405,14 @@ test("the clear empties the record and forgets the saved ids, and never touches 
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /The files are still on disk\.`/);
 });
 
-test("the clear is disabled while a save owns the grid", () => {
+test("the clear is disabled while a save owns the grid, and hidden while the section is closed", () => {
   // A batch is moving clips into the record as it goes; emptying it underneath would drop the ones
   // already written, and the write scheduler refuses the op anyway. The button says so rather than
   // pressing to nothing.
   assert.match(RENDER, /elements\.clearDoneButton\.disabled = busy;/);
+  // It sits on the heading, outside the collapsible body, so nothing else puts it away — and offering
+  // to empty a list the user can't see is worse than not offering.
+  assert.match(RENDER, /elements\.clearDoneButton\.hidden = !doneOpen;/);
 });
 
 // ---- the settings drawer ----
@@ -491,6 +498,19 @@ test("the phone bar stacks, and the heading line keeps its width", () => {
   assert.match(phone, /\.action-bar-head \{\n\s*display: grid;\n\s*grid-template-columns: minmax\(0, 1fr\) auto;/s);
   assert.match(phone, /\.summary-line \{ grid-column: 2; grid-row: 1; margin: 0; text-align: right; \}/);
   assert.match(phone, /\.status \{ grid-column: 1 \/ -1; \}/);
+});
+
+test("the record's clear folds to a square on a phone, and the count drops its tail", () => {
+  // Beside the heading, a 152px "Clear done list" left too little room for the count: it wrapped to
+  // three lines and the heading row grew past 140px tall. Below 640px the button becomes a 44px
+  // icon-only square (its name is on the button, not the label) and the count loses the
+  // "cleared when the server restarts" tail — the hint under the heading already says it.
+  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
+  assert.match(phone, /#clear-done-button \{ width: var\(--tap\); padding: 0; \}/);
+  assert.match(phone, /#clear-done-button \.button-label \{ display: none; \}/);
+  assert.match(phone, /\.done-count-note \{ display: none; \}/);
+  // The tail is its own span, so hiding it can't take the count with it.
+  assert.match(INDEX, /<span class="done-count-note"> · cleared when the server restarts<\/span>/);
 });
 
 test("the phone keeps the bar sticky, the primary action full-width, and the chips on one line", () => {
