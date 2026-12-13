@@ -153,7 +153,7 @@ test("a drawer that's closed ignores the keys", () => {
 });
 
 test("either opener opens it, and the one that did gets the focus back", () => {
-  // The masthead's Settings button and the queue's "Change this in Settings" open the same dialog.
+  // The masthead's Settings button and the queue's "Change in Settings" open the same dialog.
   // Whichever was pressed is where a keyboard user is standing when it closes.
   const { drawer, closeButton, opener, press } = makeDom();
   const second = control("template-edit");

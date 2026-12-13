@@ -100,7 +100,7 @@ test("the template line under the action bar is painted from the same name the p
   // thing a user compares a downloaded file against. Two builders would eventually disagree.
   assert.match(PANEL, /export function templateExample\(\) \{[\s\S]*return buildFilename\(SAMPLE_CLIP, settings\.get\(\), localTimeZone\(\)\);/);
   assert.match(MAIN, /setFilenameTemplate\(templateExample\(\)\);/);
-  assert.match(HTML, /<button id="template-edit-button" class="link-button" type="button">Change this in Settings<\/button>/);
+  assert.match(HTML, /<button id="template-edit-button" class="link-button" type="button">Change in Settings<\/button>/);
 });
 
 test("the line spells a file name, extension and all", () => {
@@ -108,7 +108,7 @@ test("the line spells a file name, extension and all", () => {
   // old wording ended in a full stop that did the separating between the name and the link beside it;
   // a name can't end in one, so the separator is markup now.
   const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
-  assert.match(RENDER, /elements\.templateText\.textContent = text \? `Files are named \$\{text\}\.mp4` : "";/);
+  assert.match(RENDER, /elements\.templateText\.textContent = text \? `Files are named like \$\{text\}\.mp4` : "";/);
   assert.match(HTML, /<span id="template-text"><\/span><span class="template-sep" aria-hidden="true"> · <\/span>/);
 });
 
