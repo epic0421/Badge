@@ -60,6 +60,44 @@ test("the save flow loads with no DOM and exposes the page's controls", () => {
   }
 });
 
+test("a Download press stamps each clip with its position in the batch", async () => {
+  // `clipState` can only call a clip "downloading" when its `index` matches an in-flight task in the
+  // snapshot's `active` list. The clips a Download press takes are the ones the user fetched, and
+  // those carry no index — so without stamping, the "Downloading" chip stayed at 0 for a batch this
+  // page started itself, even though the resume path (which rebuilds from the server's indexed cards)
+  // got it right. The server numbers the clips it's sent in the order it's sent them, so the stamp is
+  // simply the clip's position in the array handed to `startSave`.
+  const store = freshStore();
+  const clips = [
+    { link: "https://medal.tv/clips/a", title: "A" },
+    { link: "https://medal.tv/clips/b", title: "B" },
+    { link: "https://medal.tv/clips/c", title: "C" },
+  ];
+  const previous = globalThis.fetch;
+  let save;
+  // A batch that has already finished: `running: false` settles the watch on the first answer, so the
+  // flow returns without a poll loop.
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ job: "j1", total: 3, done: 3, failed: 0, running: false, active: [], clips: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  try {
+    save = createSaveFlow({
+      store,
+      grid: { flushPending: async () => {} },
+      selectedClips: () => clips,
+      adoptStoredCollection: async () => {},
+    });
+    await save.startSave(clips);
+  } finally {
+    // `leaveSavingState` restarts the idle watch, whose timer would keep the test process alive.
+    save.stopJobWatch();
+    globalThis.fetch = previous;
+  }
+  assert.deepEqual(clips.map((clip) => clip.index), [0, 1, 2]);
+});
+
 test("the two flows share one store and no longer reach each other", () => {
   const store = freshStore();
   // Built in either order, with no lazy arrow between them: the only thing they share is the store.
