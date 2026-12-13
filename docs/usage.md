@@ -255,8 +255,8 @@ closed, so the page is never the one that gets to say a clip has been saved.
 
 **Done this session** is its own panel below the queue, and it is on the page whether or not anything
 has been saved yet — an empty one just says so. It is collapsed by default and lists what this server
-has written since it started.
-Each row names the file that was actually written (which is the one fact nothing else can recover —
+has written since it started. Each row names the file that was actually written (which is the one
+fact nothing else can recover —
 the template may have changed since, and a batch de-dups name collisions with `_2` suffixes only the
 writer saw), and has two actions:
 
