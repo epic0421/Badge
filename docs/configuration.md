@@ -20,25 +20,25 @@ slower to diagnose than a process that exits and says why. Delete the line inste
 Running without Docker, `.env` plays no part; export the variables in the environment instead
 (`PORT=8080 node server.js`).
 
-The first four rows are the app settings `.env.example` ships with, listed in the order it lists
-them. The rest follow, grouped by what they affect.
+Rows are in alphabetical order. The "In `.env.example`" column marks the settings the example file
+ships with.
 
 | Variable | Default | In `.env.example` | Meaning |
 | --- | --- | --- | --- |
-| `PORT` | `21475` | ✅ | Port to listen on. |
-| `HOST` | `127.0.0.1` | ❌ | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
 | `ALLOWED_HOSTS` | `localhost` | ✅ | Comma-separated hostnames accepted in the `Host` header. `localhost` and any IP literal are always accepted. Set this when you reach the server by a real hostname, or requests are refused as `bad host`. |
-| `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
-| `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it uses for file dates and the batch folder stamp when the browser sends no timezone name. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
-| `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
+| `BUFFER_BYTES` | `50331648` (48 MB) | ❌ | Ceiling on pieces downloaded but not yet handed to the browser. |
+| `CDN_CONNECTIONS` | `8` | ❌ | Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). |
 | `DATA_DIR` | `<app>/data` | ❌ | Where the server keeps its own files, separate from the clips. Today that's one file, `settings.json`, holding the filename template the Settings drawer edits; it survives a restart, unlike the queue and the links box's draft, which are held in memory. Separate from `OUTPUT_DIR` so clearing your clips doesn't touch the server's own files, or vice versa. The Docker image sets this to `/data/state`, bind-mounted from `docker/state` on the host. |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | ❌ | Where a page that failed to parse is written. |
 | `FETCH_TIMEOUT_MS` | `20000` | ❌ | How long Medal may take to answer before a request gives up. |
-| `CDN_CONNECTIONS` | `8` | ❌ | Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). |
-| `LOOKAHEAD` | `8` | ❌ | How many byte-range pieces of one clip are fetched ahead of the browser. |
-| `BUFFER_BYTES` | `50331648` (48 MB) | ❌ | Ceiling on pieces downloaded but not yet handed to the browser. |
-| `SAVE_CONCURRENCY` | `4` | ❌ | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
+| `HOST` | `127.0.0.1` | ❌ | Interface to listen on. Loopback by default because the app has no login — see [Security](security.md#what-this-does-not-do). The Docker image sets `0.0.0.0`; which host interface the port reaches is `BIND_ADDRESS`. |
 | `LOG_LEVEL` | `info` | ❌ | How much the server logs. See [Logging](#logging). |
+| `LOOKAHEAD` | `8` | ❌ | How many byte-range pieces of one clip are fetched ahead of the browser. |
+| `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
+| `PORT` | `21475` | ✅ | Port to listen on. |
+| `SAVE_CONCURRENCY` | `4` | ❌ | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
+| `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it uses for file dates and the batch folder stamp when the browser sends no timezone name. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
+| `USER_AGENT` | desktop Chrome | ✅ | The `User-Agent` sent to Medal. |
 
 Three more values appear in `.env` but are never read by the app, so they aren't in the table above:
 `PUID` and `PGID` are Docker build args that renumber the image's `node` user (see
