@@ -19,11 +19,10 @@
 //   {"op":"remove","links":[…],"doneIds":[…]}    take those queue tiles and record rows out
 //   {"op":"select","updates":[{"link":…,"selected":…}]}
 //   {"op":"sizes","updates":[{"link":…,"size":…,"probed":…}]}
-//   {"op":"requeue","link":"…","doneId":"…"}     move one record row back into the queue
 //   {"op":"clearDone"}                           empty the done list, and forget which clips saved
 //
 // Every one answers with the queue it now holds, so the page never has to guess what its write did —
-// and the counts (`added`/`dropped`, `removed`, `changed`, `stamped`, `requeued`) say what actually
+// and the counts (`added`/`dropped`, `removed`, `changed`, `stamped`) say what actually
 // happened, which is not always what the page asked for.
 //
 // There is no whole-queue write, and that's the point. A page sending "this is the queue" forces the
@@ -105,19 +104,6 @@ export function createQueueHandler({ store = queueStore } = {}) {
           return sendJson(response, result[key] ? { ...payload(store), [key]: result[key] } : payload(store));
         }
 
-        if (op === "requeue") {
-          if (typeof body.link !== "string" || !body.link) {
-            return sendError(response, 400, 'expected a JSON body like {"op":"requeue","link":"…"}');
-          }
-          // "Download again" on one record row: that row leaves the record and joins the queue, so the
-          // next Download press takes it. `doneId` names the row the user pressed it on — the same clip
-          // can hold several rows now — and a caller that only knows the clip leaves it out and gets the
-          // newest row for that clip. There's no separate retry endpoint because there's no separate
-          // retry list — a failed clip never left the queue in the first place.
-          const { requeued } = store.requeue(body.link, typeof body.doneId === "string" ? body.doneId : "");
-          return sendJson(response, requeued ? { ...payload(store), requeued: true } : payload(store));
-        }
-
         if (op === "clearDone") {
           // The done list's own clear, and the only one. It carries no payload because it names no
           // clips. What it frees is the room the card cap counts both lists against — a record that
@@ -133,7 +119,7 @@ export function createQueueHandler({ store = queueStore } = {}) {
         // An unknown or missing `op` is refused rather than treated as a no-op: a page that got a 400
         // here knows its write didn't land, and can say so, rather than showing a change the server
         // never made.
-        return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes"|"requeue"|"clearDone", …}');
+        return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes"|"clearDone", …}');
       }
 
       case "DELETE": {

@@ -260,16 +260,17 @@ fact nothing else can recover —
 the template may have changed since, and a batch de-dups name collisions with `_2` suffixes only the
 writer saw), and has two actions:
 
-- **Download again** puts the clip back in the queue, so the next **Download** press takes it. That's
-  what you want after editing the filename template, or after deleting the file by hand. It moves that
-  one row — if the clip has more than one row, the others stay put.
+- **Download again** copies the clip back onto the queue, so the next **Download** press takes it. That's
+  what you want after editing the filename template, or after deleting the file by hand. It leaves the
+  row where it is — the row is the record of a save that already happened, and asking for another copy
+  doesn't undo it.
 - **Remove** (the × on the row) takes that one row off the list. The file stays on disk; this only
   forgets the record.
 
 Each time you save a clip it earns its own row, so downloading the same clip twice leaves two rows —
-two files, two names, two histories — and **Remove** or **Download again** on one row never touches the
-others. Re-pasting a saved clip's link, or re-reading the profile that produced it, queues a fresh copy
-while its existing rows stay on the list. Half-download a profile and read it again and the clips
+two files, two names, two histories — and **Remove** on one row never touches the others. **Download
+again** copies the clip onto the queue and leaves every row it has. Re-pasting a saved clip's link, or
+re-reading the profile that produced it, does the same. Half-download a profile and read it again and the clips
 you already have come back on the queue: that's deliberate, because a clip you've downloaded is a clip
 you may want again (a second copy, a different file name, the file back after deleting it), and a paste
 that quietly dropped the ones you already had would leave you guessing which ones it skipped.

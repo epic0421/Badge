@@ -280,9 +280,9 @@ test("every element the renderer asks for exists in the markup", () => {
 
 test("a saved clip's only actions are to take it again or forget it", () => {
   // No tick box: the done list shares the queue's row builder, and the difference between the two is
-  // exactly two cells. "Download again" is spelled out because "requeue" means nothing to a user.
+  // exactly two cells. "Download again" is spelled out because the internal name means nothing to a user.
   assert.match(RENDER, /const again = makeElement\("button", "row-again", "Download again"\);/);
-  assert.match(RENDER, /again\.onclick = \(\) => doneAction\("requeue", clip\);/);
+  assert.match(RENDER, /again\.onclick = \(\) => doneAction\("download-again", clip\);/);
   assert.match(RENDER, /mode === "done" \? `Remove \$\{clip\.title \|\| "this clip"\} from the done list` : `Remove \$\{clip\.title \|\| "this clip"\} from the queue`/);
   // The second dim line is the name the file actually got, not the game/uploader line.
   assert.match(RENDER, /if \(mode === "done"\) return clip\.savedAs \|\| "";/);

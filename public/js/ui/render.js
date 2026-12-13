@@ -369,7 +369,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     retryDownload = listener;
   }
 
-  /** Called when the user acts on a saved clip: "requeue" or "remove". */
+  /** Called when the user acts on a saved clip: "download-again" or "remove". */
   let doneAction = () => {};
   function onDoneAction(listener) {
     doneAction = listener;
@@ -440,7 +440,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       again.disabled = busy;
       again.title = "Put this clip back in the queue, so the next Download press takes it";
       again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
-      again.onclick = () => doneAction("requeue", clip);
+      again.onclick = () => doneAction("download-again", clip);
       actions.append(again);
     }
     // A clip Medal refused a link for is left alone for a day, so this is the only way to say "ask

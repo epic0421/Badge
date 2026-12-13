@@ -564,26 +564,30 @@ export function createQueueSync({
   };
 
   /**
-   * Puts a saved clip back in the queue — the whole of "Download again".
+   * Puts a saved clip back on the queue — the whole of "Download again".
    *
-   * It names the record row by its `doneId` when the clip carries one, so pressing it on one of
-   * several rows of the same clip moves that row and leaves the others. A clip with no `doneId` (a
-   * queue tile, or an older page) falls back to naming it by link, and the server takes the newest row.
+   * It's an `add`, not a move: the server seeds a fresh queue card from the record's copy (so the
+   * resolved url and measured size aren't re-paid for) and leaves the clip's done row exactly where it
+   * was. Pressing it on one of several rows of the same clip copies the clip again and touches none of
+   * the rows — the row is a record of a save that already happened, and asking for another copy says
+   * nothing about it. If the clip is already queued, the add dedupes and nothing changes.
    *
-   * It goes through the same ordered queue as an add or a remove, which matters here in a way it
-   * doesn't for a tick: a requeue and a later remove of the same clip have to reach the server that
-   * way round, or the clip the user just took off the list comes back.
+   * It goes through the same ordered queue as any other add or remove, which matters here in a way it
+   * doesn't for a tick: a "Download again" and a later remove of the same clip have to reach the server
+   * that way round, or the clip the user just took off the list comes back.
    */
-  const requeueClip = (clip) => {
+  const downloadAgain = (clip) => {
     const link = clip?.link ?? "";
     if (!link) return;
-    send(clip.doneId ? { op: "requeue", link, doneId: clip.doneId } : { op: "requeue", link });
+    // `at: "start"` so the clip lands with the other newest clips, where a clip the user just asked for
+    // belongs — the same place a fresh fetch lands.
+    send({ op: "add", at: "start", clips: [cardForClip(clip)] });
   };
 
   /**
    * Empties the done list, and reports whether the server agreed.
    *
-   * It goes through the same ordered queue as a requeue or a remove, so a clear can't overtake the
+   * It goes through the same ordered queue as a "Download again" or a remove, so a clear can't overtake the
    * "Download again" the user pressed a moment before it. Unlike those, the caller needs the answer
    * rather than fire-and-forget: the button is taken out for the length of the write, and it should
    * only come back once the record is actually gone.
@@ -721,7 +725,7 @@ export function createQueueSync({
     addClips,
     removeClip,
     removeClips,
-    requeueClip,
+    downloadAgain,
     clearDone,
     persistSelection,
     reportSizes,

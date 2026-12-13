@@ -436,18 +436,19 @@ async function doClearQueue() {
 /**
  * What the done list's two buttons do.
  *
- * "Download again" is a `requeue`: that record row leaves the record and joins the queue, so the next
- * Download press takes it with whatever else is waiting. There's no separate retry path because there
- * was never a separate retry list. "remove" takes just that row out of the record — the file stays on
- * disk, and any other row the same clip holds stays too, because the user deleted the row they were
- * looking at, not every copy of the clip.
+ * "Download again" is an `add`: it copies the clip back onto the queue, so the next Download press
+ * takes it with whatever else is waiting, and leaves the row on the list — the row is the record of a
+ * save that already happened, and asking for another copy doesn't undo it. There's no separate retry
+ * path because there was never a separate retry list. "remove" takes just that row out of the record —
+ * the file stays on disk, and any other row the same clip holds stays too, because the user deleted the
+ * row they were looking at, not every copy of the clip.
  *
  * Both go through the write scheduler rather than fetching directly, so they're ordered against the
- * adds and removes already owed: a requeue followed by a remove has to reach the server that way
- * round, or the clip the user just took off the list comes back.
+ * adds and removes already owed: a "Download again" followed by a remove has to reach the server that
+ * way round, or the clip the user just took off the list comes back.
  */
 onDoneAction((kind, clip) => {
-  if (kind === "requeue") grid.requeueClip(clip);
+  if (kind === "download-again") grid.downloadAgain(clip);
   else if (kind === "remove") grid.removeClip(clip);
   else return;
   // The write is awaited before the page re-reads, and the scheduler announces the change to the
