@@ -6,6 +6,16 @@
 // twice is worth having: the browser re-resolves a collection after a reload, a download retries
 // a clip it already looked up, and the same link can arrive from two different passes.
 //
+// Two halves, because they stop two different wastes:
+//
+//   the cache   — a clip resolved *earlier* is free now.
+//   the dedupe  — a clip being resolved *right now* by two callers is paid for once.
+//
+// The cache can't help the second case: it's only written when a page comes back, so two passes
+// that overlap in time each buy the same page. That overlap is routine — `POST /resolve` and the
+// link job walk the same rate-limited page by design (see ../jobs/link-jobs.js), and a download
+// retry can land on a clip a walk is already holding.
+//
 // The expiry is not guessed. Every signed url Medal gives carries its own deadline, nested inside
 // an `auth` parameter:
 //
@@ -86,6 +96,46 @@ function createUrlCache() {
 
 const videoUrls = createUrlCache();
 
+/**
+ * Resolutions currently in flight, one promise per clip id.
+ *
+ * `produce` runs for the first caller and everyone who arrives while it's still running awaits
+ * the same promise. It matters because the cache is only written when a page *comes back*: two
+ * passes that overlap each pay the full ~285 KB for the same clip, and the overlap is normal —
+ * `POST /resolve` and the link job walk the same rate-limited page, and a download retry can
+ * land on a clip a walk is mid-way through.
+ *
+ * The entry is dropped the moment the resolution settles, so a later caller gets a fresh attempt
+ * rather than a stale answer: a failure must not be remembered, and a success is already in the
+ * cache by then.
+ */
+const inFlight = new Map();
+
+/**
+ * Runs `produce` for `clipId`, or joins the run already happening for it.
+ *
+ * Always resolves — a failure arrives as `{ error }` rather than a rejection. That's not a
+ * convenience: the two callers read a failure differently and both are right. For `clipPageUrl`,
+ * `""` means "Medal refused this clip" and a throw means "nobody answered", and the two lead to
+ * different verdicts (see `resolveOne` in ../jobs/link-jobs.js); for `realVideoUrl` both are just
+ * `""`. One *rejected* promise would hand whichever caller joined second the other's policy — so
+ * the failure travels as a value, and each caller turns it back into the answer it means.
+ *
+ * Resolves to `{ url }` when the run produced a url (`""` meaning Medal refused), `{ error }` when
+ * it threw.
+ */
+export function resolveVideoUrlOnce(clipId, produce) {
+  const running = inFlight.get(clipId);
+  if (running) return running;
+
+  const settled = Promise.resolve()
+    .then(async () => ({ url: await produce() }))
+    .catch((error) => ({ error }))
+    .finally(() => inFlight.delete(clipId));
+  inFlight.set(clipId, settled);
+  return settled;
+}
+
 /** The still-valid url already remembered for this clip, or "". */
 export function cachedVideoUrl(clipId) {
   return videoUrls.get(clipId);
@@ -96,7 +146,8 @@ export function rememberVideoUrl(clipId, url) {
   videoUrls.set(clipId, url);
 }
 
-/** Test hook. */
+/** Test hook: forget everything, including any resolution in flight. */
 export function clearUrlCache() {
   videoUrls.clear();
+  inFlight.clear();
 }
