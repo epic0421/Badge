@@ -48,7 +48,6 @@ const {
   setSaveButtonMode,
   setSaveState,
   setLookupButtonMode,
-  setAddMode,
   setFilenameTemplate,
   setAllSelected,
   reportProblem,
@@ -237,7 +236,6 @@ async function adoptStoredCollection() {
   adoptStoredLists(lists);
   resetPage();
   render();
-  syncAddMode();
 
   // Everything the queue still owes, not the clips this page happens to be holding: the server knows
   // which cards have no size, and a page that has just read the queue back is in no position to say.
@@ -323,24 +321,8 @@ store.subscribe(({ fetching, saving }) => {
   // builds every file name up front, so changing it mid-download would leave the files on disk with
   // names the drawer no longer shows. A link walk doesn't read the name at all.
   setFilenameLock(saving);
-  syncAddMode();
   syncFetchButton();
 });
-
-/**
- * Which of the add panel's two shapes the page is in.
- *
- * "large" while both lists are empty (the box *is* the page), "full" otherwise. Membership is what
- * decides it, so this is called wherever membership changes as well as from the subscriber above. A
- * running job used to fold the box into one line; it doesn't any more, because the box is where the
- * next paste goes while the current one is still arriving.
- *
- * The shape no longer touches the box's size — it's five rows in either shape — so there's nothing
- * here beyond the class.
- */
-function syncAddMode() {
-  setAddMode(state.clips.length === 0 && state.done.length === 0 ? "large" : "full");
-}
 
 /**
  * The add button, and the bar's "Cancel lookup".
@@ -418,7 +400,6 @@ async function doClearCollection() {
   resetFilter();
   resetPage();
   render();
-  syncAddMode();
   setStatus(cleared ? "Cleared your collection." : "Couldn't clear your collection — the server didn't confirm it.");
 }
 
@@ -507,7 +488,6 @@ async function removeFailed() {
   // re-read below is what makes the page's view the server's view rather than a guess about it.
   state.clips = state.clips.filter((clip) => clip.failed !== true);
   render();
-  syncAddMode();
   setStatus(`Took ${failed.length} failed clip${failed.length === 1 ? "" : "s"} off the queue.`);
   grid.removeClips(failed);
   await grid.flushPending();
@@ -641,7 +621,6 @@ async function boot() {
   // being empty. So this one is asked again, now that it isn't.
   syncFetchButton();
   render();
-  syncAddMode();
   resumeRunningJobs();
 }
 

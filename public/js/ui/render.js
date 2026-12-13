@@ -71,8 +71,6 @@ export function failureSentence(message) {
 export function createRenderer({ state }) {
   const elements = {
     linksBox: document.getElementById("links"),
-    addPanel: document.getElementById("add-panel"),
-    addFull: document.getElementById("add-full"),
     addButton: document.getElementById("add-button"),
     addLabel: document.getElementById("add-label"),
     clearTextButton: document.getElementById("clear-text-button"),
@@ -783,25 +781,6 @@ export function createRenderer({ state }) {
   }
 
   /**
-   * The add panel's shape.
-   *
-   * "large" when there's nothing on either list (the box is the page, so it's the size of the page),
-   * "full" otherwise. A running job used to fold the box into a single line so the queue would stay
-   * where it was; that traded the one place a second paste goes for the duration of the job, which is
-   * exactly when a queue is long enough to want another batch queued behind it.
-   *
-   * The shape only moves the spacing now. The box used to be five rows on an empty page and two over a
-   * queue, but the fold read as the box shrinking on its own the moment a clip landed — and the box's
-   * height is set inline (it grows to fit what's typed), so an inline height didn't follow the new
-   * `rows` and the box could end up smaller than either shape's default. It's five rows always.
-   */
-  function setAddMode(mode) {
-    const large = mode === "large";
-    elements.addPanel.classList.toggle("large", large);
-    elements.addFull.hidden = false;
-  }
-
-  /**
    * Records what the running batch has in flight, and repaints the rows and the status line from it.
    *
    * The snapshot is the whole state, so this never accumulates: any one call is enough to draw the
@@ -1334,7 +1313,6 @@ export function createRenderer({ state }) {
     setSaveState,
     setSaveButtonMode,
     setLookupButtonMode,
-    setAddMode,
     setFilenameTemplate,
     setLinksWaiting,
     setClipUrl,

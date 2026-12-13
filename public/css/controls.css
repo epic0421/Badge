@@ -48,10 +48,12 @@ textarea::-webkit-scrollbar { height: 10px; }
 textarea::-webkit-scrollbar-track { background: transparent; }
 textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3px solid var(--bg); border-radius: 999px; }
 
-/* The add panel's two looks share one panel: full, and large (both lists empty). */
+/* One panel, one look. It used to have a "large" shape (both lists empty) that spaced its parts a
+   little wider than the "full" shape — but the only difference left between the two was that gap, so
+   clearing or filling the queue nudged the whole clip-links area up and down. One shape, so it stays
+   put. */
 .add-panel { padding: 1rem 1.25rem; }
 .add-full { display: flex; flex-direction: column; }
-.add-panel.large .add-full { gap: 0.75rem; }
 .add-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; margin-top: 0.75rem; flex-wrap: wrap; }
 
 /* Buttons */
