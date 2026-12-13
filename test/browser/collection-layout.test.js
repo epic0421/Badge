@@ -470,11 +470,16 @@ test("the drawer is 440px on desktop and the whole screen on a phone", () => {
 
 // ---- the phone layout ----
 
-test("the phone row is checkbox, text, remove — with the badge and size moved into the text", () => {
+test("the phone row keeps its thumbnail and sub line, and folds only size and state", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  assert.match(phone, /\.list-head,\n\s*\.row \{ grid-template-columns: 2\.5rem minmax\(0, 1fr\) auto; \}/);
-  const hidden = /\.list-head \.cell-thumb,\n\s*\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-thumb,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
-  assert.ok(hidden, "the thumbnail, size and state columns are dropped below 640px — in both lists");
+  // The thumbnail column survives, narrowed: a phone row that's nothing but a title gives you nothing
+  // to tell two clips from the same game apart.
+  assert.match(phone, /\.list-head,\n\s*\.row \{ grid-template-columns: 2\.5rem 3\.5rem minmax\(0, 1fr\) auto; \}/);
+  assert.match(phone, /\.thumb-box \{ width: 56px; height: 32px; \}/);
+  const hidden = /\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
+  assert.ok(hidden, "the size and state columns are dropped below 640px — in both lists");
+  assert.doesNotMatch(phone, /\.cell-thumb[^,{]*\{[^}]*display: none/, "the thumbnail column is not hidden on a phone");
+  assert.doesNotMatch(phone, /\.row-sub \{ display: none; \}/, "the game · uploader · date line is not hidden on a phone");
   assert.match(phone, /\.row-inline \{ display: flex; \}/);
   // The inline line only exists below 640px, and is hidden by an explicit rule *above* the media query
   // rather than by never being painted. Both rules are `.row-inline`, so the later one wins: declared
@@ -513,15 +518,17 @@ test("the record's clear folds to a square on a phone, and the count drops its t
   assert.match(INDEX, /<span class="done-count-note"> · cleared when the server restarts<\/span>/);
 });
 
-test("the phone keeps the bar sticky, the primary action full-width, and the chips on one line", () => {
+test("the phone keeps the bar sticky, the primary action full-width, and the chips wrapping", () => {
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   // The wrapper still sticks — it's the bar's contents that change, not its position.
   assert.doesNotMatch(phone, /\.action-bar-wrap \{[^}]*position: static/s);
   assert.match(phone, /\.action-bar-controls \.btn \{ flex: 1 1 auto; min-width: 0; \}/);
   // A wrapped label doubles the button's height, and the bar is pinned.
   assert.match(phone, /\.action-bar \.btn \{ white-space: nowrap; \}/);
-  assert.match(phone, /\.chips \{ overflow-x: auto;/);
-  assert.doesNotMatch(phone, /\.chips \{[^}]*flex-wrap: wrap/);
+  // The chips wrap onto a second line. They used to scroll sideways, which hid the counts you hadn't
+  // scrolled to — and on a phone the chips are the only way to learn that anything failed at all.
+  assert.match(phone, /\.chips \{ flex-wrap: wrap; \}/);
+  assert.doesNotMatch(phone, /\.chips \{[^}]*overflow-x: auto/);
 });
 
 test("the page keeps a strip of background down both sides at every width", () => {
