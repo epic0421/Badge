@@ -36,7 +36,12 @@ textarea {
   /* One link per line: a line longer than the box scrolls sideways rather than wrapping. */
   white-space: nowrap;
 }
-textarea::placeholder { color: var(--text-dim); }
+/* The box itself is `nowrap` so a pasted link longer than the box scrolls sideways rather than
+   wrapping mid-URL. The placeholder is the one thing in the box that *should* break: it's two example
+   links, one per line, and `nowrap` ran them together into a single line that scrolled off the right
+   edge — so on a phone you only ever saw the first one. `pre-line` honours the newline between them
+   (and still wraps anything too long to fit) without touching how real input is laid out. */
+textarea::placeholder { color: var(--text-dim); white-space: pre-line; }
 textarea:focus { outline: none; border-color: var(--accent); }
 /* Frozen while a job runs. Kept legible (not washed out) so the links stay readable mid-job, but
    dimmed and non-interactive like the other disabled controls. */
