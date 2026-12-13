@@ -707,7 +707,7 @@ function reportLinks(snapshot) {
   const done = Number(snapshot.done) || 0;
   // The bar's caption spells the numbers out rather than writing them as `40/210`: it sits under a
   // sentence about a profile read, and two different shorthand counts in one place is a puzzle.
-  linkProgress(total ? done / total : 0, `Looking up clip links ${done} of about ${total} · running on the server, safe to close this tab`);
+  linkProgress(total ? done / total : 0, `Looking up clip links ${done} of ${total} · running on the server, safe to close this tab`);
 }
 
 /**
