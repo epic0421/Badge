@@ -590,16 +590,19 @@ test("a running job leaves the links box alone", () => {
   assert.match(RENDER, /elements\.addFull\.hidden = false;/);
   const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
   assert.doesNotMatch(main, /setAddMode\("collapsed"\)/);
-  assert.match(main, /function syncAddMode\(\) \{\n\s*const rowsChanged = setAddMode\(/);
+  assert.match(main, /function syncAddMode\(\) \{\n\s*const large = state\.clips\.length === 0 && state\.done\.length === 0;\n\s*const rowsChanged = setAddMode\(large \? "large" : "full"\);/);
 });
 
-test("the links box is re-measured when the panel's shape changes", () => {
+test("the links box is re-measured when the panel's shape changes, but never shrinks under text", () => {
   // The box's height is set inline by `autoGrowLinks`, and an inline height doesn't follow the `rows`
   // attribute. So emptying the box — which takes the panel out of "large" and back to "full" — left the
   // box at the height the *other* shape had measured, which is why "Clear text" left a box neither the
   // default size nor the grown one.
   assert.match(RENDER, /const rows = large \? 5 : 2;\n\s*const changed = elements\.linksBox\.rows !== rows;\n\s*elements\.linksBox\.rows = rows;\n\s*return changed;/);
-  assert.match(mainSync(), /if \(rowsChanged\) autoGrowLinks\(\);/);
+  // Pressing Add is what moves the page out of "large", so the re-measure used to fold the box from
+  // five rows to two under a cursor the user had just parked in it. A box with something in it is only
+  // re-measured when the new shape is the taller one.
+  assert.match(mainSync(), /if \(rowsChanged && \(large \|\| !linksBox\.value\.trim\(\)\)\) autoGrowLinks\(\);/);
 });
 
 /** The page's `syncAddMode`, sliced out of main.js. */
