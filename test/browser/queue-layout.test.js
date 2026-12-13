@@ -245,10 +245,12 @@ test("Size and State read left, like the columns before them", () => {
 test("a row's remove button is always visible, round, and not dressed as a stop", () => {
   // The old card hid its remove button behind `:hover` with `opacity: 0`, which on a touchscreen left
   // an invisible square that was still tappable and still in the tab order.
-  // It's a small round button now, and it hovers to the same neutral surface as every other icon
-  // button — removing a clip isn't destructive (the file stays on disk), so it doesn't wear the red.
+  // It's a small round button now. Hovering only brightens the X — no filled chip behind it, since a
+  // round surface around the mark read as a circle drawn around a glyph meant to sit in the row.
   assert.match(QUEUE_CSS, /\.row-action \{[^}]*border-radius: 999px;[^}]*\}/s);
-  assert.doesNotMatch(/\.row-action:hover[^{]*\{[^}]*\}/.exec(QUEUE_CSS)[0], /danger/, "…and its hover isn't red");
+  const rowActionHover = /\.row-action:hover[^{]*\{[^}]*\}/.exec(QUEUE_CSS)[0];
+  assert.doesNotMatch(rowActionHover, /danger/, "…and its hover isn't red");
+  assert.doesNotMatch(rowActionHover, /background|border-color/, "…and its hover paints no circle");
   assert.doesNotMatch(QUEUE_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
   assert.doesNotMatch(QUEUE_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
   // Focus is visible on everything, from one rule.
