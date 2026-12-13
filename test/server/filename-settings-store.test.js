@@ -50,6 +50,18 @@ test("a valid write is stored, returned, and written to disk", () => {
   assert.deepEqual(JSON.parse(read(file)), CUSTOM, "the file holds exactly what was stored");
 });
 
+test("the file on disk is readable by a person, not one line", () => {
+  // Settings are the one server file a user is expected to open, and the two six-item lists make a
+  // compact line unreadable. `load` parses the file, so the indentation costs nothing.
+  const { file } = scratch();
+  createFilenameSettingsStore({ file }).set(CUSTOM);
+  const body = read(file);
+  assert.ok(body.includes("\n"), "the file spans more than one line");
+  assert.match(body, /^  "order": \[$/m, "top-level keys are indented two spaces");
+  assert.match(body, /^    "time",$/m, "list items are indented one level deeper");
+  assert.ok(body.endsWith("\n"), "the file ends with a newline");
+});
+
 test("the settings handed out are a copy, so a caller can't write into the store", () => {
   const { file } = scratch();
   const store = createFilenameSettingsStore({ file });

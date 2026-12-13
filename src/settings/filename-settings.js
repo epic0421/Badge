@@ -144,7 +144,13 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
    */
   function writeSync() {
     if (!file) return true;
-    const body = `${JSON.stringify(current)}\n`;
+    /*
+      Indented, because this file is the only one of the server's own files a user is expected to open:
+      it's their naming scheme, and the Settings dialog is a preview of it rather than the only way in.
+      A compact one-liner is unreadable once the two six-item lists are in it, and nothing reads the
+      file byte-for-byte — `load` parses it, so the whitespace costs nothing.
+    */
+    const body = `${JSON.stringify(current, null, 2)}\n`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.${process.pid}.tmp`;
