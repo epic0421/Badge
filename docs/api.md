@@ -365,7 +365,10 @@ it's narrowed to those clips: that's how a page asks about one clip whose link j
 the body names clip *links*, not CDN urls, and the job reads the urls out of the queue, so a clip
 the queue has forgotten is skipped rather than probed.
 
-Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from then on:
+Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from then on. When nothing on
+the queue owes a size there's no pass to start, and the answer is the same `{ "idle": true, "running":
+false }` a `GET` with nothing running gives — `200`, not an error, because a page asks this on every
+load and a queue that's already sized is the ordinary case.
 
 ```json
 {

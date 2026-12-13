@@ -80,9 +80,11 @@ export async function handleSizes(request, response) {
       sendError(response, 503, "This server is stopping. Try again once it has restarted.");
       return;
     }
-    // Nothing owed is a page with no work to do, which is an ordinary state rather than a failure —
-    // but there's no job to report, so there's nothing to poll.
-    sendError(response, 400, "No clips need a size.");
+    // Nothing owed is a page with no work to do, which is an ordinary state rather than a failure.
+    // It's answered like the `GET` with nothing running — the same `{ idle: true }` — because a page
+    // asks this on every load, and a queue that's already sized (or empty) is the common case. As a
+    // `400` it logged a console error in every tab, on every reload, forever.
+    sendJson(response, { idle: true, running: false });
     return;
   }
 
