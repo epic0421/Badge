@@ -547,9 +547,14 @@ export function createRenderer({ state }) {
 
     const size = clip.sizeBytes ? formatBytes(clip.sizeBytes) : "";
     const counting = !clip.sizeBytes && !clip.sizeProbed;
-    entry.sizeEl.textContent = size || (counting ? "calculating" : "");
+    const sizeText = size || (counting ? "calculating" : "");
+    entry.sizeEl.textContent = sizeText;
     entry.sizeEl.classList.toggle("calculating", counting && !size);
-    entry.inlineSize.textContent = size;
+    // The phone row has no Size column, so its inline copy needs the same text and the same italic
+    // "calculating" placeholder — it was only ever given the finished number, so the label sat blank
+    // while the size was being worked out and never appeared to update.
+    entry.inlineSize.textContent = sizeText;
+    entry.inlineSize.classList.toggle("calculating", counting && !size);
 
     const sub = subLine(clip, entry.mode);
     entry.sub.textContent = sub;
