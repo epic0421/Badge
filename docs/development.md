@@ -87,12 +87,17 @@ src/                     the server
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep all five jobs share
+    job-queue.js         the cursor, limits and worker pool the three queue-shaped jobs share
+    job-lifecycle.js     the one-way shutdown gate every job module installs
+    shutdown.js          stops every kind of job, for the server's shutdown
     profile-jobs.js      a profile scrape as a resumable job
     lookup-jobs.js       a paste of clip links as a resumable job, storing each clip as it's scraped
     size-jobs.js         a file-size pass as a resumable job, stamping sizes onto the queue
     link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls onto the queue
     download-jobs.js     a save batch as a resumable job, moving each clip to the done list as its
                          file lands and marking the ones that couldn't be written
+    download-file.js     the writing half of a save: the batch's folder, a safe unique name, the
+                         temp file, the rename, and the clip's own date on the finished file
 
   medal/                 everything that reads Medal itself (API + HTML)
     clip.js              reads one clip's info (API first, then page fallback)
@@ -100,7 +105,8 @@ src/                     the server
     clip-html.js         pulls clip data out of a clip page (JSON-LD, then meta tags)
     records.js           turns Medal's clip records into our clip shape (profile, resolve)
     profile.js           reads every clip on a medal.tv/u/<name> profile
-    url-cache.js         remembers resolved urls until each one's own signature expires
+    url-cache.js         remembers resolved urls until each one's own signature expires, and shares
+                         a resolution already in flight for the same clip
     guest-session.js     Medal guest tokens: sign-up, pool, budget-aware rotation on 401/429
 
   cdn/                   everything that talks to cdn.medal.tv
