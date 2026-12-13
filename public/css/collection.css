@@ -92,23 +92,34 @@
 /* ---- the rows ----
 
    One grid template, shared by the header row and every row in both lists, so the columns line up
-   across the queue and the record and there is exactly one function that builds a row. The first
-   column is the tick box; the done list leaves it empty rather than dropping it, because dropping a
-   column would make the two lists' rows sit at different x's. Every column but the title is a fixed
-   width, so the header's labels sit over the values they name no matter what a row's action cell holds. */
+   across the queue and the record and there is exactly one function that builds a row — with one
+   variant, for the action column, explained below. The first column is the tick box; the done list
+   leaves it empty rather than dropping it, because dropping a column would make the two lists' rows
+   sit at different x's. Every column but the title is a fixed width, so the header's labels sit over
+   the values they name no matter what a row's action cell holds. */
 /* The thumbnail column is 84px for a 76px thumb: the extra is the air between the thumb and the title,
    which a column cut to the thumb's own width left at nothing. The tick column gets its air from
    `.cell-select`'s right padding instead, because that column is wider than the box it holds.
 
-   The last column is a fixed 10.5rem rather than `auto`. `auto` sized it to whatever a row put there,
+   The last column is a fixed width rather than `auto`. `auto` sized it to whatever a row put there,
    and that varies *within* a list: a clip Medal refused a link for carries "Ask again" beside the
    remove button, 82px wider than the button alone. Since the title is the flexible column, that width
    came out of the title and slid the row's Size and State (and the badge in them) left of the header's
    — so the header's labels sat over nothing, and a plain row and an "Ask again" row didn't even line up
-   with each other. One fixed width, sized for the widest content any row puts there ("Download again"
-   beside the remove button), and every column lines up. */
+   with each other. A fixed width, and every column lines up.
+
+   There are two of them, because one width meant paying for a button most rows never show. The narrow
+   one is sized for the remove button alone, which is all a healthy row puts there, and it hands the
+   ~7rem it doesn't need back to the title — which is what pushes Size and State out toward the right
+   edge. The wide one is sized for the widest thing any row can put there ("Download again" beside the
+   remove button) and is switched on for a whole list at a time — header and rows together, by
+   `syncActionColumns` in render.js — the moment one of its rows carries a word button. Switching
+   per row is what the `auto` column did by accident, and it's the misalignment this whole block is
+   here to prevent. */
 .list-head,
-.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem; align-items: center; }
+.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem; align-items: center; }
+.list-head.actions-wide,
+.rows.actions-wide .row { grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem; }
 .list-head {
   margin-top: 0.9rem;
   /* 1px, not the rows' 0.35rem: a row's grid is inset by its own 1px border, and the header's cells
