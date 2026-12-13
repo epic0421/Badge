@@ -179,3 +179,98 @@ test("a cancelled save cancels the pieces it had already launched", async () => 
     cleanup(dir);
   }
 });
+
+// The single-request path used to accept any status under 400 and write whatever body came with
+// it. A CDN answering 204 wrote a zero-byte file; a 403 wrote its error page; a 404 off an expired
+// signed link wrote "Not Found". All three were then renamed into place, stamped with the clip's
+// date, moved to the done list and reported to the user as saved — and nothing downstream could
+// tell them from a real clip.
+test("a CDN error response is never written as a clip", async () => {
+  const original = globalThis.fetch;
+  for (const status of [204, 403, 404, 500]) {
+    globalThis.fetch = async () =>
+      new Response("Access Denied", { status, headers: { "content-length": "13" } });
+    const { dir, filePath } = tmpFile();
+    try {
+      await assert.rejects(
+        () => writeClipToDisk(URL, null, new AbortController().signal, filePath),
+        new RegExp(String(status)),
+        `a ${status} must be an error`,
+      );
+      assert.equal(fs.existsSync(filePath), false, `a ${status} must leave no file behind`);
+    } finally {
+      cleanup(dir);
+    }
+  }
+  globalThis.fetch = original;
+});
+
+test("a redirect with no Location is refused rather than written", async () => {
+  const original = globalThis.fetch;
+  // `fetchVideo` follows hops that name a place to go; a 3xx that doesn't is the one it hands back,
+  // and its (empty) body used to become an empty saved clip.
+  globalThis.fetch = async () => new Response(null, { status: 302 });
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, null, new AbortController().signal, filePath), /302/);
+    assert.equal(fs.existsSync(filePath), false);
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a single-request download that arrives short of its own content-length fails", async () => {
+  // The multipart path already checks its byte count. This is the other half: a CDN or proxy that
+  // closes the stream early under a 200, where the only statement of the file's length is the
+  // response's own header. Without the check, the truncated file is renamed and counted as saved.
+  const original = globalThis.fetch;
+  const whole = new Uint8Array(64 * 1024);
+  globalThis.fetch = async () =>
+    new Response(whole.slice(0, whole.length / 2), {
+      status: 200,
+      headers: { "content-length": String(whole.length) },
+    });
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(
+      () => writeClipToDisk(URL, null, new AbortController().signal, filePath),
+      /bytes/,
+      "a short body must be an error, not a saved clip",
+    );
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a complete single-request download still saves", async () => {
+  const original = globalThis.fetch;
+  const whole = new Uint8Array(64 * 1024).fill(7);
+  globalThis.fetch = async () =>
+    new Response(whole, { status: 200, headers: { "content-length": String(whole.length) } });
+  const { dir, filePath } = tmpFile();
+  try {
+    const written = await writeClipToDisk(URL, null, new AbortController().signal, filePath);
+    assert.equal(written, whole.length);
+    assert.equal(fs.statSync(filePath).size, whole.length);
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a body the CDN never stated a length for is still saved whole", async () => {
+  // Chunked transfer encoding sends no content-length, so there's nothing to check the body against
+  // — and a chunked 200 is a perfectly normal complete file. The check has to be conditional.
+  const original = globalThis.fetch;
+  const whole = new Uint8Array(32 * 1024).fill(9);
+  globalThis.fetch = async () => new Response(whole, { status: 200 });
+  const { dir, filePath } = tmpFile();
+  try {
+    assert.equal(await writeClipToDisk(URL, null, new AbortController().signal, filePath), whole.length);
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
