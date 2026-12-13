@@ -518,16 +518,23 @@ export function createCollectionStore() {
   }
 
   /**
-   * Empties both lists and forgets which clips were saved.
+   * Empties the queue, and only the queue.
    *
-   * The links-box draft is *not* touched — it's the user's own typing, held elsewhere (see
-   * ../routes/draft.js), and "Clear collection" says what it clears.
+   * The done list stays. It's a record of what this server actually wrote to disk, and pressing
+   * "Clear queue" throws away work in progress, not the history of work that finished — so the record
+   * outlives the list it came from, and "Download again" still works afterwards. Wiping both meant the
+   * one button on the bar that isn't labelled "undo" could quietly delete the only place a saved
+   * clip's file name was shown.
+   *
+   * `savedIds` stays with the done list for the same reason: the clips are still on disk, so a
+   * re-fetch of the same profile must still not queue them a second time.
+   *
+   * The links-box draft is *not* touched either — it's the user's own typing, held elsewhere (see
+   * ../routes/draft.js), and the button that empties it says "Clear text".
    */
-  function clear() {
-    const had = queue.length > 0 || done.length > 0;
+  function clearQueue() {
+    const had = queue.length > 0;
     queue = [];
-    done = [];
-    savedIds = new Set();
     return had;
   }
 
@@ -547,7 +554,7 @@ export function createCollectionStore() {
     sizeTargets,
     linkStateById,
     cardsById,
-    clear,
+    clearQueue,
     /** Test hook: forget both lists and the saved ids. */
     reset: () => {
       queue = [];

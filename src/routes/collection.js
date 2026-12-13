@@ -1,13 +1,13 @@
 // GET   /collection                       -> the queue and the done list
 // POST  /collection  { op: …, … }         -> change them, and get the result back
-// DELETE /collection                       -> empty both
+// DELETE /collection                       -> empty the queue, leaving the done list
 //
 // The queue the page shows, held on the server so it survives a reload and appears in a tab that was
 // never there. ../collection/store.js explains why the server is the right place for it, and why
 // nothing here is written to disk.
 //
 //   {"clips":[…],"done":[…]}   the queue, and the clips this server has saved
-//   {"clips":[],"done":[]}     nothing queued and nothing saved (a fresh instance, or after a clear)
+//   {"clips":[],"done":[…]}    nothing queued; a DELETE answers with what's left, which is the record
 //
 // There is one queue and no identity: the app has no login and binds to loopback by default, so the
 // reach of the port is already the reach of the queue. Keying it per browser would only separate two
@@ -130,7 +130,7 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         cancelRunningJobs();
         cancelRunningLookupJobs();
         cancelRunningSizeJobs();
-        store.clear();
+        store.clearQueue();
         // A job is only ever worth its requests while the queue it writes into still holds those
         // clips. Once the user has emptied it, every clip page, Medal page and CDN probe still to be
         // made is spent on a card that no longer exists, so the clear stops the jobs rather than
@@ -142,7 +142,10 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
         //
         // The links-box draft is left alone: it's the user's typing, not part of the collection, and
         // the button that empties it says "Clear text".
-        return sendJson(response, { clips: [], done: [] });
+        //
+        // The done list is left alone too, and the answer carries it: the page re-reads from this
+        // response, so sending `done: []` would empty the record on screen as well as on the server.
+        return sendJson(response, payload(store));
       }
 
       default:

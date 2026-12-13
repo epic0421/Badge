@@ -348,7 +348,7 @@ test("an unknown or missing op is refused, not treated as a no-op", async () => 
 
 // ---- clear ----
 
-test("clearing empties both lists", async () => {
+test("clearing empties the queue and keeps the record of what was saved", async () => {
   const server = await startServer();
   try {
     await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/1"), card("https://medal.tv/clips/2")] });
@@ -357,10 +357,31 @@ test("clearing empties both lists", async () => {
 
     const cleared = await server.call("DELETE", "/collection");
     assert.equal(cleared.status, 200);
-    assert.deepEqual(cleared.json, { clips: [], done: [] });
+    // The answer is what's *left*, not a fixed pair of empties: the page draws its done list from it,
+    // so `done: []` here would wipe the record on screen as well as on the server.
+    assert.deepEqual(cleared.json.clips, []);
+    assert.equal(cleared.json.done.length, 1);
+    assert.equal(cleared.json.done[0].link, "https://medal.tv/clips/1");
+    assert.equal(cleared.json.done[0].savedAs, "1.mp4");
 
     const back = await server.call("GET", "/collection");
-    assert.deepEqual(back.json, { clips: [], done: [] });
+    assert.deepEqual(back.json, cleared.json);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a cleared queue can be filled again, but a saved clip still won't re-queue", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+    await server.call("DELETE", "/collection");
+
+    // The queue is empty, so a new paste lands — but the clip that's already on disk is still not a
+    // clip to queue twice. (`added` is only sent when it's non-zero.)
+    assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] })).json.added, undefined);
+    assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/def")] })).json.added, 1);
   } finally {
     await server.close();
   }

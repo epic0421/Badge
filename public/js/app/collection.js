@@ -183,6 +183,52 @@ export function mergeStoredLists(queue, done, cards) {
 }
 
 /**
+ * Lays the server's done list over the page's, while a batch is still running.
+ *
+ * `mergeStoredLists` can't do this job: it replaces *both* lists, and mid-batch the queue the page is
+ * showing is the batch's own work list, which the running snapshot has stopped re-sending — so a full
+ * merge would paint the server's queue over a progress bar that's counting something else.
+ *
+ * So this moves one thing and one thing only: a clip the server has written. It leaves the queue's
+ * order and every clip object it already had alone, and it never adds a clip to the queue — a card the
+ * user took off the list mid-batch stays off.
+ *
+ * Only the two facts the server owns are copied across (`savedAs`/`savedAt`) and the failure mark it
+ * clears. A size is deliberately left as the page has it: the page probed that number, and the
+ * batch's card echoes the claim it was given rather than something fresher.
+ */
+export function mergeSavedLists(queue, done, cards) {
+  const saved = Array.isArray(cards) ? cards : [];
+  const known = new Map();
+  for (const clip of [...done, ...queue]) {
+    const key = clipKey(clip.link);
+    if (key && !known.has(key)) known.set(key, clip);
+  }
+
+  const merged = [];
+  const taken = new Set();
+  for (const card of saved) {
+    const key = clipKey(card.link);
+    if (key) taken.add(key);
+    const clip = known.get(key);
+    if (!clip) {
+      merged.push(clipFromCard(card));
+      continue;
+    }
+    clip.savedAs = card.savedAs ?? "";
+    clip.savedAt = card.savedAt ?? "";
+    // `markSaved` clears the failure server-side, so a clip that has since been written must not
+    // still be wearing the badge of a batch that couldn't write it.
+    clip.failed = false;
+    clip.failedAt = "";
+    clip.failedMessage = "";
+    merged.push(clip);
+  }
+
+  return { clips: queue.filter((clip) => !taken.has(clipKey(clip.link))), done: merged };
+}
+
+/**
  * Both lists as the server holds them, as `{ clips, done }`, or null when the server couldn't be
  * reached.
  *
@@ -203,7 +249,13 @@ export async function loadCollection({ signal } = {}) {
   }
 }
 
-/** Empties both lists. */
+/**
+ * Empties the queue, leaving the done list.
+ *
+ * The answer carries what's left — an empty queue and the record of what's been saved — but this only
+ * reports whether the server agreed, because the page already dropped its own queue and has no reason
+ * to re-read a done list it isn't changing.
+ */
 export async function clearStoredCollection({ signal } = {}) {
   try {
     const response = await fetch("/collection", { method: "DELETE", signal });

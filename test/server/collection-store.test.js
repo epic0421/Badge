@@ -303,27 +303,27 @@ test("a size for a clip that isn't on the grid is ignored", () => {
 
 // ---- clear ----
 
-test("clearing empties both lists, and clearing twice is not an error", () => {
+test("clearing empties the queue and leaves the done list, and twice is not an error", () => {
   const store = createCollectionStore();
   store.addClips([card("https://medal.tv/clips/1"), card("https://medal.tv/clips/2")]);
   store.markSaved("https://medal.tv/clips/1", "1.mp4", "t");
-  assert.equal(store.clear(), true);
+  assert.equal(store.clearQueue(), true);
   assert.deepEqual(store.get(), []);
-  assert.deepEqual(store.getDone(), []);
-  assert.equal(store.clear(), false);
+  // The record of what was written to disk outlives the queue it came from.
+  assert.equal(store.getDone().length, 1);
+  assert.equal(store.clearQueue(), false);
 });
 
-test("clearing lets the same clip be queued again", () => {
-  // The saved ids go with the done list. A clear is "throw all this away", and a clip the user
-  // deliberately deleted and re-fetched is theirs to queue again — the saved-id rule exists to stop a
-  // *re-fetch* duplicating a clip they still have on the grid, not to veto a clip they just cleared.
+test("clearing the queue lets a cleared clip be queued again, but not a saved one", () => {
   const store = createCollectionStore();
-  store.addClips([card("https://medal.tv/clips/abc")]);
+  store.addClips([card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/xyz")]);
   store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
   assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
 
-  store.clear();
-  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 1);
+  store.clearQueue();
+  // The clip that was only ever queued is the user's to put back; the one that's on disk still isn't.
+  assert.equal(store.addClips([card("https://medal.tv/clips/xyz")]).added, 1);
+  assert.equal(store.addClips([card("https://medal.tv/clips/abc")]).added, 0);
 });
 
 // ---- the stale tab ----

@@ -334,7 +334,10 @@ store.subscribe(({ fetching, saving }) => {
  * next paste goes while the current one is still arriving.
  */
 function syncAddMode() {
-  setAddMode(state.clips.length === 0 && state.done.length === 0 ? "large" : "full");
+  const rowsChanged = setAddMode(state.clips.length === 0 && state.done.length === 0 ? "large" : "full");
+  // The box's height is inline, so it doesn't follow `rows`. Re-measure whenever the shape moved the
+  // row count, or the box keeps the height the other shape gave it.
+  if (rowsChanged) autoGrowLinks();
 }
 
 /**
@@ -392,11 +395,12 @@ async function doClearCollection() {
   // clip objects that are no longer displayed. A scrape this page only joined is left running —
   // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
   fetchFlow.stopEverything();
-  // Both lists, because the queue and the record are one collection: the queue the user is working on
-  // *and* what this server has saved. The files stay on disk either way — this forgets the lists, not
-  // the downloads. The links box is left alone; that's "Clear text".
+  // The queue only. "Done this session" is the record of what this server actually wrote to disk, and
+  // emptying the queue throws away work in progress, not the history of work that finished — so the
+  // record outlives the list it came from, and "Download again" still works afterwards. The files stay
+  // on disk either way; this forgets the queue, not the downloads. The links box is left alone too —
+  // that's "Clear text".
   state.clips = [];
-  state.done = [];
   // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
   // would put them back on the server's queue.
   grid.stopPending();

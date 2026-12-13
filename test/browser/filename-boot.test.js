@@ -103,6 +103,15 @@ test("the template line under the action bar is painted from the same name the p
   assert.match(HTML, /<button id="template-edit-button" class="link-button" type="button">Change this in Settings<\/button>/);
 });
 
+test("the line spells a file name, extension and all", () => {
+  // The sentence is a file name, and the thing on disk it's compared against has the extension. The
+  // old wording ended in a full stop that did the separating between the name and the link beside it;
+  // a name can't end in one, so the separator is markup now.
+  const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+  assert.match(RENDER, /elements\.templateText\.textContent = text \? `Files are named \$\{text\}\.mp4` : "";/);
+  assert.match(HTML, /<span id="template-text"><\/span><span class="template-sep" aria-hidden="true"> · <\/span>/);
+});
+
 test("a successful save says so in the drawer, not only in the status line", () => {
   // While the drawer is open the status line is behind a backdrop, so a confirmation written there is
   // a confirmation the user can't see.

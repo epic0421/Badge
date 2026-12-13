@@ -59,6 +59,9 @@
 }
 .template-line:empty { display: none; }
 #template-text { color: var(--text-dim); }
+/* The dot between the name and the link. It's needed now that the name ends in `.mp4`: the old
+   sentence ended in a full stop that did the separating, and a file name can't. */
+.template-sep { color: var(--text-dim); }
 
 /* Progress */
 .progress-track { flex: 1; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
@@ -165,7 +168,9 @@
 .row > .cell-select { justify-content: center; padding-left: 0.5rem; }
 .row > .cell-thumb { padding-left: 0; }
 .row > .cell-text { flex-direction: column; align-items: flex-start; gap: 0.1rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
-.row > .cell-size { justify-content: flex-end; }
+/* Left, to sit under the Size header. The header was moved left first and the numbers stayed right,
+   which left a column whose label and values started at opposite ends. */
+.row > .cell-size { justify-content: flex-start; }
 .row > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
 
 /* The tick box and the remove button are both 44px to hit; the box itself is 20px, centred in a

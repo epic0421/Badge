@@ -23,6 +23,7 @@
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard } from "./download.js";
+import { loadCollection, mergeSavedLists } from "./collection.js";
 import { createProgress } from "./save-progress.js";
 import { watchServerJobs } from "../lib/job-watch.js";
 
@@ -75,9 +76,65 @@ const {
  * started downloading should say so the moment the page learns it — so the same snapshot goes to both,
  * and the renderer takes the per-clip byte counts straight from `active`.
  */
+/**
+ * The last `done` count this page has pulled the saved cards for.
+ *
+ * A running snapshot deliberately doesn't carry them: the page told the server it already holds the
+ * batch's work list, so the server stops re-sending it (see `seen` in
+ * ../../../src/jobs/download-jobs.js). The saved cards only arrive in the *final* snapshot, which is
+ * why "Done this session" used to fill in all at once when a batch ended.
+ *
+ * So the count is the only evidence available mid-batch that a card has changed hands, and this holds
+ * the count we last reconciled against — so one read per saved clip, rather than one per poll.
+ */
+let savedSeen = 0;
+
+/** True while a re-read is in flight, so a fast batch doesn't start four of them at once. */
+let savedReading = false;
+
+/**
+ * Moves the clips the server has written out of the queue and into the record, while the batch runs.
+ *
+ * The server moves each card the moment its file lands (`markSaved`), so `GET /collection` already
+ * knows before the page does; the snapshot only says *how many* have landed. Reading the record back
+ * on that change is what makes a saved clip leave the list and appear under "Done this session" while
+ * the rest of the batch is still going, instead of all of them arriving together at the end.
+ *
+ * The queue is left alone apart from the clips that moved: mid-batch it's the batch's own work list,
+ * and the progress bar is counting it.
+ */
+async function pullSavedCards() {
+  if (savedReading) return;
+  savedReading = true;
+  try {
+    const lists = await loadCollection();
+    if (!lists) return;
+    const merged = mergeSavedLists(state.clips, state.done, lists.done);
+    const changed = merged.done.length !== state.done.length || merged.clips.length !== state.clips.length;
+    state.clips = merged.clips;
+    state.done = merged.done;
+    if (changed) render();
+  } finally {
+    savedReading = false;
+  }
+}
+
 const paintSnapshot = (progress) => (snapshot) => {
   progress.onSnapshot(snapshot);
   setSaveState(snapshot);
+  const done = Number(snapshot.done) || 0;
+  // Only while the batch is still going. A finished snapshot carries the cards itself, and
+  // `drainSave` re-reads the whole collection afterwards, so a read here would be a third look at
+  // the same thing.
+  if (snapshot.running === false) return;
+  // A count that went backwards is a different batch — the counter belongs to the job, and a second
+  // save of five clips would otherwise sit under the ten the last one reached and never trip the
+  // check below again.
+  if (done < savedSeen) savedSeen = 0;
+  if (done > savedSeen) {
+    savedSeen = done;
+    void pullSavedCards();
+  }
 };
 
 // ---- The page's flags ----
