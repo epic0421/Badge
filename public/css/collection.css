@@ -255,7 +255,7 @@
 }
 .row-reason { font-size: 0.78rem; color: var(--danger-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .row-size { font-size: 0.85rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.row-size.counting { font-style: italic; }
+.row-size.calculating { font-style: italic; }
 
 /* State badges always carry text — colour is never the only signal. */
 .badge {
