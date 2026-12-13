@@ -479,7 +479,7 @@ async function followLookup(makeHandle) {
     // own total, and a lookup's progress is the cards appearing rather than a bar moving.
     const total = Number(snapshot.total) || 0;
     const done = Number(snapshot.done) || 0;
-    setStatus(`Looking up links ${done} of about ${total} · running on the server, safe to close this tab`);
+    setStatus(`Looking up links ${done} of ${total} · running on the server, safe to close this tab`);
   };
 
   const lookup = makeHandle(record);
