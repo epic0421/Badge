@@ -346,7 +346,17 @@
   /* Fills what's left of the viewport when the queue is genuinely empty, so the page reads as one
      screen rather than a panel that stopped early. */
   min-height: min(46vh, 420px);
+  /*
+    It's the last thing in the queue's panel, so its own bottom edge landed a panel's padding inside
+    the panel's — two lines, one dashed and one solid, with 20px of nothing between them. The panel
+    drops its bottom padding while the box is showing (see `.queue:has` below) and the box closes the
+    panel off instead: one edge, and the panel's bottom corners stay round because the panel clips it.
+  */
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
+.queue:has(.empty:not([hidden])) { padding-bottom: 0; }
 .empty-mark {
   display: grid;
   place-items: center;
