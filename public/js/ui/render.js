@@ -24,6 +24,9 @@ import { formatBytes, formatDate } from "../lib/format.js";
 /** Rows per page, in both lists. */
 const PAGE_SIZE = 12;
 
+/** The `sessionStorage` key holding whether the done section was left open. */
+const DONE_OPEN_KEY = "medal.doneOpen";
+
 /** The state chips, in the order they're shown. */
 const CHIPS = [
   { key: "all", label: "All" },
@@ -66,9 +69,13 @@ export function failureSentence(message) {
  * private copy of the truth, and it's read as `state.clips` on every pass rather than captured once:
  * the page *replaces* that array when it adopts the server's collection or clears the queue.
  *
- * @param {{ state: { clips: import("../app/state.js").Clip[], done: import("../app/state.js").Clip[] } }} page
+ * `storage` is `sessionStorage`: it remembers whether the "Done this session" section was left open,
+ * so a reload puts it back the way the user had it. It's handed in rather than reached for directly so
+ * the renderer stays testable without a real browser.
+ *
+ * @param {{ state: { clips: import("../app/state.js").Clip[], done: import("../app/state.js").Clip[] }, storage?: { getItem: (key: string) => string | null, setItem: (key: string, value: string) => void } }} page
  */
-export function createRenderer({ state }) {
+export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   const elements = {
     linksBox: document.getElementById("links"),
     addButton: document.getElementById("add-button"),
@@ -1112,7 +1119,28 @@ export function createRenderer({ state }) {
   // again. It asks nothing: the files stay on disk and re-pasting the profile puts the clips back, so
   // the worst a mis-click costs is a re-fetch.
 
-  let doneOpen = false;
+  // Whether the section was left open last time this tab had one. `sessionStorage` is the right reach
+  // (a reload of the same tab keeps it, a fresh tab starts collapsed) and reading it can throw in
+  // private mode, so a missing or unreadable value just means the default: closed.
+  let doneOpen = readDoneOpen();
+  function readDoneOpen() {
+    try {
+      return storage.getItem(DONE_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Puts `doneOpen` on the controls. `renderDone` fills the rows; this only moves the fold. */
+  function paintDoneOpen() {
+    elements.doneSection.classList.toggle("open", doneOpen);
+    elements.doneToggle.setAttribute("aria-expanded", String(doneOpen));
+    elements.doneBody.hidden = !doneOpen;
+  }
+  // Restore the fold before the first render, so a section the user left open isn't drawn shut for a
+  // frame. The rows are filled by `render()` a moment later.
+  paintDoneOpen();
+
   /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
   let doneDirty = true;
   /**
@@ -1132,7 +1160,9 @@ export function createRenderer({ state }) {
     if (total === 0) {
       // An emptied list is collapsed again, so a clear doesn't leave a big open hole where the last
       // session's saves were listed — and reopening it later can't show rows from before the clear.
-      if (doneOpen) setDoneOpen(false);
+      // Only on a real non-empty→empty transition (`doneDrawn > 0`): at boot the list is empty before
+      // the collection has been read, and collapsing then would throw away an "open" the user left.
+      if (doneOpen && doneDrawn > 0) setDoneOpen(false);
       doneDirty = true;
       doneDrawn = 0;
       elements.doneCount.textContent = "";
@@ -1180,9 +1210,15 @@ export function createRenderer({ state }) {
 
   function setDoneOpen(open) {
     doneOpen = open;
-    elements.doneSection.classList.toggle("open", open);
-    elements.doneToggle.setAttribute("aria-expanded", String(open));
-    elements.doneBody.hidden = !open;
+    // Remembered so a reload reopens the section the user had open. Only a deliberate open/close is
+    // written: the auto-collapse of an emptied list (in `renderDone`) is a consequence of the list
+    // going away, not a choice, so it must not overwrite an "open" preference with "closed".
+    if (open || state.done.length > 0) {
+      try {
+        storage.setItem(DONE_OPEN_KEY, open ? "1" : "0");
+      } catch {}
+    }
+    paintDoneOpen();
     renderDone();
   }
 
