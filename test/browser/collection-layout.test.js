@@ -410,6 +410,20 @@ test("the finished card is a state, not a celebration", () => {
   assert.match(RENDER, /if \(size\) parts\.push\(`\$\{formatBytes\(size\)\} in total`\);/);
 });
 
+test("the finished card is dismissed, not answered with a queue-clearing button", () => {
+  // The card used to offer "Start a new queue", which cleared the queue — a button that throws away
+  // clips the user may still want, sitting on a card that only reports what happened.
+  assert.doesNotMatch(INDEX, /id="finished-new"/);
+  assert.doesNotMatch(RENDER + fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /startNewQueue/, "…and the handler that cleared the queue is gone");
+  assert.match(INDEX, /<button id="finished-close" class="icon-button" type="button" aria-label="Dismiss">/);
+
+  // Dismissing is a hide, not a dismissal forever: the card is a state, so it comes back the next time
+  // the state is worth showing.
+  assert.match(RENDER, /let finishedDismissed = false;/);
+  assert.match(RENDER, /function renderFinished\(\) \{[\s\S]*?if \(!show\) finishedDismissed = false;\n\s*elements\.finished\.hidden = !show \|\| finishedDismissed;/);
+  assert.match(RENDER, /elements\.finishedClose\.onclick = dismissFinished;/);
+});
+
 // ---- clearing the done list ----
 
 test("the done list has its own clear, on the section's heading rather than on the bar", () => {

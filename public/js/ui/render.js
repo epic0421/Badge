@@ -117,7 +117,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     finishedSummary: document.getElementById("finished-summary"),
     finishedDir: document.getElementById("finished-dir"),
     finishedRetry: document.getElementById("finished-retry"),
-    finishedNew: document.getElementById("finished-new"),
+    finishedClose: document.getElementById("finished-close"),
 
     listHead: document.getElementById("list-head"),
     clipsList: document.getElementById("clips"),
@@ -1077,6 +1077,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return state.done.length > 0 && chosen.length === 0;
   }
 
+  // Set when the user dismisses the finished card. The card is a state, not a message, so it isn't
+  // suppressed forever — the flag only hides it until the condition lapses and a later batch could
+  // bring it back.
+  let finishedDismissed = false;
+
+  function dismissFinished() {
+    finishedDismissed = true;
+    renderFinished();
+  }
+
   /**
    * The card that closes out a session: everything saved, nothing left to do.
    *
@@ -1091,8 +1101,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function renderFinished() {
     const failed = failedClips();
     const show = finishedIsVisible();
-    elements.finished.hidden = !show;
-    if (!show) return;
+    if (!show) finishedDismissed = false;
+    elements.finished.hidden = !show || finishedDismissed;
+    if (elements.finished.hidden) return;
 
     const saved = state.done.length;
     const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
@@ -1423,6 +1434,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   elements.pagerPrev.onclick = () => applyPage(page - 1, true);
   elements.pagerNext.onclick = () => applyPage(page + 1, true);
+  // Wired here rather than in main.js because the dismissed flag is this module's business.
+  elements.finishedClose.onclick = dismissFinished;
 
   /** The line under the bar saying what files are called, and how to change it. */
   function setFilenameTemplate(text) {
