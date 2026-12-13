@@ -192,19 +192,23 @@
         </div>
         <div class="finished-actions">
           <button id="finished-retry" class="btn ghost" type="button" hidden></button>
-          <!--
-            The card is a summary, not a step, so the only thing it needs is a way out. It used to
-            offer "Start a new queue", which cleared the queue — a button that throws away clips the
-            user may still want, sitting on a card that only reports what happened. The card already
-            stands down on its own when anything is ticked again; this is for the moment you just want
-            it off the screen.
-          -->
-          <button id="finished-close" class="icon-button" type="button" aria-label="Dismiss">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-            </svg>
-          </button>
         </div>
+        <!--
+          The card is a summary, not a step, so the only thing it needs is a way out. It used to
+          offer "Start a new queue", which cleared the queue — a button that throws away clips the
+          user may still want, sitting on a card that only reports what happened. The card already
+          stands down on its own when anything is ticked again; this is for the moment you just want
+          it off the screen.
+
+          It's pinned to the card's top-right corner (see #finished-close) and wears the same round
+          X as a row's remove button, so the one gesture the page uses for "take this off the
+          screen" looks the same everywhere.
+        -->
+        <button id="finished-close" class="row-action" type="button" aria-label="Dismiss">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+          </svg>
+        </button>
       </div>
 
       <div id="list-head" class="list-head" hidden>

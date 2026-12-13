@@ -415,7 +415,12 @@ test("the finished card is dismissed, not answered with a queue-clearing button"
   // clips the user may still want, sitting on a card that only reports what happened.
   assert.doesNotMatch(INDEX, /id="finished-new"/);
   assert.doesNotMatch(RENDER + fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /startNewQueue/, "…and the handler that cleared the queue is gone");
-  assert.match(INDEX, /<button id="finished-close" class="icon-button" type="button" aria-label="Dismiss">/);
+  // It wears the same round X as a row's remove button and is pinned to the card's corner rather than
+  // parked in the button row, so the one gesture for "take this off the screen" looks the same here as
+  // it does on every row.
+  assert.match(INDEX, /<button id="finished-close" class="row-action" type="button" aria-label="Dismiss">/);
+  assert.match(QUEUE_CSS, /\.finished \{[^}]*position: relative;[^}]*\}/);
+  assert.match(QUEUE_CSS, /#finished-close \{[^}]*position: absolute;[^}]*\}/);
 
   // Dismissing is a hide, not a dismissal forever: the card is a state, so it comes back the next time
   // the state is worth showing.

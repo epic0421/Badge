@@ -108,7 +108,9 @@
      failed at all, and a pill off the right edge is a pill you never learn about. */
   .chips { flex-wrap: wrap; }
 
-  .finished { flex-direction: column; }
+  /* Stacked, the mark takes the top-left and the X the top-right, so nothing sits beside the X any
+     more and the desktop's clearance for it just pushes the full-width button off the panel's edge. */
+  .finished { flex-direction: column; padding-right: 1rem; }
   .finished-actions { width: 100%; }
   .finished-actions .btn { flex: 1; }
 
