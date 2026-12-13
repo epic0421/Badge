@@ -351,6 +351,12 @@ export function createRenderer({ state }) {
     askAgain = listener;
   }
 
+  /** Called when the user asks to download one failed clip again. */
+  let retryDownload = () => {};
+  function onRetryDownload(listener) {
+    retryDownload = listener;
+  }
+
   /** Called when the user acts on a saved clip: "requeue" or "remove". */
   let doneAction = () => {};
   function onDoneAction(listener) {
@@ -432,6 +438,19 @@ export function createRenderer({ state }) {
     retryLink.onclick = () => askAgain(clip);
     actions.append(retryLink);
 
+    // A clip a batch couldn't write stays in the queue, and "Retry N failed" only appears under the
+    // Failed chip — so a lone failure in an "All" view had no way to be retried on its own. This is
+    // the row's copy of that button: it re-runs the download for just this clip. Painted only for a
+    // queue row whose last batch failed — see `paintRow`.
+    const retryDownloadBtn = makeElement("button", "row-again", "Try again");
+    retryDownloadBtn.type = "button";
+    retryDownloadBtn.disabled = busy;
+    retryDownloadBtn.hidden = true;
+    retryDownloadBtn.title = "Put this clip back through the downloader, on its own";
+    retryDownloadBtn.setAttribute("aria-label", `Try downloading ${clip.title || "this clip"} again`);
+    retryDownloadBtn.onclick = () => retryDownload(clip);
+    actions.append(retryDownloadBtn);
+
     const remove = makeIconButton("Remove", ["M18 6 6 18", "m6 6 12 12"]);
     remove.classList.add("row-action");
     remove.disabled = busy;
@@ -460,7 +479,7 @@ export function createRenderer({ state }) {
     progress.hidden = true;
     row.append(selectCell, thumbCell, textCell, sizeCell, stateCell, actionCell, progress);
 
-    const entry = { row, mode, checkbox, sub, reason, sizeEl, badge, inlineBadge, inlineSize, progress, progressFill, remove, retryLink, title };
+    const entry = { row, mode, checkbox, sub, reason, sizeEl, badge, inlineBadge, inlineSize, progress, progressFill, remove, retryLink, retryDownload: retryDownloadBtn, title };
     rows.set(clip, entry);
     paintRow(clip, entry);
     return row;
@@ -587,8 +606,15 @@ export function createRenderer({ state }) {
     // "Ask again" only means something for a queue row Medal refused a link for — a clip that has a
     // url has nothing to ask about, and a done row isn't in the queue to be filled.
     const askable = entry.mode === "queue" && !clip.url && clip.linkFailed === true;
-    entry.retryLink.hidden = !askable;
+    // "Try again" is for a queue row whose last batch couldn't write it. A clip can't be both (a clip
+    // with no link was never downloadable, so it can't carry a download failure), but the two share
+    // the fixed action column, so a failure wins and the ask is left out — the column only ever holds
+    // one word button beside the remove.
+    const retryable = entry.mode === "queue" && clip.failed === true;
+    entry.retryLink.hidden = !askable || retryable;
     entry.retryLink.disabled = busy;
+    entry.retryDownload.hidden = !retryable;
+    entry.retryDownload.disabled = busy;
   }
 
   /** Repaints every row the page is holding. Cheap: it's twelve rows, not the whole queue. */
@@ -1325,6 +1351,7 @@ export function createRenderer({ state }) {
     revealGrid,
     onCollectionChange,
     onLinkAskAgain,
+    onRetryDownload,
     onDoneAction,
     onClearDone,
     clearDoneSettled,

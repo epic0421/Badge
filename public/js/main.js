@@ -57,6 +57,7 @@ const {
   revealGrid,
   onCollectionChange,
   onLinkAskAgain,
+  onRetryDownload,
   onDoneAction,
   onClearDone,
   clearDoneSettled,
@@ -303,6 +304,11 @@ const save = createSaveFlow({
   missingLinks: fetchFlow.missingLinks,
   probeAllSizes: fetchFlow.probeAllSizes,
 });
+
+// A failed clip stays in the queue, so the row's "try again" is a batch that takes just that clip —
+// the same thing "Retry N failed" does for the whole set. Registered after the save flow exists
+// because the renderer owns the button and the flow owns the batch.
+onRetryDownload((clip) => void save.startSave([clip]));
 
 /**
  * The one place the flags become controls.
