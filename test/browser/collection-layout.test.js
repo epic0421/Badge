@@ -153,6 +153,10 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   // A lookup gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
   assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
+  // …and while it runs, Download leaves the bar rather than sitting there greyed. A disabled primary
+  // button still reads as the bar's action and still can't be pressed, so a lookup left a dead button
+  // beside a live "Cancel lookup". Hiding it is done in `setFetching`, the one place the flag flips.
+  assert.match(RENDER, /function setFetching\(value\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching;[\s\S]*?syncSelection\(\);/);
   // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
   // still writing into it.
   assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching;/);
@@ -165,7 +169,7 @@ test("both lists share one row template, so their columns line up", () => {
   // the two lists' rows sit at different x's, which reads as two unrelated tables.
   const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(COLLECTION_CSS);
   assert.ok(shared, "the header and the rows must share one grid template");
-  assert.equal(shared[1].trim(), "2.5rem 76px minmax(0, 1fr) 5.5rem 7.5rem auto");
+  assert.equal(shared[1].trim(), "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem auto");
   // …and one builder, because two copies of the markup is how a change lands on one list only.
   assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
   assert.match(RENDER, /elements\.clipsList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "queue"\)\)\);/);
@@ -201,10 +205,13 @@ test("Size and State read left, like the columns before them", () => {
   assert.match(COLLECTION_CSS, /\.row > \.cell-size \{ justify-content: flex-start; \}/);
 });
 
-test("a row's controls are 44px to hit and always visible", () => {
+test("a row's remove button is always visible, round, and not dressed as a stop", () => {
   // The old card hid its remove button behind `:hover` with `opacity: 0`, which on a touchscreen left
   // an invisible square that was still tappable and still in the tab order.
-  assert.match(COLLECTION_CSS, /\.row-action \{[^}]*width: var\(--tap\);[^}]*height: var\(--tap\);/s);
+  // It's a small round button now, and it hovers to the same neutral surface as every other icon
+  // button — removing a clip isn't destructive (the file stays on disk), so it doesn't wear the red.
+  assert.match(COLLECTION_CSS, /\.row-action \{[^}]*border-radius: 999px;[^}]*\}/s);
+  assert.doesNotMatch(/\.row-action:hover[^{]*\{[^}]*\}/.exec(COLLECTION_CSS)[0], /danger/, "…and its hover isn't red");
   assert.doesNotMatch(COLLECTION_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
   assert.doesNotMatch(COLLECTION_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
   // Focus is visible on everything, from one rule.
