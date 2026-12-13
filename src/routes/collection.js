@@ -20,6 +20,7 @@
 //   {"op":"select","updates":[{"link":…,"selected":…}]}
 //   {"op":"sizes","updates":[{"link":…,"size":…,"probed":…}]}
 //   {"op":"requeue","link":"…"}                  move a saved clip back into the queue
+//   {"op":"clearDone"}                           empty the done list, and forget which clips saved
 //
 // Every one answers with the queue it now holds, so the page never has to guess what its write did —
 // and the counts (`added`/`dropped`, `removed`, `changed`, `stamped`, `requeued`) say what actually
@@ -112,10 +113,22 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
           return sendJson(response, requeued ? { ...payload(store), requeued: true } : payload(store));
         }
 
+        if (op === "clearDone") {
+          // The done list's own clear, and the only one. It carries no payload because it names no
+          // clips: it empties `done` and forgets the saved ids, which is the only thing that makes a
+          // saved clip queueable again short of "Download again".
+          //
+          // Unlike a DELETE, it stops nothing. The running jobs write into the *queue*, and the queue
+          // is untouched here — a size pass or a link walk mid-record-clear still holds every card it
+          // is working on, so cancelling them would throw away paid-for work for no reason.
+          const { cleared } = store.clearDone();
+          return sendJson(response, cleared ? { ...payload(store), cleared: true } : payload(store));
+        }
+
         // An unknown or missing `op` is refused rather than treated as a no-op: a page that got a 400
         // here knows its write didn't land, and can say so, rather than showing a change the server
         // never made.
-        return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes"|"requeue", …}');
+        return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes"|"requeue"|"clearDone", …}');
       }
 
       case "DELETE": {

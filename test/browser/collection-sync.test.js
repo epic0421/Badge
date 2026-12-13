@@ -683,6 +683,69 @@ test("requeueing a clip with no link sends nothing", async (t) => {
   assert.deepEqual(http.calls, []);
 });
 
+// ---- clearing the record ----
+
+test("clearing the done list is one op, and resolves once the server has taken it", async (t) => {
+  // The page sits on a confirm that must not close until the record is really gone, so unlike a requeue
+  // this one hands back a promise.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync, announced } = harness([]);
+
+  const done = await sync.clearDone();
+  assert.equal(done, true);
+  assert.equal(http.calls.length, 1, "one request, not one per saved clip");
+  assert.equal(http.calls[0].body.op, "clearDone");
+  assert.deepEqual(http.calls[0].body, { op: "clearDone" }, "it names no clips, so it carries nothing");
+  assert.deepEqual(announced, ["collection"], "the other tabs are told, exactly as for any other op");
+});
+
+test("a clear of the record is refused while a save owns the grid", async (t) => {
+  // A batch is moving clips into the record as it goes. Emptying it underneath would drop the ones
+  // already written, and the scheduler already refuses every other membership write for that reason.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync, lock } = harness([]);
+  lock();
+
+  assert.equal(await sync.clearDone(), false);
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.deepEqual(http.calls, []);
+});
+
+test("a clear the server refused is reported as not done", async (t) => {
+  // The confirm has to come back rather than sit there over a record the server never emptied, so the
+  // page needs `false` — and the retry-and-report behaviour is the scheduler's, unchanged.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: false, status: 500 }) });
+  t.after(http.restore);
+  const { sync, statuses } = harness([]);
+
+  assert.equal(await sync.clearDone(), false);
+  for (let round = 0; round < 6; round++) {
+    t.mock.timers.tick(1_000);
+    await settle();
+  }
+  assert.ok(http.calls.length > 1, "the refused clear is retried like any other write");
+  assert.ok(statuses.length > 0, "and the user is told once the retries run out");
+});
+
+test("a clear of the record waits behind an add that's already owed", async (t) => {
+  // Order is the whole reason the scheduler exists: a clear that overtook an add would let the add
+  // land in a record the user has just emptied.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([]);
+
+  sync.addClips([clip({ link: "https://medal.tv/clips/aaa" })], "start");
+  await sync.clearDone();
+  assert.deepEqual(http.calls.map((call) => call.body.op), ["add", "clearDone"]);
+});
+
 // ---- mergeStoredLists: painting the server's two lists over the page's ----
 //
 // Adoption is what a reload, a second tab, and a tab that was open while a batch finished all go

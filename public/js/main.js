@@ -59,6 +59,8 @@ const {
   onCollectionChange,
   onLinkAskAgain,
   onDoneAction,
+  onClearDone,
+  clearDoneSettled,
 } = renderer;
 
 const { linksBox, addButton, downloadButton, clearTextButton, cancelLookupButton, selectAll, templateEditButton } = elements;
@@ -441,6 +443,38 @@ onDoneAction((kind, clip) => {
   // lists as they were a moment ago and paint the clip the user just took off the list straight back
   // onto it.
   void grid.flushPending().then(() => adoptStoredCollection());
+});
+
+/**
+ * "Clear done list".
+ *
+ * The record and the saved ids both go, which is the point: an entry that stays in the saved-ids set
+ * after its row is gone is a clip the user can never get back on the list short of "Download again",
+ * and a record that only shrinks one row at a time eventually fills the card cap that counts both
+ * lists. The files on disk are never part of this.
+ *
+ * The page drops its own copy first so the click answers immediately, then writes and re-reads — the
+ * same order "Clear queue" uses. The scheduler announces the change to the other tabs as it lands, so
+ * they empty their records too rather than on their next load.
+ */
+onClearDone(async () => {
+  const count = state.done.length;
+  state.done = [];
+  render();
+  const cleared = await grid.clearDone();
+  if (cleared) {
+    // Focus can't stay on a button inside a section that has just collapsed, so it goes to the box the
+    // user would type in next.
+    clearDoneSettled(linksBox);
+    setStatus(`Cleared ${count.toLocaleString("en-US")} saved clip${count === 1 ? "" : "s"} from the list. The files are still on disk.`);
+    await adoptStoredCollection();
+    return;
+  }
+  // Either a save owns the grid, or the server wouldn't take the write. Either way the record comes
+  // back on the next read, and the button comes back with it so the user can see it didn't happen.
+  clearDoneSettled();
+  setStatus("Couldn't clear the done list — the server didn't confirm it.");
+  await adoptStoredCollection();
 });
 
 // ---- the bulk bar and the finished card ----

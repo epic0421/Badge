@@ -60,8 +60,9 @@ export function createCollectionStore() {
    * The clips this server has saved, oldest first.
    *
    * A clip arrives here the moment its file lands and leaves only when the user asks for it again
-   * (`requeue`) or clears the collection. It's the answer to "what have I already got?", and it's
-   * what makes re-fetching a profile cheap: a clip that's already been written is known, so it isn't
+   * (`requeue`), removes it, or clears the record (`clearDone`). It's the answer to "what have I
+   * already got?", and it's what makes re-fetching a profile cheap: a clip that's already been
+   * written is known, so it isn't
    * queued a second time.
    */
   let done = [];
@@ -538,6 +539,31 @@ export function createCollectionStore() {
     return had;
   }
 
+  /**
+   * Empties the done list, and forgets the saved ids with it.
+   *
+   * The other half of "Clear queue". A record that can only shrink one clip at a time is a record the
+   * user can't get rid of, and because the card cap counts both lists, a session that saved thousands
+   * of clips would quietly refuse every new add — the only cure was restarting the server.
+   *
+   * `savedIds` goes too, which is the opposite of `clearQueue`'s rule, and the reason is that this is
+   * the button whose whole job is to forget. Leaving the ids behind would empty the list on screen and
+   * still skip every one of those clips on the next re-fetch, so the user would see an empty record and
+   * get nothing added. "Download again" is the other way to make a saved clip queueable, and it keeps
+   * the id on purpose — see `requeue`.
+   *
+   * Nothing on disk is touched. This is the store's memory of what was written, not the files.
+   *
+   * Returns `{ cleared }` — whether there was anything to clear — in the shape the other operations
+   * answer with, so the route can say what actually happened rather than what it was asked to do.
+   */
+  function clearDone() {
+    const cleared = done.length > 0;
+    done = [];
+    savedIds = new Set();
+    return { cleared };
+  }
+
   return {
     get,
     getDone,
@@ -555,6 +581,7 @@ export function createCollectionStore() {
     linkStateById,
     cardsById,
     clearQueue,
+    clearDone,
     /** Test hook: forget both lists and the saved ids. */
     reset: () => {
       queue = [];

@@ -45,11 +45,24 @@ async function startServer() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const port = server.address().port;
-  const call = async (method) => {
+  const call = async (method, body) => {
+    const payload = body === undefined ? null : JSON.stringify(body);
     const response = await new Promise((resolve, reject) => {
-      const req = http.request({ host: "127.0.0.1", port, method, path: "/collection", headers: { host: `127.0.0.1:${port}` } }, resolve);
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port,
+          method,
+          path: "/collection",
+          headers: {
+            host: `127.0.0.1:${port}`,
+            ...(payload ? { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) } : {}),
+          },
+        },
+        resolve,
+      );
       req.on("error", reject);
-      req.end();
+      req.end(payload);
     });
     const text = await new Promise((resolve) => {
       let acc = "";
@@ -174,6 +187,41 @@ test("clearing the collection stops a running size pass", async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(network.boughtSince(), 0, "no CDN probe is made for a clip the user has deleted");
     assert.ok(network.answered() < ids.length, "the pass did not work through the rest of the grid");
+  } finally {
+    network.restore();
+    await server.close();
+  }
+});
+
+test("clearing the record leaves a running lookup and size pass alone", async () => {
+  // The DELETE above has to stop the jobs because the queue they write into has just gone. "Clear done
+  // list" doesn't touch the queue, so those jobs still hold every card they're working on — stopping
+  // them would throw away Medal pages and CDN probes that were already paid for.
+  const server = await startServer();
+  const network = gatedNetwork();
+  resetLookupJobs();
+  resetSizeJobs();
+  collectionStore.reset();
+  clearUrlCache();
+
+  try {
+    const ids = Array.from({ length: 30 }, (_, i) => `c${i}`);
+    const { job: lookup } = startLookupJob(ids.map((id) => link(id)));
+    await advance(network);
+    collectionStore.addClips(ids.map((id) => ({ link: link(id), title: "t", url: url(id) })));
+    const { job: sizing } = startSizeJob(null);
+    await advance(network);
+    assert.equal(activeLookupJobCount(), 1);
+    assert.equal(activeSizeJobCount(), 1);
+
+    const cleared = await server.call("POST", { op: "clearDone" });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(cleared.json.done, []);
+
+    assert.equal(findJob(lookup.id).state, "running", "the lookup is still the queue's business");
+    assert.equal(findSizeJob(sizing.id).state, "running", "…and so is the pass");
+    assert.equal(activeLookupJobCount(), 1);
+    assert.equal(activeSizeJobCount(), 1);
   } finally {
     network.restore();
     await server.close();

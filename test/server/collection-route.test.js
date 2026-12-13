@@ -441,6 +441,81 @@ test("a requeue without a link is refused", async () => {
   }
 });
 
+// ---- clearDone ----
+
+test("clearDone empties the done list and answers with what's left", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc"), card("https://medal.tv/clips/xyz")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+
+    const response = await server.call("POST", "/collection", { op: "clearDone" });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.cleared, true);
+    // The same payload shape as every other op: both lists as they now stand.
+    assert.deepEqual(response.json.done, []);
+    assert.equal(response.json.clips.length, 1, "the queue is not this op's to empty");
+
+    const back = await server.call("GET", "/collection");
+    assert.deepEqual(back.json.done, []);
+    assert.equal(back.json.clips.length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("clearDone forgets the saved ids, so the clip can be added again", async () => {
+  // The point of the op, and the reason it isn't just a `remove` over every done link: a removal leaves
+  // the saved id behind on purpose, and the record would then be empty on screen while still skipping
+  // every one of those clips on the next re-fetch.
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+    assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] })).json.added, undefined);
+
+    await server.call("POST", "/collection", { op: "clearDone" });
+    const again = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    assert.equal(again.json.added, 1, "forgotten, so queueable again");
+  } finally {
+    await server.close();
+  }
+});
+
+test("clearDone on an empty record answers the same shape and says nothing was cleared", async () => {
+  const server = await startServer();
+  try {
+    await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/1")] });
+    const response = await server.call("POST", "/collection", { op: "clearDone" });
+    assert.equal(response.status, 200);
+    assert.equal(response.json.cleared, undefined, "nothing to clear, so no `cleared` field");
+    assert.deepEqual(response.json.done, []);
+    assert.equal(response.json.clips.length, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test("clearDone leaves the running jobs alone, unlike a DELETE", async () => {
+  // A DELETE cancels the link walk, the lookup and the size pass because the queue they write into is
+  // gone. This op doesn't touch the queue, so those jobs still hold every card they're working on and
+  // cancelling them would throw away paid-for requests.
+  const store = createCollectionStore();
+  let cancelled = 0;
+  store.clearDone = () => {
+    cancelled += 1;
+    return { cleared: false };
+  };
+  const server = await startServer(store);
+  try {
+    const response = await server.call("POST", "/collection", { op: "clearDone" });
+    assert.equal(response.status, 200);
+    assert.equal(cancelled, 1, "the op reaches the store");
+  } finally {
+    await server.close();
+  }
+});
+
 test("a stale tab's remove can't delete what another tab added", async () => {
   const server = await startServer();
   try {
