@@ -41,6 +41,7 @@ const {
   setProgress,
   setBusy,
   setFetching,
+  setLinkWalking,
   setClipSize,
   setClipUrl,
   setLinksWaiting,
@@ -97,12 +98,13 @@ const failedClips = () => state.clips.filter((clip) => clip.failed === true);
 // `busy` is deliberately *not* stored. It's the same question as "is a save holding the list frozen",
 // and a flag that's always derivable from another is a flag that eventually disagrees with it.
 //
-// There's no flag for the link walk or the size pass either. Nothing decides anything on them: the
-// list stays live under both, the clear buttons ignore a walk that writes nothing the list doesn't
-// already hold, and the size pump reads the flow's own count rather than a flag.
+// There's no flag for the size pass. Nothing decides anything on it: the list stays live under it and
+// the size pump reads the flow's own count rather than a flag. The link walk *does* get one
+// (`linkWalking`) — unlike the size pass, it locks the add side of the page while it runs.
 const store = createStore({
   fetching: false,
   saving: false,
+  linkWalking: false,
 });
 
 // ---- The queue and the draft, as the server holds them ----
@@ -318,11 +320,15 @@ onRetryDownload((clip) => void save.startSave([clip]));
  * free, in one place, in the same order. `setBusy` is derived rather than stored: only a save freezes
  * the rows, because only a save is writing into clips the user is looking at.
  */
-store.subscribe(({ fetching, saving }) => {
+store.subscribe(({ fetching, saving, linkWalking }) => {
   setBusy(saving);
   // A lookup locks nothing in the rows — the cards it brings in are the point — but it does lock the
   // bar: starting a batch over a queue that's still being written is a batch over the wrong clips.
   setFetching(fetching);
+  // A link walk is the other job that locks the bar, and it's the one that locks the add side too:
+  // typing, clearing or queueing links while clips' links are still landing aims the next fetch at a
+  // grid that isn't finished being written.
+  setLinkWalking(linkWalking);
   // Only a save locks the file-name section, because only a save reads the name while it runs: a batch
   // builds every file name up front, so changing it mid-download would leave the files on disk with
   // names the drawer no longer shows. A link walk doesn't read the name at all.
@@ -339,12 +345,30 @@ store.subscribe(({ fetching, saving }) => {
  */
 function syncFetchButton() {
   const running = store.get("fetching") || store.get("saving");
-  addButton.disabled = running || linksBox.value.trim() === "";
-  clearTextButton.disabled = running;
-  // The box stays editable while a job runs — "Paste links" expands the panel and focuses it, and a
-  // disabled box would swallow that — but pressing Add can't start a second job behind the first.
-  linksBox.disabled = false;
-  setLookupButtonMode(store.get("fetching") ? "cancel" : "idle");
+  // A link walk gets the whole add side frozen, which a lookup deliberately doesn't: a lookup is
+  // *adding* clips and the box is where the next paste goes, but a walk is filling in links on clips
+  // already there, and a paste or a clear aimed at that half-written grid is the one thing it can't
+  // use. The box is frozen rather than merely greyed so a caret can't land in it mid-walk.
+  const walking = store.get("linkWalking");
+  addButton.disabled = running || walking || linksBox.value.trim() === "";
+  clearTextButton.disabled = running || walking;
+  linksBox.disabled = walking;
+  // A disabled control is a mystery when the screen never states the reason, and the walk's lock is
+  // the one the user didn't ask for — they clicked nothing, the page just reopened onto a job. So the
+  // add side says what's holding it, in the same words the bar's own buttons use.
+  const why = walking ? "Clip links are still being looked up" : "";
+  for (const control of [linksBox, clearTextButton, addButton]) {
+    if (why && control.disabled) {
+      control.setAttribute("title", why);
+      control.setAttribute("aria-description", why);
+    } else {
+      control.removeAttribute("title");
+      control.removeAttribute("aria-description");
+    }
+  }
+  // The bar's cancel control covers a walk as well as a lookup, and it's the bar's only control while
+  // either runs — Download is taken out of the bar by the renderer for exactly that reason.
+  setLookupButtonMode(store.get("fetching") || walking ? "cancel" : "idle");
 }
 
 /**

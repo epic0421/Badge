@@ -95,15 +95,17 @@ const saveOwnsGrid = () => store.get("saving");
 function publishFlags() {
   store.set({
     fetching: !!profileHandle || !!lookupHandle || fetchInFlight,
-    // Neither the link walk nor the size pass is folded into `fetching`, and neither has a flag of
-    // its own. Both run on the server's clock, so the page watching one is a viewer rather than a
-    // worker — and every reader of `fetching` is asking "does this work die if the tab closes?",
-    // which for a job it doesn't. The walk still owns the progress bar while it runs, and the size
-    // pass owns nothing on screen at all.
+    // The link walk is deliberately *not* folded into `fetching`. That flag answers "does this work
+    // die if the tab closes?", and a walk doesn't — it runs on the server's clock, and every reader of
+    // `fetching` locks something on the strength of that answer. Folding it in would have "Clear queue"
+    // refuse a queue whose walk it is about to cancel anyway.
     //
-    // A lookup *is* folded in, unlike the walk, because it adds clips: the Fetch button has to be the
-    // control that stops it, and a page that adopted the grid halfway through a paste would be
-    // reordering cards the paste is still placing.
+    // So the walk gets a flag of its own, and it says something narrower: this page is following a
+    // walk, so the add side of the page is not where the next decision belongs. It waits on `linkLive`
+    // rather than the handle alone because a watch is installed before the server has answered, and on
+    // a reload the ordinary answer is "nothing is running" — a lock on the handle would grey out the
+    // links box on every load. The flag flips only once a snapshot confirms a walk is really there.
+    linkWalking: !!linkHandle && linkLive,
   });
 }
 
@@ -617,6 +619,13 @@ const missingLinks = () => state.clips.filter((clip) => linkIsChasable(clip));
  */
 let linkHandle = null;
 let linkOwned = false;
+// Whether the watch behind `linkHandle` has been *confirmed* to be a walk that's running.
+//
+// A watch is installed before the server has answered, and on a reload the ordinary answer is "nothing
+// is running" — so a page lock derived from the handle alone would flash a cancelled-looking bar and a
+// greyed-out links box on every single load. The handle says this page asked; this says the server
+// agreed there's something to wait for.
+let linkLive = false;
 
 // Which walk this *tab* started. The server can't answer that for a bare `GET` — a reload and a
 // second tab arrive identically — so the claim is the only evidence. See lib/job-claim.js.
@@ -713,6 +722,7 @@ function releaseLinkWatch(message) {
   const handle = linkHandle;
   linkHandle = null;
   linkOwned = false;
+  linkLive = false;
   if (!handle) return;
 
   // Ownership is only knowable once `ready` has answered, because that's when the page learns whether
@@ -846,6 +856,10 @@ function resolveMissingLinks({ force = false } = {}) {
       if (ready.message) setStatus(ready.message);
       return;
     }
+    // The server has confirmed the walk, so the page can say so too: this is the point the bar's
+    // "Cancel lookup" and the locked links box appear.
+    linkLive = ready.running !== false;
+    publishFlags();
     // Remember the id of a walk this tab started, so a reload can claim it back.
     if (linkOwned) linkClaim.claim(ready.job);
   });
@@ -854,6 +868,7 @@ function resolveMissingLinks({ force = false } = {}) {
     if (linkHandle !== handle) return outcome;
     linkHandle = null;
     linkOwned = false;
+    linkLive = false;
     linkClaim.release(handle.jobId());
     publishFlags();
     retireFetchBar();
@@ -893,6 +908,11 @@ function resumeLinks() {
       publishFlags();
       return;
     }
+    // Confirmed running, so the bar's cancel control and the locked links box can appear. Until this
+    // answer there is nothing to prove a walk exists, and a page that locked itself on the guess would
+    // grey out the links box on every load.
+    linkLive = true;
+    publishFlags();
     if (linkOwned) linkClaim.claim(ready.job);
     // A walk this page walked into rather than started. The bar says it on its own, but only once the
     // first answer lands — and on a big profile that can be a minute of an apparently idle page. The
@@ -912,6 +932,7 @@ function resumeLinks() {
     if (linkHandle !== handle) return outcome;
     linkHandle = null;
     linkOwned = false;
+    linkLive = false;
     linkClaim.release(handle.jobId());
     publishFlags();
     retireFetchBar();
@@ -1157,8 +1178,16 @@ function stopFetch() {
   releaseScrape();
   if (lookupHandle) releaseLookup();
   // A walk this page only joined is left running — its urls are landing in the stored grid whether
-  // or not this tab is still looking at them, and another tab may be waiting on them.
-  if (linkHandle) releaseLinkWatch("Stopped following that link fetch — it's still running on the server.");
+  // or not this tab is still looking for them, and another tab may be waiting on them. The button is
+  // only ever showing while the walk has been confirmed, which is also the point `linkOwned` became
+  // knowable, so the two branches can be told apart here without guessing.
+  if (linkHandle) {
+    releaseLinkWatch(
+      linkOwned
+        ? "Cancelled the clip link lookup."
+        : "Stopped following that link fetch — it's still running on the server.",
+    );
+  }
   publishFlags();
   // Otherwise the page looks like it did nothing at all: the grid keeps filling, because the read
   // really is still going and this page was never in a position to stop it.
