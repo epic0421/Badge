@@ -233,6 +233,21 @@ test("the done list is there, and folded up until something is in it", () => {
   assert.match(INDEX, /Done this session/);
 });
 
+test("the done section remembers whether the user left it open", () => {
+  // A reload shouldn't fold away a section the user had open. The renderer reads the flag from
+  // `sessionStorage` (handed in, so it's testable without a browser) and paints the fold before the
+  // first render, so the section isn't drawn shut for a frame.
+  assert.match(RENDER, /export function createRenderer\(\{ state, storage = globalThis\.sessionStorage \}\)/);
+  assert.match(RENDER, /let doneOpen = readDoneOpen\(\);/);
+  assert.match(RENDER, /storage\.getItem\(DONE_OPEN_KEY\) === "1"/);
+  assert.match(RENDER, /paintDoneOpen\(\);/);
+  // The write is guarded so the auto-collapse of an emptied list doesn't overwrite an "open"
+  // preference with "closed" — only a deliberate open, or a close while clips are still listed.
+  assert.match(RENDER, /if \(open \|\| state\.done\.length > 0\) \{\n\s*try \{\n\s*storage\.setItem\(DONE_OPEN_KEY, open \? "1" : "0"\);/);
+  // And the empty-list collapse only fires on a real non-empty→empty transition, not at boot.
+  assert.match(RENDER, /if \(doneOpen && doneDrawn > 0\) setDoneOpen\(false\);/);
+});
+
 test("every element the renderer asks for exists in the markup", () => {
   // render.js looks these up by id at module scope and never checks them, so a renamed id is a page
   // that throws on load rather than one that shows a missing list.
