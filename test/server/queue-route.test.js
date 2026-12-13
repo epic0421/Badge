@@ -155,7 +155,6 @@ test("an add that hit the card cap tells the page how many clips didn't fit", as
     removeClips: () => ({ cards: [], removed: 0 }),
     setSelection: () => ({ cards: [], changed: 0 }),
     stampSizes: () => ({ cards: [], stamped: 0 }),
-    requeue: () => ({ cards: [], requeued: false }),
     clear: () => {},
   };
   const server = await startServer(stub);
@@ -435,51 +434,34 @@ test("an add from a stale tab queues a saved clip again with the server's url, n
   }
 });
 
-// ---- requeue ----
+// ---- "Download again" is an add ----
 
-test("requeue moves a done clip back into the queue", async () => {
+test("adding a saved clip copies it onto the queue and leaves its row", async () => {
+  // This is what the done list's "Download again" button does now: an `add`, not a move. The clip
+  // lands on the queue with no save mark, and the record keeps the row.
   const server = await startServer();
   try {
     await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
 
-    const response = await server.call("POST", "/queue", { op: "requeue", link: "https://medal.tv/clips/abc" });
+    const response = await server.call("POST", "/queue", { op: "add", at: "start", clips: [card("https://medal.tv/clips/abc")] });
     assert.equal(response.status, 200);
-    assert.equal(response.json.requeued, true);
+    assert.equal(response.json.added, 1);
     assert.equal(response.json.clips.length, 1);
-    assert.deepEqual(response.json.done, []);
-    assert.equal(response.json.clips[0].savedAs, "", "the old save's name goes with it");
+    assert.equal(response.json.clips[0].savedAs, "", "the fresh queue card carries no save mark");
+    assert.deepEqual(response.json.done.map((c) => c.savedAs), ["abc.mp4"], "the row stays in the record");
   } finally {
     await server.close();
   }
 });
 
-test("a requeue without a link is refused", async () => {
+test("requeue is no longer an operation, and is refused", async () => {
+  // The op is gone: "Download again" is an `add`. A page still sending it gets a 400 rather than a
+  // silent no-op, so it knows its write didn't land.
   const server = await startServer();
   try {
-    for (const body of [{ op: "requeue" }, { op: "requeue", link: "" }, { op: "requeue", link: 7 }]) {
-      const response = await server.call("POST", "/queue", body);
-      assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
-    }
-  } finally {
-    await server.close();
-  }
-});
-
-test("a requeue by doneId moves that one record row and leaves the clip's other rows", async () => {
-  const server = await startServer();
-  try {
-    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
-    server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
-    await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
-    server.store.markSaved("https://medal.tv/clips/abc", "abc_2.mp4", "t");
-    const before = await server.call("GET", "/queue");
-    const firstRow = before.json.done[0];
-
-    const response = await server.call("POST", "/queue", { op: "requeue", link: "https://medal.tv/clips/abc", doneId: firstRow.doneId });
-    assert.equal(response.json.requeued, true);
-    assert.equal(response.json.clips.length, 1);
-    assert.deepEqual(response.json.done.map((c) => c.savedAs), ["abc_2.mp4"], "only the named row left the record");
+    const response = await server.call("POST", "/queue", { op: "requeue", link: "https://medal.tv/clips/abc" });
+    assert.equal(response.status, 400);
   } finally {
     await server.close();
   }

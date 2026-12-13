@@ -324,8 +324,8 @@ The store keeps *display* state (title, thumbnail, size, whether it's ticked) an
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the queue knows nothing about either.
 
-The queue changes by **operations** — add clips, remove clips, set selection, record sizes, requeue a
-saved clip — rather than by a page handing over a whole queue. That's not a saving in bytes, it's the
+The queue changes by **operations** — add clips, remove clips, set selection, record sizes, clear the
+record — rather than by a page handing over a whole queue. That's not a saving in bytes, it's the
 thing that makes a stale tab
 harmless. A page sending "this is the queue" forces the server to guess whether a card it didn't receive
 means *removed* or *hasn't heard about yet*, and it used to have to carry a save mark or a resolved
@@ -354,8 +354,9 @@ file-name template, or the file back after deleting it. It then moved the card a
 kept a clip out of both lists but threw away the record of the copy you already had. Keeping the row is
 the better trade: the fresh card inherits the resolved `url`/`size` the record already paid for, and the
 old row survives as its own history. Each save mints a fresh `doneId` on the card, so downloading the
-same clip twice grows a second row rather than overwriting the first, and **Remove** and **Download
-again** act on one row at a time by naming its `doneId` — the rows for a clip are independent.
+same clip twice grows a second row rather than overwriting the first. **Download again** is that same
+`add` — it copies the clip onto the queue and touches none of its rows — while **Remove** names one row
+by its `doneId`, because the user's X is on one row of possibly several.
 
 Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so

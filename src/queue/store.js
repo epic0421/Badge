@@ -61,10 +61,9 @@ export function createQueueStore() {
   /**
    * The clips this server has saved, oldest first.
    *
-   * A clip arrives here the moment its file lands and leaves only when the user asks for it again
-   * (`requeue`), removes it, or clears the record (`clearDone`). It's the answer to "what have I
-   * already got?", and it's what makes re-fetching a profile cheap: a clip that's already been
-   * written is known, so it isn't
+   * A clip arrives here the moment its file lands and leaves only when the user removes that row or
+   * clears the record (`clearDone`). It's the answer to "what have I already got?", and it's what makes
+   * re-fetching a profile cheap: a clip that's already been written is known, so it isn't
    * queued a second time.
    */
   let done = [];
@@ -108,8 +107,8 @@ export function createQueueStore() {
    * clip they can't ask for again — they may want a second copy, a different file-name template, or the
    * file back after deleting it. Asking for a saved clip puts a fresh card on the queue and leaves the
    * record's row exactly where it was, so the same clip can be on the queue and in the record at once,
-   * and can save a second time and grow a second row. "Download again" is the other way to ask: it
-   * moves *that row* back onto the queue instead of adding a card beside it (see `requeue`).
+   * and can save a second time and grow a second row. "Download again" is that same ask: the page
+   * simply names the clip in an `add`, and the row it already has stays in the record.
    *
    * The fresh card is *seeded* from the record's copy for the two facts that cost money to rediscover —
    * a video url a link walk paid a whole clip page for, and a size a CDN probe measured — so re-asking
@@ -322,10 +321,9 @@ export function createQueueStore() {
     // badge would tell the user two things that can't both be true.
     clearFailure(card);
     // A fresh id for this save, and nothing else. The same clip can save again and land a second row,
-    // and each row has to be addressable on its own — "delete this one" and "download this one again"
-    // are per-row, not per-clip. It's minted here rather than accepted from a page because the record
-    // is the server's, and a page that made up an id could collide two rows or delete one it never
-    // earned. A card that's requeued and saved again gets a new one; the old id is gone with the row.
+    // and each row has to be addressable on its own — "delete this one" is per-row, not per-clip. It's
+    // minted here rather than accepted from a page because the record is the server's, and a page that
+    // made up an id could collide two rows or delete one it never earned.
     card.doneId = randomUUID();
     done.push(card);
     return card;
@@ -358,70 +356,13 @@ export function createQueueStore() {
     return marked;
   }
 
-  /** Forgets a card's failure mark. Exported through `requeue`; a saved card clears its own. */
+  /** Forgets a card's failure mark. A card that just saved clears its own; nothing else does. */
   function clearFailure(card) {
     if (!card.failed && !card.failedAt && !card.failedMessage) return false;
     card.failed = false;
     card.failedAt = "";
     card.failedMessage = "";
     return true;
-  }
-
-  /**
-   * Makes a record card into a queue card again: the old save's name goes, and so does any older
-   * failure mark. A stale name reads as "this is already on disk under this name" for a file the next
-   * batch may not write, and a "failed" badge on a card nobody has re-attempted yet is a verdict on a
-   * batch that hasn't run. Only `requeue` calls it now — an add of a saved clip no longer pulls the
-   * record's card back, it queues a fresh one beside it.
-   */
-  function unsave(card) {
-    card.savedAs = "";
-    card.savedAt = "";
-    // The row's handle goes with the row. A queue tile isn't a record row, so it carries no `doneId`;
-    // if the card saves again it earns a fresh one.
-    card.doneId = "";
-    clearFailure(card);
-  }
-
-  /**
-   * Moves one record row back into the queue, by `doneId` (or, failing that, by clip link).
-   *
-   * This is "Download again" on a *row*: that row leaves the record and sits in the queue like any
-   * other clip, so the next Download press takes it. It's the counterpart to removing a row — both
-   * name the row by its `doneId`, because the same clip can hold several rows and the user pressed the
-   * button on one of them.
-   *
-   * A `link` with no `doneId` (a caller that only knows the clip, or an older page) requeues the
-   * newest row for that clip, which is the one a page with a stale view is most likely pointing at.
-   *
-   * It lands at the top of the queue, with the other newest clips, which is where a clip the user just
-   * asked for belongs.
-   *
-   * Returns `{ cards, requeued }`: the queue and whether a row was there to move.
-   */
-  function requeue(link, doneId = "") {
-    const id = typeof doneId === "string" ? doneId : "";
-    let index = -1;
-    if (id) {
-      index = done.findIndex((card) => card.doneId === id);
-    } else {
-      const key = clipKey(link);
-      if (!key) return { cards: queue, requeued: false };
-      // Newest row for the clip, so a page that only knows the clip moves the row it's most likely
-      // looking at. Scanning from the back is the record's own newest-first order.
-      for (let i = done.length - 1; i >= 0; i -= 1) {
-        if (clipKey(done[i].link) === key) {
-          index = i;
-          break;
-        }
-      }
-    }
-    if (index < 0) return { cards: queue, requeued: false };
-
-    const [card] = done.splice(index, 1);
-    unsave(card);
-    queue = insertAt(queue, (other) => clipKey(other.link), [card], { at: "start" });
-    return { cards: queue, requeued: true };
   }
 
   /**
@@ -625,7 +566,6 @@ export function createQueueStore() {
     stampSizes,
     markSaved,
     markFailed,
-    requeue,
     stampUrl,
     stampLinkFailed,
     clearLinkFailed,

@@ -630,23 +630,25 @@ test("a card carries no save or failure marks, because the save owns them", () =
 
 // ---- "Download again" ----
 
-test("requeueing a done clip names it to the server", async (t) => {
-  // The clip itself moves when the page re-reads the lists; all the page does is ask.
+test("downloading a done clip again adds it to the queue", async (t) => {
+  // "Download again" is an `add`, not a move: the page asks the server to queue the clip again, and
+  // the clip itself moves when the page re-reads the lists.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
   const { sync } = harness([]);
 
-  sync.requeueClip(clip({ link: "https://medal.tv/clips/aaa" }));
+  sync.downloadAgain(clip({ link: "https://medal.tv/clips/aaa" }));
   await settle();
 
-  assert.equal(http.calls[0].body.op, "requeue");
-  assert.equal(http.calls[0].body.link, "https://medal.tv/clips/aaa");
+  assert.equal(http.calls[0].body.op, "add");
+  assert.equal(http.calls[0].body.at, "start", "it lands with the newest clips");
+  assert.equal(http.calls[0].body.clips[0].link, "https://medal.tv/clips/aaa");
 });
 
-test("flushPending waits for a requeue, so the page can re-read after it", async (t) => {
+test("flushPending waits for a download-again, so the page can re-read after it", async (t) => {
   // "Download again" is followed by a re-read of both lists, and a flush that resolved before the
-  // write landed would have the page paint the clip back on the done list it just took off.
+  // write landed would have the page paint the queue as it was a moment ago.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   let release;
   const http = stubFetch({
@@ -657,7 +659,7 @@ test("flushPending waits for a requeue, so the page can re-read after it", async
   t.after(http.restore);
   const { sync } = harness([]);
 
-  sync.requeueClip(clip({ link: "https://medal.tv/clips/aaa" }));
+  sync.downloadAgain(clip({ link: "https://medal.tv/clips/aaa" }));
   let settled = false;
   const flushing = sync.flushPending().then(() => {
     settled = true;
@@ -671,13 +673,13 @@ test("flushPending waits for a requeue, so the page can re-read after it", async
   assert.equal(settled, true);
 });
 
-test("requeueing a clip with no link sends nothing", async (t) => {
+test("downloading a clip with no link sends nothing", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
   const { sync } = harness([]);
 
-  sync.requeueClip({});
+  sync.downloadAgain({});
   t.mock.timers.tick(10_000);
   await settle();
   assert.deepEqual(http.calls, []);
@@ -687,7 +689,7 @@ test("requeueing a clip with no link sends nothing", async (t) => {
 
 test("clearing the done list is one op, and resolves once the server has taken it", async (t) => {
   // The button is taken out for the length of the write and only comes back once the record is really
-  // gone, so unlike a requeue this one hands back a promise the page can wait on.
+  // gone, so unlike a "Download again" this one hands back a promise the page can wait on.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch();
   t.after(http.restore);
