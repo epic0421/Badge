@@ -397,8 +397,14 @@
 /* ---- Done this session ----
 
    Its own panel below the queue, so the record doesn't appear and disappear with the first download
-   and doesn't read as a footnote of the list it came from. `.panel` gives it the surface, the border
-   and the padding; all that's left here is the heading row and the fold. */
+   and doesn't read as a footnote of the list it came from.
+
+   Its padding matches the queue's side for side, with one exception: the top and bottom come in a
+   step. The queue's box is mostly empty space and can afford 1.25rem of air; this panel is a heading
+   and, most of the time, nothing under it, so the same air reads as a gap rather than as margin. Only
+   the block axis moves — the inline padding stays the queue's, so the two panels still line up at the
+   edges — and both faces stay equal, so the fold opens and closes without the heading shifting. */
+.panel.done { padding-block: 1rem; }
 
 /*
   The section's heading row: the expander on the left, the record's own clear at the right end.
@@ -440,11 +446,30 @@
 */
 .done-toggle-label { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
 .done-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+/* With nothing saved there is no count, and an empty span is still a flex item: it took a gap on each
+   side, so the caveat sat twice as far from the heading as it does once there's a count between them.
+   Out of the flex entirely, and the spacing is the same empty or not. */
+.done-count:empty { display: none; }
 /* The "cleared when the server restarts" tail is a caveat about the count, not something anyone quotes.
    It rides inside the expander button, so dragging across it to copy the numbers also dragged the
    whole sentence out. It's the only place the page says how long the record lasts, so it stays put —
-   but it stays unselectable. */
-.done-count-note { user-select: none; }
+   but it stays unselectable.
+
+   Its colour is pinned for the same reason it's pinned on the count: the whole button brightens on
+   hover, and a caveat that lights up with the heading reads as though the hover is offering something
+   about it. Only the chevron, the heading and the count are the control. */
+.done-count-note { user-select: none; color: var(--text-dim); }
+/*
+  The dot between the count and the caveat is its own element rather than " · " typed into the caveat.
+  Typed, the flex gap landed outside the caveat's box and the two spaces inside it were worth about a
+  fifth of that, so the heading, the dot and the sentence came out three uneven steps apart. As a flex
+  item of its own it gets the toggle's gap on both sides, and the rhythm is the same whether or not
+  there's a count between them.
+
+  It's `aria-hidden` because it's punctuation between two things a reader hears in sequence; read out
+  as "dot", it's a stumble and nothing else.
+*/
+.done-count-sep { color: var(--text-dim); user-select: none; }
 /* The clear never breaks its own label across lines; the toggle's count does the wrapping instead. */
 #clear-done-button { flex: none; white-space: nowrap; }
 

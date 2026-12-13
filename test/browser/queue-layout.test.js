@@ -600,16 +600,22 @@ test("the record's clear folds to a square on a phone, and the count drops its t
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   assert.match(phone, /#clear-done-button \{ width: var\(--tap\); padding: 0; \}/);
   assert.match(phone, /#clear-done-button \.button-label \{ display: none; \}/);
-  assert.match(phone, /\.done-count-note \{ display: none; \}/);
-  // The tail is its own span, so hiding it can't take the count with it.
-  assert.match(INDEX, /<span class="done-count-note"> · cleared when the server restarts<\/span>/);
+  assert.match(phone, /\.done-count-note,\n\s*\.done-count-sep \{ display: none; \}/);
+  // The tail and the dot in front of it are their own spans, so hiding them can't take the count with
+  // it — and the dot goes too, or the heading is left ending in a stray separator.
+  assert.match(INDEX, /<span class="done-count-sep" aria-hidden="true">·<\/span>/);
+  assert.match(INDEX, /<span class="done-count-note">cleared when the server restarts<\/span>/);
 });
 
-test("the record's count tail can't be dragged out with the number", () => {
+test("the record's count tail can't be dragged out with the number, and doesn't light up with the heading", () => {
   // The tail rides inside the expander button, so dragging across "12 clips" to copy the count also
   // dragged " · cleared when the server restarts" out of it. The hint under the heading already says
   // the same thing in a line a user can select on purpose.
-  assert.match(QUEUE_CSS, /\.done-count-note \{ user-select: none; \}/);
+  //
+  // Its colour is pinned for the same reason the count's is: `.done-toggle:hover` brightens the whole
+  // button, and a caveat that turns white with the heading reads as though the hover is offering
+  // something about it. Only the chevron, the heading and the count are the control.
+  assert.match(QUEUE_CSS, /\.done-count-note \{ user-select: none; color: var\(--text-dim\); \}/);
   // Only the tail, not the count: "12 clips" is the thing worth copying.
   const count = /\.done-count \{([^}]*)\}/.exec(QUEUE_CSS)[1];
   assert.doesNotMatch(count, /user-select/, "the count itself stays selectable");
