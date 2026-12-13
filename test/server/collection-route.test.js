@@ -371,16 +371,18 @@ test("clearing empties the queue and keeps the record of what was saved", async 
   }
 });
 
-test("a cleared queue can be filled again, but a saved clip still won't re-queue", async () => {
+test("a cleared queue can be filled again, and a saved clip comes back off the record to join it", async () => {
   const server = await startServer();
   try {
     await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
     await server.call("DELETE", "/collection");
 
-    // The queue is empty, so a new paste lands — but the clip that's already on disk is still not a
-    // clip to queue twice. (`added` is only sent when it's non-zero.)
-    assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] })).json.added, undefined);
+    // A clip that's already on disk is a clip the user can ask for again. It lands on the queue and its
+    // row leaves the record, so the grid never holds it twice. (`added` is only sent when it's non-zero.)
+    const again = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
+    assert.equal(again.json.added, 1);
+    assert.deepEqual(again.json.done, [], "the record's copy went with it");
     assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/def")] })).json.added, 1);
   } finally {
     await server.close();
@@ -389,10 +391,11 @@ test("a cleared queue can be filled again, but a saved clip still won't re-queue
 
 // ---- the stale tab ----
 
-test("an add from a stale tab can't re-queue a saved clip or undo its url", async () => {
-  // The whole point of operations. A tab that's been open a while holds a clip it knows nothing about
-  // having been saved or resolved, and it will name that clip when it next adds anything. The server
-  // knows the clip is saved, so the add is skipped rather than producing a second tile.
+test("an add from a stale tab re-queues a saved clip with the server's card, not its own", async () => {
+  // A tab that's been open a while holds a clip it knows nothing about having been saved or resolved,
+  // and it will name that clip when it next adds anything. The clip comes back — asking for a saved clip
+  // is a request, not a mistake — but as the card the server holds, so the url a link walk paid a clip
+  // page for survives and the queue gets one tile, not two.
   const server = await startServer();
   try {
     await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
@@ -401,10 +404,10 @@ test("an add from a stale tab can't re-queue a saved clip or undo its url", asyn
 
     const again = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     const back = await server.call("GET", "/collection");
-    assert.equal(again.json.added, undefined, "the stale tab's add was skipped");
-    assert.deepEqual(back.json.clips, [], "the queue didn't get a second tile for it");
-    assert.equal(back.json.done[0].savedAs, "abc.mp4");
-    assert.equal(back.json.done[0].url, "https://cdn.medal.tv/abc.mp4");
+    assert.equal(again.json.added, 1, "the stale tab's add landed");
+    assert.equal(back.json.clips.length, 1, "one tile, not two");
+    assert.equal(back.json.clips[0].url, "https://cdn.medal.tv/abc.mp4", "and it kept the resolved url");
+    assert.deepEqual(back.json.done, [], "the record's copy followed it back onto the queue");
   } finally {
     await server.close();
   }
@@ -464,19 +467,20 @@ test("clearDone empties the done list and answers with what's left", async () =>
   }
 });
 
-test("clearDone forgets the saved ids, so the clip can be added again", async () => {
-  // The point of the op, and the reason it isn't just a `remove` over every done link: a removal leaves
-  // the saved id behind on purpose, and the record would then be empty on screen while still skipping
-  // every one of those clips on the next re-fetch.
+test("clearDone empties the record, and the clip can be added again either way", async () => {
+  // The point of the op is the room it frees: the cap counts both lists, so a record that only shrinks
+  // one row at a time eventually refuses every new add. A saved clip is queueable again the moment it's
+  // asked for, with or without this op — what the op changes is that the rows go without the clips.
   const server = await startServer();
   try {
     await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
     server.store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
-    assert.equal((await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] })).json.added, undefined);
+    assert.deepEqual((await server.call("GET", "/collection")).json.clips, [], "saved, so off the queue");
 
     await server.call("POST", "/collection", { op: "clearDone" });
     const again = await server.call("POST", "/collection", { op: "add", clips: [card("https://medal.tv/clips/abc")] });
-    assert.equal(again.json.added, 1, "forgotten, so queueable again");
+    assert.equal(again.json.added, 1, "an empty record adds it as a new clip");
+    assert.deepEqual(again.json.done, []);
   } finally {
     await server.close();
   }

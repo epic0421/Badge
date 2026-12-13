@@ -115,8 +115,8 @@ export function createCollectionHandler({ store = collectionStore } = {}) {
 
         if (op === "clearDone") {
           // The done list's own clear, and the only one. It carries no payload because it names no
-          // clips: it empties `done` and forgets the saved ids, which is the only thing that makes a
-          // saved clip queueable again short of "Download again".
+          // clips. What it frees is the room the card cap counts both lists against — a record that
+          // only shrinks one row at a time eventually refuses every add.
           //
           // Unlike a DELETE, it stops nothing. The running jobs write into the *queue*, and the queue
           // is untouched here — a size pass or a link walk mid-record-clear still holds every card it

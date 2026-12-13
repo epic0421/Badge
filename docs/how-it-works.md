@@ -345,10 +345,13 @@ echoed them back would be claiming a fact it only ever heard from the server, an
 could get that wrong is the moment it matters: mid-batch, from a snapshot it joined late. So
 `cardForClip` in `public/js/app/collection.js` doesn't send them.
 
-A clip that has been saved is never queued again by an `add`, even after it leaves the done list —
-otherwise re-reading a profile you'd half-downloaded would quietly put the saved ones back on the
-queue. The set of ids that have saved outlives the card; only a server restart or **Clear done list**
-forgets it, and **Download again** is the one thing that deliberately puts a single saved clip back.
+A clip that has been saved is queued again by naming it: an `add` that matches a clip on the done list
+moves the server's card back onto the queue and drops its row from the record, which is the same move
+**Download again** makes with `requeue`. It used to refuse instead, on the theory that re-reading a
+profile you'd half-downloaded shouldn't quietly put the saved ones back — but that turned a paste that
+overlapped a finished batch into a silent no-op, and a clip you've downloaded is a clip you may well
+want again: a second copy, a different file-name template, or the file back after deleting it. Moving
+it keeps the invariant that mattered, which is that a clip is never in both lists at once.
 
 Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so

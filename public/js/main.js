@@ -459,10 +459,9 @@ onDoneAction((kind, clip) => {
 /**
  * "Clear done list".
  *
- * The record and the saved ids both go, which is the point: an entry that stays in the saved-ids set
- * after its row is gone is a clip the user can never get back on the list short of "Download again",
- * and a record that only shrinks one row at a time eventually fills the card cap that counts both
- * lists. The files on disk are never part of this.
+ * The point is the room it frees: the card cap counts both lists, so a record that only shrinks one
+ * row at a time eventually fills the ceiling and refuses every new add. The files on disk are never
+ * part of this.
  *
  * The page drops its own copy first so the click answers immediately, then writes and re-reads — the
  * same order "Clear queue" uses. The scheduler announces the change to the other tabs as it lands, so

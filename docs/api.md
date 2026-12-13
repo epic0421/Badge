@@ -683,12 +683,12 @@ they now stand:
 
 | `op` | Body | What it does |
 | --- | --- | --- |
-| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that are on neither list |
+| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that aren't already queued, moving any that are on `done` back onto `clips` |
 | `remove` | `{"links":[…]}` | Takes those clips out of **both** lists |
 | `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
 | `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
 | `requeue` | `{"link":"…"}` | Moves a saved clip from `done` back onto `clips` |
-| `clearDone` | — | Empties `done`, and forgets which clips have saved |
+| `clearDone` | — | Empties `done` |
 
 ```bash
 curl -X POST --data-binary @clips.json http://localhost:21475/collection   # {"op":"add","clips":[…]}
@@ -705,18 +705,22 @@ save mark or a resolved url across from the old queue on every write: a stale ta
 write would otherwise erase what the server itself had recorded. An operation can't erase what it
 doesn't name, so no tab needs to be current to write safely:
 
-- `add` **skips** a clip that's already queued or already saved rather than overwriting it, so a tab
-  that has never heard of a clip can name it all it likes and can't replace the stored card with its own
-  blank one. It's also what makes re-fetching a profile cheap: only what's new is added.
+- `add` **skips** a clip that's already queued rather than overwriting it, so a tab that has never
+  heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
+  It's also what makes re-fetching a profile cheap: only what's new is added.
+- A clip that's on `done` instead is **moved** back onto the queue, as `requeue` would have moved it:
+  the server's card comes back (so a resolved url and a measured size survive a stale tab's add), the
+  old `savedAs`/`savedAt` and any failure mark are cleared, and the row leaves `done`. Asking for a
+  clip you already downloaded is a request, not a mistake — you may want a second copy, a different
+  file-name template, or the file back after deleting it — and a clip is never in both lists at once.
 - `select` touches `selected` and nothing else; `sizes` touches `size` and `probed` and nothing else.
 - `remove` names the clips that left, so it can't delete what another tab added in the meantime.
-- `requeue` is the page's only way to ask for a saved clip again. It's an operation rather than an
-  `add` because the server is the one that knows the clip has saved, and an `add` deliberately refuses
-  to re-queue a clip that has.
-- `clearDone` is the done list's own clear, and the only operation that forgets the saved ids. It names
-  no clips, so it carries no payload. Leaving the ids behind would empty the list on screen while the
-  next `add` still skipped every one of those clips, so the two halves go together. It touches nothing
-  on disk, and it stops no jobs: the running jobs write into the queue, which this leaves alone.
+- `requeue` is the same move, asked for by link rather than by an add. It stays an operation because
+  the **Download again** button has to name one clip.
+- `clearDone` is the done list's own clear. It names no clips, so it carries no payload, and what it
+  frees is the room the card cap counts: a record that only shrinks one row at a time eventually
+  refuses every new add. It touches nothing on disk, and it stops no jobs: the running jobs write into
+  the queue, which this leaves alone.
 
 Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
 one clip everywhere. `at` is a side rather than an index — an index is a claim about a queue this tab
@@ -729,7 +733,7 @@ is still sitting on `clips`. A clip removed from the queue while the batch ran i
 lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
 pressing **Download** again.
 
-`DELETE` empties the **queue**, leaving `done` and the saved ids alone — and stops any link walk, clip
+`DELETE` empties the **queue**, leaving `done` alone — and stops any link walk, clip
 lookup or size pass that's running. Each
 of them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into
 the queue, so once the queue is empty every request still to be made is spent on a card that no longer
@@ -739,9 +743,9 @@ all. The server is the only place that knows the queue is gone.
 
 The done list is left alone because it's the record of what this instance actually wrote, and the one
 button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
-file name is shown. `clearDone` is the operation that empties it, and the one that forgets which clips
-have saved — which is the thing that lets a previously-saved clip be queued again. A restart forgets
-it too, as it forgets everything else in memory.
+file name is shown. `clearDone` is the operation that empties it. A previously-saved clip doesn't need
+the record cleared to come back: naming it in an `add` moves it onto the queue, which is what
+**Download again** does. A restart forgets the record too, as it forgets everything else in memory.
 
 It does **not** touch the [links box's draft](#draft) — that's `PUT /draft` with `""`.
 

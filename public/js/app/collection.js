@@ -479,7 +479,7 @@ export function createCollectionSync({
   };
 
   /**
-   * Empties the done list and forgets the saved ids, and reports whether the server agreed.
+   * Empties the done list, and reports whether the server agreed.
    *
    * It goes through the same ordered queue as a requeue or a remove, so a clear can't overtake the
    * "Download again" the user pressed a moment before it. Unlike those, the caller needs the answer

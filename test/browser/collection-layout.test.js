@@ -458,9 +458,9 @@ test("the clear acts on the first press, with no confirm in front of it", () => 
   assert.match(RENDER, /function clearDoneSettled\(focus\) \{[\s\S]*?elements\.clearDoneButton\.disabled = busy;/);
 });
 
-test("the clear empties the record and forgets the saved ids, and never touches the queue", () => {
-  // The whole point of the op: a removal leaves the saved id behind on purpose, so only this makes a
-  // saved clip queueable again. The queue is a different list and a different button.
+test("the clear empties the record and never touches the queue", () => {
+  // The whole point of the op: the card cap counts both lists, so a record that only shrinks one row
+  // at a time eventually refuses every add. The queue is a different list and a different button.
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /onClearDone\(async \(\) => \{[\s\S]*?await grid\.clearDone\(\);/);
   assert.match(fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "collection.js"), "utf8"), /async function clearDone\(\) \{[\s\S]*?send\(\{ op: "clearDone" \}\);/);
   // The status line says the files are still there, because that's the fear the button answers.
