@@ -23,12 +23,18 @@ import { buildFilename } from "./filename.js";
  * Exported because the drawer needs it too — two copies of a sample clip is how the sentence under
  * the queue and the preview inside the drawer drift apart. Its date is fixed: a preview that moved
  * with the clock would look like a name the server might produce without being one it would.
+ *
+ * The date carries an explicit `Z`. A zone-less string like `2026-01-17T14:05:33` is read as the
+ * machine's local time, so the "fixed" instant was really a wall clock that moved with the server's
+ * zone — the painted name differed between a Los Angeles box and a UTC container, and a test pinned
+ * to one of them failed on the other. With the zone spelled out, the instant is genuinely fixed and
+ * the name only ever moves when the caller's `timeZone` argument does, which is the whole point.
  */
 export const SAMPLE_CLIP = {
   game: "Minecraft",
   username: "username",
   title: "Best clip title ever",
-  date: "2026-01-17T14:05:33",
+  date: "2026-01-17T14:05:33Z",
 };
 
 /** The links box as shipped, and the smallest it ever gets. */
