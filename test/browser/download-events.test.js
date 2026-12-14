@@ -394,20 +394,16 @@ test("a Cancel pressed during the start request still stops the batch", async ()
   }
 });
 
-test("a save request carries the fields a mirrored card is drawn from", async () => {
-  // The server never uses title/game/username/thumbnail to do the download. It echoes them back in
-  // the snapshot, which is what lets a second tab draw the batch's cards instead of blank tiles.
+test("a save request carries only the clips' links", async () => {
+  // The page used to send a copy of each clip — url, size, title, game, uploader, thumbnail — so that
+  // a second tab could draw the batch's cards. The server holds the queue itself now, so it reads all
+  // of that back from its own copy and the page sends the handful of bytes a link is.
   const api = stubFetch({ "POST /download": json(running({ job: "j5", total: 1 })) });
   try {
     await startDownload([
       { link: "https://medal.tv/games/minecraft/clips/abc", title: "My clip", game: "minecraft", username: "TestUser", thumbnail: "https://cdn.medal.tv/t.png", url: "https://cdn.medal.tv/a.mp4", date: "2024-05-01T12:00:00.000Z", sizeBytes: 42 },
     ], { timer: frozenTimer() });
-    const sent = JSON.parse(api.seen[0].body)[0];
-    assert.equal(sent.title, "My clip");
-    assert.equal(sent.game, "minecraft");
-    assert.equal(sent.username, "TestUser");
-    assert.equal(sent.thumbnail, "https://cdn.medal.tv/t.png");
-    assert.equal(sent.size, 42);
+    assert.deepEqual(JSON.parse(api.seen[0].body), ["https://medal.tv/games/minecraft/clips/abc"]);
   } finally {
     api.restore();
   }
@@ -452,8 +448,8 @@ test("a save sends no filename, because the server builds it", async () => {
   try {
     await startDownload(CLIPS, { timer: frozenTimer() });
     const sent = JSON.parse(api.seen[0].body)[0];
-    assert.equal(sent.name, undefined, "no name in the body");
-    assert.equal(sent.title, "A clip", "the title still travels, for the mirrored cards");
+    assert.equal(typeof sent, "string", "a body entry is a link, so it carries no name and no title");
+    assert.equal(sent, "https://medal.tv/clips/abc");
   } finally {
     api.restore();
   }

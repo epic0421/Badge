@@ -329,29 +329,21 @@ export function progressLabel(finished, total, active) {
 }
 
 /**
- * Turns the selected clips into the compact per-clip records the /download route expects.
+ * The links of the selected clips, which is all `POST /download` takes.
  *
- * There is no filename here, and there used to be one. The server builds each name when the batch
- * starts, from the settings it stores (see `createJob` in src/jobs/download-jobs.js) — which is what
- * lets a save that outlives its tab be named by the template the user chose rather than by a page
- * that has gone away. The page's preview and that writer are the same code, in shared/filename.js.
+ * Everything else — the url, the size, and the fields a file's name is built from — is read back from
+ * the server's queue, which already holds a copy of this grid. That's what lets a save be started by a
+ * tab that never held the clips, and what keeps a batch's naming out of the page's hands entirely: the
+ * server builds each name when the batch starts, from the settings it stores (see `createJob` in
+ * src/jobs/download-jobs.js), so a save that outlives its tab is named by the template the user
+ * pressed Download with rather than by a page that has gone away. The page's preview and that writer
+ * are the same code, in shared/filename.js.
  *
- * `title`, `game`, `username` and `thumbnail` are not used to name anything either — they're sent
- * because the job echoes them back in its snapshot (see `cardFor` in src/jobs/download-jobs.js),
- * which is what lets a tab that joined mid-batch draw the cards the progress bar is counting instead
- * of a bar with nothing under it. Without them a mirrored grid would be a list of blank tiles.
+ * Order is kept, because the batch numbers its clips by position and the page matches a row to its own
+ * byte count by that number.
  */
 function buildDownloadEntries(clips) {
-  return clips.map((clip) => ({
-    url: clip.url || "",
-    date: clip.date,
-    size: clip.sizeBytes || 0,
-    link: clip.link || "",
-    title: clip.title || "",
-    game: clip.game || "",
-    username: clip.username || "",
-    thumbnail: clip.thumbnail || "",
-  }));
+  return clips.map((clip) => clip.link || "");
 }
 
 /**

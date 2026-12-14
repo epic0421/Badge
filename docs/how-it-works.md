@@ -243,7 +243,7 @@ often as the page likes. Nothing is pushed, and no connection is held open.
 sequenceDiagram
     participant P as Page
     participant S as Server
-    P->>S: POST /download (the clips)
+    P->>S: POST /download (the clips' links)
     S-->>P: 202 { job, total, done: 0, running: true, clips }
     loop every 1.5s while running
         P->>S: GET /download?job=…

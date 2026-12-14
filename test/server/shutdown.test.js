@@ -23,10 +23,19 @@ process.env.OUTPUT_DIR = OUT_DIR;
 
 const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
 const { shutdownJobs, startJob } = await import("../../src/jobs/download-jobs.js");
+// The queue the route reads its cards out of — a page sends links now, so a test has to queue the
+// clip before it can ask for it.
+const { queueStore } = await import("../../src/queue/store.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
-const clip = (over = {}) => ({ url: clipUrl("aaa"), name: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+/** Queues a clip and hands back its link, which is all a batch is asked for. */
+const clip = (over = {}) => {
+  const card = { url: clipUrl("aaa"), title: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, ...over };
+  card.link = card.link || `https://medal.tv/clips/${card.title}`;
+  queueStore.addClips([card]);
+  return card.link;
+};
 
 const body = (text) => JSON.parse(text);
 
@@ -117,7 +126,7 @@ test("shutdown cancels a running batch, cleans up after it, and refuses new ones
     // Nothing is attached to the batch — under polling nothing ever is — and that's exactly the
     // case the old shutdown got wrong. With no connection to wait for, the process could exit while
     // a clip was mid-write.
-    const started = body((await server.post([clip({ name: "mid-write" })])).text);
+    const started = body((await server.post([clip({ title: "mid-write" })])).text);
     assert.equal(started.running, true);
     await until(() => cdn.fetches() === 1, "the clip to be in flight");
 
@@ -147,12 +156,12 @@ test("shutdown cancels a running batch, cleans up after it, and refuses new ones
 
 test("a batch asked for during shutdown is refused rather than started and killed", async () => {
   // `shutdownJobs` above has already run, which is the whole point of this file's ordering.
-  assert.deepEqual(startJob([clip({ name: "too late" })], null), { ok: false, reason: "stopping" });
+  assert.deepEqual(startJob([{ link: "https://medal.tv/clips/too-late", url: clipUrl("aaa") }], null), { ok: false, reason: "stopping" });
 
   // And the route says so in a way the page can show, rather than starting a batch that dies.
   const refusedServer = await startServer();
   try {
-    const refused = await refusedServer.post([clip({ name: "too late" })]);
+    const refused = await refusedServer.post([clip({ title: "too-late" })]);
     assert.equal(refused.statusCode, 503);
     assert.match(refused.text, /stopping/);
   } finally {
