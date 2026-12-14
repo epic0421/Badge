@@ -296,6 +296,37 @@ test("a failed row says why in a sentence the page wrote, not the server's log l
   assert.match(RENDER, /export function failureSentence\(message\) \{[\s\S]*return text;/);
 });
 
+test("the failure copy maps the messages the CDN writer actually throws", () => {
+  // `render.js` can't be imported (it uses the `@shared/` import map and a real DOM), but the
+  // `FAILURE_COPY` table is pure regex-and-string, so it can be lifted out of the source and run
+  // against the exact sentences `src/cdn/stream.js` and `src/cdn/client.js` throw. This is the guard
+  // that a new server message doesn't quietly fall through to a raw log line — or, worse, get
+  // relabelled by an over-broad rule (a 403 "expired signature" is not a login problem).
+  const body = /const FAILURE_COPY = \[([\s\S]*?)\];/.exec(RENDER);
+  assert.ok(body, "FAILURE_COPY should be a single array literal in render.js");
+  const table = new Function(`return [${body[1]}]`)();
+  const sentence = (message) => {
+    const text = String(message ?? "").trim();
+    if (!text) return "";
+    for (const { test, text: copy } of table) if (test.test(text)) return copy;
+    return text;
+  };
+
+  // The signed-link sentences the single-stream writer produces. Both are a stale/absent link, and
+  // neither is a login problem — the 403 one in particular must not be caught by the auth rule.
+  assert.equal(sentence("The signed link for this clip has expired or was refused (CDN responded 403)."), "Link expired. Retry later.");
+  assert.equal(sentence("This clip is no longer on Medal's CDN (CDN responded 404)."), "Link expired. Retry later.");
+  // A bare 401/403 with no expiry wording still reads as an auth problem.
+  assert.equal(sentence("CDN responded 401."), "Needs a Medal login.");
+  // A truncated body and a mis-answered range both mean "it didn't finish, ask again".
+  assert.equal(sentence("CDN sent 100 of 200 bytes for this clip"), "The download stopped part way through. Retry.");
+  assert.equal(sentence("Medal's CDN answered the byte range wrongly: the CDN stopped honouring Range at piece 3"), "The download stopped part way through. Retry.");
+  // A stalled stream is a network problem.
+  assert.equal(sentence("CDN stalled"), "Network timeout. Retry.");
+  // Something unrecognised is passed through untouched.
+  assert.equal(sentence("a wholly new CDN complaint"), "a wholly new CDN complaint");
+});
+
 // ---- the two pagers ----
 
 test("both lists page by twelve, each with its own counter", () => {

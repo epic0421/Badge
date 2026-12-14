@@ -178,6 +178,16 @@ downloading at once each one gets about two pieces in flight rather than eight, 
 still tops out near the same 6 MB/s aggregate. Fan-out is what stops one big clip from being the
 bottleneck, not what makes a large batch faster than a small one.
 
+**Believing the CDN, and falling back when it doesn't.** A piece is only accepted if the CDN's
+`Content-Range` header says it sent exactly the bytes that were asked for — the right window, the
+same total the plan was built on, and a body that is neither short nor long. A 206 that omits the
+header, shifts the window, or disagrees with its own `Content-Length` is rejected rather than
+stitched in, because a mis-answered range is otherwise indistinguishable from a good piece and would
+produce a corrupt file that still renames and reports itself as saved. When a ranged fetch fails that
+way — a CDN that won't honour `Range` correctly — the partial file is discarded and the clip is
+retried as one plain request, which is slower but always correct. A cancellation or a disk error is
+never downgraded to that fallback; those are re-thrown, not retried as a single stream.
+
 **Writing straight to disk.** Each clip is streamed to its own `.mp4` in a dated subfolder of the
 output folder in bounded pieces, so peak memory is a fixed slice per clip no matter how big the
 batch is. Several
