@@ -39,7 +39,7 @@ const PREFETCH_DEPTH = 4;
 
 /**
  * The poster's numeric id from a profile page. It lives inside an escaped JSON string in the
- * page's payload, so its quotes are backslash-escaped (`\"profileId\":\"129050\"`); the
+ * page's payload, so its quotes are backslash-escaped (`\"profileId\":\"100000\"`); the
  * backslashes are optional in the pattern so it survives Medal dropping the escaping.
  */
 function userIdFrom(html) {

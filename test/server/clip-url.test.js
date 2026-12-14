@@ -7,7 +7,7 @@ test("isUsableVideoUrl accepts a real clip file on the CDN", () => {
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=x"), true);
   // Originals don't only live under /mediac/.
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediap/abc.mp4?auth=x"), true);
-  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/source/129050/abc.mp4?auth=x"), true);
+  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/source/100000/abc.mp4?auth=x"), true);
 });
 
 test("isUsableVideoUrl refuses Medal's stand-in", () => {

@@ -54,7 +54,7 @@ function fakeMedal() {
   const handler = async (url) => {
     const target = new URL(url);
     if (target.pathname.startsWith("/u/")) {
-      return new Response('<html>{"profileId":"129050"}</html>', { status: 200 });
+      return new Response('<html>{"profileId":"100000"}</html>', { status: 200 });
     }
     if (target.pathname === "/api/users") {
       return jsonResponse({ auth: { userId: "999", key: "guest-key" } });
