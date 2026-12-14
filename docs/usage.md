@@ -382,11 +382,13 @@ ticked); when it finishes, the queue you had before comes back, with the saved c
 list.
 
 Selection is part of the queue, so ticking a few clips and opening a new tab leaves them ticked, and
-**Clear queue** empties it for every tab rather than for the one you pressed it in. It empties
-*both* lists — the queue and **Done this session** — and stops a link walk, a clip lookup or a size
-pass that's running: once the clips are gone there's nothing for them to be useful to, and every clip
-page, Medal page and CDN probe they still make would be spent on a card you've just deleted. The files
-stay on disk; this forgets the record, not the downloads. The links box is left alone — that's **Clear
+**Clear queue** empties it for every tab rather than for the one you pressed it in. It empties the
+queue and leaves **Done this session** alone — that's what **Clear done list** is for — and stops a
+profile read, a link walk, a clip lookup or a size pass that's running: once the clips are gone there's
+nothing for them to be useful to, and every clip page, Medal page and CDN probe they still make would be
+spent on a card you've just deleted. A read that's stopped is emptied too, so a tab still watching one
+can't quietly put the cleared clips back. The files
+stay on disk; this forgets the queue, not the downloads. The links box is left alone — that's **Clear
 text**.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —

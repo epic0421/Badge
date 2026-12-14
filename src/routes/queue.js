@@ -36,6 +36,7 @@ import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { cancelRunningJobs } from "../jobs/link-jobs.js";
 import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
 import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
+import { cancelRunningJobs as cancelRunningProfileJobs, isDiscardedJob } from "../jobs/profile-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a queue it was told it could have: a 5 000-card queue measures
@@ -69,6 +70,16 @@ export function createQueueHandler({ store = queueStore } = {}) {
           if (!Array.isArray(body.clips)) {
             return sendError(response, 400, 'expected a JSON body like {"op":"add","clips":[…]}');
           }
+          // `job` names the profile scrape these clips came from, when they did. A scrape's clips only
+          // ever reach the grid because a page put them there, so "Clear queue" can't take them back on
+          // its own: the write a page issued a moment earlier may still be on the wire. Refusing a write
+          // from a discarded scrape is the other half of the cancel — see `isDiscardedJob`.
+          //
+          // The refusal answers 200 with the queue as it now stands rather than an error: the operation
+          // *is* applied, in the sense that the page's intent ("these clips are gone") is exactly what
+          // the empty queue says. A 4xx would have the page retry it three times and then tell the user
+          // the server wouldn't store their queue, over a queue they just emptied.
+          if (isDiscardedJob(body.job)) return sendJson(response, payload(store));
           // Echo what the queue holds now, not what was sent: cards that failed sanitisation were
           // dropped and clips already queued or already saved were skipped, and a page that adopts the
           // server's answer rather than its own intent can't drift from it. `dropped` is how many valid
@@ -123,16 +134,25 @@ export function createQueueHandler({ store = queueStore } = {}) {
       }
 
       case "DELETE": {
-        // Cancelled *before* the queue is emptied, and both halves are synchronous, so nothing can land
+        // Cancelled *before* the queue is emptied, and every half is synchronous, so nothing can land
         // in between: a job whose write was already in flight has its clips cleared with everything
         // else. What happens to a job that wakes up afterwards differs by kind, and the difference is
-        // deliberate. The walk and the size pass only ever *stamp* a card that is already on the queue,
-        // so a late answer is a no-op. A lookup is the one job that *inserts*, so cancelling it also
-        // sets `job.discard`, which makes its in-flight scrapes throw the answer away instead of
+        // deliberate. The walk and the size pass only ever *stamp* a card that is already on the
+        // queue, so a late answer is a no-op. A lookup is the one job that *inserts*, so cancelling it
+        // also sets `job.discard`, which makes its in-flight scrapes throw the answer away instead of
         // adding a deleted clip back to the empty queue (see `flushBuffer` in jobs/lookup-jobs.js).
         // Emptying the queue first would leave a real window open for that insert, so the order stays.
+        //
+        // A profile scrape inserts nothing of its own — the *page* is what puts its clips on the grid —
+        // but it's the one job whose clips reach a page through the snapshot rather than only through
+        // the queue. So it gets `discard` too, and for a sharper reason: a snapshot that still carried
+        // the list would let any tab that's still polling re-add clips the user just cleared, and a
+        // tab that merely joined the read has no way to know the queue was emptied. Dropping the
+        // collected clips covers the scrape that finished a moment before the clear, whose snapshot
+        // answers with the whole list to whoever asks next.
         cancelRunningJobs();
         cancelRunningLookupJobs();
+        cancelRunningProfileJobs();
         cancelRunningSizeJobs();
         store.clearQueue();
         // A job is only ever worth its requests while the queue it writes into still holds those

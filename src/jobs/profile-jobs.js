@@ -141,7 +141,13 @@ function fail(job, message) {
 // `aborted` flag is what the walk between pages polls. The flag alone meant a cancel landed up to
 // a whole page — and up to a thirty-second sign-up backoff — late, because the only place it was
 // read was between requests.
-function cancelJob(id) {
+//
+// `discard` is a different question from "stop", and the two must not be collapsed into one flag.
+// A page's Cancel means "stop reading"; the clips already read are still on the grid the page is
+// looking at, so the snapshot keeps reporting them. "Clear queue" means "the grid those clips were
+// written into is gone", and a snapshot that still hands them out puts a deleted clip back on the
+// page — see `cancelRunningJobs`. Only that path passes `discard`.
+function cancelJob(id, { discard = false } = {}) {
   const job = store.find(id);
   if (!job || job.state !== "running") return null;
 
@@ -149,8 +155,42 @@ function cancelJob(id) {
   job.controller.abort();
   job.state = "cancelled";
   job.finishedAt = Date.now();
+  if (discard) dropClips(job);
   log.info("profile fetch cancelled", { job: job.id, url: job.url, clips: job.collected.length });
   return job;
+}
+
+/**
+ * True when `id` names a scrape whose clips were thrown away by "Clear queue".
+ *
+ * A page adds a scrape's clips to the stored grid on the scrape's behalf, so a write it issued before
+ * the clear can still be on the wire when the queue is emptied, and land afterwards and put them back.
+ * The write names the scrape it came from, and this is what lets the queue route refuse it: the clips
+ * belong to a read the clear ended, so they're not the user's to have.
+ */
+export function isDiscardedJob(id) {
+  if (!id) return false;
+  const job = store.find(id);
+  return Boolean(job?.discard);
+}
+
+/**
+ * Throws away everything a scrape has read, in both places it's held, and marks the job as thrown
+ * away.
+ *
+ * A snapshot answers from `collected` while a scrape runs and from `collected` *and* `result` once
+ * it's over, so emptying one of the two would leave the other handing the list out on the next
+ * poll. `username`, `note` and `error` stay: they're what a page's last sentence is built from, and
+ * none of them names a clip.
+ *
+ * The `discard` flag outlives the drop. The clips a scrape had read were already on their way to the
+ * grid in a write some tab had made or was about to make, and the flag is what lets the queue route
+ * refuse one that arrives after the clear — see `isDiscardedJob`.
+ */
+function dropClips(job) {
+  job.discard = true;
+  job.collected = [];
+  if (job.result) job.result = { ...job.result, clips: [] };
 }
 
 async function runScrape(job) {
@@ -226,6 +266,45 @@ export function findJob(id) {
 
 export function cancelProfileJob(id) {
   return cancelJob(id);
+}
+
+/**
+ * Stops every scrape, because the grid those clips were written into has gone away.
+ *
+ * "Clear queue" is the caller. A scrape costs a Medal request per page and its clips are only ever
+ * worth something as cards on the grid, so once the grid is empty the walk is spending pages on
+ * clips the user has just deleted.
+ *
+ * It can't be left to the tab that started the scrape, which is what the page's Cancel button does:
+ * a page only ever stops a scrape it owns, and the tab that started this one may be closed, or may
+ * be a second tab that never sees the clear. The server is the only place that knows the grid is
+ * gone.
+ *
+ * Unlike a page's Cancel, this sets `discard` and empties the clips a scrape has already read. A
+ * scrape is the one job whose clips reach the page *through the snapshot* rather than only through
+ * the grid — the page is what puts them there — so a snapshot that still carried them would let any
+ * tab that's still polling re-add clips the user just cleared, even a tab that only joined the read.
+ *
+ * A scrape that finished a moment before the clear is included for the same reason: it isn't
+ * running, so cancelling it is a no-op, but its snapshot still answers with the whole list to
+ * whoever polls next, which is exactly the re-add being prevented. It's kept addressable for an
+ * hour so a late page can be told how its read ended; after a clear, "how it ended" is a username
+ * and a count of zero.
+ *
+ * Returns how many scrapes were stopped, so a caller can log the fact without reaching into the
+ * registry itself.
+ */
+export function cancelRunningJobs() {
+  let cancelled = 0;
+  for (const job of [...store.all()]) {
+    if (cancelJob(job.id, { discard: true })) cancelled += 1;
+    // Not running, so there's nothing to stop — but its snapshot still answers with the whole list
+    // to whoever polls next, which is the re-add being prevented. Covers a scrape that finished a
+    // moment before the clear (kept addressable for an hour so a late page can be told how its read
+    // ended) and one a page cancelled without discarding.
+    else dropClips(job);
+  }
+  return cancelled;
 }
 
 /**
