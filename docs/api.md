@@ -547,15 +547,27 @@ Downloads the selected clips into the server's output folder (`OUTPUT_DIR`) — 
 named for the fetch time in the browser's timezone (see the `x-badge-tz` header below), each clip as
 its own `.mp4`. The file names are built by the server, from the stored filename template (see
 [`/filename-settings`](#filename-settings)) and each clip's record — the caller sends no `name`. The
-batch runs as a **job** (see [Jobs](#jobs)), so the save survives a reload. The
-body is a JSON array of clip records:
+batch runs as a **job** (see [Jobs](#jobs)), so the save survives a reload.
+
+The body is a JSON array of the selected clips' **links**, and nothing else:
 
 ```bash
 curl -X POST http://localhost:21475/download \
      -H 'content-type: application/json' \
      -H 'x-badge-tz: America/Los_Angeles' \
-     -d '[{"url":"https://cdn.medal.tv/…","title":"Best clip title ever","game":"Minecraft","username":"username","date":"2022-01-17T14:05:33.000Z","size":43637588,"link":"https://medal.tv/clips/abc"}]'
+     -d '["https://medal.tv/clips/abc"]'
 ```
+
+Everything else is read back from the server's queue (see [`/queue`](#queue)), which already holds a
+card for every clip the page can tick — the video url, the size, and the title, game and uploader a
+file's name is built from. That's what lets a save be started by a tab that never held the clips, and
+what keeps a batch's naming out of the page's hands: a save that finishes with every tab closed is
+named by the settings on the server, not by a page that has gone away.
+
+A link is matched by clip id, so any spelling of it works — `…/clips/abc`,
+`…/games/minecraft/clips/abc`, one with a `?query` on the end. A link the queue no longer holds (the
+user removed it, or another tab cleared the queue) refuses the whole request rather than quietly
+saving fewer clips than were asked for.
 
 The optional `x-badge-tz` header is the caller's IANA timezone name — the value of
 `Intl.DateTimeFormat().resolvedOptions().timeZone`, so `America/Los_Angeles`. The server uses it for
@@ -595,9 +607,9 @@ ignored when its file lands. That's why there's no retry endpoint: a failed clip
 so pressing **Download** again takes it. The marks on the snapshot's `clips` entries below are a
 convenience for a page drawing the batch's own cards, not how the queue learns what happened.
 
-`clips` is the batch's own work list — one entry per clip, in the order they were sent — so a page
-that never saw the save begin can draw the cards the progress bar is counting instead of a bar with
-nothing under it. Each entry echoes back the fields the caller sent (`title`, `game`,
+`clips` is the batch's own work list — one entry per clip, in the order their links were sent — so a
+page that never saw the save begin can draw the cards the progress bar is counting instead of a bar
+with nothing under it. Each entry is the card the server read out of its queue (`title`, `game`,
 `username`, `thumbnail`, `link`, `url`, `date`, `size`) plus the `index` and the `file` the clip is
 being saved as — `file` is the name the server built from the stored template, so it's the only place
 the caller learns what the clip was called. Once a clip has landed on disk, its entry also carries
@@ -625,7 +637,7 @@ than when it was downloaded.
 
 | Limit | Value |
 | --- | --- |
-| Body size | 14.1 MB — a batch is a subset of the queue, so this is the queue's cap (see [`POST /queue`](#queue)) |
+| Body size | 10 MB — the queue's cap (5 000 clips) times the longest link the store keeps, so a batch can never be refused for a body the queue itself would have accepted |
 | Clips downloading at once | 4 (`SAVE_CONCURRENCY`), bounded by `CDN_CONNECTIONS` |
 
 Filenames are sanitised — only the final path component of `name` is used, path separators and
@@ -644,13 +656,14 @@ content-type check (see [Cross-site requests](#cross-site-requests)) makes it un
 | Status | When |
 | --- | --- |
 | `400` `Request body was not valid JSON.` | the body isn't JSON at all — including a form-encoded body |
-| `400` `No clips selected.` | the body is JSON but holds no array of clips, or an empty one |
-| `400` `Clip N of this batch isn't a clip — …` / `…'s "username" is not text.` | an entry the batch can't name a file from. Refused here rather than part way through the batch, because the fields a file's name is built from are read as text and nothing else |
-| `400` `Refusing to fetch a URL that is not an allowed Medal video URL: …` | a clip's `url` is present but off-limits (see [Outbound requests are confined to one host](security.md#outbound-requests-are-confined-to-one-host)) |
+| `400` `No clips selected.` | the body is JSON but holds no array of links, or an empty one |
+| `400` `Clip N of this batch isn't a link — …` | an entry that isn't a text link. Refused here rather than part way through the batch, because a batch is one request and one answer |
+| `400` `N of the clips you asked for … no longer in the queue (…)` | a link the queue doesn't hold, so the page's grid is out of date |
+| `400` `Refusing to fetch a URL that is not an allowed Medal video URL: …` | a stored card's `url` is present but off-limits (see [Outbound requests are confined to one host](security.md#outbound-requests-are-confined-to-one-host)) |
 | `409` | a batch is already running |
 
-A `null` text field means *absent*, not malformed: a clip Medal disguises has no video url until the
-batch looks one up, and a clip with no date sends `null` for its date.
+A card with no `url` is not a problem: a clip Medal disguises has no video url until the batch looks
+one up, and a clip with no date has no date.
 
 ---
 

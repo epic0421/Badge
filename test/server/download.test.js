@@ -16,8 +16,10 @@ const SETTINGS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-data-
 process.env.DATA_DIR = SETTINGS_DIR;
 
 const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
+const { queueStore } = await import("../../src/queue/store.js");
 const { filenameSettings } = await import("../../src/settings/filename-settings.js");
 const { zonedParts } = await import("../../shared/timezone.js");
+const { clipIdFrom } = await import("../../shared/medal-links.js");
 
 const CDN = "https://cdn.medal.tv/mediac";
 const clipUrl = (id) => `${CDN}/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -117,11 +119,23 @@ function callDownload(payload, timeZone, contentType = "application/json") {
 }
 
 /**
- * A clip as the page sends it. There is no `name` field: the server builds each file's name when the
- * batch starts, from the stored template and these fields (see `createJob` in
- * ../../src/jobs/download-jobs.js), so a test that wants a clip called "a" gives it the title "a".
+ * Queues a clip the way a profile fetch would, and hands back its link — which is all a batch is
+ * asked for now. The page sends links; the server reads the card back out of its own queue, so a
+ * test that wants a clip called "a" queues a card titled "a" and asks for it by link.
+ *
+ * A call gets its own clip id unless the test names one with `id`, because the queue keys on the id:
+ * three cards sharing a link are one card, and the tests that want three clips of the same title need
+ * three clips.
  */
-const clip = (over = {}) => ({ url: clipUrl("aaa"), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+let nextClipId = 0;
+function clip(over = {}) {
+  const { id, ...rest } = over;
+  const own = id ?? `c${(nextClipId += 1)}`;
+  const card = { url: clipUrl(own), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, ...rest };
+  card.link = card.link || `https://medal.tv/clips/${own}`;
+  queueStore.addClips([card]);
+  return card.link;
+}
 
 /**
  * The template these tests name files with: the title on its own.
@@ -188,6 +202,9 @@ function callStatus(job) {
 
 function cleanup() {
   for (const entry of fs.readdirSync(OUT_DIR)) fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
+  // The queue is the module singleton, and every clip these tests ask for is queued in it — so it has
+  // to go back to empty, or a later test's batch would find an earlier test's cards in the done list.
+  queueStore.reset();
 }
 
 /** The single dated subfolder a batch wrote into (each test runs one batch after cleanup). */
@@ -221,34 +238,46 @@ test("a body that isn't JSON is refused as bad JSON, not as an empty selection",
   }
 });
 
-test("a batch entry that isn't a clip is refused with 400, not 500", async () => {
+test("a batch entry that isn't a link is refused with 400, not 500", async () => {
   // `null` used to reach the filename builder and throw on it, which answered 500 with a sentence
-  // about reading `username` of null. A malformed body is the caller's mistake and has to say so.
-  const { statusCode, text } = await callDownload([null]);
-  assert.equal(statusCode, 400);
-  assert.match(text, /Clip 1 of this batch isn't a clip/);
+  // about reading `username` of null. A malformed body is the caller's mistake and has to say so, and
+  // it has to say so with the position, so a scripted client can find the entry it got wrong.
+  for (const entry of [null, 5, { link: "https://medal.tv/clips/aaa", username: 5 }]) {
+    const { statusCode, text } = await callDownload([clip(), entry]);
+    assert.equal(statusCode, 400, `${JSON.stringify(entry)} should be refused`);
+    assert.match(text, /Clip 2 of this batch isn't a link/, "the entry's position is named too");
+  }
 });
 
-test("a clip field that isn't text is refused with 400, naming the field", async () => {
-  // The uploader's name goes into the file's name, which reads it as text. A number there used to
-  // throw `text.replace is not a function` inside the batch and answer 500.
-  const { statusCode, text } = await callDownload([{ link: "x", username: 5 }]);
-  assert.equal(statusCode, 400);
-  assert.match(text, /Clip 1 of this batch's "username" is not text/);
-
-  const later = await callDownload([clip(), clip({ title: {} })]);
-  assert.equal(later.statusCode, 400);
-  assert.match(later.text, /Clip 2 of this batch's "title" is not text/, "the entry's position is named too");
-});
-
-test("a null text field means absent, not malformed", async () => {
-  // The page sends `null` for a clip with no date, and a disguised clip has no url at all until the
-  // batch looks one up. Refusing either would cost the user a real save over a field that's simply
-  // empty — which is the mistake the check above had to avoid making.
+test("a link the queue no longer holds refuses the batch rather than saving fewer clips", async () => {
+  // The page's grid is a view of the queue, and another tab can empty it at any moment. Saving the
+  // four clips that are still there for a press that ticked six would report "Saved 4 clips" for a
+  // request the user made in good faith — and the batch's own total is what its progress bar counts
+  // against, so a silently shortened batch is a bar that lies.
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    const { snapshot } = await runBatch([clip({ title: null, game: null, username: null, thumbnail: null, date: null })]);
+    const kept = clip({ title: "kept" });
+    const gone = "https://medal.tv/clips/neverqueued";
+    const { statusCode, text } = await callDownload([kept, gone]);
+    assert.equal(statusCode, 400);
+    assert.match(text, /no longer in the queue/);
+    assert.ok(text.includes(gone), "the refusal names the link it couldn't find");
+    assert.equal(cdn.asked.length, 0, "a refused batch must not start fetching the clips it did find");
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
+test("a card whose fields are absent still runs, because absent isn't malformed", async () => {
+  // A clip Medal disguises has no video url at all until the batch looks one up, and a clip with no
+  // title and no date is a real clip. Refusing either would cost the user a save over a field that's
+  // simply empty — which is the mistake the check above had to avoid making.
+  cleanup();
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { snapshot } = await runBatch([clip({ title: "", game: "", username: "", thumbnail: "", date: null })]);
     assert.equal(snapshot.done, 1, "the batch ran the clip rather than the request being refused");
   } finally {
     cdn.restore();

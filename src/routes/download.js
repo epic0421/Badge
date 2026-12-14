@@ -1,18 +1,23 @@
-// POST /download  [ { url, name, date, size, link }, ... ]  ->  202 with the job's id.
-// GET  /download[?job=…]                                    ->  one JSON snapshot of the batch.
-// DELETE /download?job=…                                    ->  stop a save the page can no longer reach.
+// POST /download  [ "https://medal.tv/clips/…", ... ]  ->  202 with the job's id.
+// GET  /download[?job=…]                                 ->  one JSON snapshot of the batch.
+// DELETE /download?job=…                                  ->  stop a save the page can no longer reach.
 //
-// The browser POSTs the clips it selected and the server downloads each one straight into its
-// output folder (OUTPUT_DIR) as its own .mp4, streaming to disk so memory stays flat no matter how
-// big the batch is. The POST does not wait for the batch and does not stream it: it answers `202`
-// with the job's id, and the page asks how it's going by polling `GET /download`.
+// The browser POSTs only the *links* of the clips it selected. The server already holds every clip
+// in its queue (see ../queue/store.js), so it reads each clip's url, size and the fields a file's
+// name is built from straight from the stored card — the page sends a few hundred bytes instead of a
+// copy of the grid, and a batch can be started by a tab that never held the clips. The server then
+// downloads each one straight into its output folder (OUTPUT_DIR) as its own .mp4, streaming to disk
+// so memory stays flat no matter how big the batch is. The POST does not wait for the batch and does
+// not stream it: it answers `202` with the job's id, and the page asks how it's going by polling
+// `GET /download`.
 //
 //   GET /download -> { job, total, done, failed, cancelled, running, active: [ … ], clips: [ … ] }
 //
 // `active` names the clips being fetched right now (with their byte counts) and `clips` is the
-// batch's work list, so a page that never saw the save begin can draw the cards the progress bar is
-// counting. A clip that fails is counted and skipped rather than ending the batch, so one dead link
-// doesn't cost the user the other ninety-nine.
+// batch's work list — the stored cards the server resolved from those links — so a page that never
+// saw the save begin can draw the cards the progress bar is counting. A clip that fails is counted
+// and skipped rather than ending the batch, so one dead link doesn't cost the user the other
+// ninety-nine.
 //
 // What the route owns is the *answer*, not the work: the batch itself lives in
 // `src/jobs/download-jobs.js`, on the server's clock. Nothing is watching the page — a reload, a
@@ -24,17 +29,18 @@
 // when the clip was recorded rather than when it was downloaded.
 
 import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
-import { MAX_CARD_BYTES } from "../queue/cards.js";
-import { MAX_CARDS } from "../queue/store.js";
+import { MAX_URL_CHARS } from "../queue/cards.js";
+import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { isValidTimeZone } from "../../shared/timezone.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 // A save is a subset of the grid, so the largest batch the page can build is the largest grid it
-// can hold — and that pairing is stated rather than coincidental. Two numbers picked by feel drift:
-// a 5 000-clip batch measures 761 bytes a clip, so a flat 4 MB body limit sat within 5% of the
-// largest batch the store would accept.
-const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
+// can hold. The body is only links now, so the widest one the store will keep is a link, capped at
+// `MAX_URL_CHARS` characters — and a link is a url, which is ASCII, so the character cap and the byte
+// cap agree. The number is still far above what a real batch measures (a few tens of bytes a clip),
+// and a body this big is refused before anything is resolved.
+const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
 const JOB_ID = /^[0-9a-f]{24}$/;
 // Wording for the shared job-id resolver; the profile route uses the same shape with its own noun.
@@ -50,9 +56,9 @@ const JOB_PARAM = {
 };
 
 /**
- * Handles `POST /download`. The body is the JSON array of clips. Each clip is written to
- * `OUTPUT_DIR` under a unique, traversal-safe filename and its modified time is set to the clip's
- * original date.
+ * Handles `POST /download`. The body is the JSON array of the selected clips' links. Each clip is
+ * written to `OUTPUT_DIR` under a unique, traversal-safe filename and its modified time is set to the
+ * clip's original date.
  *
  * The reply is `202` with the job's id, not the batch: the save outlives this request, and the page
  * follows it with `GET /download` — the same reply a page that came back to the batch gets, so the
@@ -60,44 +66,59 @@ const JOB_PARAM = {
  * running, the caller is refused rather than handed a second job.
  */
 export async function handleDownload(request, response) {
-  let clips;
+  let links;
   try {
-    clips = await readClipPayload(request);
+    links = await readLinkPayload(request);
   } catch (error) {
     if (error instanceof BodyTooLargeError) return sendError(response, 400, "Request body was too large.");
-    if (error instanceof ClipPayloadError) return sendError(response, 400, error.message);
+    if (error instanceof LinkPayloadError) return sendError(response, 400, error.message);
     throw error;
   }
 
-  if (clips.length === 0) {
+  if (links.length === 0) {
     sendError(response, 400, "No clips selected.");
     return;
   }
 
-  // A batch is one request and one answer, so one unusable entry refuses the whole thing — but it has
-  // to be refused *here*, with the position and the field, rather than three lines further on. Every
-  // field of a clip is either echoed back or ignored, except the ones a file's name is built from,
-  // which are read as text and nothing else: a `null` where a clip should be, or a number where an
-  // uploader's name should be, used to throw inside the batch and answer 500 with a sentence about
-  // `replace` that told the page nothing it could fix.
-  const malformed = clips.map(describeBadClip).find(Boolean);
-  if (malformed) {
-    sendError(response, 400, malformed);
+  // A batch is one request and one answer, so one unusable entry refuses the whole thing — and it has
+  // to be refused *here*, with its position, rather than three lines further on. A link is read as
+  // text and nothing else: anything else used to throw inside the batch and answer 500 with a
+  // sentence about `replace` that told the page nothing it could fix.
+  const malformed = links.findIndex((link) => typeof link !== "string");
+  if (malformed >= 0) {
+    sendError(response, 400, `Clip ${malformed + 1} of this batch isn't a link — expected a Medal clip url like "https://medal.tv/clips/…".`);
     return;
   }
 
-  // A url that is *present* but off-limits is hostile or corrupt input, so the whole request is
-  // refused before anything is fetched. A url that is *absent* is not: it's the normal state of a
-  // clip Medal disguises (see `needsUrl` in ../medal/records.js), and the batch looks those up
-  // itself (see `recoverUrl` in ../jobs/download-jobs.js). Refusing the batch for one of those
-  // would cost the user every clip they selected over one link we hadn't got to yet.
-  const invalid = clips.find((clip) => clip?.url && !isAllowedVideoUrl(clip.url));
+  // Everything the batch needs beyond the link comes from the queue, which is the server's own copy
+  // of the grid. A link the queue no longer holds means this page's grid is stale — another tab
+  // cleared or removed the clip — so the whole request is refused rather than quietly saving fewer
+  // clips than the user ticked. Saving some of them would report "Saved 4 clips" for a press that
+  // asked for six, and the batch's own total is what its progress bar counts against.
+  const { cards, missing } = queueStore.downloadCards(links);
+  if (missing.length) {
+    const named = missing.slice(0, 3).join(", ");
+    const more = missing.length > 3 ? `, and ${missing.length - 3} more` : "";
+    sendError(
+      response,
+      400,
+      `${missing.length} of the clips you asked for ${missing.length === 1 ? "is" : "are"} no longer in the queue (${named}${more}). Reload to see what's there now.`,
+    );
+    return;
+  }
+
+  // A url that is *present* but off-limits is hostile or corrupt data, so the whole request is refused
+  // before anything is fetched. A url that is *absent* is not: it's the normal state of a clip Medal
+  // disguises (see `needsUrl` in ../medal/records.js), and the batch looks those up itself (see
+  // `recoverUrl` in ../jobs/download-jobs.js). Refusing the batch for one of those would cost the user
+  // every clip they selected over one link we hadn't got to yet.
+  const invalid = cards.find((card) => card.url && !isAllowedVideoUrl(card.url));
   if (invalid) {
     sendError(response, 400, `Refusing to fetch a URL that is not an allowed Medal video URL: ${invalid.url}`);
     return;
   }
 
-  const { ok, job, reason } = startJob(clips, readTimeZone(request));
+  const { ok, job, reason } = startJob(cards, readTimeZone(request));
   if (!ok) {
     // A batch is already in flight, or this server is on its way out. Both are refusals, but a page
     // that shows "a download is already running" during a shutdown sends the user waiting for a
@@ -182,7 +203,7 @@ function readTimeZone(request) {
 }
 
 /**
- * Reads the selected-clip array from the request body.
+ * Reads the array of selected clip links from the request body.
  *
  * A raw JSON body only. A `application/x-www-form-urlencoded` `data=<json>` encoding must not be
  * added back: a form post is the one cross-site request a page on another website can send without a
@@ -195,7 +216,7 @@ function readTimeZone(request) {
  * gets the sentence about the JSON, and only a body that *is* JSON and holds nothing gets the one
  * about there being nothing selected.
  */
-async function readClipPayload(request) {
+async function readLinkPayload(request) {
   let text;
   try {
     text = await readRequestBody(request, MAX_BODY_BYTES);
@@ -203,14 +224,14 @@ async function readClipPayload(request) {
     if (error instanceof BodyTooLargeError) throw error;
     // A body that never arrived, or died part way through: there's nothing here to read a batch out
     // of, and "not valid JSON" is the closest true thing to say about it.
-    throw new ClipPayloadError("Request body was not valid JSON.");
+    throw new LinkPayloadError("Request body was not valid JSON.");
   }
 
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new ClipPayloadError("Request body was not valid JSON.");
+    throw new LinkPayloadError("Request body was not valid JSON.");
   }
 
   // A body that is JSON but isn't a list is answered the way an empty selection always has been. It
@@ -220,37 +241,10 @@ async function readClipPayload(request) {
 }
 
 /** A body that parsed but can't be a batch, with the sentence the caller should answer it with. */
-class ClipPayloadError extends Error {
+class LinkPayloadError extends Error {
   /** @param {string} message */
   constructor(message) {
     super(message);
-    this.name = "ClipPayloadError";
+    this.name = "LinkPayloadError";
   }
-}
-
-/**
- * The fields a batch reads as text, and would be wrong about if they arrived as anything else.
- *
- * `date` and `size` are deliberately absent: both are read through a guard that already rejects a
- * value of the wrong kind (`toValidDate` and `Number.isFinite`), so a wrong one costs the clip a date
- * rather than the batch. A text field is different — the file's name is built by passing three of
- * them through a string function, so a number where an uploader's name should be throws, and used to
- * take the whole request down with it.
- */
-const TEXT_FIELDS = ["url", "link", "title", "game", "username", "thumbnail"];
-
-/**
- * Why `entry` can't be a clip, in a sentence, or "" when it can.
- *
- * `null` is allowed for a text field and means "absent": a clip Medal disguises has no video url at
- * all until the batch looks one up, and that's a normal clip rather than a malformed one.
- */
-function describeBadClip(entry, index) {
-  const where = `Clip ${index + 1} of this batch`;
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    return `${where} isn't a clip — expected an object like {"url":"https://cdn.medal.tv/…","title":"…"}.`;
-  }
-  const bad = TEXT_FIELDS.find((field) => entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== "string");
-  if (bad) return `${where}'s "${bad}" is not text.`;
-  return "";
 }

@@ -25,9 +25,18 @@ process.env.OUTPUT_DIR = path.join(BLOCKER, "downloads");
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-baddir-data-"));
 
 const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
+// The queue the batch reads its cards out of — the page sends links now, so a test has to put the
+// clips in the queue before it can ask for them.
+const { queueStore } = await import("../../src/queue/store.js");
 
 const clipUrl = "https://cdn.medal.tv/mediac/aaa.mp4?auth=exp=1~hmac=abc";
-const clip = (over = {}) => ({ url: clipUrl, title: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+/** Queues a clip and hands back its link, which is all a batch is asked for. */
+const clip = (over = {}) => {
+  const card = { url: clipUrl, title: "clip", date: "2024-05-01T12:00:00.000Z", size: 0, ...over };
+  card.link = card.link || `https://medal.tv/clips/${card.title}`;
+  queueStore.addClips([card]);
+  return card.link;
+};
 
 async function startServer() {
   const server = http.createServer((request, response) => {

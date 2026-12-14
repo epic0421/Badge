@@ -135,11 +135,22 @@ const brokenCdn = () => async (url, options) => {
 };
 
 /**
- * A clip as the page sends it. No `name`: the server builds each file's name when the batch starts,
- * from the stored template and these fields, so a test that wants a file called "one.mp4" gives the
- * clip the title "one" and leaves the store on the title-only template set below.
+ * Queues a clip the way a profile fetch would, and hands back its link — which is all a batch is
+ * asked for now. The page sends links; the server reads the card back out of its own queue, so a test
+ * that wants a file called "one.mp4" queues a card titled "one" and asks for it by link.
+ *
+ * A call gets its own clip id unless the test names one with `id`, because the queue keys on the id:
+ * three cards sharing a link are one card.
  */
-const clip = (over = {}) => ({ url: clipUrl("aaa"), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, link: "", ...over });
+let nextClipId = 0;
+function clip(over = {}) {
+  const { id, ...rest } = over;
+  const own = id ?? `c${(nextClipId += 1)}`;
+  const card = { url: clipUrl(own), title: "clip", game: "", username: "", date: "2024-05-01T12:00:00.000Z", size: 0, ...rest };
+  card.link = card.link || `https://medal.tv/clips/${own}`;
+  queueStore.addClips([card]);
+  return card.link;
+}
 
 // The template these tests name files with: the title alone, so each assertion is about one thing.
 await import("../../src/settings/filename-settings.js").then(({ filenameSettings }) =>
@@ -184,6 +195,9 @@ async function finish(server, jobId) {
 
 const cleanup = () => {
   for (const entry of fs.readdirSync(OUT_DIR)) fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
+  // The queue is the module singleton, and every clip these tests ask for is queued in it — so it has
+  // to go back to empty, or one test's saved card would turn up in the next one's done list.
+  queueStore.reset();
 };
 
 /** The single dated subfolder a batch wrote into (each test runs one batch after cleanup). */
@@ -552,15 +566,15 @@ test("a finished batch ignores seen and sends every card, so the saved marks sur
 
 test("a finished save moves the clip from the queue to the done list, with no page to report it", async () => {
   await withCdn(videoCdn(), async (server) => {
-    // The queue the user is looking at, spelled the way a profile link spells it. The save reports
+    // The queue the user is looking at, spelled the way a profile link spells it. The page asks for
     // the clip with the bare /clips/ form, so this also pins the id-matching across the two.
     queueStore.reset();
     queueStore.addClips([
-      { link: "https://medal.tv/games/rl/clips/aaa", title: "one", selected: true },
-      { link: "https://medal.tv/clips/zzz", title: "not in this batch", selected: true },
+      { link: "https://medal.tv/games/rl/clips/aaa", url: clipUrl("aaa"), title: "one", selected: true },
+      { link: "https://medal.tv/clips/zzz", url: clipUrl("zzz"), title: "not in this batch", selected: true },
     ]);
 
-    const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, ["https://medal.tv/clips/aaa"]);
     await finish(server, job);
 
     const saved = queueStore.getDone().find((c) => c.link.endsWith("/clips/aaa"));
@@ -581,9 +595,9 @@ test("a clip the user removed from the queue mid-batch is not put back", async (
   // threw away is not this server's to resurrect.
   await withCdn(videoCdn(), async (server) => {
     queueStore.reset();
-    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "one", selected: true }]);
+    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "one", selected: true }]);
 
-    const { job } = await start(server, [clip({ title: "one", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, ["https://medal.tv/clips/aaa"]);
     queueStore.removeClips(["https://medal.tv/clips/aaa"]);
     await finish(server, job);
 
@@ -600,7 +614,7 @@ test("a failed clip stays in the queue", async () => {
     queueStore.reset();
     queueStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "gone", selected: true }]);
 
-    const { job } = await start(server, [clip({ title: "gone", link: "https://medal.tv/clips/aaa", url: clipUrl("aaa") })]);
+    const { job } = await start(server, ["https://medal.tv/clips/aaa"]);
     const final = await finish(server, job);
 
     assert.equal(final.failed, 1);
@@ -615,9 +629,9 @@ test("a cancelled save leaves the queue where it was", async () => {
   const gate = gateCdn();
   await withCdn(gate.handler, async (server) => {
     queueStore.reset();
-    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", title: "stopped", selected: true }]);
+    queueStore.addClips([{ link: "https://medal.tv/clips/aaa", url: clipUrl("aaa"), title: "stopped", selected: true }]);
 
-    const { job } = await start(server, [clip({ title: "stopped", link: "https://medal.tv/clips/aaa" })]);
+    const { job } = await start(server, ["https://medal.tv/clips/aaa"]);
     await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
     await server.del(job);
     gate.release();
