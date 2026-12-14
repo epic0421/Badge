@@ -134,14 +134,19 @@ function fail(job, message) {
   finish(job, { username: "", clips: [], note: "", error: message });
 }
 
-// Marks the job cancelled and stops the scrape at the next page boundary.
-// Medal's fetcher has no external abort hook, so cancellation is cooperative:
-// scrapeProfile checks the signal between pages and returns early.
+// Marks the job cancelled and stops the scrape.
+//
+// Cancellation is both eager and cooperative: the controller aborts whatever fetch is in flight
+// right now (a page request, a guest sign-up, a backoff Medal asked us to wait out), and the
+// `aborted` flag is what the walk between pages polls. The flag alone meant a cancel landed up to
+// a whole page — and up to a thirty-second sign-up backoff — late, because the only place it was
+// read was between requests.
 function cancelJob(id) {
   const job = store.find(id);
   if (!job || job.state !== "running") return null;
 
   job.aborted = true;
+  job.controller.abort();
   job.state = "cancelled";
   job.finishedAt = Date.now();
   log.info("profile fetch cancelled", { job: job.id, url: job.url, clips: job.collected.length });
@@ -151,8 +156,9 @@ function cancelJob(id) {
 async function runScrape(job) {
   try {
     const result = await scrapeProfile(job.url, {
-      // Read between pages, so it must stay live rather than snapshot the flag.
-      signal: { get aborted() { return job.aborted; } },
+      // A real signal, so an in-flight request stops too — and `aborted` is still read between
+      // pages, so a walk that's mid-loop gives up at its next page.
+      signal: job.controller.signal,
       // The scrape reports only the clips a page added, so the job stays the one place that knows
       // the whole list and can answer a page that arrives (or comes back) halfway through.
       onProgress: (newClips) => {
@@ -163,7 +169,11 @@ async function runScrape(job) {
     // A cancelled job has already been closed out; do not resurrect it.
     if (job.state === "running") finish(job, result);
   } catch (error) {
-    if (job.state === "running") fail(job, error?.message || "Profile fetch failed.");
+    if (job.state !== "running") return;
+    // `cancelJob` closes the job out itself, so getting here means something else went wrong —
+    // except for the narrow window where the abort lands after the state check above. Report that
+    // as a cancellation rather than as a failure with an AbortError for a message.
+    fail(job, job.controller.signal.aborted ? "Cancelled." : error?.message || "Profile fetch failed.");
   }
 }
 
@@ -174,6 +184,7 @@ function createJob(url) {
   job.collected = [];
   job.result = null;
   job.aborted = false;
+  job.controller = new AbortController();
   job.startedAt = Date.now();
   return store.add(job);
 }

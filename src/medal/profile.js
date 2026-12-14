@@ -90,17 +90,23 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   const pages = [];
 
   const fetchPage = async (offset) => {
-    // Never rejects: a page that fails is reported as a failure, so a speculative fetch the
-    // walk ends up not needing can't surface as an unhandled rejection.
+    // Never rejects *for a reason the walk can recover from*: a page that fails is reported as a
+    // failure, so a speculative fetch the walk ends up not needing can't surface as an unhandled
+    // rejection. A cancellation is the exception — swallowing it here is what let a cancelled walk
+    // keep looping through its remaining speculative pages.
     try {
       const response = await apiGet(
         `content?userId=${userId}&privacy=0&limit=${PAGE_SIZE}&offset=${offset}&sortDirection=${sortDirection}${filter}`,
-        session
+        session,
+        { signal },
       );
       if (!response.ok) return { response, page: null };
       const page = await response.json();
       return { response, page: Array.isArray(page) ? page : null };
-    } catch {
+    } catch (error) {
+      // A cancellation is re-thrown rather than folded into a "throttled" answer, so the walk
+      // below can report the user's Cancel as a cancellation instead of as Medal saying no.
+      if (signal?.aborted) throw error;
       return { response: { status: 0, ok: false }, page: null };
     }
   };
@@ -113,9 +119,19 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   const inflight = [];
   let nextOffset = 0;
 
+  // A speculative page that rejects after the walk has already returned has nobody left to await
+  // it, which would be an unhandled rejection and take the process with it. That's a live risk the
+  // moment a page is allowed to reject at all — a cancelled walk abandons up to three of these in
+  // the window — so every one carries its own sink. The walk still sees the rejection it's waiting
+  // for, because this is the *second* handler on the promise, not a replacement for the first.
+  const swallow = (promise) => {
+    promise.catch(() => {});
+    return promise;
+  };
+
   const fillWindow = () => {
     while (inflight.length < PREFETCH_DEPTH && nextOffset <= MAX_OFFSET) {
-      inflight.push(fetchPage(nextOffset));
+      inflight.push(swallow(fetchPage(nextOffset)));
       nextOffset += PAGE_SIZE;
     }
   };
@@ -126,7 +142,15 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
     // Reported separately from the three stop reasons because it says nothing about coverage.
     if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
 
-    const next = await inflight.shift();
+    let next;
+    try {
+      next = await inflight.shift();
+    } catch (error) {
+      // Only a cancellation reaches here — `fetchPage` absorbs everything else — and it means the
+      // user stopped this walk mid-page, not that Medal refused it.
+      if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
+      throw error;
+    }
     // Ran out of offsets without ever seeing a short page: this window is as far as it goes.
     if (!next) return { pages, stopReason: "ceiling" };
 
