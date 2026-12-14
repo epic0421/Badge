@@ -49,6 +49,7 @@ function makeBridge() {
   const bridge = createTabBridge({
     broadcast: fakeChannel(),
     onQueue: () => seen.push("queue"),
+    onQueueCleared: () => seen.push("queue-cleared"),
     onDraft: () => seen.push("draft"),
     onFilename: () => seen.push("filename"),
   });
@@ -73,6 +74,25 @@ test("a sibling's draft change reaches the draft callback", () => {
 
   bus.emit({ type: "draft" });
   assert.deepEqual(seen, ["draft"], "a queue change isn't a draft change, and vice versa");
+});
+
+test("a sibling's clear reaches the clear callback, and is not a plain queue change", () => {
+  // A clear has to be its own type because a sibling can't answer it the way it answers "the queue
+  // changed". A tab following a profile read deliberately ignores a "come and look" — adopting the
+  // stored queue would throw away a read in progress — and the snapshot it asked for a moment ago can
+  // still land afterwards and put the cleared clips straight back. So the tab has to be *told*, and
+  // told in a way it acts on rather than re-reads.
+  const { bridge, bus, seen } = makeBridge();
+  bridge.announceQueueCleared();
+  assert.deepEqual(bus.posted, [{ type: "queue-cleared" }]);
+
+  bus.emit({ type: "queue-cleared" });
+  assert.deepEqual(seen, ["queue-cleared"], "a clear isn't a queue change, and vice versa");
+
+  seen.length = 0;
+  bridge.announceQueue();
+  bus.emit({ type: "queue" });
+  assert.deepEqual(seen, ["queue"], "and an ordinary queue change doesn't clear anything");
 });
 
 test("a sibling's filename change reaches the filename callback", () => {
@@ -152,6 +172,65 @@ test("a page restored from the back/forward cache re-reads the server", () => {
   assert.match(body, /filenameSettings\.adopt\(\);/);
   // Attaching a second save watch to the batch this page is still following would draw two bars.
   assert.doesNotMatch(body, /resumeSave\(|resumeRunningJobs\(/);
+});
+
+test("a sibling's clear stops this tab drawing the jobs it was following", () => {
+  // The other tab's clear emptied the grid this tab is writing into, so the only thing this tab can
+  // do with the answers already on their way is refuse them — and it can't work that out by
+  // re-reading, because the server's queue is legitimately empty either way.
+  const bridge = /const tabBridge = createTabBridge\(\{[\s\S]*?\n\}\);/.exec(MAIN);
+  assert.ok(bridge, "expected the bridge to be built here");
+  assert.match(
+    bridge[0],
+    /onQueueCleared: \(\) => \{[\s\S]*?fetchFlow\.onQueueCleared\(\);[\s\S]*?emptyQueueInView\(\);/,
+    "the tab stops drawing, then empties its own grid",
+  );
+  // Re-reading is the trap here: `adoptStoredQueue` declines to replace a grid a fetch owns, and a
+  // tab mid-read is exactly the tab whose clips a clear removes. It kept showing them.
+  assert.doesNotMatch(
+    bridge[0],
+    /onQueueCleared:[\s\S]*?adoptStoredQueue/,
+    "a clear is applied, not re-read, or a fetching tab never lets it land",
+  );
+});
+
+test("both halves of a clear empty the grid the same way", () => {
+  // The tab that pressed the button and the tab that only heard about it have to end up identical, so
+  // they share one helper rather than each emptying the grid in its own way.
+  const helper = /function emptyQueueInView\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(helper, "expected one shared helper for emptying this tab's queue");
+  const body = helper[0];
+  assert.match(body, /state\.clips = \[\];/);
+  assert.match(body, /grid\.stopPending\(\);/, "an owed write would put the clips straight back");
+  assert.match(body, /resolveProblem\("writes"\);/, "and the 'isn't saved yet' banner is now false");
+  assert.match(body, /resetFilter\(\);/);
+  assert.match(body, /resetPage\(\);/);
+  assert.match(body, /render\(\);/);
+  assert.doesNotMatch(body, /state\.done/, "the record of what was saved outlives the queue");
+
+  const clear = /async function doClearQueue\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(clear, "expected the clear handler");
+  assert.match(clear[0], /emptyQueueInView\(\);/, "the tab that pressed the button uses it too");
+  assert.ok(
+    clear[0].indexOf("fetchFlow.onQueueCleared()") < clear[0].indexOf("emptyQueueInView()"),
+    "the draw guard goes up before the grid is emptied",
+  );
+});
+
+test("this tab's own clear tells its siblings, and stops its own jobs first", () => {
+  // Order matters: the page must stop drawing before the grid is emptied, or a snapshot that lands
+  // during the clear's own round trip is drawn into the queue that's on its way back.
+  const clear = /async function doClearQueue\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(clear, "expected the clear handler");
+  const body = clear[0];
+  assert.match(body, /fetchFlow\.onQueueCleared\(\);/, "the page stops following the jobs");
+  assert.match(body, /await clearStoredQueue\(\);/, "then empties the server's grid");
+  assert.ok(
+    body.indexOf("fetchFlow.onQueueCleared()") < body.indexOf("await clearStoredQueue()"),
+    "the guard goes up before the queue is emptied",
+  );
+  assert.match(body, /tabBridge\.announceQueueCleared\(\);/, "and the siblings are told it was a clear");
+  assert.doesNotMatch(body, /tabBridge\.announceQueue\(\);/, "not the ordinary 'come and look'");
 });
 
 // ---- the filename template ----

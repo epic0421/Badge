@@ -129,6 +129,17 @@ const tabBridge = createTabBridge({
   // A sibling changed the queue. Re-read it rather than trying to apply their change here: two tabs
   // inventing the same merge is how the two of them drift apart.
   onQueue: () => adoptStoredQueue(),
+  // A sibling emptied the queue. Two things, in this order: stop drawing the jobs this tab was
+  // following, then empty the grid the clear just took away.
+  //
+  // The grid is emptied rather than re-read. `adoptStoredQueue` deliberately declines to replace a
+  // queue while a fetch owns it, and a tab mid-read is exactly the tab whose clips a clear removes —
+  // so re-reading left a thousand deleted clips on the screen of the tab that was fetching them. A
+  // clear is the one queue change whose answer is already known.
+  onQueueCleared: () => {
+    fetchFlow.onQueueCleared();
+    emptyQueueInView();
+  },
   // A sibling changed the links box. Whether this tab adopts is the draft sync's call, not this one's:
   // a box the user is typing in is not overwritten, however the change arrived.
   onDraft: () => draft.adopt(),
@@ -405,32 +416,62 @@ async function onClearQueueClicked() {
   }
 }
 
-async function doClearQueue() {
-  // Stop anything in flight first: a running probe would otherwise keep writing sizes into
-  // clip objects that are no longer displayed. A scrape this page only joined is left running —
-  // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
-  fetchFlow.stopEverything();
-  // The queue only. "Done this session" is the record of what this server actually wrote to disk, and
-  // emptying the queue throws away work in progress, not the history of work that finished — so the
-  // record outlives the list it came from, and "Download again" still works afterwards. The files stay
-  // on disk either way; this forgets the queue, not the downloads. The links box is left alone too —
-  // that's "Clear text".
+/**
+ * Empties this tab's own view of the queue: the clips, whatever it still owed the server for them,
+ * and the filter and page that were showing them.
+ *
+ * Both halves of a clear call this — the tab that pressed the button, and a sibling that hears about
+ * it over the bridge — because the two must end up identical. A sibling can't reach the same place by
+ * re-reading the queue: `adoptStoredQueue` deliberately declines to replace a grid a fetch owns, and
+ * the tab most likely to be mid-fetch is the tab whose clips this clear is removing.
+ *
+ * The queue only. "Done this session" is the record of what this server actually wrote to disk, and
+ * emptying the queue throws away work in progress, not the history of work that finished — so the
+ * record outlives the list it came from, and "Download again" still works afterwards. The files stay
+ * on disk either way; this forgets the queue, not the downloads. The links box is left alone too —
+ * that's "Clear text".
+ */
+function emptyQueueInView() {
   state.clips = [];
   // Any operation still owed belongs to clips that are about to be gone; sending it after the clear
   // would put them back on the server's queue.
   grid.stopPending();
+  // Which is also what makes "your queue isn't saved yet" false: the writes it was complaining about
+  // have been dropped rather than left waiting. A re-read used to clear this banner for a sibling;
+  // a clear is the one case where the answer is already known.
+  resolveProblem("writes");
+  // A filter that was matching 900 clips matches nothing now, and a page 40 of a list that no longer
+  // exists is a blank screen rather than the "your queue is empty" card.
+  resetFilter();
+  resetPage();
+  render();
+}
+
+async function doClearQueue() {
+  // Stop anything in flight first: a running probe would otherwise keep writing sizes into
+  // clip objects that are no longer displayed. A scrape this page only joined is left running —
+  // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
+  //
+  // `onQueueCleared` rather than `stopEverything`: the queue is going, so a snapshot that lands a
+  // moment later must not be drawn. It's the same call a sibling tab makes when it hears about the
+  // clear, which is what keeps the two tabs' behaviour identical.
+  fetchFlow.onQueueCleared();
+  emptyQueueInView();
   // The queue is the browser's, not this tab's, so clearing it clears it for every tab — which
   // is what the button says it does. The announcement is what makes the others empty themselves
   // immediately rather than on their next load.
   //
-  // Wait for the server to confirm both lists are empty before telling the other tabs. Announcing
-  // first would have a sibling re-read a queue the server hasn't cleared yet and repopulate it; and
-  // if the clear fails outright, the others must not be told about a clear that didn't happen.
+  // "queue-cleared" rather than the ordinary "queue" announcement, because a sibling can't answer a
+  // clear by re-reading: a tab following a profile read deliberately declines to adopt a queue while
+  // the read is going, so it would ignore the message and then draw the clips its own next snapshot
+  // hands it. A clear is the one queue change a tab has to *act* on, and this is the only way a tab
+  // that didn't press the button learns that the grid its read was writing into is gone.
+  //
+  // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
+  // would have a sibling empty a queue the server hasn't cleared yet, and if the clear fails outright
+  // the others must not be told about a clear that didn't happen.
   const cleared = await clearStoredQueue();
-  if (cleared) tabBridge.announceQueue();
-  resetFilter();
-  resetPage();
-  render();
+  if (cleared) tabBridge.announceQueueCleared();
   setStatus(cleared ? "Cleared your queue." : "Couldn't clear your queue — the server didn't confirm it.");
 }
 

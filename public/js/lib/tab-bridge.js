@@ -30,7 +30,7 @@ export const TAB_CHANNEL = "badge.tabs";
  *   onFilename?: () => void,
  * }} [options]
  */
-export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onQueue = () => {}, onDraft = () => {}, onFilename = () => {} } = {}) {
+export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.BroadcastChannel, onQueue = () => {}, onQueueCleared = () => {}, onDraft = () => {}, onFilename = () => {} } = {}) {
   /** @type {BroadcastChannel | null} */
   let bus = null;
 
@@ -47,6 +47,7 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
       bus = new broadcast(channel);
       bus.onmessage = (event) => {
         if (event?.data?.type === "queue") onQueue();
+        if (event?.data?.type === "queue-cleared") onQueueCleared();
         if (event?.data?.type === "draft") onDraft();
         if (event?.data?.type === "filename") onFilename();
       };
@@ -61,6 +62,20 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
     /** Says "the queue changed, come and look" — to this browser's tabs only. */
     announceQueue() {
       announce("queue");
+    },
+    /**
+     * Says "the queue has been emptied, and the jobs writing into it have been stopped" — to this
+     * browser's tabs only.
+     *
+     * A type of its own rather than a reuse of "queue", because a sibling can't answer it by
+     * re-reading. A tab following a profile read adopts nothing while the read is going (that would
+     * throw away work in progress), so a plain "come and look" is a message it deliberately ignores —
+     * and the answer it asked for a moment ago can still land afterwards and put the cleared clips
+     * straight back. A clear is the one queue change a tab has to act on rather than re-read, and
+     * this is the only way a tab that didn't press the button hears about it.
+     */
+    announceQueueCleared() {
+      announce("queue-cleared");
     },
     /**
      * Says "the links box changed, come and look" — to this browser's tabs only.

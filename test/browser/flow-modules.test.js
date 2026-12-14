@@ -35,6 +35,7 @@ test("the fetch flow loads with no DOM and exposes the page's controls", () => {
     "missingLinks",
     "askAgainLink",
     "abortInFlight",
+    "onQueueCleared",
     "stopEverything",
   ]) {
     assert.equal(typeof fetch[fn], "function", `${fn} must be callable`);

@@ -134,6 +134,17 @@ let profileLive = false;
 // the one that asked for it may cancel it — the others are viewers, and stopping the read would
 // take it away from whoever is actually waiting on it.
 let profileOwned = false;
+// True from the moment the queue the page was writing into is emptied, until the page starts a fetch
+// or re-attaches to a job afresh.
+//
+// `releaseScrape` and `releaseLookup` can only decide what to do with a job once `ready` has answered,
+// and an answer that had already landed is queued to run *before* that decision. So the handles alone
+// can't stop a read from putting back the clips a "Clear queue" just deleted: the snapshot that was
+// already on its way still arrives, and this page draws it. This flag is what makes it land nowhere.
+//
+// It's set for a clear this tab pressed *and* for one a sibling pressed, because a scrape's clips only
+// ever reach the grid through a page — the tab that started the read may not be the one that cleared.
+let queueDropped = false;
 
 // Which scrape this *tab* started, so a reload can claim it back and a second tab can't. See
 // lib/job-claim.js for why the server can't answer that question for a bare `GET`.
@@ -227,6 +238,10 @@ async function watchScrape(makeHandle, name = "", at = "start") {
   const label = () => (name ? `@${name}` : "that profile");
 
   const record = (snapshot) => {
+    // A "Clear queue" this tab pressed, or one a sibling pressed while this page was following the
+    // read: the grid these clips belong to has gone, and drawing them would put back what the user
+    // just deleted. See `queueDropped`.
+    if (queueDropped) return;
     if (!name && snapshot.url) name = profileNameFrom(snapshot.url) || name || snapshot.url;
     // A running answer carries only the clips this page hasn't been sent yet; a finished one carries
     // the whole sorted list. Either way the queue grows in front of the user, and `addClips`
@@ -234,7 +249,9 @@ async function watchScrape(makeHandle, name = "", at = "start") {
     // watch and the poller's first answer can overlap.
     const incoming = snapshot.running === false ? snapshot.clips : snapshot.newClips;
     if (Array.isArray(incoming) && incoming.length) {
-      for (const clip of addClips(incoming, at)) keys.add(clipKey(clip.link));
+      // The scrape's id travels with the clips so the server can refuse them if its queue was emptied
+      // while this write was on the wire — see `isDiscardedJob` in src/jobs/profile-jobs.js.
+      for (const clip of addClips(incoming, at, snapshot.job)) keys.add(clipKey(clip.link));
       // The queue is growing in front of the user, so the grid has to follow it.
       render();
     }
@@ -483,6 +500,10 @@ async function followLookup(makeHandle) {
   let cursor = "";
 
   const record = (snapshot) => {
+    // See the same guard in `watchScrape`: a lookup's cards are drawn straight onto the page, so a
+    // snapshot that lands after a "Clear queue" would redraw clips the user just deleted. (The job
+    // itself has already been told to throw its answers away — this is the page's half.)
+    if (queueDropped) return;
     const adopted = adoptLookupCards(snapshot.clips, cursor);
     cursor = adopted.cursor;
     // The queue is growing in front of the user, so the grid has to follow it.
@@ -769,6 +790,28 @@ function releaseLinkWatch(message) {
 }
 
 /**
+ * Stops everything the fetch side owns, for good.
+ *
+ * "Clear queue" needs this rather than `abortInFlight`: the grid is going away, so a walk that
+ * carries on is spending clip pages on clips that no longer exist, and a page must not keep drawing a
+ * job's progress bar for a grid it isn't showing.
+ *
+ * A job this page only joined is left to the tab that asked for it — and in any case the server stops
+ * them all itself when the grid is cleared, because that's the only place that knows the grid is gone
+ * for every tab at once.
+ */
+function stopEverything() {
+  releaseScrape();
+  releaseLookup();
+  releaseLinkWatch();
+  if (sizeHandle) {
+    sizeHandle.abandon();
+    sizeHandle = null;
+  }
+  publishFlags();
+}
+
+/**
  * Clears one clip's refusal so the next walk asks Medal for it again.
  *
  * A refusal is remembered for a day (see ../../../shared/link-retry.js) because a clip page costs
@@ -982,7 +1025,7 @@ function resumeLinks() {
  * whatever the record holds alone. That's the one clip that can be on the grid and in the record at
  * once, and it's the point of the whole change.
  */
-function addClips(clips, at = "start") {
+function addClips(clips, at = "start", job = "") {
   const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
   const fresh = clips.filter((clip) => (clip.url || clip.needsUrl) && !known.has(clipKey(clip.link)));
   if (!fresh.length) return [];
@@ -997,7 +1040,7 @@ function addClips(clips, at = "start") {
   // server about them. The server dedupes by clip, so a scrape that streams the same clip twice, or a
   // second tab watching the same scrape, can't produce a second card. (A pasted-link lookup is the one
   // path that doesn't: the job has already put its clips on the server's grid itself.)
-  grid.addClips(fresh, at);
+  grid.addClips(fresh, at, job);
   return fresh;
 }
 
@@ -1109,6 +1152,9 @@ async function onFetchClicked() {
 
   fetchInFlight = true;
   fetchCancelled = false;
+  // A fetch the user asked for is a fresh start: whatever an earlier "Clear queue" refused to draw
+  // has nothing to do with this one.
+  queueDropped = false;
   publishFlags();
 
   try {
@@ -1297,25 +1343,25 @@ async function resumeScrape() {
       sizeHandle?.abandon();
     },
     /**
-     * Stops everything the fetch side owns, for good.
+     * The stored queue has been emptied — by this tab's "Clear queue" or by a sibling's.
      *
-     * "Clear queue" needs this rather than `abortInFlight`: the grid is going away, so a walk
-     * that carries on is spending clip pages on clips that no longer exist, and a page must not keep
-     * drawing a job's progress bar for a grid it isn't showing.
+     * Two things follow, and neither can be left to the job handles.
      *
-     * A job this page only joined is left to the tab that asked for it — and in any case the server
-     * stops them all itself when the grid is cleared, because that's the only place that knows the
-     * grid is gone for every tab at once.
+     * The page stops drawing whatever the reads it was following send next. A scrape's clips only
+     * ever reach the grid because a page put them there, so a tab that's still polling one will put
+     * back clips the user just deleted — and the tab that pressed the button is often not the tab
+     * that started the read. `queueDropped` is what refuses them, and it has to be a flag rather than
+     * the absence of a handle because `releaseScrape` decides what to do with a job only once `ready`
+     * has answered, which is a step *after* an answer that already landed.
+     *
+     * The page also stops following the reads, so it isn't left polling a job whose output it's
+     * throwing away, and stops the ones it owns: the server cancels them all when the queue is
+     * cleared, but a tab that keeps asking pays for snapshots it will not draw.
      */
-    stopEverything: () => {
-      releaseScrape();
-      releaseLookup();
-      releaseLinkWatch();
-      if (sizeHandle) {
-        sizeHandle.abandon();
-        sizeHandle = null;
-      }
-      publishFlags();
+    onQueueCleared: () => {
+      queueDropped = true;
+      stopEverything();
     },
+    stopEverything,
   };
 }
