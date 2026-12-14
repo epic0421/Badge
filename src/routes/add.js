@@ -67,15 +67,21 @@ export async function handleAdd(request, response) {
 
   const { ok, job, reason, joined, added } = startAddJob(links, { force: body.force === true });
   if (!ok) {
-    // Two different refusals, worth telling apart: one is "this server is going away", the other is
-    // "you asked about nothing". A page that shows the first when the truth is the second sends the
-    // user retrying into a container that's already stopping.
+    // Three different refusals, worth telling apart: one is "this server is going away", one is
+    // "you asked about nothing", and one is "there's nothing left to do". A page that shows the first
+    // when the truth is the third sends the user retrying into a container that's already stopping.
     if (reason === "stopping") {
       sendError(response, 503, "This server is stopping. Try again once it has restarted.");
       return;
     }
-    // Nothing usable in the box is an ordinary state rather than a failure — but there's no job to
-    // report, so there's nothing to poll.
+    // Every link was a real Medal link that's already finished. That's an ordinary answer rather than
+    // a failure, so it's a 200 with an idle snapshot — and `nothingNew` is what lets the page say
+    // "already in your queue" rather than "paste some links".
+    if (reason === "nothing-new") {
+      sendJson(response, { idle: true, running: false, nothingNew: true });
+      return;
+    }
+    // Nothing usable in the box at all is the one case that really is the caller's mistake.
     sendError(response, 400, "Nothing to fetch — those aren't Medal links.");
     return;
   }

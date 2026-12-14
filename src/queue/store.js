@@ -547,7 +547,12 @@ export function createQueueStore() {
       const id = clipIdFrom(card.link);
       // A copy, not the card itself: a caller that kept a live reference could write through it and
       // bypass everything else in this file that owns the two lists.
-      if (id && wanted.has(id)) found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt });
+      // `size`/`probed` travel too so a caller can tell "this card has a url and is measured" from one
+      // that has a url and never got measured — the difference between a clip that's finished and one a
+      // previous job ran out of time on.
+      if (id && wanted.has(id)) {
+        found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed });
+      }
     }
     return found;
   }
