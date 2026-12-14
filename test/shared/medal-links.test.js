@@ -111,7 +111,7 @@ test("isStandInUrl spots Medal's stand-in file and nothing else", () => {
     isStandInUrl("https://cdn.medal.tv/assets/video/privacy-protected-guest-1080p.90f87c48.mp4?auth=x"),
     true
   );
-  assert.equal(isStandInUrl("https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=x"), false);
+  assert.equal(isStandInUrl("https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=x"), false);
   assert.equal(isStandInUrl("https://cdn.medal.tv/ugcc/content-social/abc.mp4"), false);
   assert.equal(isStandInUrl(""), false);
   assert.equal(isStandInUrl(undefined), false);

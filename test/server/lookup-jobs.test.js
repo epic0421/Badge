@@ -34,7 +34,7 @@ const { queueStore, MAX_CARDS } = await import("../../src/queue/store.js");
 // handed to the next for free and never reach the stub.
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
-const REAL = "https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=exp=9999999999~hmac=abc";
+const REAL = "https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=exp=9999999999~hmac=abc";
 const link = (id) => `https://medal.tv/clips/${id}`;
 // `scrapeClip` tries the content API first and only falls back to the clip page, so an id can arrive on
 // either path and a stub that matched only one would make every clip look refused.

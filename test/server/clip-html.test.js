@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 
 import { fromJsonLd, extractClip } from "../../src/medal/clip-html.js";
 
-const REAL = "https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=exp=1~hmac=abc";
+const REAL = "https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=exp=1~hmac=abc";
 
 /** Wraps a JSON-LD block the way a clip page does. */
 const page = (video) =>

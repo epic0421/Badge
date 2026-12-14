@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { isUsableVideoUrl } from "../../src/medal/clip-url.js";
 
 test("isUsableVideoUrl accepts a real clip file on the CDN", () => {
-  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=x"), true);
+  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=x"), true);
   // Originals don't only live under /mediac/.
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediap/abc.mp4?auth=x"), true);
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/source/100000/abc.mp4?auth=x"), true);
@@ -15,7 +15,7 @@ test("isUsableVideoUrl refuses Medal's stand-in", () => {
 });
 
 test("isUsableVideoUrl refuses Medal's share re-encode", () => {
-  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/ugcc/content-social/hFLQHlUbV0ty.mp4?auth=x"), false);
+  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/ugcc/content-social/cccccccccccc.mp4?auth=x"), false);
 });
 
 test("isUsableVideoUrl refuses anything off Medal's CDN", () => {

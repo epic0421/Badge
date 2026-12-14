@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import { toClip, resolveLinks } from "../../src/medal/records.js";
 import { handleResolve } from "../../src/routes/resolve.js";
 
-const REAL = "https://cdn.medal.tv/mediac/1QLxRlWt5E64o4.mp4?auth=exp=1~hmac=abc";
+const REAL = "https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=exp=1~hmac=abc";
 const STAND_IN = "https://cdn.medal.tv/assets/video/privacy-protected-guest-1080p.mp4";
 
 /** A POST-shaped readable carrying `body`. */
@@ -49,8 +49,8 @@ test("an ordinary clip keeps its url and is not marked", () => {
 test("a disguised clip with no share url still gets a usable link", () => {
   // The share url is absent on exactly the clips we now keep, so without the fallback the
   // browser would have nothing to key dedup or its "open on Medal" link on.
-  const clip = toClip({ contentId: "1t9BGn2c9lhBbT", requireLogin: true });
-  assert.equal(clip.link, "https://medal.tv/clips/1t9BGn2c9lhBbT");
+  const clip = toClip({ contentId: "1aaaaaaaaaaaaa", requireLogin: true });
+  assert.equal(clip.link, "https://medal.tv/clips/1aaaaaaaaaaaaa");
 });
 
 // ---- resolveLinks ----
