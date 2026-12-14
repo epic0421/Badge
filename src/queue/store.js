@@ -198,6 +198,56 @@ export function createQueueStore() {
   }
 
   /**
+   * Puts the queue cards named by `keys` back into the order `orderedKeys` gives them.
+   *
+   * A profile read streams its clips in as each page arrives, and a big profile is read from both
+   * ends of Medal's feed and then game by game — so the live order is only roughly sorted while it
+   * fills. The finished read reports the sorted list, and this is what makes the grid match it.
+   *
+   * Only the *slots* those cards occupy are refilled; the cards themselves are the same objects.
+   * That's what lets a link or a size that landed mid-read, and whatever the user ticked, come along
+   * with the card rather than being reset by the move.
+   *
+   * A card whose key isn't in `orderedKeys` keeps its slot's place in the run (rank 0), which is the
+   * honest answer when the caller's list is shorter than the grid's: the caller is the job, and it
+   * only ever names clips it put there itself.
+   *
+   * The done list is not touched. Its order is the order clips were written to disk, which is a fact
+   * about the past rather than a layout, and re-fetching a profile has no business changing it.
+   *
+   * Returns how many cards actually moved, so a caller can tell a real reorder from a no-op.
+   */
+  function reorderSlots(keys, orderedKeys) {
+    const wanted = keys instanceof Set ? keys : new Set(Array.isArray(keys) ? keys : []);
+    if (wanted.size < 2 || !Array.isArray(orderedKeys) || orderedKeys.length < 2) return 0;
+
+    const rank = new Map();
+    orderedKeys.forEach((key, index) => {
+      if (!rank.has(key)) rank.set(key, index);
+    });
+
+    const slots = [];
+    queue.forEach((card, index) => {
+      if (wanted.has(clipKey(card.link))) slots.push(index);
+    });
+    if (slots.length < 2) return 0;
+
+    const ordered = slots
+      .map((index) => queue[index])
+      .sort((a, b) => (rank.get(clipKey(a.link)) ?? 0) - (rank.get(clipKey(b.link)) ?? 0));
+
+    let moved = 0;
+    const next = [...queue];
+    slots.forEach((slot, index) => {
+      if (next[slot] === ordered[index]) return;
+      next[slot] = ordered[index];
+      moved += 1;
+    });
+    if (moved) queue = next;
+    return moved;
+  }
+
+  /**
    * Takes clips out of the queue (by link) and out of the record (by `doneId`).
    *
    * Removal is its own operation rather than a side effect of a write that omits them, which is the
@@ -604,6 +654,7 @@ export function createQueueStore() {
     get,
     getDone,
     addClips,
+    reorderSlots,
     removeClips,
     setSelection,
     stampSizes,
