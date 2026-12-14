@@ -936,6 +936,10 @@ test("the walk is told what the grid already knows about its links", () => {
   assert.equal(known.get("refused").linkFailed, true);
   assert.equal(known.get("refused").linkFailedAt, "2026-03-01T12:00:00.000Z");
   assert.equal(known.get("unknown").linkFailed, false);
+  // A card with a url that was never measured has to be told apart from one that was, so the add job
+  // can re-size the first and leave the second alone.
+  assert.equal(known.get("resolved").probed, false);
+  assert.equal(known.get("resolved").size, 0);
 });
 
 test("what the walk is handed is a copy, not the card itself", () => {

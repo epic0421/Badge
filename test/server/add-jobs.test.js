@@ -474,6 +474,45 @@ test("a clip already on the grid is not scraped again, but is still owed its lin
   }
 });
 
+test("a clip on the grid with a link but no size is measured when asked about again", async () => {
+  reset();
+  // The card a job that ran out of time leaves behind: it has a url, and it was never measured.
+  queueStore.addClips([{ link: link("aaa"), title: "already here", url: videoUrl("aaa") }]);
+  const medal = fakeMedal({ size: () => 8_192 });
+  try {
+    const { job } = startAddJob([link("aaa")]);
+    await settle(job);
+
+    assert.deepEqual(medal.asked.clips, [], "the clip was not scraped a second time");
+    assert.deepEqual(medal.asked.pages, [], "and it wasn't sent to the page walk — it already has a link");
+    assert.deepEqual(medal.asked.cdn, ["aaa"], "but the CDN was asked for the size it never got");
+    assert.equal(queueStore.get()[0].size, 8_192);
+    assert.equal(queueStore.get()[0].probed, true);
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a clip on the grid that already has a size is left completely alone", async () => {
+  reset();
+  queueStore.addClips([{ link: link("aaa"), title: "already here", url: videoUrl("aaa"), size: 123, probed: true }]);
+  const medal = fakeMedal();
+  try {
+    // Nothing to do, and the job says so rather than starting one that answers nothing.
+    const refused = startAddJob([link("aaa")]);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.reason, "nothing-new", "it's a finished clip, not a bad link");
+    assert.equal(activeAddJobCount(), 0);
+
+    assert.deepEqual(medal.asked.clips, []);
+    assert.deepEqual(medal.asked.pages, []);
+    assert.deepEqual(medal.asked.cdn, [], "a measured clip is not measured again");
+    assert.equal(queueStore.get()[0].size, 123);
+  } finally {
+    medal.restore();
+  }
+});
+
 test("cancelling stops the work and keeps what has already landed", async () => {
   reset();
   const medal = fakeMedal({ profile: { total: 180 }, holdFrom: PAGE_SIZE, delay: () => 5 });

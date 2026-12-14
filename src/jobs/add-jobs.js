@@ -663,7 +663,10 @@ function newJob() {
 
   job.controller = new AbortController();
   job.startedAt = Date.now();
-  return store.add(job);
+  // Not registered here: `startAddJob` only registers a job once it has work in it, so a request
+  // that turns out to be nothing to do can't leave a running job in the registry for the next caller
+  // to join.
+  return job;
 }
 
 /**
@@ -694,7 +697,14 @@ function routeLink(job, link, { force = false } = {}) {
   // be a Medal request spent on a clip we already have. What it may still owe is a page: a card
   // without a url is a disguised clip, and the walk is the job for that.
   if (job.keys.has(key) || known) {
-    if (!known || known.url) return false;
+    if (!known) return false;
+    if (known.url) {
+      // A card with a url that was never measured is a clip an earlier job ran out of time on, not a
+      // finished one. Re-asking about it is the user's way of finishing it, and the probe is a 2 KB
+      // range request, so paying it again is cheap; a measured card is left exactly as it is.
+      if (known.probed || known.size) return false;
+      return enqueueSize(job, link, known.url);
+    }
     // `force` is the user pressing "ask again" on a refused card. The clip has already been down
     // this road once in this job, so the one-ask-per-clip rule has to be lifted for it or the
     // button would do nothing at all.
@@ -721,14 +731,21 @@ function routeLink(job, link, { force = false } = {}) {
  */
 function appendLinks(job, links, { force = false } = {}) {
   let added = 0;
+  // How many of them were Medal links at all. It's what lets a refusal say "those aren't links"
+  // rather than "there's nothing left to do" about a paste that was nothing but typos.
+  let usable = 0;
   // Before routing, so a forced re-ask sees the cleared marks: a refusal that is being re-asked is
   // not a refusal any more, and the walk reads the stored marks to decide whether a clip is owed a
   // page. If the new attempt fails too, `recordUrl` stamps a fresh one with a fresh time.
   if (force) queueStore.clearLinkFailed(links);
   for (const [id, state] of queueStore.linkStateById(links)) job.gridState.set(id, state);
-  for (const link of links) if (routeLink(job, link, { force })) added += 1;
+  for (const link of links) {
+    if (!profileNameFrom(link) && !clipKey(link)) continue;
+    usable += 1;
+    if (routeLink(job, link, { force })) added += 1;
+  }
   if (added) wake(job);
-  return added;
+  return { added, usable };
 }
 
 /**
@@ -760,18 +777,19 @@ export function startAddJob(links, { force = false } = {}) {
   // takes its pumps to notice, and appending to one of those would be links nobody is going to read.
   const existing = store.running();
   if (existing && !existing.closed) {
-    const added = appendLinks(existing, wanted, { force });
+    const { added } = appendLinks(existing, wanted, { force });
     log.debug("add joined", { job: existing.id, links: wanted.length, added });
     return { ok: true, job: existing, joined: true, added };
   }
 
   const job = newJob();
-  const queued = appendLinks(job, wanted, { force });
-  // Nothing the caller named was something the server can work on — a link with no clip id in it,
-  // say. Starting a job with four empty queues would be a job that never ends.
+  const { added: queued, usable } = appendLinks(job, wanted, { force });
+  // Two different refusals, and the page has to be able to tell them apart. Nothing in the paste was
+  // a Medal link at all, versus links that are all already finished — the first is a typo the user
+  // should hear about, the second is a fetch that simply had nothing left to do.
   if (!queued) {
-    log.warn("add refused, nothing to work on", { links: wanted.length });
-    return { ok: false, reason: "empty" };
+    log.debug("add refused", { links: wanted.length, usable });
+    return { ok: false, reason: usable ? "nothing-new" : "empty" };
   }
 
   // Registered only once there's work in it, so a refused request can't leave a running job in the
