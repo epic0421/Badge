@@ -469,7 +469,14 @@
 }
 .done-toggle:hover { color: var(--text); }
 .done-toggle .chevron { transition: transform 0.18s ease; flex: none; }
-.done.open .done-toggle .chevron { transform: rotate(90deg); }
+/*
+  The arrow turns off `html.done-open`, which the head script sets before this section is parsed. Keying
+  it off the section's own class meant the arrow was painted pointing down and then snapped to 90
+  degrees when the script below the section added the class — a one-frame flash on every refresh with
+  the fold open. The section's open/closed state (its body's `hidden`, the toggle's `aria-expanded`) is
+  still the section's; only the arrow's rotation lives up here now.
+*/
+html.done-open .done-toggle .chevron { transform: rotate(90deg); }
 /*
   The label is the panel's heading, so it's the size and weight the queue's own `<h2>` is. It has to be
   set here rather than by using an `<h2>`: the heading *is* the expander, and a heading that's also a

@@ -25,9 +25,11 @@ import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT, DEFAULT_SETTIN
 // There is one thing worth restoring before the first paint, and it is not any of those: whether the
 // queue's "Done" fold is open. It's per-tab, it changes the height of a section on the page, and the
 // server can't know it — so it's the one fact that needs a script rather than src/http/boot-state.js.
-// That script is below, and it's the second inline script.
+// It's split across two scripts: one in the head that turns the chevron on <html> before the section
+// is parsed, and one after the section that opens the body and the toggle, which is the first point
+// those elements exist.
 //
-// What's left to test is that the CSP nonce covers both inline scripts, that the drawer's contents
+// What's left to test is that the CSP nonce covers every inline script, that the drawer's contents
 // really are the module's, that the defaults still live in exactly one place, and that the fold script
 // stays the small thing it is.
 
@@ -42,33 +44,46 @@ function inlineScripts() {
     .map(([, attrs, body]) => ({ attrs, body }));
 }
 
-test("both inline scripts carry the nonce marker", () => {
+test("every inline script carries the nonce marker", () => {
   // Inline scripts are blocked by CSP without a nonce, and the failure looks different for each: the
-  // import map failing means the module can't resolve "@shared/…", and the fold script failing means
-  // the Done section opens a second after the paint it was supposed to match.
+  // import map failing means the module can't resolve "@shared/…", the head script failing means the
+  // Done chevron flashes back to pointing down on every refresh, and the fold script failing means the
+  // Done section opens a second after the paint it was supposed to match.
   const inline = inlineScripts();
-  assert.equal(inline.length, 2, "index.html should hold the importmap and the Done-fold script, nothing else inline");
+  assert.equal(inline.length, 3, "index.html should hold the importmap, the head fold script and the Done-fold script");
   assert.match(inline[0].attrs.trim(), /type="importmap" nonce="%%CSP_NONCE%%"/);
-  assert.match(inline[1].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/);
-  assert.equal(HTML.split(NONCE_MARKER).length - 1, 2, "the marker must appear once per inline script, nowhere else");
+  assert.match(inline[1].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/, "the head script that turns the chevron");
+  assert.match(inline[2].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/, "the script that opens the fold's body");
+  assert.equal(HTML.split(NONCE_MARKER).length - 1, 3, "the marker must appear once per inline script, nowhere else");
 });
 
 test("the Done fold is the only thing restored before first paint", () => {
   // It's per-tab, it's invisible to the server, and it changes the height of a section — which is
   // exactly the shape of thing that must not be corrected after the paint. Everything else the page
   // needs to know before it paints comes from src/http/boot-state.js instead.
-  const fold = inlineScripts()[1].body;
-  assert.match(fold, /sessionStorage\.getItem\("medal\.doneOpen"\) === "1"/);
-  assert.match(fold, /document\.getElementById\("done-section"\)\.classList\.add\("open"\);/);
-  assert.match(fold, /document\.getElementById\("done-toggle"\)\.setAttribute\("aria-expanded", "true"\);/);
-  assert.match(fold, /document\.getElementById\("done-body"\)\.hidden = false;/);
+  const [head, fold] = inlineScripts().slice(1);
 
-  // It only ever opens the fold. The renderer owns the fold's contents, and a second writer that
-  // could close it is a fight with `paintDoneOpen` in ui/render.js.
-  assert.doesNotMatch(fold, /classList\.remove|hidden = true|aria-expanded", "false"/);
+  // The chevron turns off a class on <html>, set before the section is parsed. It used to be a class
+  // on the section itself, added by the script below it, and that meant the arrow was painted pointing
+  // down and then snapped to 90 degrees — a one-frame flash on every refresh with the fold open.
+  assert.match(head.body, /sessionStorage\.getItem\("medal\.doneOpen"\) === "1"/);
+  assert.match(head.body, /document\.documentElement\.classList\.add\("done-open"\);/);
 
-  // It reads one key, and that key is named in exactly one other place: the renderer that writes it.
-  assert.equal(HTML.split("medal.doneOpen").length - 1, 1, "the fold's key is named once in the markup");
+  // The body and the toggle are opened by the script after the section, which is the first point they
+  // exist. It no longer touches the section's class — the chevron is the head script's now.
+  assert.match(fold.body, /sessionStorage\.getItem\("medal\.doneOpen"\) === "1"/);
+  assert.match(fold.body, /document\.getElementById\("done-toggle"\)\.setAttribute\("aria-expanded", "true"\);/);
+  assert.match(fold.body, /document\.getElementById\("done-body"\)\.hidden = false;/);
+  assert.doesNotMatch(fold.body, /done-section/, "the section's own class is no longer restored here");
+
+  // Neither script ever *closes* the fold. The renderer owns the fold's contents, and a second writer
+  // that could close it is a fight with `paintDoneOpen` in ui/render.js.
+  for (const { body } of [head, fold]) {
+    assert.doesNotMatch(body, /classList\.remove|hidden = true|aria-expanded", "false"/);
+  }
+
+  // Both read one key, and that key is named in exactly one other place: the renderer that writes it.
+  assert.equal(HTML.split("medal.doneOpen").length - 1, 2, "the fold's key is named once per restoring script");
   const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
   assert.match(RENDER, /const DONE_OPEN_KEY = "medal\.doneOpen";/);
 });
@@ -98,7 +113,7 @@ test("the drawer's part rows, date formats and preview are painted by the module
   assert.match(PANEL, /checkbox\.type = "checkbox";/);
   assert.match(PANEL, /row\.append\(checkbox, label, moveButton\("up", part, position === 0\), moveButton\("down", part, position === order\.length - 1\)\);/);
   assert.match(PANEL, /formatSelect\.replaceChildren\(\n\s*\.\.\.Object\.entries\(DATE_FORMATS\)\.map\(\(\[key, format\]\) => \{/);
-  assert.match(PANEL, /preview\.textContent = `\$\{buildFilename\(SAMPLE_CLIP, current, localTimeZone\(\)\)\}\.mp4`;/);
+  assert.match(PANEL, /preview\.textContent = `\$\{buildFilename\(previewClip\(\), current, localTimeZone\(\)\)\}\.mp4`;/);
 });
 
 test("the drawer's help text and section headings are in the markup", () => {
@@ -127,7 +142,7 @@ test("the markup holds no second copy of the settings' defaults", () => {
 test("the template line under the action bar is painted from the same name the preview shows", () => {
   // Once the drawer is closed, that line is the only place the template is visible — and it's the
   // thing a user compares a downloaded file against. Two builders would eventually disagree.
-  assert.match(PANEL, /export function templateExample\(\) \{[\s\S]*return buildFilename\(SAMPLE_CLIP, settings\.get\(\), localTimeZone\(\)\);/);
+  assert.match(PANEL, /export function templateExample\(\) \{[\s\S]*return buildFilename\(previewClip\(\), settings\.get\(\), localTimeZone\(\)\);/);
   assert.match(MAIN, /setFilenameTemplate\(templateExample\(\)\);/);
   assert.match(HTML, /<button id="template-edit-button" class="link-button" type="button">Change in Settings<\/button>/);
 });

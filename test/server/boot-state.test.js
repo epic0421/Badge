@@ -24,8 +24,9 @@ import { queueStore } from "../../src/queue/store.js";
 
 const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 
-/** The five places the server overwrites, as they appear in the file it reads. */
+/** The places the server overwrites, as they appear in the file it reads. */
 const TARGETS = [
+  ['<meta name="badge:load-instant" content="">', "the empty load-instant meta"],
   ['id="links" rows="5"', "the links box's shipped row count"],
   ['<p id="template-line" class="template-line" hidden>', "the template line, hidden"],
   ['<span id="template-text"></span>', "an empty template sentence"],
@@ -45,6 +46,7 @@ test("every boot-state substitution still matches the shipped markup", () => {
 
 test("a populated server paints every answer", () => {
   const out = applyBootState(HTML, {
+    now: "2026-01-17T14:05:33.000Z",
     rows: 12,
     template: "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33",
     summary: "15 clips · about 13 MB",
@@ -52,6 +54,7 @@ test("a populated server paints every answer", () => {
     hasDone: true,
   });
 
+  assert.match(out, /<meta name="badge:load-instant" content="2026-01-17T14:05:33\.000Z">/);
   assert.match(out, /id="links" rows="12"/);
   assert.doesNotMatch(out, /id="links" rows="5"/);
   assert.match(out, /<p id="template-line" class="template-line">/);
@@ -154,10 +157,13 @@ test("the served page carries the boot state, and an empty one doesn't", async (
     assert.match(page, /id="links" rows="6"/);
     assert.match(page, /<p id="summary" class="summary-line">1 clip · about 1.9 MB<\/p>/);
     assert.match(page, /<span id="download-label">Download 1 clip · 1.9 MB<\/span>/);
-    // The nonce rewrite still happens, and the marker never survives into the body. Two inline
+    // The nonce rewrite still happens, and the marker never survives into the body. Three inline
     // scripts carry it; the module tag doesn't need one, since `'self'` covers it.
     assert.equal(page.includes("%%CSP_NONCE%%"), false);
-    assert.equal(page.split('nonce="').length - 1, 2, "the import map and the fold script each carry the nonce");
+    assert.equal(page.split('nonce="').length - 1, 3, "the import map, the head fold script and the fold script each carry the nonce");
+    // The load instant is stamped on every real serve, so the browser can name the preview at the
+    // same second the server named the sentence.
+    assert.match(page, /<meta name="badge:load-instant" content="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z">/);
   } finally {
     queueStore.reset();
     resetDraft();

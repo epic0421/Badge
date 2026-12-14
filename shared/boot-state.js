@@ -21,21 +21,25 @@ import { buildFilename } from "./filename.js";
  * The clip the template line and the drawer's preview describe.
  *
  * Exported because the drawer needs it too — two copies of a sample clip is how the sentence under
- * the queue and the preview inside the drawer drift apart. Its date is fixed: a preview that moved
- * with the clock would look like a name the server might produce without being one it would.
+ * the queue and the preview inside the drawer drift apart. Its date is the moment it's asked for, so
+ * the preview shows the date and time a clip saved *right now* would be given — which is the thing a
+ * user is really checking the template against.
  *
- * The date carries an explicit `Z`. A zone-less string like `2026-01-17T14:05:33` is read as the
- * machine's local time, so the "fixed" instant was really a wall clock that moved with the server's
- * zone — the painted name differed between a Los Angeles box and a UTC container, and a test pinned
- * to one of them failed on the other. With the zone spelled out, the instant is genuinely fixed and
- * the name only ever moves when the caller's `timeZone` argument does, which is the whole point.
+ * Pass `date` to name it at a specific instant; the tests do, so they can assert an exact string.
+ *
+ * The instant is always spelled with an explicit zone (`toISOString` ends in `Z`). A zone-less string
+ * like `2026-01-17T14:05:33` is read as the machine's local time, so the same instant would name
+ * differently on a Los Angeles box and a UTC container. With the zone spelled out, the name only ever
+ * moves when the caller's `timeZone` argument does, which is the whole point.
  */
-export const SAMPLE_CLIP = {
-  game: "Minecraft",
-  username: "username",
-  title: "Best clip title ever",
-  date: "2026-01-17T14:05:33Z",
-};
+export function sampleClip(date = new Date()) {
+  return {
+    game: "Minecraft",
+    username: "username",
+    title: "Best clip title ever",
+    date: date.toISOString(),
+  };
+}
 
 /** The links box as shipped, and the smallest it ever gets. */
 export const MIN_LINK_ROWS = 5;
@@ -64,10 +68,16 @@ export function linkRows(text) {
  * knows the user's. When they disagree the sentence is off by an hour or a day — which is what the
  * client-side renderer was on its own, and the client still corrects it once its own settings
  * arrive. The correction changes digits, never length, so it costs no layout.
+ *
+ * `date` pins the sample clip to one instant. The server passes the instant it stamps into the page
+ * (see `src/http/boot-state.js`), and the browser reads that same instant back out of the page, so
+ * the sentence the server paints and the one the renderer replaces it with name the same minute and
+ * second. Left to their own clocks they would drift by however long the load took, and the seconds
+ * would visibly tick — the one flicker a line of pure text can still cause.
  */
-export function templateExample(settings, timeZone) {
+export function templateExample(settings, timeZone, date) {
   if (!settings) return "";
-  const name = buildFilename(SAMPLE_CLIP, settings, timeZone);
+  const name = buildFilename(sampleClip(date), settings, timeZone);
   return name === "clip" ? "" : name;
 }
 

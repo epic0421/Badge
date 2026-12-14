@@ -25,7 +25,7 @@ import {
   withToggledPart,
 } from "@shared/filename.js";
 import { localTimeZone } from "@shared/timezone.js";
-import { SAMPLE_CLIP } from "@shared/boot-state.js";
+import { sampleClip } from "@shared/boot-state.js";
 
 const list = document.getElementById("filename-list");
 const preview = document.getElementById("filename-preview");
@@ -44,9 +44,38 @@ let settings = null;
 let locked = false;
 
 // The clip the preview is built from lives in shared/boot-state.js, so the server can paint the
-// "Files are named like …" sentence with the same name this drawer previews. Its date is fixed too: a
-// preview that moved with the clock would look like a name the server might produce without being one
-// it would.
+// "Files are named like …" sentence with the same name this drawer previews. Its date is the moment
+// the page was served, not the moment it's asked for — see `loadInstant` below.
+
+/**
+ * The instant the page was served, as a `Date`, or `null` when the page doesn't say.
+ *
+ * The server stamps it into a `<meta>` on the way out (see src/http/boot-state.js) and names the
+ * "Files are named like …" sentence with it in the same breath. Reading it back here — rather than
+ * calling `new Date()` again — is what keeps the sentence the server painted and the one this module
+ * replaces it with naming the same second. Two clocks read seconds apart make the seconds digit tick
+ * on a slow load, and a line of pure text has no other way to flicker.
+ *
+ * Read once and cached: it is a constant for the life of the tab, and the preview is redrawn on every
+ * keystroke in the drawer, so it must not drift between two keystrokes either.
+ */
+let loadInstant;
+function loadInstantDate() {
+  if (loadInstant === undefined) {
+    const meta = document.querySelector('meta[name="badge:load-instant"]');
+    const content = meta?.getAttribute("content");
+    const parsed = content ? new Date(content) : null;
+    // A page served without a boot state ships the meta empty; a malformed value should not poison
+    // the preview. Either way the caller falls back to the clock, which is the old behaviour.
+    loadInstant = parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
+  }
+  return loadInstant;
+}
+
+/** The sample clip, named at the page's load instant (or now, if the page didn't stamp one). */
+function previewClip() {
+  return sampleClip(loadInstantDate() ?? new Date());
+}
 
 /** An arrow for the move buttons. Icons are decoration, so they're hidden from assistive tech. */
 function arrow(direction) {
@@ -142,7 +171,7 @@ function renderPreview() {
   const current = settings.get();
   // The zone the server will name files in — ours, since the batch carries it in `x-badge-tz`. Same
   // module and same zone as the writer, which is the whole reason the preview can be trusted.
-  preview.textContent = `${buildFilename(SAMPLE_CLIP, current, localTimeZone())}.mp4`;
+  preview.textContent = `${buildFilename(previewClip(), current, localTimeZone())}.mp4`;
 
   // Reset is dead weight when the section is already showing the defaults — and before the first read
   // lands, because "is this mine or the server's?" isn't a question this tab can answer yet.
@@ -206,7 +235,7 @@ export function markFilenameSaved() {
  */
 export function templateExample() {
   if (!settings) return "";
-  return buildFilename(SAMPLE_CLIP, settings.get(), localTimeZone());
+  return buildFilename(previewClip(), settings.get(), localTimeZone());
 }
 
 /**
