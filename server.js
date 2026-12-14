@@ -1,13 +1,14 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
-// Routes live in src/router.js: POST /profile, /lookup, /sizes, /resolve and /download; the GET and
-// DELETE halves of each of those; the GET, POST and DELETE halves of /queue; the GET and PUT
+// Routes live in src/router.js: POST /add, /profile, /lookup, /sizes, /resolve and /download; the GET
+// and DELETE halves of each of those; the GET, POST and DELETE halves of /queue; the GET and PUT
 // halves of /draft; and GET /* for the static files.
 // This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
 // the routing table stays readable.
 
 import http from "node:http";
 import { createRoutes } from "./src/router.js";
+import { handleAdd, handleAddStatus, handleAddCancel } from "./src/routes/add.js";
 import { handleProfile, handleProfileStatus, handleProfileCancel } from "./src/routes/profile.js";
 import { handleLookup, handleLookupStatus, handleLookupCancel } from "./src/routes/lookup.js";
 import { handleSizes, handleSizesStatus, handleSizesCancel } from "./src/routes/sizes.js";
@@ -114,6 +115,9 @@ const CSP_STRICT = contentSecurityPolicy(null);
 const SECURITY_HEADERS = { "content-security-policy": CSP_STRICT, ...SECURITY_HEADERS_BASE };
 
 const routes = createRoutes({
+  handleAdd,
+  handleAddStatus,
+  handleAddCancel,
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
@@ -151,7 +155,7 @@ const API_PATHS = routes.apiPaths();
 // that job runs, so a ten-minute batch would write several hundred identical lines per tab. It's
 // debug either way. A `404` naming a job still means that job was finished and forgotten, which is
 // why the level is chosen from the status too rather than from the path alone.
-const JOB_STATUS_PATHS = new Set(["/download", "/profile", "/links", "/lookup", "/sizes"]);
+const JOB_STATUS_PATHS = new Set(["/add", "/download", "/profile", "/links", "/lookup", "/sizes"]);
 
 const server = http.createServer(
   {

@@ -9,6 +9,9 @@ as `{"error":"…"}`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
+| `POST` | `/add` | Any mix of Medal links → starts or joins the fetch (job), answers its snapshot |
+| `GET` | `/add` | One JSON snapshot of the fetch, plus only the events the caller hasn't seen |
+| `DELETE` | `/add` | Stop the fetch by id |
 | `POST` | `/profile` | One profile link → starts a scrape (job), answers its snapshot |
 | `GET` | `/profile` | One JSON snapshot of a running or finished profile job |
 | `DELETE` | `/profile` | Stop a profile job by id |
@@ -68,15 +71,15 @@ a whole clip page to obtain, so it isn't paid for up front. Those are chased aft
 
 ## Jobs
 
-`/profile`, `/lookup`, `/sizes`, `/links` and `/download` all run as **jobs**: the work happens on the
+`/add`, `/profile`, `/lookup`, `/sizes`, `/links` and `/download` all run as **jobs**: the work happens on the
 server's clock, not on the connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
 `GET` answers that same snapshot again, on demand, as often as you like. Nothing is pushed and no
 connection is held open, so a reload, a navigation or a phone locking simply means the next question
 went unanswered for a while — the scrape or save carries on regardless, and any page can ask it how
 it's going.
 
-Each job has an id — a UUID for a profile read, 24 hex digits for a lookup, a size pass, a link walk
-or a save. The two verbs that go with `POST` are the same on all five endpoints:
+Each job has an id — a UUID for a profile read, 24 hex digits for a fetch, a lookup, a size pass, a
+link walk or a save. The two verbs that go with `POST` are the same on all six endpoints:
 
 ```bash
 curl "http://localhost:21475/download?job=<id>"   # ask that job how it's going
@@ -168,6 +171,117 @@ A request that sends neither `Origin` nor `Sec-Fetch-Site` is not from a browser
 monitoring probe, a script — and is allowed through. That is deliberate: this API is documented for
 `curl`, and the gate is a browser defence, not authentication. See [Security](security.md) for what
 still needs a reverse proxy if you expose the port.
+
+---
+
+## `POST /add`
+
+The whole of the **Fetch** button: a paste of Medal links goes in, clips come out on the queue.
+
+```bash
+curl -X POST "http://localhost:21475/add" \
+  -H 'content-type: application/json' \
+  -d '{"links":["https://medal.tv/u/exampleuser","https://medal.tv/clips/1aaaaaaaaaaaaa"]}'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `links` | array of strings, required. Profile links and clip links mixed freely — the server decides what each one needs |
+| `force` | `true` to ask Medal again for clips it has already refused. This is the user's "ask again", not a retry the caller wants |
+
+Answers `202` with the job's snapshot. A second `POST` while one runs **joins** it (`joined: true`) and
+only the links it hadn't queued are added (`queued`), so a reload, a second tab and a second paste are
+all free. `400` if the body isn't a `links` array of strings, or if none of them is a Medal link; `503`
+while the server is stopping.
+
+What the server does with each link is the point of the endpoint. It used to be the page's business:
+the page scraped the profile, handed the clips to `/lookup`, handed the disguised ones to `/links` and
+the rest to `/sizes`, and each hop was a round trip through a tab that might close. Now one job runs
+four workers over four queues on the server's clock and writes every answer straight into the queue, so
+closing the tab mid-fetch costs nothing but the reading of the progress line.
+
+Those four per-stage endpoints are still live and documented below, because the page still drives them
+directly. They go away once the page asks for `/add` instead.
+
+---
+
+## `GET /add`
+
+```bash
+curl "http://localhost:21475/add?job=<id>&seen=140"
+```
+
+One snapshot, in the same shape the `POST` answered, plus `events`: only what has happened since the
+caller's `seen`. Omit `seen` and the reply is the whole log, which is what a page that has lost its
+grid needs. As on the other job endpoints, `GET` with no `?job=` names whichever fetch is running, and
+answers `{ "idle": true, "running": false }` when there isn't one.
+
+```json
+{
+  "job": "0a1b2c3d4e5f60718293a4b5",
+  "state": "running",
+  "running": true,
+  "phase": "reading",
+  "total": 214,
+  "read": 120,
+  "added": 118,
+  "failed": 1,
+  "dropped": 0,
+  "urlsFailed": 0,
+  "urlsPending": 4,
+  "sizesPending": 30,
+  "events": [
+    { "link": "https://medal.tv/clips/1aaaaaaaaaaaaa", "clip": { "username": "exampleuser", "title": "…", "url": "https://cdn.medal.tv/…", "link": "https://medal.tv/clips/1aaaaaaaaaaaaa" } },
+    { "link": "https://medal.tv/clips/1bbbbbbbbbbbbb", "duplicate": true },
+    { "link": "https://medal.tv/clips/1ccccccccccccc", "url": "" },
+    { "link": "https://medal.tv/clips/1aaaaaaaaaaaaa", "size": 10485760, "probed": true }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `running`, then `finished`, `cancelled` or `failed` |
+| `phase` | `reading`, `resolving` or `sizing` — which part of the pipeline is holding the job up. Approximate by design: the workers overlap, so this is a true statement about the *waiting* work, not the only work. `reading` wins a tie |
+| `total` / `read` | links the job holds / links it has got through |
+| `added` | clips it put on the grid |
+| `failed` | links Medal wouldn't answer |
+| `dropped` | clips the grid wouldn't take, because it was full |
+| `urlsFailed` | clips it paid a page for and still has no url for |
+| `urlsPending` / `sizesPending` | work still queued behind the ones in flight |
+| `stopped` | present only when a limit ended the job, and names the limit — the difference between a fetch that finished and one that gave up part way |
+| `error` | present only when the job failed outright |
+
+An event is one of: `{clip}` a new card (a copy — writing through it cannot reach the store),
+`{duplicate}` the grid already had it, `{failed}` Medal wouldn't take it, `{name, count}` a profile
+read finished, `{name, error}` a profile read failed, `{link, url}` a disguised clip's url (empty
+`url` means Medal refused, and `at` says when; `url: null` means it wasn't asked, and `skipped: true`
+says why), `{link, size, probed}` a size answer.
+
+A fetch is capped at 2 000 links and 30 minutes. Either limit ends the job with `stopped` set rather
+than hanging.
+
+---
+
+## `DELETE /add`
+
+```bash
+curl -X DELETE "http://localhost:21475/add?job=<id>"
+```
+
+Stops the fetch. The `?job=` id is required — falling back to "whichever is running" would let a stale
+page stop a fetch a different tab started a moment ago. Replies with the counts reached:
+
+```json
+{ "job": "0a1b2c3d4e5f60718293a4b5", "cancelled": true, "read": 120, "added": 118 }
+```
+
+That reply is only the *request* to stop. The job closes out on its own tick, so a page that wants to
+report the outcome keeps polling until a snapshot arrives with `running: false`.
+
+Stopping a fetch keeps everything already on the grid — the user pressed Cancel, not Delete. "Clear
+queue" is `DELETE /queue`, which stops the fetch *and* drops the clips it had collected, including any
+whose read had finished but hadn't been polled yet.
 
 ---
 

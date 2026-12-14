@@ -41,6 +41,9 @@ function route({ method, path: routePath, handler }) {
 }
 
 export function createRoutes({
+  handleAdd,
+  handleAddStatus,
+  handleAddCancel,
   handleProfile,
   handleProfileStatus,
   handleProfileCancel,
@@ -75,6 +78,11 @@ export function createRoutes({
     apiMethods.get(routePath).push(method);
   };
 
+  // "Fetch" is one job the server owns: pasted links go in, a queue comes out, and every stage of
+  // the pipeline between them runs on the server's clock. Addressed three ways like the rest.
+  add("POST", "/add", { handler: handleAdd });
+  add("GET", "/add", { handler: handleAddStatus });
+  add("DELETE", "/add", { handler: handleAddCancel });
   // A profile read is a job the server owns (so a reload can resume it), addressed three ways.
   add("POST", "/profile", { handler: handleProfile });
   add("GET", "/profile", { handler: handleProfileStatus });
