@@ -3,6 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--
+    Declared here, in the head, rather than only in base.css: the browser reads it before any
+    stylesheet has arrived, so it paints the page canvas (and the scrollbars, form controls and
+    selection colours that follow from it) dark from the very first frame. Without it the canvas is
+    the light default for the few milliseconds before base.css lands, which is the white flash on a
+    cold or throttled load. The app has no light theme, so this is a flat `dark`, not `dark light`.
+  -->
+  <meta name="color-scheme" content="dark">
   <title>Badge</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">
@@ -144,12 +152,24 @@
             <span id="progress-percent" class="progress-percent"></span>
           </div>
         </div>
-        <p id="template-line" class="template-line">
+        <!--
+          Hidden until the template has been read from the server. Its text is empty until then, so
+          drawing it would show a stray " · Change in Settings" with nothing before it — a fragment of
+          a sentence that corrects itself a moment later. `setFilenameTemplate` reveals it once there's
+          real text to show, which is the same rule `render` already applies.
+        -->
+        <p id="template-line" class="template-line" hidden>
           <span id="template-text"></span><span class="template-sep" aria-hidden="true"> · </span><button id="template-edit-button" class="link-button" type="button">Change in Settings</button>
         </p>
       </div>
 
-      <div id="filters" class="filters">
+      <!--
+        Hidden to match the first render of an empty queue (`render` sets `filters.hidden = total === 0`).
+        Shown in the markup, it flashed in on load and then vanished for the common empty case — and
+        for a queue the server still holds, it flickered in, out, and back in as the boot render and the
+        adoption passed through the empty state.
+      -->
+      <div id="filters" class="filters" hidden>
         <div class="filter-row">
           <span class="filter-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -230,7 +250,14 @@
 
       <div id="clips" class="rows" hidden></div>
 
-      <div id="empty" class="empty" hidden>
+      <!--
+        Visible to match the first render of an empty queue (`renderEmptyState` shows it whenever
+        nothing is queued). Left hidden in the markup, it flashed in on load and shoved the done
+        section and footer down ~270px — the single biggest layout shift on the page. Showing it up
+        front means an empty queue never moves anything, and a queue the server still holds flips
+        once (when adoption replaces it with rows) instead of in-and-out-and-in.
+      -->
+      <div id="empty" class="empty">
         <span class="empty-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />

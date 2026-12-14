@@ -708,3 +708,44 @@ test("the links box is five rows, so it never shrinks when a queue appears", () 
   assert.match(INDEX, /<textarea id="links" rows="5"/);
   assert.doesNotMatch(RENDER, /linksBox\.rows/, "the renderer no longer moves the row count at all");
 });
+
+test("the page is dark before its stylesheet arrives, so a refresh never flashes white", () => {
+  // A refresh used to flash a white canvas (and light scrollbars, form controls and selection) for the
+  // few milliseconds before base.css landed, because nothing told the browser the page is dark until
+  // that file applied. The fix is declared twice on purpose: the `<meta>` in the head is read before
+  // any stylesheet, and `color-scheme` on `:root` is what keeps it right once CSS is in.
+  assert.match(INDEX, /<meta name="color-scheme" content="dark">/);
+  // The meta has to be in the head, ahead of the stylesheets — a `color-scheme` read after first
+  // paint is too late to stop the flash.
+  const head = INDEX.slice(INDEX.indexOf("<head>"), INDEX.indexOf("</head>"));
+  assert.ok(
+    head.indexOf('name="color-scheme"') < head.indexOf("<title>"),
+    "the color-scheme meta is read before the page paints",
+  );
+  assert.match(BASE_CSS, /:root\s*\{[^}]*color-scheme:\s*dark/, "…and the root carries it once CSS applies");
+});
+
+test("the markup's first paint matches the first render, so nothing flashes in then out", () => {
+  // The biggest refresh flicker was the empty-state panel: hidden in the markup, but the guaranteed
+  // first render (`boot()` draws an empty queue before `adoptStoredQueue()` can fill it) shows it — so
+  // it popped in and shoved the done section and footer down ~270px. The filter row had the mirror
+  // problem: shown in the markup, hidden by that same first render. Each element's initial `hidden`
+  // now matches what `render()` decides for an empty queue, so the common case moves nothing.
+  assert.match(INDEX, /<div id="empty" class="empty">/, "the empty state is visible to match the first render");
+  assert.match(INDEX, /<div id="filters" class="filters" hidden>/, "the filter row is hidden to match the first render");
+  // The renderer's own rules for those two, so the markup can't drift from them unnoticed.
+  assert.match(RENDER, /elements\.filters\.hidden = total === 0;/);
+  assert.match(RENDER, /elements\.emptyState\.hidden = filtered \? false : total > 0 \|\| finishedIsVisible\(\);/);
+
+  // The template line's text is empty until the filename settings have been read, so drawing it would
+  // show a stray " · Change in Settings". It starts hidden and `setFilenameTemplate` reveals it.
+  assert.match(INDEX, /<p id="template-line" class="template-line" hidden>/);
+  assert.match(RENDER, /elements\.templateLine\.hidden = !text;/);
+});
+
+test("the scrollbar's space is reserved, so the column never narrows when the page grows", () => {
+  // The first paint laid out at the full window width; the moment the page got tall enough to scroll,
+  // the classic scrollbar took its width and every wrapping paragraph re-flowed — a visible jump a
+  // fraction of a second after load. Reserving the gutter means the width never changes.
+  assert.match(BASE_CSS, /scrollbar-gutter:\s*stable/);
+});
