@@ -338,9 +338,9 @@
         </button>
       </div>
       <div id="done-body" class="done-body" hidden>
-        <p id="done-hint" class="done-hint"><b>Download again</b> puts a clip back in the queue; <b>Clear done list</b> empties the record. The files themselves are never part of this.</p>
-        <p id="done-empty" class="done-hint" hidden>Nothing has been saved by this server yet. Clips land here as their files are written.</p>
-        <div id="done-head" class="list-head">
+        <p id="done-hint" class="done-hint" hidden><b>Download again</b> puts a clip back in the queue; <b>Clear done list</b> empties the record. The files themselves are never part of this.</p>
+        <p id="done-empty" class="done-hint">Nothing has been saved by this server yet. Clips land here as their files are written.</p>
+        <div id="done-head" class="list-head" hidden>
           <span class="cell cell-select"></span>
           <span class="cell cell-thumb">Clip</span>
           <span class="cell cell-title">Title</span>
@@ -349,7 +349,7 @@
           <!-- Empty for the same reason as the queue header's: the last column is a fixed width. -->
           <span class="cell cell-action" aria-hidden="true"></span>
         </div>
-        <div id="done-list" class="rows"></div>
+        <div id="done-list" class="rows" hidden></div>
         <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>
           <p id="done-pager-info" class="pager-info"></p>
           <div class="pager-nav-group">

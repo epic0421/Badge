@@ -22,6 +22,16 @@
    element with `role="status"` outside the drawer's "Saved" note. */
 .status { margin: 0.1rem 0 0; font-size: 0.85rem; color: var(--text-dim); }
 .status:empty { display: none; }
+/*
+  The empty-queue box is a fixed-height dashed panel, so anything that changes the height of the action
+  bar above it slides the whole box down — and a box whose top edge moves reads as a box that resized.
+  The status line is the one thing in the head that appears and disappears, so while the empty box is
+  showing we hold its line open: the head is the same height with a message or without one, and the box
+  stays exactly where it was. It's scoped to the empty state on purpose — over a list of rows the
+  status line has always come and gone without complaint, and reserving a blank line there would just
+  be dead space under the summary.
+*/
+.queue:has(#empty:not([hidden])) .status { display: block; min-height: 1.275rem; min-height: 1lh; }
 
 .action-bar-controls { display: flex; align-items: center; gap: 0.5rem; }
 /* The progress block and the template line take a row of their own under the heading and the buttons.
