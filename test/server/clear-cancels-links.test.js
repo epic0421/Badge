@@ -128,6 +128,25 @@ async function advance(pages) {
   for (let i = 0; i < 50 && pages.answered() === 0; i++) await new Promise((resolve) => setTimeout(resolve, 2));
 }
 
+/**
+ * Waits for each walk a case started to be done with, not merely stopped.
+ *
+ * Cancellation is cooperative, so the workers a clear caught inside a page fetch keep going
+ * afterwards — and what they learn still goes into the module-level url cache and the stored grid.
+ * That's correct in production (the clip page is paid for either way, and a later walk reusing the
+ * url is the whole point of the cache), but it means a case that returns while its workers are still
+ * running hands the next case answers for clips that case never queued. The next walk then finds
+ * them resolved and finishes without buying a page, so a case asserting a walk is mid-flight sees it
+ * already over: this file failing on a loaded runner and passing on an idle one.
+ *
+ * `settled` is the same promise the shutdown path waits on, so awaiting it is the real "finished
+ * draining" — `activeLinkJobCount()` can't answer the question, because a cancelled walk has already
+ * left the running state it counts.
+ */
+async function settle(...jobs) {
+  await Promise.all(jobs.filter(Boolean).map((job) => job.settled));
+}
+
 test("clearing the queue stops a running walk", async () => {
   const server = await startServer();
   const pages = gatedPages();
@@ -157,6 +176,7 @@ test("clearing the queue stops a running walk", async () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(pages.boughtSince(), 0, "no clip page is bought for a clip the user has deleted");
     assert.ok(pages.answered() < ids.length, "the walk did not work through the rest of the list");
+    await settle(job);
   } finally {
     pages.restore();
     await server.close();
@@ -182,6 +202,12 @@ test("a walk this tab only joined is stopped too, which is the case no page can 
 
     assert.equal(findJob(first.job.id).state, "cancelled");
     assert.equal(runningJob(), null, "the joined walk is gone even though no page owns it");
+
+    // Let the cancelled walk finish draining before the file moves on. Its clips are `c`, `d` and
+    // `e`, and the cases below queue `c` and `d` again: a worker that stamps its url after the next
+    // case has reset the grid hands that case links it never paid for.
+    pages.release();
+    await settle(first.job);
   } finally {
     pages.restore();
     await server.close();
@@ -207,6 +233,7 @@ test("a walk started after the clear is untouched", async () => {
   const server = await startServer();
   const pages = gatedPages();
   reset("a", "b");
+  let thisJob = null;
   try {
     await server.call("DELETE");
     queueStore.addClips(cards("c", "d"));
@@ -215,8 +242,11 @@ test("a walk started after the clear is untouched", async () => {
     assert.equal(findJob(job.id).state, "running");
     await advance(pages);
     assert.equal(findJob(job.id).state, "running", "a fresh walk runs normally after a clear");
+    thisJob = job;
   } finally {
+    // Released by `restore`, so the walk still parked on the gate can finish rather than spinning.
     pages.restore();
+    await settle(thisJob);
     await server.close();
   }
 });
