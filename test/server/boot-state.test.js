@@ -1,0 +1,208 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { Readable } from "node:stream";
+
+import { PUBLIC_DIR } from "../../src/config.js";
+import { applyBootState, bootState } from "../../src/http/boot-state.js";
+import { serveStatic } from "../../src/http/static.js";
+import { getDraft, handleDraft, resetDraft } from "../../src/routes/draft.js";
+import { queueStore } from "../../src/queue/store.js";
+
+// The page is served before any JavaScript runs, so whatever the HTML says about the links box, the
+// template line, the summary and the Download button is what gets painted. src/http/boot-state.js
+// writes the server's answers into those four places on the way out, which is what stops a refresh
+// from painting the empty page once and the real page a second later.
+//
+// The answers are substituted by matching the markup as it exists on disk. That's deliberate — it
+// keeps index.html readable, and it means an empty server sends the file out unchanged — but it makes
+// the substitutions fragile in a specific way: rename an attribute, reformat a tag, and a swap stops
+// matching *silently*, leaving the page exactly as unstable as it was before any of this existed and
+// the suite still green. So the first test here is the one that matters most.
+
+const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
+
+/** The five places the server overwrites, as they appear in the file it reads. */
+const TARGETS = [
+  ['id="links" rows="5"', "the links box's shipped row count"],
+  ['<p id="template-line" class="template-line" hidden>', "the template line, hidden"],
+  ['<span id="template-text"></span>', "an empty template sentence"],
+  ['<p id="summary" class="summary-line"></p>', "an empty summary line"],
+  ['<span id="download-label">Download</span>', "a bare Download label"],
+];
+
+test("every boot-state substitution still matches the shipped markup", () => {
+  for (const [target, what] of TARGETS) {
+    assert.equal(HTML.split(target).length - 1, 1, `${what} must appear exactly once in index.html`);
+  }
+});
+
+test("a populated server paints all four answers", () => {
+  const out = applyBootState(HTML, {
+    rows: 12,
+    template: "Minecraft_username_Best-clip-title-ever_2026-01-17_22.05.33",
+    summary: "15 clips · about 13 MB",
+    label: "Download 15 clips · 13 MB",
+  });
+
+  assert.match(out, /id="links" rows="12"/);
+  assert.doesNotMatch(out, /id="links" rows="5"/);
+  assert.match(out, /<p id="template-line" class="template-line">/);
+  assert.match(
+    out,
+    /<span id="template-text">Files are named like Minecraft_username_Best-clip-title-ever_2026-01-17_22\.05\.33\.mp4<\/span>/,
+  );
+  assert.match(out, /<p id="summary" class="summary-line">15 clips · about 13 MB<\/p>/);
+  assert.match(out, /<span id="download-label">Download 15 clips · 13 MB<\/span>/);
+
+  // The template line's own `hidden` is the only one that goes away.
+  assert.equal(out.split('class="template-line" hidden>').length - 1, 0);
+});
+
+test("an empty server sends the markup out unchanged", () => {
+  // This is the case a fresh process is in, and the one the markup tests read the file against. If it
+  // ever stops holding, the shipped HTML and the served HTML have quietly diverged.
+  assert.equal(applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download" }), HTML);
+});
+
+test("the injected strings are escaped", () => {
+  // Nothing the app produces today can hold markup — the template sentence is built from a fixed clip
+  // and a validated settings shape — but these are the only values in the app that reach the page as
+  // HTML rather than as `textContent`, so the guard is worth a test of its own.
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: 'a"b<c&d',
+    summary: "<script>1</script>",
+    label: "Download & tick",
+  });
+
+  assert.match(out, /Files are named like a&quot;b&lt;c&amp;d\.mp4/);
+  assert.match(out, /<p id="summary" class="summary-line">&lt;script&gt;1&lt;\/script&gt;<\/p>/);
+  assert.match(out, /<span id="download-label">Download &amp; tick<\/span>/);
+  assert.equal(out.includes("<script>1</script>"), false);
+});
+
+test("bootState reads the live draft, queue and settings", async () => {
+  // The draft and the queue are process-wide singletons, so this test owns them for its duration.
+  await putDraft("https://medal.tv/clips/1\nhttps://medal.tv/clips/2\nhttps://medal.tv/clips/3");
+  try {
+    const state = bootState();
+    assert.equal(state.rows, 5, "three lines still fits the shipped five rows");
+    assert.ok(state.template.length > 0, "the default settings name something");
+    assert.equal(state.summary, "", "nothing queued yet");
+    assert.equal(state.label, "Download");
+
+    queueStore.addClips([
+      { link: "https://medal.tv/clips/1/x", title: "One" },
+      { link: "https://medal.tv/clips/2/x", title: "Two" },
+    ]);
+    const uncounted = bootState();
+    assert.equal(uncounted.summary, "2 clips", "unprobed sizes hold the byte clause back");
+    assert.equal(uncounted.label, "Download 2 clips");
+
+    queueStore.stampSizes([
+      { link: "https://medal.tv/clips/1/x", size: 5_000_000, probed: true },
+      { link: "https://medal.tv/clips/2/x", size: 8_000_000, probed: true },
+    ]);
+    const sized = bootState();
+    assert.equal(sized.summary, "2 clips · about 12 MB");
+    assert.equal(sized.label, "Download 2 clips · 12 MB");
+  } finally {
+    queueStore.reset();
+    resetDraft();
+  }
+});
+
+test("the served page carries the boot state, and an empty one doesn't", async () => {
+  const empty = await getPage();
+  assert.match(empty, /id="links" rows="5"/);
+  assert.match(empty, /<p id="summary" class="summary-line"><\/p>/);
+  assert.match(empty, /<span id="download-label">Download<\/span>/);
+
+  await putDraft("a\nb\nc\nd\ne\nf");
+  queueStore.addClips([{ link: "https://medal.tv/clips/9/x", title: "Nine", size: 2_000_000, probed: true }]);
+  try {
+    const page = await getPage();
+    assert.match(page, /id="links" rows="6"/);
+    assert.match(page, /<p id="summary" class="summary-line">1 clip · about 1.9 MB<\/p>/);
+    assert.match(page, /<span id="download-label">Download 1 clip · 1.9 MB<\/span>/);
+    // The nonce rewrite still happens, and the marker never survives into the body. Two inline
+    // scripts carry it; the module tag doesn't need one, since `'self'` covers it.
+    assert.equal(page.includes("%%CSP_NONCE%%"), false);
+    assert.equal(page.split('nonce="').length - 1, 2, "the import map and the fold script each carry the nonce");
+  } finally {
+    queueStore.reset();
+    resetDraft();
+  }
+});
+
+test("a store that throws costs the boot state, not the page", async () => {
+  // static.js wraps the call for exactly this: an unreadable store degrades to the old behaviour —
+  // the shipped markup, which the renderer corrects a moment later — rather than failing the request.
+  const realGet = queueStore.get;
+  const realDone = queueStore.getDone;
+  queueStore.get = () => {
+    throw new Error("unavailable");
+  };
+  queueStore.getDone = () => {
+    throw new Error("unavailable");
+  };
+  try {
+    const page = await getPage();
+    assert.match(page, /<title>Badge<\/title>/);
+    assert.match(page, /<p id="summary" class="summary-line"><\/p>/);
+  } finally {
+    queueStore.get = realGet;
+    queueStore.getDone = realDone;
+  }
+});
+
+// ---------------------------------------------------------------------------
+
+async function putDraft(text) {
+  const request = Readable.from([Buffer.from(JSON.stringify({ text }))]);
+  request.method = "PUT";
+  request.url = "/draft";
+  request.headers = { "content-type": "application/json" };
+  await handleDraft(request, {
+    headersSent: false,
+    writeHead() {
+      return this;
+    },
+    end() {
+      return this;
+    },
+    setHeader() {},
+  });
+  assert.equal(getDraft(), text, "the fixture wrote");
+}
+
+/** Fetches "/" from a throwaway server that only serves static files. */
+function getPage() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((request, response) => {
+      serveStatic(request, response, new URL(request.url, "http://127.0.0.1").pathname);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      http
+        .get({ host: "127.0.0.1", port, path: "/" }, (response) => {
+          let body = "";
+          response.setEncoding("utf8");
+          response.on("data", (chunk) => {
+            body += chunk;
+          });
+          response.on("end", () => {
+            server.close();
+            resolve(body);
+          });
+        })
+        .on("error", (error) => {
+          server.close();
+          reject(error);
+        });
+    });
+  });
+}

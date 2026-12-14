@@ -367,6 +367,37 @@
       </div>
     </section>
 
+    <!--
+      The record's fold is the one piece of the page's shape this tab remembers for itself, and
+      `sessionStorage` is only readable by JavaScript — so it's the one fact the server can't write
+      into the markup above (see src/http/boot-state.js, which does the same job for the draft, the
+      template line, the summary and the Download label).
+
+      It runs here, after the section it acts on has been parsed and before the browser has painted,
+      because a fold restored by the module script is a fold that opens in front of you: measured on a
+      throttled load, the section sat at its collapsed height for a second and a half and then grew,
+      taking the footer with it.
+
+      Inline rather than a file, for the same reason the import map is: a second request would have to
+      land before the first paint, which is the thing this is trying to make unnecessary. It carries
+      the response's nonce, and it is the only script on the page besides the import map.
+
+      It only ever *opens* the fold. Everything else about the fold — the rows, the count, the clear
+      button — is the renderer's, and `paintDoneOpen` in ui/render.js re-applies the same three
+      attributes from the same key a moment later.
+    -->
+    <script nonce="%%CSP_NONCE%%">
+      try {
+        if (sessionStorage.getItem("medal.doneOpen") === "1") {
+          document.getElementById("done-section").classList.add("open");
+          document.getElementById("done-toggle").setAttribute("aria-expanded", "true");
+          document.getElementById("done-body").hidden = false;
+        }
+      } catch (error) {
+        // A storage area that throws (private mode) means the default: closed.
+      }
+    </script>
+
     <footer class="foot">
       <p class="disclaimer">Everything runs on your machine — the only requests that leave it go to Medal.tv. This is an independent, unofficial project. It isn't affiliated with, endorsed by, or maintained by Medal or Medal.tv. "Medal" is a trademark of its respective owner.</p>
     </footer>

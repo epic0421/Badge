@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { PUBLIC_DIR } from "../../src/config.js";
+import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { createSaveFlow } from "../../public/js/app/save-flow.js";
 import { createStore } from "../../public/js/lib/store.js";
 import { state } from "../../public/js/app/state.js";
+import { downloadLabel, summaryLine } from "../../shared/boot-state.js";
 
 // What the page says, and where it says it.
 //
@@ -24,6 +25,7 @@ import { state } from "../../public/js/app/state.js";
 // its half is checked against the source, the way ./queue-sync.test.js checks main.js.
 
 const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+const SHARED = fs.readFileSync(path.join(SHARED_DIR, "boot-state.js"), "utf8");
 const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
 const QUEUE = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
@@ -121,21 +123,48 @@ test("the summary line counts the failed clips still in the queue", () => {
   // Failed clips no longer have a list of their own, so the summary is the only standing answer to
   // "did that batch work?". Without it, a queue that's half failures looks exactly like a queue that's
   // waiting its turn — and the failures may be on another page of the list entirely.
+  //
+  // The sentence is built in shared/boot-state.js, the same code the server runs to write it into the
+  // HTML before the first paint, so the rules are tested there as behaviour and only the wiring is
+  // tested here.
   assert.match(RENDER, /const counts = stateCounts\(\);/);
-  assert.match(RENDER, /if \(counts\.failed\) parts\.push\(`\$\{counts\.failed\} failed`\);/);
+  assert.match(RENDER, /elements\.summaryText\.textContent = summaryLine\(state\.clips, state\.done\.length\);/);
+  assert.match(RENDER, /import \{ downloadLabel, summaryLine \} from "@shared\/boot-state\.js";/);
   // The size is left out while any clip is still being counted, because a total that's about to grow
   // is not a total.
-  assert.match(RENDER, /const counting = state\.clips\.some\(\(clip\) => !clip\.sizeProbed\);/);
+  assert.match(SHARED, /const counting = list\.some\(stillCounting\);/);
+  assert.match(SHARED, /if \(!counting && totalSize > 0\) parts\.push\(`about \$\{formatBytes\(totalSize\)\}`\);/);
+  assert.match(SHARED, /if \(failed > 0\) parts\.push\(`\$\{failed\} failed`\);/);
 });
+
+test("the summary the renderer writes is the summary the server painted", () => {
+  // The two used to be separate copies of the same rules, and they drifted: over an empty queue the
+  // server painted "Download" while the renderer wrote "Download 0 clips", and the button grew 48
+  // pixels on every blank refresh. One implementation, so there is nothing left to drift.
+  const card = (over = {}) => ({ link: "https://medal.tv/clips/1/x", size: 0, probed: false, ...over });
+  const sized = [card({ size: 4_000_000, probed: true }), card({ size: 9_000_000, probed: true })];
+
+  // The server's spelling (`size`/`probed`) and the browser's (`sizeBytes`/`sizeProbed`) agree.
+  assert.equal(summaryLine(sized), summaryLine(sized.map(serverToBrowserCard)));
+  assert.equal(downloadLabel(sized), downloadLabel(sized.map(serverToBrowserCard)));
+  assert.equal(summaryLine([]), "");
+  assert.equal(downloadLabel([]), "Download", "an empty queue is a bare button, not a zero");
+});
+
+/** The browser's field names for the same card. */
+function serverToBrowserCard(card) {
+  const { size, probed, ...rest } = card;
+  return { ...rest, sizeBytes: size, sizeProbed: probed };
+}
 
 test("the Download button names what a press would take", () => {
   // Always a number, because "Download all" over a filtered view was a button that lied: the press
   // took the whole queue while the screen showed a tenth of it.
-  assert.match(RENDER, /elements\.downloadLabel\.textContent =\n\s*\(chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`\) \+ sizeClause;/);
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = downloadLabel\(state\.clips\);/);
   assert.doesNotMatch(RENDER, /"Download all"/);
   // The word the number counts is on the button too — "Download 279" reads as a version number as
   // easily as a count, and the singular is not "279 clips" with the s quietly missing.
-  assert.match(RENDER, /"Download 1 clip"/);
+  assert.match(SHARED, /"Download 1 clip"/);
   // And when a filter is hiding clips a press would still take, the status line says so rather than
   // letting the number look wrong. Two sentences, because "everything ticked, view narrowed" and
   // "some clips unticked" are different facts, and neither one guesses at the cause.
@@ -182,7 +211,7 @@ test("the cap warning is only cleared once the list is back under the ceiling", 
   // And that check runs before the empty-list return, so clearing the queue clears it too.
   const summary = RENDER.slice(RENDER.indexOf("function updateSummary()"));
   assert.ok(
-    summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf('elements.summaryText.textContent = queued'),
+    summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf("elements.summaryText.textContent = summaryLine("),
     "the check precedes the summary being written",
   );
 });

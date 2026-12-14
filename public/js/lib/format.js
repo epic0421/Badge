@@ -1,22 +1,11 @@
 // @ts-check
 // Tiny display helpers with no DOM dependency, so both the UI and the tests can use them.
 
-/**
- * A human-readable size (or rate, since a rate is just bytes per second).
- *
- * Anything under one byte is reported as "0 B". That guard matters: without it a smoothed
- * download rate of 0.4 B/s picks units[-1] and prints "410 undefined" in the progress line.
- *
- * @param {number} bytes
- * @returns {string}
- */
-export function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 1) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / 1024 ** index;
-  return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
-}
+// Sizes live in shared/ because the server writes them into the first paint of the summary line and
+// the Download button, and a page that paints "13 MB" before the script replaces it with "12.9 MB"
+// is a page that just resized its own toolbar. Re-exported here so every caller keeps importing from
+// one obvious place. Relative, not the `@shared/` import-map specifier, so `node --test` can load it.
+export { formatBytes } from "../../../shared/boot-state.js";
 
 // One shared formatter for the short, locale-specific date. Building an Intl formatter is
 // comparatively costly, so we make it once and reuse it for every card.

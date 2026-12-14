@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PUBLIC_DIR, SHARED_DIR } from "../config.js";
+import { applyBootState } from "./boot-state.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./security-headers.js";
 
 /** Files that hold no inline script get the strictest policy the app can state. */
@@ -191,6 +192,14 @@ export function serveStatic(request, response, pathname) {
     // Small enough to hold in memory (a few KB), and it must be, since the length has to be
     // correct after the substitution rather than taken from the file's stat.
     let body = fs.readFileSync(filePath, "utf8").replaceAll(NONCE_MARKER, nonce);
+    // The queue, the draft and the settings go in too, so the first paint is the settled page
+    // rather than an empty one the script has to correct. A store that can't be read is not a
+    // reason to fail the request: the page still loads, it just paints the way it used to.
+    try {
+      body = applyBootState(body);
+    } catch {
+      /* leave the shipped markup alone */
+    }
     response.writeHead(200, {
       ...headers,
       "content-length": Buffer.byteLength(body),

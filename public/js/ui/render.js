@@ -17,6 +17,7 @@ import { titleCase } from "@shared/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
 import { medalPageUrl } from "@shared/medal-links.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
+import { downloadLabel, summaryLine } from "@shared/boot-state.js";
 
 // format.js holds the DOM-free byte formatter; we import it for our own summary/size counters.
 import { formatBytes, formatDate } from "../lib/format.js";
@@ -704,24 +705,17 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   /**
    * The dim summary under the heading: "540 clips · about 14.2 GB · 12 failed".
    *
-   * The size is left out while any clip is still being counted, because a total that's about to grow
-   * is not a total. The failed count is spelled out because it's the one thing about the queue a clip
-   * count can't show — and the failures may be on another page entirely.
+   * Built by `summaryLine` in shared/boot-state.js — the same code the server runs to write this
+   * sentence into the HTML before the first paint. It used to be a second copy of the rules here, and
+   * the two drifted: the server's first paint and this one disagreed about an empty queue, which is a
+   * visible jump on every refresh.
    */
   function updateSummary() {
     const total = state.clips.length + state.done.length;
     if (total < MAX_CARDS) setCapNotice(0);
 
     const counts = stateCounts();
-    const queued = state.clips.length;
-    const chosen = state.clips.filter((clip) => clip.selected !== false);
-    const sizeOf = (list) => list.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const counting = state.clips.some((clip) => !clip.sizeProbed);
-    const sizeText = counting || sizeOf(state.clips) === 0 ? "" : `about ${formatBytes(sizeOf(state.clips))}`;
-    const parts = [`${queued.toLocaleString("en-US")} clip${queued === 1 ? "" : "s"}`];
-    if (sizeText) parts.push(sizeText);
-    if (counts.failed) parts.push(`${counts.failed} failed`);
-    elements.summaryText.textContent = queued ? parts.join(" · ") : state.done.length ? "Nothing queued" : "";
+    elements.summaryText.textContent = summaryLine(state.clips, state.done.length);
 
     renderChips(counts);
   }
@@ -807,11 +801,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // *selected* clips, so the two can't disagree. Like the queue's own total, the size waits until
     // every selected clip has been counted — a total that's about to grow isn't a total — and stays
     // hidden when nothing was ever measured, rather than claiming "0 B".
-    const chosenSize = chosen.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const chosenCounting = chosen.some((clip) => !clip.sizeProbed);
-    const sizeClause = chosen.length && !chosenCounting && chosenSize ? ` · ${formatBytes(chosenSize)}` : "";
-    elements.downloadLabel.textContent =
-      (chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`) + sizeClause;
+    //
+    // `downloadLabel` is shared/boot-state.js's, the same code the server runs to write this label into
+    // the HTML before the first paint. It used to be a second copy of the rules here, and the two
+    // drifted apart over an empty queue: the server painted "Download", this wrote "Download 0 clips",
+    // and the button grew 48 pixels on every blank refresh.
+    elements.downloadLabel.textContent = downloadLabel(state.clips);
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
     elements.clearQueueButton.disabled = busy || fetching;
     // Telling the user to tick something is the answer to *that* act, not a standing caption under a
@@ -958,8 +953,21 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     syncSelection();
   }
 
-  /** Locks every row's controls while a bulk save runs. */
+  /**
+   * Locks every row's controls while a bulk save runs.
+   *
+   * Guarded like the two flags beside it, and for a reason that only shows up at load. The store's one
+   * subscriber is called immediately when it registers, so this runs once with `saving: false` before
+   * the page has read anything — and the store hands the whole snapshot on *every* flag change, so a
+   * lookup starting re-asks for a save lock that was already off. An unchanged lock repaints nothing
+   * that could have gone stale (the rows' controls, the bar's buttons and the done list's Clear all
+   * key off `busy`, which hasn't moved), but it does rewrite the Download label and the summary line
+   * from a queue this page hasn't loaded yet. On a reload that erased the numbers the server had
+   * already painted into the HTML (see src/http/boot-state.js) for a frame and a half, and everything
+   * below the bar moved with them.
+   */
   function setBusy(value) {
+    if (busy === value) return;
     busy = value;
     repaintRows();
     syncSelection();

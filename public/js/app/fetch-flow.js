@@ -94,7 +94,13 @@ const saveOwnsGrid = () => store.get("saving");
 
 function publishFlags() {
   store.set({
-    fetching: !!profileHandle || !!lookupHandle || fetchInFlight,
+    // Both handles are gated on their own `*Live` flag for the reason `linkLive` was invented for,
+    // spelled out beside it below: a boot-time resume installs a handle in order to *ask* the server
+    // whether a job of that kind is running, and the ordinary answer is "no". A `fetching` raised on
+    // the handle alone therefore took the Download button out of the bar on every single reload and
+    // put it back a frame later, which resized the bar's controls column and moved everything beside
+    // it. `fetchInFlight` still covers a fetch the user actually started, from the click to the end.
+    fetching: (!!profileHandle && profileLive) || (!!lookupHandle && lookupLive) || fetchInFlight,
     // The link walk is deliberately *not* folded into `fetching`. That flag answers "does this work
     // die if the tab closes?", and a walk doesn't — it runs on the server's clock, and every reader of
     // `fetching` locks something on the strength of that answer. Folding it in would have "Clear queue"
@@ -119,6 +125,10 @@ let fetchInFlight = false;
 // profile-only paste has nothing downstream that would otherwise notice the click at all.
 let fetchCancelled = false;
 let profileHandle = null;
+// Whether the server has confirmed the scrape behind `profileHandle`. A handle says this page asked;
+// this says the server agreed there's something to wait for. See `linkLive` below for why the two can't
+// be the same thing — and why `publishFlags` refuses to lock the bar on the handle alone.
+let profileLive = false;
 // Whether the scrape behind `profileHandle` is this page's to stop. A scrape runs on the server's
 // clock, so several pages can watch one at a time: a second tab, or this tab after a reload. Only
 // the one that asked for it may cancel it — the others are viewers, and stopping the read would
@@ -137,6 +147,7 @@ const scrapeClaim = createJobClaim(storage, SCRAPE_JOB_KEY);
 function releaseScrape() {
   const handle = profileHandle;
   profileHandle = null;
+  profileLive = false;
   profileOwned = false;
   if (!handle) return;
   // Ownership — "is this scrape mine to stop?" — is only knowable once `ready` has answered, because
@@ -242,6 +253,8 @@ async function watchScrape(makeHandle, name = "", at = "start") {
   // handle, and a page that looks busy while nothing is running declines to adopt its own queue
   // — which is exactly how a refresh came back empty.
   if (ready.status !== "attached" && profileHandle === scrape) profileHandle = null;
+  // The server's answer, not the request, is what makes this a read the page has to lock around.
+  profileLive = ready.status === "attached" && ready.running !== false;
   profileOwned = ownsJob(ready, scrapeClaim.claimed());
   publishFlags();
   if (ready.status === "attached") {
@@ -259,6 +272,7 @@ async function watchScrape(makeHandle, name = "", at = "start") {
   const outcome = await scrape.promise;
   if (profileHandle === scrape) {
     profileHandle = null;
+    profileLive = false;
     profileOwned = false;
     // Back out of the claim: the scrape is over, and a stale id would only be a line of junk in
     // storage (job ids are UUIDs, so it could never be mistaken for a later one).
@@ -375,6 +389,8 @@ function reportSizePass(snapshot) {
 // them, and never sends them back — which is the difference from a profile scrape, whose clips the
 // page *does* add: a scrape's clips are the page's to place, while a lookup's are already placed.
 let lookupHandle = null;
+// Whether the server has confirmed the lookup behind `lookupHandle`. See `profileLive` above.
+let lookupLive = false;
 let lookupOwned = false;
 
 // Which lookup this *tab* started, so a reload can claim it back and a second tab can't. See
@@ -487,6 +503,8 @@ async function followLookup(makeHandle) {
   // A probe that found nothing running must not leave its handle behind: `isFetching()` reads the
   // handle, and a page that looks busy while nothing is running declines to adopt its own queue.
   if (ready.status !== "attached" && lookupHandle === lookup) lookupHandle = null;
+  // The server's answer, not the request, is what makes this a lookup the page has to lock around.
+  lookupLive = ready.status === "attached" && ready.running !== false;
   lookupOwned = ownsJob(ready, lookupClaim.claimed());
   publishFlags();
   if (ready.status === "attached" && lookupOwned) lookupClaim.claim(ready.job);
@@ -494,6 +512,7 @@ async function followLookup(makeHandle) {
   const outcome = await lookup.promise;
   if (lookupHandle === lookup) {
     lookupHandle = null;
+    lookupLive = false;
     lookupOwned = false;
     if (ready.status === "attached") lookupClaim.release(ready.job);
     publishFlags();
@@ -509,6 +528,7 @@ async function followLookup(makeHandle) {
 function releaseLookup(message) {
   const handle = lookupHandle;
   lookupHandle = null;
+  lookupLive = false;
   lookupOwned = false;
   if (!handle) return;
 

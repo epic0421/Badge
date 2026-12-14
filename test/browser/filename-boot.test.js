@@ -17,13 +17,19 @@ import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT, DEFAULT_SETTIN
 //   - The static tiles existed so the panel was the right height on the first paint. The drawer is
 //     closed on first paint, so nobody ever saw them — and they cost a test to keep them in step with
 //     the module, which is the classic shape of a duplicated source of truth.
-//   - The open/closed script was a per-browser look-and-feel choice in web storage. A dialog that's
-//     closed until you ask for it has no such choice to remember.
+//   - The panel's open/closed state was a per-browser look-and-feel choice in web storage. A dialog
+//     that's closed until you ask for it has no such choice to remember.
 //   - The settings themselves moved to the server long ago; nothing may read them from `localStorage`
 //     before the server has been asked, or two browsers name the same clip differently.
 //
-// What's left to test is that the CSP nonce still covers the one inline script that remains, that the
-// drawer's contents really are the module's, and that the defaults still live in exactly one place.
+// There is one thing worth restoring before the first paint, and it is not any of those: whether the
+// queue's "Done" fold is open. It's per-tab, it changes the height of a section on the page, and the
+// server can't know it — so it's the one fact that needs a script rather than src/http/boot-state.js.
+// That script is below, and it's the second inline script.
+//
+// What's left to test is that the CSP nonce covers both inline scripts, that the drawer's contents
+// really are the module's, that the defaults still live in exactly one place, and that the fold script
+// stays the small thing it is.
 
 const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 const PANEL = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "filename-panel.js"), "utf8");
@@ -36,19 +42,42 @@ function inlineScripts() {
     .map(([, attrs, body]) => ({ attrs, body }));
 }
 
-test("the only inline script is the importmap, and it carries the nonce marker", () => {
-  // The importmap is inline, so CSP blocks it without a nonce — which surfaces as the module failing
-  // to resolve "@shared/…", not as an obvious import-map error.
+test("both inline scripts carry the nonce marker", () => {
+  // Inline scripts are blocked by CSP without a nonce, and the failure looks different for each: the
+  // import map failing means the module can't resolve "@shared/…", and the fold script failing means
+  // the Done section opens a second after the paint it was supposed to match.
   const inline = inlineScripts();
-  assert.equal(inline.length, 1, "index.html should hold the importmap and nothing else inline");
+  assert.equal(inline.length, 2, "index.html should hold the importmap and the Done-fold script, nothing else inline");
   assert.match(inline[0].attrs.trim(), /type="importmap" nonce="%%CSP_NONCE%%"/);
-  assert.equal(HTML.split(NONCE_MARKER).length - 1, 1, "the marker must appear once, nowhere else");
+  assert.match(inline[1].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/);
+  assert.equal(HTML.split(NONCE_MARKER).length - 1, 2, "the marker must appear once per inline script, nowhere else");
 });
 
-test("nothing is restored from web storage before first paint", () => {
-  // The panel's open/closed state and the filename settings both used to be read here. The first is
-  // meaningless for a dialog, and the second is the bug the settings moved to the server to fix.
-  assert.doesNotMatch(HTML, /<script(?![^>]*src=)[^>]*>[\s\S]*?localStorage/, "no inline script touches web storage");
+test("the Done fold is the only thing restored before first paint", () => {
+  // It's per-tab, it's invisible to the server, and it changes the height of a section — which is
+  // exactly the shape of thing that must not be corrected after the paint. Everything else the page
+  // needs to know before it paints comes from src/http/boot-state.js instead.
+  const fold = inlineScripts()[1].body;
+  assert.match(fold, /sessionStorage\.getItem\("medal\.doneOpen"\) === "1"/);
+  assert.match(fold, /document\.getElementById\("done-section"\)\.classList\.add\("open"\);/);
+  assert.match(fold, /document\.getElementById\("done-toggle"\)\.setAttribute\("aria-expanded", "true"\);/);
+  assert.match(fold, /document\.getElementById\("done-body"\)\.hidden = false;/);
+
+  // It only ever opens the fold. The renderer owns the fold's contents, and a second writer that
+  // could close it is a fight with `paintDoneOpen` in ui/render.js.
+  assert.doesNotMatch(fold, /classList\.remove|hidden = true|aria-expanded", "false"/);
+
+  // It reads one key, and that key is named in exactly one other place: the renderer that writes it.
+  assert.equal(HTML.split("medal.doneOpen").length - 1, 1, "the fold's key is named once in the markup");
+  const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+  assert.match(RENDER, /const DONE_OPEN_KEY = "medal\.doneOpen";/);
+});
+
+test("nothing is restored from localStorage before first paint", () => {
+  // The filename settings used to be read here, which is the bug the settings moved to the server to
+  // fix: two browsers naming the same clip differently. The fold script above reads sessionStorage,
+  // which is per-tab and holds a look-and-feel choice rather than a naming rule.
+  assert.doesNotMatch(HTML, /<script(?![^>]*src=)[^>]*>[\s\S]*?localStorage/, "no inline script touches localStorage");
   assert.doesNotMatch(HTML, /medal\.advancedOpen|medal\.filenameParts/);
   // …and the migration's key is still named once only, in the sync module, so a second reader can't
   // creep back in.

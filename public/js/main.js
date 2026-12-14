@@ -26,6 +26,7 @@ import { createTabBridge } from "./lib/tab-bridge.js";
 import { createRenderer } from "./ui/render.js";
 import { createSettingsDrawer } from "./ui/settings-drawer.js";
 import { initFilenamePanel, setFilenameLock, markFilenameSaved, templateExample } from "./ui/filename-panel.js";
+import { linkRows } from "../../shared/boot-state.js";
 
 // The page's controls, found once by the renderer. `createRenderer` owns the element handles, the row
 // map, the two page counters and the filter — all of which used to be module state that importing the
@@ -537,10 +538,20 @@ elements.bulkRemove.onclick = () => void removeFailed();
 elements.finishedRetry.onclick = () => retryFailed();
 selectAll.onchange = () => setAllSelected(selectAll.checked);
 
-/** The links box grows and shrinks to fit exactly what's typed or pasted — it never scrolls. */
+/**
+ * Sizes the links box to exactly what's typed or pasted — it never scrolls.
+ *
+ * The box's height is its `rows` attribute and nothing else: it doesn't wrap (`white-space: nowrap`)
+ * and it doesn't scroll vertically, so `rows` lines is exactly how tall it is. Setting
+ * `style.height` from `scrollHeight` instead measured the same height to within two pixels, but only
+ * once this script had run — so every refresh resized the box once the saved draft had been read back,
+ * and everything under it moved with it. `rows` is a number the server can compute from the draft text
+ * without measuring anything, which is what lets the first paint be the right height (see
+ * src/http/boot-state.js).
+ */
 function autoGrowLinks() {
-  linksBox.style.height = "auto";
-  linksBox.style.height = `${linksBox.scrollHeight}px`;
+  const rows = linkRows(linksBox.value);
+  if (linksBox.rows !== rows) linksBox.rows = rows;
 }
 
 linksBox.addEventListener("input", () => {
@@ -640,6 +651,17 @@ async function boot() {
   // remembered draft was put back in the box — and the Add button's disabled state depends on the box
   // being empty. So this one is asked again, now that it isn't.
   syncFetchButton();
+  // The queue is read *before* the first render, not after it.
+  //
+  // Rendering first and adopting second drew the page twice: an empty queue first — which clears the
+  // summary line, empties the Download label and raises the "your queue is empty" panel — and the real
+  // queue a moment later. Every element the first of those two got wrong is an element that visibly
+  // moved, and the server had already told the browser the right answer in the HTML it sent (see
+  // src/http/boot-state.js), so the page was painting over a correct first paint with a wrong one.
+  //
+  // `adoptStoredQueue` renders when it succeeds, and `render()` below still runs when it doesn't — a
+  // queue the server won't answer for is an empty queue, which is what the markup already shows.
+  await adoptStoredQueue();
   render();
   resumeRunningJobs();
 }
@@ -680,20 +702,16 @@ async function loadFilenameSettings() {
  * an error. The two are independent: a scrape can be running while a save is, and neither is the
  * other's business.
  *
- * The stored queue is asked for *first*, and the job probes start only once it has landed. That order
- * is the whole reason they can coexist: a scrape adds clips to whatever queue is on the page, so a
- * page that probes first and adopts later would fill the queue with a profile's clips and then have
- * them overwritten by the stored one. Adopting first means a scrape's clips land *on top of* the
- * queue, which is what the user sees when they add a profile to a list they already had.
+ * The stored queue is read by `boot()` before this runs, and the job probes start only once it has
+ * landed. That order is the whole reason they can coexist: a scrape adds clips to whatever queue is on
+ * the page, so a page that probes first and adopts later would fill the queue with a profile's clips
+ * and then have them overwritten by the stored one. Adopting first means a scrape's clips land *on top
+ * of* the queue, which is what the user sees when they add a profile to a list they already had.
  *
  * A save is the exception and is left alone: a batch replaces the queue with its own work list,
  * because the rows under a progress bar have to be the clips it's counting.
  */
 async function resumeRunningJobs() {
-  // Awaited rather than fired alongside the probes, for the reason above. It resolves even when the
-  // server is unreachable — `loadQueue` swallows the failure — so a dead server costs a failed
-  // request, not a page that never asks about its jobs.
-  await adoptStoredQueue();
   // Only now. The idle watch asks its first question the instant it starts, and a save it found
   // would attach mid-adoption and have the two overwrite each other's list.
   save.startJobWatch();
