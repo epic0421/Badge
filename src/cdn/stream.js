@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS, MAX_BUFFERED_BYTES } from "../config.js";
-import { fetchVideo, fetchRange, withCdnSlot } from "./client.js";
+import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchError } from "./client.js";
 import { drainBody } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
 
@@ -33,15 +33,27 @@ const TARGET_PARTS = 16;
  *
  * `signal` is optional: a probe that's queued behind a full socket pool is exactly as cancellable
  * as the fetch it precedes, and a cancelled save shouldn't spend a slot on one more probe.
+ *
+ * The one-byte piece is checked the same way a real piece is. A probe that read the total out of a
+ * malformed or shifted `content-range` would plan the whole download from a number the CDN never
+ * properly stated, and every piece afterwards would be validated against a lie.
  */
 export async function probeTotal(target, signal) {
   return withCdnSlot(async () => {
     const upstream = await fetchVideo(target, "bytes=0-0", signal);
     try {
       if (upstream.status !== 206) return 0;
-      // "bytes 0-0/43637588" — the part after the slash is the whole file.
-      const match = /\/(\d+)\s*$/.exec(upstream.headers.get("content-range") || "");
-      return match ? Number(match[1]) : 0;
+      const total = checkContentRange(upstream.headers.get("content-range"), { start: 0, end: 0 });
+      // A zero-length file can't be served as a one-byte piece, so a probe claiming one is a CDN
+      // that isn't describing its own file. Answering 0 sends the clip down the single-stream
+      // path, which is the only path that can still save it.
+      return total > 0 ? total : 0;
+    } catch (error) {
+      // A CDN that answers the probe's range wrongly is a CDN we can't plan pieces against.
+      // "0" means "this file won't split", which is exactly the right conclusion here — and it's
+      // one the single-stream path can still act on, rather than a failed clip.
+      if (error instanceof RangeMismatchError) return 0;
+      throw error;
     } finally {
       await drainBody(upstream);
     }
@@ -96,7 +108,7 @@ async function* rangeParts(target, total, signal) {
       const start = index * partSize;
       const last = Math.min(total - 1, start + partSize - 1);
       inFlight++;
-      fetchRange(target, start, last, parts.signal).then(
+      fetchRange(target, start, last, parts.signal, { total }).then(
         (bytes) => {
           inFlight--;
           buffered += bytes?.length || 0;
@@ -129,7 +141,12 @@ async function* rangeParts(target, total, signal) {
       const result = settled.get(index);
       settled.delete(index);
       if (result.error) throw result.error;
-      if (!result.bytes) throw new Error("CDN ignored the Range request");
+      if (!result.bytes) {
+        // The CDN stopped honouring Range part way through the file. That's not a reason to fail
+        // the clip — one plain request needs no range support — so it's reported as the kind of
+        // error the caller falls back on.
+        throw new RangeMismatchError(`the CDN stopped honouring Range at piece ${index}`);
+      }
       buffered -= result.bytes.length;
       maybeLaunch();
       yield result.bytes;
@@ -207,6 +224,20 @@ async function writeChunksToFile(chunks, filePath, signal, onProgress, total = n
 }
 
 /**
+ * Removes a file that must never be renamed into place. Used for every failed attempt, since a
+ * half-written clip that survives is a clip the next attempt would append nothing to and a person
+ * browsing the output folder would mistake for a saved one.
+ */
+async function discard(filePath) {
+  await fs.promises.rm(filePath, { force: true }).catch(() => {});
+}
+
+/** True when the failure came from the disk rather than the network, so refetching won't help. */
+function isDiskFailure(error) {
+  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT"].includes(error?.code);
+}
+
+/**
  * Fetch one clip and write it straight to `filePath`, piece by piece — never holding the whole
  * file in memory. Big clips use the parallel byte-range path, small ones a single request; the
  * choice is made from the size the CDN itself reports, not the one the browser claimed. This is
@@ -215,6 +246,12 @@ async function writeChunksToFile(chunks, filePath, signal, onProgress, total = n
  * The caller owns `filePath` (it should be a temp name it renames into place on success) and is
  * responsible for deleting it if this throws, since a half-written file is left behind.
  * `onProgress(bytesWritten, total)` is called as chunks land, if provided.
+ *
+ * A big clip whose pieces go wrong is retried as one plain stream. Medal's CDN answers ranges most
+ * of the time, but a proxy in the way, a CDN that starts refusing the `Range` header, or one that
+ * answers a window wrongly all take the whole clip down with them — and a single request needs
+ * none of that to work. The partial file from the failed attempt is deleted first, so the retry
+ * writes from byte zero rather than on top of whatever the pieces had already stitched.
  */
 export async function writeClipToDisk(target, claimedSize, signal, filePath, onProgress) {
   const claimed = Number.isFinite(claimedSize) && claimedSize > 0 ? claimedSize : null;
@@ -225,25 +262,65 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
   // doubles as the "this file won't split" signal. (A clip too small to bother splitting skips
   // the extra round trip — there the claim only drives the progress bar, and whatever arrives is
   // the whole file.)
-  const total = claimed ?? await probeTotal(target, signal);
+  const total = claimed ?? (await probeTotal(target, signal));
 
   if (total >= MULTIPART_MIN_BYTES) {
     const size = claimed ? await probeTotal(target, signal) : total;
     if (size >= MULTIPART_MIN_BYTES) {
-      log.debug("fetch split", { url: redactUrl(target), bytes: size });
-      const started = Date.now();
-      const written = await writeChunksToFile(rangeParts(target, size, signal), filePath, signal, onProgress, size);
-      if (written !== size) {
-        throw new Error(`CDN sent ${written} of ${size} bytes for this clip`);
+      try {
+        return await writeRanged(target, size, signal, filePath, onProgress);
+      } catch (error) {
+        // A cancelled save doesn't want a second attempt, and a disk that refused the write will
+        // refuse it again — both are the caller's problem, not the CDN's.
+        if (signal?.aborted || isDiskFailure(error)) throw error;
+        // Worth a warn rather than a debug line: it's the visible symptom of a CDN that has started
+        // mis-answering ranges, and the reason a save took twice as long as it should have.
+        log.warn("ranged fetch failed, retrying as one stream", {
+          url: redactUrl(target),
+          bytes: size,
+          error: error.message,
+        });
+        // The pieces that landed are a prefix of the file at best, and the single-stream path
+        // writes from byte zero — so what's on disk now is only ever a partial clip.
+        await discard(filePath);
       }
-      log.debug("fetch split done", { url: redactUrl(target), bytes: written, ms: Date.now() - started });
-      return written;
+    } else {
+      // The CDN's answer disagreed with the browser's claim and put the clip under the split
+      // threshold. Worth a line: it's the reason a save is slower than it looks like it should be.
+      log.debug("fetch single (CDN size under split threshold)", { url: redactUrl(target), bytes: size });
     }
-    // The CDN's answer disagreed with the browser's claim and put the clip under the split
-    // threshold. Worth a line: it's the reason a save is slower than it looks like it should be.
-    log.debug("fetch single (CDN size under split threshold)", { url: redactUrl(target), bytes: size });
   }
 
+  return writeSingle(target, total, claimed, signal, filePath, onProgress);
+}
+
+/**
+ * The parallel byte-range path: fetch the file in pieces and write them out in order.
+ *
+ * `total` is the size the CDN itself stated, and it is passed down to every piece so each one can
+ * be checked against it — a file that changed length mid-download can't be stitched back together,
+ * because the piece boundaries no longer line up with the file's.
+ */
+async function writeRanged(target, total, signal, filePath, onProgress) {
+  log.debug("fetch split", { url: redactUrl(target), bytes: total });
+  const started = Date.now();
+  const written = await writeChunksToFile(rangeParts(target, total, signal), filePath, signal, onProgress, total);
+  // The pieces are each checked on the way in, so a shortfall here means the writer lost bytes
+  // between the piece and the disk — still a truncated clip, and still never a saved one.
+  if (written !== total) {
+    throw new Error(`CDN sent ${written} of ${total} bytes for this clip`);
+  }
+  log.debug("fetch split done", { url: redactUrl(target), bytes: written, ms: Date.now() - started });
+  return written;
+}
+
+/**
+ * The single-request path: one plain GET of the whole file, streamed to disk.
+ *
+ * Also the fallback for a ranged fetch that went wrong, which is why it re-checks everything the
+ * ranged path checked rather than trusting the earlier probe.
+ */
+async function writeSingle(target, total, claimed, signal, filePath, onProgress) {
   return withCdnSlot(async () => {
     const upstream = await fetchVideo(target, undefined, signal);
     // Only a whole file may be written. `fetchVideo` follows the redirects it will follow, so
@@ -252,15 +329,29 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
     // Every one of them used to reach the writer as a short file that was then renamed into place
     // and reported to the user as saved.
     if (upstream.status !== 200) {
+      // Named by status, because "CDN responded 403" tells a person nothing they can act on, and
+      // 403 and 404 are two different problems with two different fixes.
+      const why =
+        upstream.status === 401 || upstream.status === 403
+          ? "The signed link for this clip has expired or was refused"
+          : upstream.status === 404
+            ? "This clip is no longer on Medal's CDN"
+            : "";
       await drainBody(upstream);
-      throw new Error(`CDN responded ${upstream.status}`);
+      throw new Error(why ? `${why} (CDN responded ${upstream.status}).` : `CDN responded ${upstream.status}.`);
     }
     // The CDN's own statement of the file's length, which unlike the page's claim arrived with these
     // bytes. A truncated body — a proxy that gave up, a CDN that closed the stream early — otherwise
     // looks exactly like a short clip, and a short clip is what gets renamed and counted as done.
     const stated = Number(upstream.headers.get("content-length"));
     const expected = Number.isFinite(stated) && stated > 0 ? stated : null;
-    const written = await writeChunksToFile(bodyChunks(upstream, signal), filePath, signal, onProgress, expected ?? total);
+    const written = await writeChunksToFile(
+      bodyChunks(upstream, signal),
+      filePath,
+      signal,
+      onProgress,
+      expected ?? total ?? claimed,
+    );
     if (expected !== null && written !== expected) {
       throw new Error(`CDN sent ${written} of ${expected} bytes for this clip`);
     }
