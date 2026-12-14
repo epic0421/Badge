@@ -89,11 +89,6 @@ export function openNdjsonStream(response) {
   });
 }
 
-/** Writes one ndjson record, ignoring a response the viewer has already hung up on. */
-export function writeNdjson(response, payload) {
-  if (payload && !response.writableEnded) response.write(`${JSON.stringify(payload)}\n`);
-}
-
 /**
  * Picks the job a `GET /<endpoint>` or `DELETE /<endpoint>` is asking about, from its `?job=`
  * parameter, and answers the request itself when there's nothing to attach to (returning null).

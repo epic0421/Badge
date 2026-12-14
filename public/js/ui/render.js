@@ -48,13 +48,21 @@ const CHIPS = [
  * with a vaguer generality, because the raw message is usually the thing worth reading.
  */
 const FAILURE_COPY = [
+  // The signed-link cases first: a 404, or a 403 the writer has already explained as an expired
+  // signature ("The signed link for this clip has expired or was refused (CDN responded 403)"), is a
+  // link that needs refreshing — not a login problem, and Badge has no login. Checking the expiry
+  // words before the auth rule is what keeps that sentence from being relabelled "Needs a Medal
+  // login". A bare 401/403 with no expiry wording still falls through to the auth rule below.
+  { test: /404|not found|expired|signature|no longer on/i, text: "Link expired. Retry later." },
   { test: /403|401|unauthor|forbidden|login|auth/i, text: "Needs a Medal login." },
-  { test: /404|not found|expired|signature/i, text: "Link expired. Retry later." },
   { test: /stall|timeout|timed out|network|socket|ECONN|fetch failed|aborted/i, text: "Network timeout. Retry." },
   { test: /no video link|couldn.t find a video/i, text: "Medal wouldn't give a video link. Retry later." },
   { test: /removed|deleted|private/i, text: "Clip removed by its owner. Retrying will not help." },
   { test: /output folder|EACCES|EPERM|ENOENT|mkdir/i, text: "The downloads folder couldn't be written to." },
-  { test: /bytes for this clip|ignored the Range/i, text: "The download stopped part way through. Retry." },
+  // A ranged fetch that came back short or wrong. The writer says "CDN sent N of M bytes for this
+  // clip"; the range validator says "answered the byte range wrongly" / "stopped honouring Range".
+  // All of them mean the same thing to the user: it didn't finish, and asking again usually works.
+  { test: /bytes for this clip|byte range|honouring Range|ignored the Range/i, text: "The download stopped part way through. Retry." },
 ];
 
 export function failureSentence(message) {
