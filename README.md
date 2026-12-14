@@ -59,7 +59,9 @@ or newer) with `node server.js` — no dependencies to install.
 - **Handles big queues** — even very long profiles, and batches of a thousand clips, without
   hogging your memory.
 - **A queue, not a one-shot** — clips you've already saved leave the queue and go on a list, so
-  re-fetching a profile only queues what's new, and a clip that failed is still there waiting.
+  re-fetching a profile skips what's already queued and a clip that failed is still there waiting.
+  A clip you've saved does come back onto the queue, beside its row on the list, because asking for
+  it again is a thing you're allowed to do.
 - **Fast** — large clips download in parallel, so big saves finish quicker.
 - **Private** — everything runs on your own machine. The only thing that leaves it is the request
   to Medal.tv itself.
