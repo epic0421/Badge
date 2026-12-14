@@ -11,6 +11,7 @@
 // period, where the risk is being SIGKILLed mid-cleanup.
 
 import { shutdownJobs as shutdownDownloadJobs } from "./download-jobs.js";
+import { shutdownJobs as shutdownAddJobs } from "./add-jobs.js";
 import { shutdownJobs as shutdownProfileJobs } from "./profile-jobs.js";
 import { shutdownJobs as shutdownLinkJobs } from "./link-jobs.js";
 import { shutdownJobs as shutdownLookupJobs } from "./lookup-jobs.js";
@@ -25,6 +26,7 @@ import { shutdownJobs as shutdownSizeJobs } from "./size-jobs.js";
 export async function shutdownAllJobs() {
   await Promise.all([
     shutdownDownloadJobs(),
+    shutdownAddJobs(),
     shutdownProfileJobs(),
     shutdownLinkJobs(),
     shutdownLookupJobs(),

@@ -1,0 +1,118 @@
+// POST /add    { links: ["https://medal.tv/…", …], force?: true }  ->  202 with the job's id.
+// GET  /add[?job=…][&seen=N]                                       ->  one JSON snapshot of the job.
+// DELETE /add?job=…                                                ->  stop a job the page can't reach.
+//
+// This is the whole of "Fetch": the links the user pasted go in, and a queue comes out. Profile
+// links, clip links, disguised clips and file sizes are all the server's business from here — the
+// page doesn't say which kind of work a link needs, and it doesn't hand clips from one stage of the
+// pipeline to the next. It used to do both, which is why a reload cost so much: the half of the
+// pipeline that lived in the tab went away with it.
+//
+//   POST /add -> { job, state, running, phase, total, read, added, … , events: [ … ] }
+//
+// The reply is the same shape `GET /add` gives, so the page that started a job and one that came
+// back to it are drawn the same way. `events` is only what has happened since the caller's last poll
+// (it passes back the `done` it was given); a page that reloaded sends no `seen` and is handed the
+// whole log.
+//
+// One job at a time, and joining rather than refusing is the normal path: a reload, a second tab and
+// a second paste all arrive while one is going, and each holds links the job hasn't got to.
+
+import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
+import { MAX_CARDS } from "../queue/store.js";
+import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from "../jobs/add-jobs.js";
+
+// A job fills at most the whole grid, so the largest list the page can build is the largest grid the
+// store will hold. The default 1 MB body cap already refuses anything much bigger: a real link is
+// ~50 bytes, so 5 000 of them is a quarter of that.
+const MAX_LINKS_PER_REQUEST = MAX_CARDS;
+
+// Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
+const JOB_ID = /^[0-9a-f]{24}$/;
+// Wording for the shared job-id resolver; the download route uses the same shape.
+const JOB_PARAM = {
+  find: findJob,
+  running: runningJob,
+  pattern: JOB_ID,
+  noun: "add job",
+  idNoun: "add",
+  // See the same field in ./download.js: "is anything running?" is a question with an ordinary
+  // empty answer, not a missing resource.
+  idle: () => ({ idle: true, running: false }),
+};
+
+/**
+ * Handles `POST /add`. Queues the links on the running job, or starts one, and answers `202` with
+ * the job's id.
+ *
+ * `force` is a user asking for a refused clip's link again rather than the page chasing what it's
+ * missing. It arrives here because the job decides whether a clip is worth a clip page by reading
+ * the stored refusal, and only the server can clear that before the read happens.
+ */
+export async function handleAdd(request, response) {
+  const body = await readJsonBody(request, {
+    validate: (value) => Array.isArray(value?.links) && value.links.every((link) => typeof link === "string"),
+  });
+
+  if (!body) {
+    sendError(response, 400, 'Expected a JSON body like {"links": ["https://medal.tv/u/exampleuser"]}.');
+    return;
+  }
+
+  const links = body.links.map((link) => link.trim()).filter(Boolean);
+  if (links.length > MAX_LINKS_PER_REQUEST) {
+    sendError(response, 400, `too many links (${links.length}) — the limit is ${MAX_LINKS_PER_REQUEST} per request`);
+    return;
+  }
+
+  const { ok, job, reason, joined, added } = startAddJob(links, { force: body.force === true });
+  if (!ok) {
+    // Two different refusals, worth telling apart: one is "this server is going away", the other is
+    // "you asked about nothing". A page that shows the first when the truth is the second sends the
+    // user retrying into a container that's already stopping.
+    if (reason === "stopping") {
+      sendError(response, 503, "This server is stopping. Try again once it has restarted.");
+      return;
+    }
+    // Nothing usable in the box is an ordinary state rather than a failure — but there's no job to
+    // report, so there's nothing to poll.
+    sendError(response, 400, "Nothing to fetch — those aren't Medal links.");
+    return;
+  }
+
+  // 202 rather than 200 because the work is only queued at this point, and the id is the caller's way
+  // of asking about it. `joined` is the only thing that lets a page tell "my job" from "someone
+  // else's" when deciding whether it may cancel on the way out.
+  sendJson(response, snapshotPayload(job, 0, { joined: Boolean(joined), queued: added }), 202);
+}
+
+/**
+ * Handles `GET /add` — the question a page asks on a timer, and the way back to a job it started and
+ * lost by reloading, or one running in another tab. With `?job=`, it's that job (running or
+ * finished, while it's still remembered); without, it's whichever job is running.
+ *
+ * `?seen=N` says how many events the caller already has, and only the rest come back. It's an
+ * optimisation and nothing else: leave it off and the reply is the whole log from the beginning.
+ */
+export function handleAddStatus(request, response, url) {
+  const job = resolveJobParam(url, response, JOB_PARAM);
+  if (!job) return;
+
+  const raw = Number(url?.searchParams?.get("seen"));
+  sendJson(response, snapshotPayload(job, Number.isInteger(raw) && raw > 0 ? raw : 0));
+}
+
+/**
+ * Handles `DELETE /add?job=…` — stops a job running on the server's clock, which the page's Cancel
+ * button can no longer do by dropping its own connection. Replies with the counts reached so a page
+ * that isn't attached any more can still report where it stopped.
+ */
+export async function handleAddCancel(request, response, url) {
+  // Unlike `GET /add`, a cancel must name the job: falling back to "whichever is running" would let
+  // a stale page stop a job a different tab started a moment ago.
+  const job = resolveJobParam(url, response, { ...JOB_PARAM, requireId: true });
+  if (!job) return;
+
+  const cancelled = cancelAddJob(job.id);
+  sendJson(response, { job: job.id, cancelled: Boolean(cancelled), read: job.read, added: job.added });
+}

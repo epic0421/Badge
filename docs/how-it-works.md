@@ -10,7 +10,7 @@ The architecture, and the interesting problems Medal presents.
 flowchart LR
     UI["Browser<br/>public/js/main.js"]
     R["router.js"]
-    J["src/jobs<br/>profile + lookup + sizes<br/>+ links + download"]
+    J["src/jobs<br/>add + profile + lookup<br/>+ sizes + links + download"]
     M["src/medal"]
     C["src/cdn"]
     S["src/settings<br/>filename-settings"]
@@ -18,10 +18,10 @@ flowchart LR
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
-    UI -->|"POST / GET / DELETE<br/>/profile, /lookup, /sizes<br/>/links, /download"| R
+    UI -->|"POST / GET / DELETE<br/>/add, /profile, /lookup<br/>/sizes, /links, /download"| R
     UI -->|"GET / POST / DELETE<br/>/queue · GET / PUT /draft"| R
     UI -->|"GET / PUT<br/>/filename-settings"| R
-    UI -.->|"every 1.5s: GET /download, /profile, /lookup,<br/>/sizes, /links for a snapshot of the job"| R
+    UI -.->|"every 1.5s: GET /add, /download, /profile,<br/>/lookup, /sizes, /links for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
@@ -42,10 +42,17 @@ everything slow.** Medal's API needs a guest token, its pages need scraping, its
 cross-origin requests, and a browser only keeps six HTTP/1.1 connections to one host — so every
 fan-out happens server-side.
 
-The five long jobs (a profile read, a paste of clip links, a size pass, a link walk, a save) sit in
-`src/jobs/` rather than in their routes, because they run on the server's clock and outlive the request
-that started them. That's what lets a tab close halfway through any of them and find the work still
-there — each job writes its answers into the queue as it learns them. See [Jobs](api.md#jobs).
+The long jobs (the fetch, and a save) sit in `src/jobs/` rather than in their routes, because they run
+on the server's clock and outlive the request that started them. That's what lets a tab close halfway
+through any of them and find the work still there — each job writes its answers into the queue as it
+learns them. See [Jobs](api.md#jobs).
+
+The fetch is one job, not four. Reading a profile, looking up pasted clip links, chasing a disguised
+clip's url and probing a file size used to be four separate endpoints that the page stitched together,
+passing each stage's output to the next. That worked, but the stitching lived in the tab, so a reload
+midway through a big profile threw away every request it had already paid for and started buying them
+again. `POST /add` takes the links the user pasted and runs all four stages itself, writing straight
+into the queue. See [`POST /add`](api.md#post-add).
 
 ---
 
@@ -235,9 +242,9 @@ resurrected.
 ## How a page learns what's happening
 
 Every long job answers one question the same way: **a page asks, and the answer is complete on its
-own.** `POST /profile`, `POST /lookup`, `POST /sizes`, `POST /links` and `POST /download` start the work
-and reply `202` with a JSON snapshot; `GET` on the same path replies with that same snapshot again, as
-often as the page likes. Nothing is pushed, and no connection is held open.
+own.** `POST /add`, `POST /profile`, `POST /lookup`, `POST /sizes`, `POST /links` and `POST /download`
+start the work and reply `202` with a JSON snapshot; `GET` on the same path replies with that same
+snapshot again, as often as the page likes. Nothing is pushed, and no connection is held open.
 
 ```mermaid
 sequenceDiagram
