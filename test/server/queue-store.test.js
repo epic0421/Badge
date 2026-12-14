@@ -147,6 +147,78 @@ test("a saved clip queued again gets a card with no save mark, and the row keeps
   assert.equal(store.getDone()[0].savedAs, "abc.mp4", "the row keeps its name");
 });
 
+// ---- reorderSlots ----
+
+test("reordering slots puts a profile's clips in the order its finished read reports", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/a"), card("https://medal.tv/clips/b"), card("https://medal.tv/clips/c")]);
+
+  const moved = store.reorderSlots(["clip:a", "clip:b", "clip:c"], ["clip:c", "clip:b", "clip:a"]);
+  assert.equal(moved, 2, "the two ends swapped; the middle stayed put");
+  assert.deepEqual(links(store), ["https://medal.tv/clips/c", "https://medal.tv/clips/b", "https://medal.tv/clips/a"]);
+});
+
+test("a reorder only moves the clips it was given, and leaves the rest of the grid where it is", () => {
+  const store = createQueueStore();
+  store.addClips([
+    card("https://medal.tv/clips/keep1"),
+    card("https://medal.tv/clips/a"),
+    card("https://medal.tv/clips/keep2"),
+    card("https://medal.tv/clips/b"),
+    card("https://medal.tv/clips/keep3"),
+  ]);
+
+  store.reorderSlots(["clip:a", "clip:b"], ["clip:b", "clip:a"]);
+  assert.deepEqual(links(store), [
+    "https://medal.tv/clips/keep1",
+    "https://medal.tv/clips/b",
+    "https://medal.tv/clips/keep2",
+    "https://medal.tv/clips/a",
+    "https://medal.tv/clips/keep3",
+  ]);
+});
+
+test("a reorder moves the cards, not their contents, so a link or size earned mid-read survives", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/a", { selected: false }), card("https://medal.tv/clips/b")]);
+  store.stampUrl("https://medal.tv/clips/a", "https://cdn.medal.tv/a.mp4");
+  store.stampSizes([{ link: "https://medal.tv/clips/b", size: 4096, probed: true }]);
+
+  store.reorderSlots(["clip:a", "clip:b"], ["clip:b", "clip:a"]);
+
+  const [first, second] = store.get();
+  assert.equal(first.link, "https://medal.tv/clips/b");
+  assert.equal(first.size, 4096, "the size came along with its card");
+  assert.equal(second.link, "https://medal.tv/clips/a");
+  assert.equal(second.url, "https://cdn.medal.tv/a.mp4", "and so did the link");
+  assert.equal(second.selected, false, "and what the user ticked");
+});
+
+test("a reorder of one clip, or of nothing, is a no-op", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/a"), card("https://medal.tv/clips/b")]);
+
+  assert.equal(store.reorderSlots(["clip:a"], ["clip:a"]), 0);
+  assert.equal(store.reorderSlots([], []), 0);
+  assert.equal(store.reorderSlots(["clip:x", "clip:y"], ["clip:y", "clip:x"]), 0, "none of them are on the grid");
+  assert.deepEqual(links(store), ["https://medal.tv/clips/a", "https://medal.tv/clips/b"]);
+});
+
+test("a reorder leaves the done list alone", () => {
+  // The record's order is the order clips were written to disk — a fact about the past, not a layout.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/a"), card("https://medal.tv/clips/b")]);
+  store.markSaved("https://medal.tv/clips/a", "a.mp4", "2026-01-01T00:00:00.000Z");
+  store.addClips([card("https://medal.tv/clips/a")]);
+  store.markSaved("https://medal.tv/clips/b", "b.mp4", "2026-01-02T00:00:00.000Z");
+
+  store.reorderSlots(["clip:a", "clip:b"], ["clip:b", "clip:a"]);
+  assert.deepEqual(
+    store.getDone().map((row) => row.savedAs),
+    ["a.mp4", "b.mp4"],
+  );
+});
+
 // ---- removeClips ----
 
 test("removing clips takes them out and leaves the rest in order", () => {
