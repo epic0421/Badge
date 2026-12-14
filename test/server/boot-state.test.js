@@ -31,6 +31,10 @@ const TARGETS = [
   ['<span id="template-text"></span>', "an empty template sentence"],
   ['<p id="summary" class="summary-line"></p>', "an empty summary line"],
   ['<span id="download-label">Download</span>', "a bare Download label"],
+  ['<p id="done-hint" class="done-hint" hidden>', "the record's non-empty hint, hidden"],
+  ['<p id="done-empty" class="done-hint">', "the record's empty line"],
+  ['<div id="done-head" class="list-head" hidden>', "the record's column header, hidden"],
+  ['<div id="done-list" class="rows" hidden></div>', "the record's rows container, hidden"],
 ];
 
 test("every boot-state substitution still matches the shipped markup", () => {
@@ -39,12 +43,13 @@ test("every boot-state substitution still matches the shipped markup", () => {
   }
 });
 
-test("a populated server paints all four answers", () => {
+test("a populated server paints every answer", () => {
   const out = applyBootState(HTML, {
     rows: 12,
     template: "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33",
     summary: "15 clips · about 13 MB",
     label: "Download 15 clips · 13 MB",
+    hasDone: true,
   });
 
   assert.match(out, /id="links" rows="12"/);
@@ -64,7 +69,28 @@ test("a populated server paints all four answers", () => {
 test("an empty server sends the markup out unchanged", () => {
   // This is the case a fresh process is in, and the one the markup tests read the file against. If it
   // ever stops holding, the shipped HTML and the served HTML have quietly diverged.
-  assert.equal(applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download" }), HTML);
+  assert.equal(applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download", hasDone: false }), HTML);
+});
+
+test("a record on the server paints the record's populated shape", () => {
+  // The shipped markup shows an empty record. When the store has saved clips, the server has to reveal
+  // the hint, the column header and the rows and hide the "Nothing has been saved" line — otherwise the
+  // renderer corrects it a frame later and the fold visibly flickers on a refresh.
+  const out = applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download", hasDone: true });
+
+  assert.match(out, /<p id="done-hint" class="done-hint"><b>Download again<\/b>/);
+  assert.match(out, /<p id="done-empty" class="done-hint" hidden>/);
+  assert.match(out, /<div id="done-head" class="list-head">\s*<span class="cell cell-select">/);
+  assert.match(out, /<div id="done-list" class="rows"><\/div>/);
+});
+
+test("an empty record leaves the shipped empty shape alone", () => {
+  const out = applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download", hasDone: false });
+
+  assert.match(out, /<p id="done-hint" class="done-hint" hidden>/);
+  assert.match(out, /<p id="done-empty" class="done-hint">Nothing has been saved/);
+  assert.match(out, /<div id="done-head" class="list-head" hidden>/);
+  assert.match(out, /<div id="done-list" class="rows" hidden><\/div>/);
 });
 
 test("the injected strings are escaped", () => {

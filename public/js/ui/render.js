@@ -386,9 +386,17 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   let busy = false; // a bulk save is running: individual controls are locked
   let saveMode = "save"; // "save" | "cancel": what the bar's main button currently does
-  // True when the last thing the user did to the ticks was leave nothing ticked. The line telling
-  // them to tick something is an answer to that act, so it's written once, then dropped.
+  // True when the last thing the user did to the ticks was leave nothing ticked. The tick hint is now
+  // derived on every pass (see `syncSelection`), so this flag has one job left: let a fresh untick
+  // write the hint even when the status line is holding a passive message that isn't ours to replace.
   let untickJustHappened = false;
+  // The exact sentence `syncSelection` last wrote to the status line, or "" when the line isn't its
+  // to touch. The status line is shared with job progress and one-off results ("Added 112 clips", a
+  // failed add), so `syncSelection` may only replace or clear a hint it wrote itself — never a
+  // message someone else put there. Tracking the string (rather than a boolean) is what lets a hint
+  // refresh when the selection changes and clear when it stops applying, without ever clobbering a
+  // fresher message.
+  let selectionHint = "";
   // True while a lookup or a profile read is running. Unlike `busy` it locks nothing in the rows —
   // the cards arriving are the point of the job, and hiding their controls would be silly — but a
   // Download press during one would start a batch over a queue that's still being written.
@@ -809,29 +817,42 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.downloadLabel.textContent = downloadLabel(state.clips);
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
     elements.clearQueueButton.disabled = busy || fetching;
-    // Telling the user to tick something is the answer to *that* act, not a standing caption under a
-    // button. It used to be written on every pass, which meant a size probe, a poll or a chip click
-    // could overwrite "Added 112 clips" or a failed add with a hint about a box they weren't reaching
-    // for. So it's written once, by the untick that left nothing ticked, and dropped.
-    if (untickJustHappened) {
-      untickJustHappened = false;
-      if (chosen.length === 0 && total) setStatus("Tick at least one clip to download.");
-    }
-    // A filtered or chipped-away view can hide the clips a press would take; say so rather than
-    // letting the number on the button look wrong. Only when nothing else has just spoken — the
-    // status line is one sentence, and a job's progress outranks a standing hint.
-    if (chosen.length && visible.length !== chosen.length && !elements.statusText.textContent) {
+    // Two standing hints about the gap between what's ticked and what a press would take: nothing is
+    // ticked at all, or a filter is hiding some of what is. Both are derived from the current selection
+    // every pass, so they refresh when it changes and disappear when they stop applying — the old
+    // arm-once flag left "Tick at least one clip…" and "will take the 2 ticked clips…" stuck on the
+    // line after the user ticked everything back on.
+    let hint = "";
+    if (chosen.length === 0 && total) {
+      hint = "Tick at least one clip to download.";
+    } else if (chosen.length && visible.length !== chosen.length) {
       const shown = visible.length.toLocaleString("en-US");
       // Two different mismatches, and they want different sentences: everything is ticked but the view
       // is narrowed (a press takes *more* than the screen shows), or the user has unticked clips (a
       // press takes fewer than the queue holds). Neither claims *why* the numbers differ, because a
       // filter and an untick can both be in play at once.
-      setStatus(
+      hint =
         chosen.length === total
           ? `Download will take all ${total.toLocaleString("en-US")} clips in the queue, not just the ${shown} you can see.`
-          : `Download will take the ${chosen.length.toLocaleString("en-US")} ticked clips in the queue — this view shows ${shown}.`,
-      );
+          : `Download will take the ${chosen.length.toLocaleString("en-US")} ticked clips in the queue — this view shows ${shown}.`;
     }
+    // The line is shared with job progress and one-off results ("Added 112 clips", a failed add), so
+    // `syncSelection` may only write or clear it when it's empty, when it already holds a hint this
+    // function wrote (so that hint can refresh or clear as the selection moves), or when the user has
+    // just unticked everything — a fresh act that outranks a passive message. `selectionHint` is the
+    // string we last wrote, so `ours` is false while anyone else's message stands, and true again the
+    // moment the line empties out (a job that finished and cleared it) — an empty status line is fair
+    // game for a standing hint, because anything meant to outlive the next sentence goes to the banner.
+    const ours = elements.statusText.textContent === "" || elements.statusText.textContent === selectionHint;
+    if (hint && (ours || untickJustHappened)) {
+      setStatus(hint);
+      selectionHint = hint;
+    } else if (ours && selectionHint) {
+      // The hint stopped applying — they ticked something, or the filter came off — so take it back.
+      setStatus("");
+      selectionHint = "";
+    }
+    untickJustHappened = false;
   }
 
   /** Shows the bar's main button as "Download N" or "Cancel download". */

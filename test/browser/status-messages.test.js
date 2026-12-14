@@ -271,8 +271,11 @@ test("the record is its own panel, always on the page, folded up by default", ()
 
 test("an empty record says so instead of vanishing", () => {
   // The panel is there before anything has downloaded, so it needs a line explaining the emptiness —
-  // otherwise opening the fold on a fresh server shows a heading and nothing else.
-  assert.match(INDEX, /<p id="done-empty" class="done-hint" hidden>/);
+  // otherwise opening the fold on a fresh server shows a heading and nothing else. The shipped markup
+  // is in this empty shape (the server swaps it toward the populated one when there's a record — see
+  // src/http/boot-state.js), so the empty line is the one that isn't hidden on disk.
+  assert.match(INDEX, /<p id="done-empty" class="done-hint">/);
+  assert.doesNotMatch(INDEX, /<p id="done-empty" class="done-hint" hidden>/);
   assert.match(RENDER, /doneEmpty: document\.getElementById\("done-empty"\),/);
   assert.match(RENDER, /elements\.doneEmpty\.hidden = total !== 0;/);
   // And the header and rows go with it, so an empty record isn't a bare column of headings.
@@ -361,18 +364,28 @@ test("the row treatment is in the stylesheet the page loads", () => {
 
 // ---- the tick hint doesn't overwrite a more useful message ----
 
-test("the tick hint is written by the untick, not by every render", () => {
-  // The bug: `syncSelection` ran on every render — a size probe, a poll, a chip click — and each pass
-  // rewrote "Tick at least one clip to download." over whatever the page had just said, including the
-  // result of a failed add. So the hint is armed only by the act of leaving nothing ticked, and spent
-  // once. A render that isn't an untick must not write it.
+test("the tick hint tracks the selection instead of being written once", () => {
+  // The bug: the hint was armed by a flag and spent once, so after unticking everything the line read
+  // "Tick at least one clip to download." and stayed there even after the user ticked clips back on —
+  // and the "will take the N ticked clips" filter hint, guarded by `!statusText.textContent`, never
+  // refreshed either. So both hints are now derived from the current selection on every pass: they
+  // refresh when it changes and clear when they stop applying.
   //
-  // Armed in the two places a tick can be cleared (a row's box, and the header's Select-all), and read
-  // behind a flag in `syncSelection` — never unconditionally.
+  // The line is shared with job progress and one-off results, so `syncSelection` may only write or
+  // clear it when it's empty, when it already holds a hint it wrote (`selectionHint`), or when the
+  // user has just unticked everything. That's what keeps a size probe or poll from clobbering
+  // "Added 112 clips" while still letting the hint keep up with the ticks.
+  assert.match(RENDER, /let selectionHint = "";/, "the last hint this function wrote is tracked");
+  // The untick is still armed in the two places a tick can be cleared (a row's box, and the header's
+  // Select-all), so a fresh untick can outrank a passive message even when the line isn't ours.
   assert.match(RENDER, /if \(!value\) untickJustHappened = true;/, "a row's untick arms it");
   assert.match(RENDER, /if \(!selected && state\.clips\.length\) untickJustHappened = true;/, "the header's untick arms it");
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
-  assert.match(sync, /if \(untickJustHappened\) \{\n\s*untickJustHappened = false;\n\s*if \(chosen\.length === 0 && total\) setStatus\("Tick at least one clip to download\."\);\n\s*\}/, "…and it's spent once, guarded by the flag");
+  assert.match(sync, /let hint = "";/, "the hint is recomputed from scratch each pass");
+  assert.match(sync, /if \(chosen\.length === 0 && total\) \{\n\s*hint = "Tick at least one clip to download\.";/, "…including the tick hint");
+  assert.match(sync, /const ours = elements\.statusText\.textContent === "" \|\| elements\.statusText\.textContent === selectionHint;/, "…and it only touches a line it owns or that's empty");
+  assert.match(sync, /if \(hint && \(ours \|\| untickJustHappened\)\) \{/, "a fresh untick can still outrank a passive message");
+  assert.match(sync, /} else if \(ours && selectionHint\) \{/, "a hint that stopped applying is cleared");
 });
 
 // ---- a disabled bar button says why ----

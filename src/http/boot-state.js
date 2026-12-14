@@ -6,9 +6,9 @@
 // corrections is a layout shift, and on a populated queue they added up to a score of 0.08 —
 // Chromium's whole "good" budget, spent on a page refresh.
 //
-// The server can answer these four questions without a round trip, because it holds the answers: the
-// draft text, the filename settings, and the queue. So it writes them into the HTML on the way out and
-// the browser's first paint is already the settled page.
+// The server can answer these questions without a round trip, because it holds the answers: the draft
+// text, the filename settings, and the queue (both the pending clips and the done record). So it writes
+// them into the HTML on the way out and the browser's first paint is already the settled page.
 //
 // The substitutions are string swaps against the markup as it exists on disk, not markers in it. That
 // keeps index.html readable — it still says what the page looks like with nothing in it, which is what
@@ -53,6 +53,11 @@ export function bootState() {
     template: templateExample(filenameSettings.get(), TIMEZONE),
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
+    // Whether the record has anything in it. The renderer decides which of the record's four pieces
+    // show from this one number, and it used to be the only part of the page's shape the server left
+    // for the module script to correct — so a refresh with the fold open painted a record with rows
+    // and then swapped to the empty line (or the other way round) a frame later.
+    hasDone: done.length > 0,
   };
 }
 
@@ -94,6 +99,20 @@ export function applyBootState(html, state = bootState()) {
   // The button ships reading "Download", which is what it says when nothing is selected.
   if (state.label && state.label !== "Download") {
     out = swap(out, '<span id="download-label">Download</span>', `<span id="download-label">${escapeHtml(state.label)}</span>`);
+  }
+
+  // The record ships in its empty shape — the "Nothing has been saved" line showing, the
+  // "Download again / Clear done list" hint, the column header and the rows container all hidden —
+  // because that's the state a fresh server is in, and it's the same convention the rest of the file
+  // follows: ship the empty page, swap toward the populated one. When there is a record, the server
+  // reveals the three pieces and hides the empty line, mirroring the four `hidden` assignments in
+  // `renderDone`. Without this, a refresh with the fold open paints an empty record and the renderer
+  // swaps it to the populated one a frame later — a visible flicker.
+  if (state.hasDone) {
+    out = swap(out, '<p id="done-hint" class="done-hint" hidden>', '<p id="done-hint" class="done-hint">');
+    out = swap(out, '<p id="done-empty" class="done-hint">', '<p id="done-empty" class="done-hint" hidden>');
+    out = swap(out, '<div id="done-head" class="list-head" hidden>', '<div id="done-head" class="list-head">');
+    out = swap(out, '<div id="done-list" class="rows" hidden></div>', '<div id="done-list" class="rows"></div>');
   }
 
   return out;
