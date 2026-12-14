@@ -44,13 +44,20 @@ function escapeHtml(value) {
  *
  * Read from the live stores on every request rather than cached: the queue and the draft change
  * between loads, and a stale first paint is the thing this file exists to prevent.
+ *
+ * `now` is the one instant the page is named at. It is stamped into the served HTML (see the meta
+ * swap in `applyBootState`) and the browser reads it back rather than asking its own clock, so the
+ * sentence the server paints and the one the renderer writes a moment later name the same second.
+ * Without it, the two are built from clocks read seconds apart and the seconds digit ticks on a slow
+ * load — the only flicker a line of pure text can still cause.
  */
-export function bootState() {
+export function bootState(now = new Date()) {
   const cards = queueStore.get();
   const done = queueStore.getDone();
   return {
+    now: now.toISOString(),
     rows: linkRows(getDraft()),
-    template: templateExample(filenameSettings.get(), TIMEZONE),
+    template: templateExample(filenameSettings.get(), TIMEZONE, now),
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
     // Whether the record has anything in it. The renderer decides which of the record's four pieces
@@ -73,6 +80,14 @@ function swap(html, from, to) {
  */
 export function applyBootState(html, state = bootState()) {
   let out = html;
+
+  // The instant the page was named at, for the browser to reuse. It ships empty (a fresh server with
+  // no boot state sends the file out unchanged, as everywhere else in this file); when there is one,
+  // the browser reads it back instead of asking its own clock, so the preview and the sentence never
+  // tick. See `bootState`.
+  if (state.now) {
+    out = swap(out, '<meta name="badge:load-instant" content="">', `<meta name="badge:load-instant" content="${escapeHtml(state.now)}">`);
+  }
 
   // The links box is sized by its `rows` attribute and nothing else, so the server can size it for
   // the saved draft without measuring anything. Five rows is what the file ships with.

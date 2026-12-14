@@ -11,6 +11,15 @@
     cold or throttled load. The app has no light theme, so this is a flat `dark`, not `dark light`.
   -->
   <meta name="color-scheme" content="dark">
+  <!--
+    The instant this page was served, frozen so the filename preview and the sentence under the queue
+    name the sample clip at one date and time for the whole life of the tab. The server writes it on
+    the way out (see src/http/boot-state.js) and names the sentence with it in the same breath; the
+    browser reads it once and never re-reads the clock. Without a shared instant, the server's first
+    paint and the renderer catching up a second later disagree by however many seconds the load took,
+    and the seconds visibly tick — a flicker in the one field that is otherwise pure text.
+  -->
+  <meta name="badge:load-instant" content="">
   <title>Badge</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">
@@ -25,6 +34,25 @@
       "imports": {
         "@shared/": "/shared/"
       }
+    }
+  </script>
+  <!--
+    The chevron on the "Done this session" fold points right when the fold is open. That used to be
+    decided by the script below the section, which meant that on a refresh with the fold open the
+    chevron was painted pointing down for one frame and then snapped to 90 degrees — a flash, not an
+    animation (measured: no transition fires; the transform just changes between two paints).
+
+    So the open signal is set here instead, on <html>, before the section is even parsed, and the
+    chevron's rotation keys off `html.done-open`. The section itself is still opened by the script
+    after it (it needs the elements), but the chevron never waits for that.
+  -->
+  <script nonce="%%CSP_NONCE%%">
+    try {
+      if (sessionStorage.getItem("medal.doneOpen") === "1") {
+        document.documentElement.classList.add("done-open");
+      }
+    } catch (error) {
+      // A storage area that throws (private mode) means the default: closed.
     }
   </script>
 </head>
@@ -380,16 +408,17 @@
 
       Inline rather than a file, for the same reason the import map is: a second request would have to
       land before the first paint, which is the thing this is trying to make unnecessary. It carries
-      the response's nonce, and it is the only script on the page besides the import map.
+      the response's nonce, like the two other inline scripts on the page (the import map and the head
+      script that turns the chevron).
 
       It only ever *opens* the fold. Everything else about the fold — the rows, the count, the clear
-      button — is the renderer's, and `paintDoneOpen` in ui/render.js re-applies the same three
-      attributes from the same key a moment later.
+      button — is the renderer's, and `paintDoneOpen` in ui/render.js re-applies the same attributes
+      from the same key a moment later. The chevron is not here: it is handled by the script in the
+      head, which marks `<html>` before this section is parsed so the arrow never flashes.
     -->
     <script nonce="%%CSP_NONCE%%">
       try {
         if (sessionStorage.getItem("medal.doneOpen") === "1") {
-          document.getElementById("done-section").classList.add("open");
           document.getElementById("done-toggle").setAttribute("aria-expanded", "true");
           document.getElementById("done-body").hidden = false;
         }

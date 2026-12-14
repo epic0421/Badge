@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS } from "../../shared/filename.js";
 import {
   MIN_LINK_ROWS,
-  SAMPLE_CLIP,
+  sampleClip,
   downloadLabel,
   formatBytes,
   linkRows,
   summaryLine,
   templateExample,
 } from "../../shared/boot-state.js";
+import { buildFilename } from "../../shared/filename.js";
 
 // These five functions are the answers the page paints before any JavaScript has run, so the server
 // writes them into the HTML and the renderer later writes the same strings into the live DOM. When the
@@ -39,24 +40,35 @@ test("the row count is the box's only dimension", () => {
 });
 
 test("the template example is the sample clip's name, or nothing when the template is nothing", () => {
-  // The sample clip's date carries an explicit zone, so the instant is the same on every machine and
-  // only the zone it is *named in* varies. Pinned in UTC, the answer is fixed; the machine running the
-  // suite can't move it. Before the date was zone-qualified it was read as local time, and this
-  // assertion passed in Los Angeles and failed in CI's UTC container.
+  // The sample clip's date is the moment it's asked for, so the preview names a clip saved now. To
+  // assert an exact string, pin the instant by handing `sampleClip` a fixed date and building the name
+  // with the same call `templateExample` makes internally.
+  const at = new Date("2026-01-17T14:05:33Z");
   assert.equal(
-    templateExample(DEFAULT_SETTINGS, "UTC"),
+    buildFilename(sampleClip(at), DEFAULT_SETTINGS, "UTC"),
     "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33",
   );
+
+  // `templateExample` itself uses the live clock, so it can't be pinned to a string — but it must
+  // still produce the sample clip's fixed parts and a real timestamp, and it must agree with the
+  // server's own builder for the same instant.
+  const live = templateExample(DEFAULT_SETTINGS, "UTC");
+  assert.match(live, /^Minecraft_username_Best-clip-title-ever_\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}$/);
+
+  // …and handed an instant, it names that instant exactly. This is the freeze: the server stamps one
+  // instant into the page and both the sentence and the browser's rewrite build from it, so the
+  // seconds never tick.
+  assert.equal(templateExample(DEFAULT_SETTINGS, "UTC", at), "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33");
 
   // A template with every part unticked produces "clip", which is not a name worth a line of its own.
   const empty = { order: DEFAULT_SETTINGS.order, enabled: [], dateFormat: DEFAULT_SETTINGS.dateFormat };
   assert.equal(templateExample(empty, "UTC"), "");
   assert.equal(templateExample(null, "UTC"), "", "settings the server hasn't answered for yet");
 
-  // The zone is the caller's, and it shows: the same clip named in two zones two days apart.
+  // The zone is the caller's, and it shows: the same instant named in two zones two days apart.
   const dateOnly = { order: ["date"], enabled: ["date"], dateFormat: "iso" };
-  assert.equal(templateExample(dateOnly, "UTC"), "2026-01-17");
-  assert.equal(templateExample(dateOnly, "Pacific/Kiritimati"), "2026-01-18");
+  assert.equal(buildFilename(sampleClip(at), dateOnly, "UTC"), "2026-01-17");
+  assert.equal(buildFilename(sampleClip(at), dateOnly, "Pacific/Kiritimati"), "2026-01-18");
 });
 
 test("the summary line counts clips, and only adds a size once every clip is counted", () => {
@@ -134,18 +146,21 @@ test("formatBytes rounds the way the page has always rounded", () => {
   assert.equal(formatBytes(512 * 1024 ** 3), "512 GB", "it stops at GB rather than inventing TB");
 });
 
-test("the sample clip is a fixed instant", () => {
-  // A preview that moved with the clock would look like a name the server might produce without being
-  // one it would, and the injected sentence would disagree with the drawer on a reload.
-  assert.deepEqual(SAMPLE_CLIP, {
-    game: "Minecraft",
-    username: "username",
-    title: "Best clip title ever",
-    date: "2026-01-17T14:05:33Z",
-  });
+test("the sample clip names a clip saved now, and states its zone", () => {
+  // The preview is the name a clip saved at this moment would get, so its date is the clock, not a
+  // constant. The fixed parts are what the sentence and the drawer agree on; the timestamp is what
+  // moves with the load.
+  const pinned = sampleClip(new Date("2026-01-17T14:05:33Z"));
+  assert.equal(pinned.game, "Minecraft");
+  assert.equal(pinned.username, "username");
+  assert.equal(pinned.title, "Best clip title ever");
+  assert.equal(pinned.date, "2026-01-17T14:05:33.000Z");
 
-  // "Fixed" only holds if the string says so. Without the trailing zone, `new Date` reads it as the
-  // machine's local time and the instant moves with wherever the server happens to run — which is how
-  // the painted filename came to differ between a laptop and CI.
-  assert.match(SAMPLE_CLIP.date, /(?:Z|[+-]\d{2}:\d{2})$/, "the date must state its zone");
+  // With no argument it takes the current instant, and it always spells the zone. Without the
+  // trailing `Z`, `new Date` reads it as the machine's local time and the same instant names
+  // differently on a laptop and in CI's UTC container — which is how the painted filename used to
+  // drift between the two.
+  const now = sampleClip();
+  assert.match(now.date, /(?:Z|[+-]\d{2}:\d{2})$/, "the date must state its zone");
+  assert.ok(Math.abs(new Date(now.date).getTime() - Date.now()) < 5_000, "…and it's the current instant");
 });

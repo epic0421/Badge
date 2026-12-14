@@ -143,7 +143,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     pagerNext: document.getElementById("pager-next"),
     pagerPages: document.getElementById("pager-pages"),
 
-    doneSection: document.getElementById("done-section"),
     doneToggle: document.getElementById("done-toggle"),
     doneHead: document.getElementById("done-head"),
     doneBody: document.getElementById("done-body"),
@@ -1293,7 +1292,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   /** Puts `doneOpen` on the controls. `renderDone` fills the rows; this only moves the fold. */
   function paintDoneOpen() {
-    elements.doneSection.classList.toggle("open", doneOpen);
+    // The chevron's rotation keys off `html.done-open` (set by the head script before first paint), so
+    // this keeps that class in step with the toggle rather than touching the section. The section's own
+    // open/closed state is the body's `hidden` and the toggle's `aria-expanded`.
+    document.documentElement.classList.toggle("done-open", doneOpen);
     elements.doneToggle.setAttribute("aria-expanded", String(doneOpen));
     elements.doneBody.hidden = !doneOpen;
   }
