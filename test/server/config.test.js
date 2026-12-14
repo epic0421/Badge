@@ -33,6 +33,27 @@ async function loadConfig(env) {
   }
 }
 
+/**
+ * What the machine itself says its zone is, read the way `config.js` reads it.
+ *
+ * `loadConfig({})` imports config.js with `TZ` removed, so the default it computes is the system
+ * zone. Asking `Intl` for the same answer only works if the question is asked under the same
+ * environment — and `Intl` follows `process.env.TZ` in this process, so reading it while the test
+ * suite runs under `TZ=Pacific/Honolulu` reports Honolulu while the module under test reports the
+ * machine's own zone. Same environment on both sides, restored afterwards so the rest of the file is
+ * unaffected.
+ */
+function machineZone() {
+  const saved = process.env.TZ;
+  delete process.env.TZ;
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+}
+
 test("a declared-but-empty PORT, ALLOWED_HOSTS or TZ refuses to start", async () => {
   // The point of the check: under Docker these arrive from a required .env, so a blank line is a
   // half-edited file, and a server that comes up anyway looks healthy while failing every request.
@@ -110,7 +131,7 @@ test("the default timezone is the machine's own, not a name written into the sou
   // default has to be whatever the machine already says, which is the same answer `Intl` gives with
   // no TZ in play — so it's read the same way here rather than repeated as a literal.
   const { config } = await loadConfig({});
-  assert.equal(config.DEFAULT_TIMEZONE, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  assert.equal(config.DEFAULT_TIMEZONE, machineZone());
   // And it's a real zone name, not a typo that would only surface as a silent UTC fallback.
   new Intl.DateTimeFormat("en-US", { timeZone: config.DEFAULT_TIMEZONE }).format(new Date());
 });
