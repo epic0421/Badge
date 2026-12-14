@@ -23,7 +23,7 @@
 // Each saved file's modified time is set to the clip's original date, so the file on disk reflects
 // when the clip was recorded rather than when it was downloaded.
 
-import { readJsonBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
+import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
 import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
@@ -64,12 +64,25 @@ export async function handleDownload(request, response) {
   try {
     clips = await readClipPayload(request);
   } catch (error) {
-    sendError(response, 400, error instanceof BodyTooLargeError ? "Request body was too large." : "Request body was not valid JSON.");
+    if (error instanceof BodyTooLargeError) return sendError(response, 400, "Request body was too large.");
+    if (error instanceof ClipPayloadError) return sendError(response, 400, error.message);
+    throw error;
+  }
+
+  if (clips.length === 0) {
+    sendError(response, 400, "No clips selected.");
     return;
   }
 
-  if (!Array.isArray(clips) || clips.length === 0) {
-    sendError(response, 400, "No clips selected.");
+  // A batch is one request and one answer, so one unusable entry refuses the whole thing — but it has
+  // to be refused *here*, with the position and the field, rather than three lines further on. Every
+  // field of a clip is either echoed back or ignored, except the ones a file's name is built from,
+  // which are read as text and nothing else: a `null` where a clip should be, or a number where an
+  // uploader's name should be, used to throw inside the batch and answer 500 with a sentence about
+  // `replace` that told the page nothing it could fix.
+  const malformed = clips.map(describeBadClip).find(Boolean);
+  if (malformed) {
+    sendError(response, 400, malformed);
     return;
   }
 
@@ -175,8 +188,69 @@ function readTimeZone(request) {
  * added back: a form post is the one cross-site request a page on another website can send without a
  * CORS preflight, and the gate in ../http/access.js requires `content-type: application/json` anyway,
  * so such a fallback would be unreachable from a browser and reachable only from an attacker.
+ *
+ * The body is read here rather than through `readJsonBody` because that helper answers `null` for
+ * three different things — a body that never arrived, a body that isn't JSON, and a body it was asked
+ * to reject — and this route has to tell the first two apart from the third: a body that isn't JSON
+ * gets the sentence about the JSON, and only a body that *is* JSON and holds nothing gets the one
+ * about there being nothing selected.
  */
 async function readClipPayload(request) {
-  const body = await readJsonBody(request, { maxBytes: MAX_BODY_BYTES });
-  return body ?? [];
+  let text;
+  try {
+    text = await readRequestBody(request, MAX_BODY_BYTES);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw error;
+    // A body that never arrived, or died part way through: there's nothing here to read a batch out
+    // of, and "not valid JSON" is the closest true thing to say about it.
+    throw new ClipPayloadError("Request body was not valid JSON.");
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new ClipPayloadError("Request body was not valid JSON.");
+  }
+
+  // A body that is JSON but isn't a list is answered the way an empty selection always has been. It
+  // isn't the same thing, but it's a scripted client rather than the page — which only ever sends an
+  // array — and the answer it gets costs it nothing either way.
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+/** A body that parsed but can't be a batch, with the sentence the caller should answer it with. */
+class ClipPayloadError extends Error {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = "ClipPayloadError";
+  }
+}
+
+/**
+ * The fields a batch reads as text, and would be wrong about if they arrived as anything else.
+ *
+ * `date` and `size` are deliberately absent: both are read through a guard that already rejects a
+ * value of the wrong kind (`toValidDate` and `Number.isFinite`), so a wrong one costs the clip a date
+ * rather than the batch. A text field is different — the file's name is built by passing three of
+ * them through a string function, so a number where an uploader's name should be throws, and used to
+ * take the whole request down with it.
+ */
+const TEXT_FIELDS = ["url", "link", "title", "game", "username", "thumbnail"];
+
+/**
+ * Why `entry` can't be a clip, in a sentence, or "" when it can.
+ *
+ * `null` is allowed for a text field and means "absent": a clip Medal disguises has no video url at
+ * all until the batch looks one up, and that's a normal clip rather than a malformed one.
+ */
+function describeBadClip(entry, index) {
+  const where = `Clip ${index + 1} of this batch`;
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return `${where} isn't a clip — expected an object like {"url":"https://cdn.medal.tv/…","title":"…"}.`;
+  }
+  const bad = TEXT_FIELDS.find((field) => entry[field] !== undefined && entry[field] !== null && typeof entry[field] !== "string");
+  if (bad) return `${where}'s "${bad}" is not text.`;
+  return "";
 }
