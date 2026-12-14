@@ -683,7 +683,7 @@ they now stand:
 
 | `op` | Body | What it does |
 | --- | --- | --- |
-| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that aren't already queued; a clip that's on `done` gets a fresh queue card beside its row |
+| `add` | `{"clips":[…],"at":"start"\|"end","job":"…"}` | Appends or prepends clips that aren't already queued; a clip that's on `done` gets a fresh queue card beside its row. `job` is optional and only a page adding a profile read's clips sends it — see below |
 | `remove` | `{"links":[…],"doneIds":[…]}` | Takes those queue tiles (by link) and record rows (by `doneId`) out |
 | `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
 | `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
@@ -727,6 +727,15 @@ doesn't name, so no tab needs to be current to write safely:
   refuses every new add. It touches nothing on disk, and it stops no jobs: the running jobs write into
   the queue, which this leaves alone.
 
+`add` optionally names the profile read its clips came from, as `job`. A scrape's clips are the one
+thing on this server that reach the queue *through a page* rather than through a job, so the write that
+puts them there can be on the wire at the moment a `DELETE` empties the grid. The server can't tell that
+write from one the user just asked for — the clips look identical — unless the write says which read it
+came from, so a page's add names the scrape it's following. A `job` the server has marked as discarded
+by a clear answers `200` with the lists as they stand and stores nothing. It's a `200` rather than a
+`4xx` because the page retries a refused write three times and then tells the user the server wouldn't
+store their queue — which is exactly the wrong sentence after the user emptied it.
+
 Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
 one clip everywhere. `at` is a side rather than an index — an index is a claim about a queue this tab
 may not be looking at.
@@ -738,13 +747,21 @@ is still sitting on `clips`. A clip removed from the queue while the batch ran i
 lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
 pressing **Download** again.
 
-`DELETE` empties the **queue**, leaving `done` alone — and stops any link walk, clip
+`DELETE` empties the **queue**, leaving `done` alone — and stops any profile read, link walk, clip
 lookup or size pass that's running. Each
 of them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into
 the queue, so once the queue is empty every request still to be made is spent on a card that no longer
 exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
 *owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
 all. The server is the only place that knows the queue is gone.
+
+A stopped profile read is emptied as well as stopped: the clips it had collected are dropped, so the
+snapshot it answers with carries none. That includes a read that finished a moment before the clear and
+is no longer running — there's nothing left to stop, but its snapshot would otherwise hand the whole
+list to whoever polls next. Cancelling alone can't cover this, because a scrape's clips only reach the
+grid because a *page* put them there, so any tab still following the read would put back what the user
+just deleted. A page's own **Cancel** is not a clear and discards nothing: "stop reading" says nothing
+about the grid, so the clips already read stay on the snapshot for the page to draw.
 
 The done list is left alone because it's the record of what this instance actually wrote, and the one
 button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
