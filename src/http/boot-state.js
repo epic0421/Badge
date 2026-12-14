@@ -1,0 +1,100 @@
+// index.html, with the answers the server already knows written into it.
+//
+// The page used to ship a picture of an empty queue and let the module script correct it: the links
+// box grew by a hundred and fifty pixels as the saved draft filled it, the template line appeared and
+// pushed the queue down, the summary line and the Download label materialised. Every one of those
+// corrections is a layout shift, and on a populated queue they added up to a score of 0.08 —
+// Chromium's whole "good" budget, spent on a page refresh.
+//
+// The server can answer these four questions without a round trip, because it holds the answers: the
+// draft text, the filename settings, and the queue. So it writes them into the HTML on the way out and
+// the browser's first paint is already the settled page.
+//
+// The substitutions are string swaps against the markup as it exists on disk, not markers in it. That
+// keeps index.html readable — it still says what the page looks like with nothing in it, which is what
+// the markup tests and a human reading the file both expect — and it means an empty server sends the
+// file out byte-for-byte unchanged.
+//
+// The cost is that a markup edit can silently stop a swap matching. `test/server/boot-state.test.js`
+// asserts every swap still lands, so that shows up as a failing test rather than a regression in the
+// page's stability.
+
+import { TIMEZONE } from "../config.js";
+import { getDraft } from "../routes/draft.js";
+import { filenameSettings } from "../settings/filename-settings.js";
+import { queueStore } from "../queue/store.js";
+import { MIN_LINK_ROWS, downloadLabel, linkRows, summaryLine, templateExample } from "../../shared/boot-state.js";
+
+const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/**
+ * Makes `value` safe to put between tags.
+ *
+ * None of the four injected strings can hold markup today — the template sentence is built from a
+ * fixed sample clip and a validated settings shape, and the rest are numbers and unit names — but
+ * they are all derived from things a user can edit, and this is the one place they reach the page as
+ * HTML rather than as `textContent`.
+ */
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ESCAPED[char]);
+}
+
+/**
+ * What the first paint should say.
+ *
+ * Read from the live stores on every request rather than cached: the queue and the draft change
+ * between loads, and a stale first paint is the thing this file exists to prevent.
+ */
+export function bootState() {
+  const cards = queueStore.get();
+  const done = queueStore.getDone();
+  return {
+    rows: linkRows(getDraft()),
+    template: templateExample(filenameSettings.get(), TIMEZONE),
+    summary: summaryLine(cards, done.length),
+    label: downloadLabel(cards),
+  };
+}
+
+/** Replaces `from` with `to`, but only if `from` is still there. */
+function swap(html, from, to) {
+  return html.includes(from) ? html.replace(from, to) : html;
+}
+
+/**
+ * `html` with the boot state in it.
+ *
+ * `state` defaults to the live one so `static.js` has a one-line call; tests pass their own.
+ */
+export function applyBootState(html, state = bootState()) {
+  let out = html;
+
+  // The links box is sized by its `rows` attribute and nothing else, so the server can size it for
+  // the saved draft without measuring anything. Five rows is what the file ships with.
+  if (state.rows > MIN_LINK_ROWS) {
+    out = swap(out, 'id="links" rows="5"', `id="links" rows="${state.rows}"`);
+  }
+
+  // The sentence under the queue, and the row it occupies. `setFilenameTemplate` in the renderer
+  // writes the same sentence from the same helper, so the two agree whenever the browser's time zone
+  // matches the server's, and differ only in digits when it doesn't.
+  if (state.template) {
+    out = swap(out, '<p id="template-line" class="template-line" hidden>', '<p id="template-line" class="template-line">');
+    out = swap(
+      out,
+      '<span id="template-text"></span>',
+      `<span id="template-text">Files are named like ${escapeHtml(state.template)}.mp4</span>`,
+    );
+  }
+
+  if (state.summary) {
+    out = swap(out, '<p id="summary" class="summary-line"></p>', `<p id="summary" class="summary-line">${escapeHtml(state.summary)}</p>`);
+  }
+
+  // The button ships reading "Download", which is what it says when nothing is selected.
+  if (state.label && state.label !== "Download") {
+    out = swap(out, '<span id="download-label">Download</span>', `<span id="download-label">${escapeHtml(state.label)}</span>`);
+  }
+
+  return out;
+}

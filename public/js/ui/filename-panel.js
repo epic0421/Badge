@@ -25,6 +25,7 @@ import {
   withToggledPart,
 } from "@shared/filename.js";
 import { localTimeZone } from "@shared/timezone.js";
+import { SAMPLE_CLIP } from "@shared/boot-state.js";
 
 const list = document.getElementById("filename-list");
 const preview = document.getElementById("filename-preview");
@@ -42,17 +43,10 @@ let settings = null;
 // Locked while a bulk save runs, so names can't change mid-download.
 let locked = false;
 
-/**
- * The preview is built from a clip that never changes, so it looks like a real clip but stays put
- * rather than ticking. Its date is fixed too: a preview that moved with the clock would look like a
- * name the server might produce without being one it would.
- */
-const SAMPLE_CLIP = {
-  game: "Minecraft",
-  username: "username",
-  title: "Best clip title ever",
-  date: "2026-01-17T14:05:33",
-};
+// The clip the preview is built from lives in shared/boot-state.js, so the server can paint the
+// "Files are named like …" sentence with the same name this drawer previews. Its date is fixed too: a
+// preview that moved with the clock would look like a name the server might produce without being one
+// it would.
 
 /** An arrow for the move buttons. Icons are decoration, so they're hidden from assistive tech. */
 function arrow(direction) {

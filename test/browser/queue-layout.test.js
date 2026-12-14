@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { PUBLIC_DIR } from "../../src/config.js";
+import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
 //
@@ -29,6 +29,7 @@ const CONTROLS_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "controls.css"
 const FILENAME_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "filename.css"), "utf8");
 const RESPONSIVE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "responsive.css"), "utf8");
 const BASE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "base.css"), "utf8");
+const SHARED = fs.readFileSync(path.join(SHARED_DIR, "boot-state.js"), "utf8");
 
 /** The z-index a selector is given in `css`, or null if it sets none. */
 function zIndex(css, selector) {
@@ -134,12 +135,13 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   assert.match(danger, /:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/);
   assert.doesNotMatch(CONTROLS_CSS, /danger-outline/, "…and there is no outline variant left to fall back to");
   // The count on the button is the count a press would take, so the two can't disagree.
-  assert.match(RENDER, /elements\.downloadLabel\.textContent =\n\s*\(chosen\.length === 1 \? "Download 1 clip" : `Download \$\{chosen\.length\} clips`\) \+ sizeClause;/);
+  assert.match(RENDER, /elements\.downloadLabel\.textContent = downloadLabel\(state\.clips\);/);
   // ...and the size beside it is the size of those same clips, held back until every one of them has
-  // been counted, so the button never promises a total that's about to grow.
-  assert.match(RENDER, /const chosenSize = chosen\.reduce\(\(sum, clip\) => sum \+ \(clip\.sizeBytes \|\| 0\), 0\);/);
-  assert.match(RENDER, /const chosenCounting = chosen\.some\(\(clip\) => !clip\.sizeProbed\);/);
-  assert.match(RENDER, /const sizeClause = chosen\.length && !chosenCounting && chosenSize \? ` · \$\{formatBytes\(chosenSize\)\}` : "";/);
+  // been counted, so the button never promises a total that's about to grow. Both rules live in
+  // shared/boot-state.js, which is also what the server runs to write the label into the first paint.
+  assert.match(SHARED, /const chosenSize = chosen\.reduce\(\(sum, clip\) => sum \+ finalSize\(clip\), 0\);/);
+  assert.match(SHARED, /const chosenCounting = chosen\.some\(stillCounting\);/);
+  assert.match(SHARED, /const sizeClause = chosen\.length && !chosenCounting && chosenSize \? ` · \$\{formatBytes\(chosenSize\)\}` : "";/);
   // ...and it's written *below* the "a batch is running" return, not in `updateSummary` where it used
   // to sit. A batch calls `updateSummary` through the size probes landing under it, and that rewrote
   // "Cancel download" back to a Download label over a batch that was still running.
@@ -733,11 +735,27 @@ test("a running job leaves the links box alone", () => {
 
 test("the links box is five rows, so it never shrinks when a queue appears", () => {
   // The box used to be five rows on an empty page and two once anything was queued. The fold read as
-  // the box shrinking on its own the moment a clip landed — and worse, the box's height is set inline
+  // the box shrinking on its own the moment a clip landed — and worse, the box's height was set inline
   // by `autoGrowLinks`, so an inline height didn't follow the new `rows` and the box could end up
-  // smaller than either shape's default. It's five rows always, so there's nothing left to re-measure.
+  // smaller than either shape's default. It's five rows as shipped, so there's nothing left to
+  // re-measure.
   assert.match(INDEX, /<textarea id="links" rows="5"/);
   assert.doesNotMatch(RENDER, /linksBox\.rows/, "the renderer no longer moves the row count at all");
+});
+
+test("the links box grows by its row count, never by an inline height", () => {
+  // The box never scrolls vertically and never wraps, so `rows` alone determines its height — which is
+  // what lets the server size it for the saved draft before the first paint (src/http/boot-state.js).
+  //
+  // `autoGrowLinks` used to write `style.height` from `scrollHeight` instead. It landed within two
+  // pixels of the same answer, but only after the module script had run, so every refresh resized the
+  // box once and pushed the queue and the record section down with it: the single largest layout shift
+  // on the page, 0.077 of a 0.10 budget.
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  const grow = main.slice(main.indexOf("function autoGrowLinks()"), main.indexOf("function autoGrowLinks()") + 900);
+  assert.match(grow, /linksBox\.rows = rows;/);
+  assert.doesNotMatch(grow, /style\.height/, "no inline height, so the CSS and the attribute agree");
+  assert.match(grow, /linkRows\(linksBox\.value\)/, "…and the row count comes from the shared helper the server uses");
 });
 
 test("the page is dark before its stylesheet arrives, so a refresh never flashes white", () => {

@@ -107,8 +107,8 @@ function hostIsAllowed(host) {
  * production, and they cost nothing.
  *
  * serveStatic() overrides `content-security-policy` for the page alone, because index.html holds
- * three inline tags (the import map and two boot scripts) whose policy has to name a per-response
- * nonce.
+ * two inline tags (the import map and the done-fold boot script) whose policy has to name a
+ * per-response nonce.
  */
 const CSP_STRICT = contentSecurityPolicy(null);
 const SECURITY_HEADERS = { "content-security-policy": CSP_STRICT, ...SECURITY_HEADERS_BASE };
