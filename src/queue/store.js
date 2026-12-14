@@ -522,6 +522,49 @@ export function createQueueStore() {
   }
 
   /**
+   * The stored cards for `links`, one per link, in the order asked for, for the download job to write.
+   *
+   * The page names a batch by link alone (see ../routes/download.js); the url, the size and the
+   * fields a file's name is built from are all read back from the queue here. That's what lets the
+   * page send a few hundred bytes instead of a copy of the grid, and what lets a batch be started by
+   * a tab that never held the clips.
+   *
+   * The answer is total: `cards.length + missing.length === links.length`, in the caller's order, with
+   * nothing dropped in silence. That matters because the batch numbers its clips by position and the
+   * page matches a row to its byte count by that number — so a card quietly dropped here would shift
+   * every clip after it onto the wrong row. A link that isn't text, and one the queue no longer holds
+   * (another tab cleared or removed the clip), both come back in `missing` for the route to refuse.
+   *
+   * Two links that name the same clip (a bare `…/clips/abc` beside a `…/games/x/clips/abc`) both
+   * resolve to the same card, because that's what was asked for; the writer files the second under a
+   * `_2` name rather than overwriting the first.
+   *
+   * The queue's copy wins over the record's for a clip in both: a clip asked for again after saving
+   * has a fresh card in the queue, and that's the one being downloaded.
+   */
+  function downloadCards(links) {
+    const asked = Array.isArray(links) ? links : [];
+    if (!asked.length) return { cards: [], missing: [] };
+
+    const wantKeys = new Set(asked.map((link) => (typeof link === "string" ? clipKey(link) : "")).filter(Boolean));
+    const found = new Map();
+    // done first, then queue, so a clip's fresh queue card overwrites its record row for a clip in both.
+    for (const card of [...done, ...queue]) {
+      const key = clipKey(card.link);
+      if (key && wantKeys.has(key)) found.set(key, card);
+    }
+
+    const cards = [];
+    const missing = [];
+    for (const link of asked) {
+      const card = typeof link === "string" ? found.get(clipKey(link)) : undefined;
+      if (card) cards.push({ ...card });
+      else missing.push(link);
+    }
+    return { cards, missing };
+  }
+
+  /**
    * Empties the queue, and only the queue.
    *
    * The done list stays. It's a record of what this server actually wrote to disk, and pressing
@@ -572,6 +615,7 @@ export function createQueueStore() {
     sizeTargets,
     linkStateById,
     cardsById,
+    downloadCards,
     clearQueue,
     clearDone,
     /** Test hook: forget both lists. */

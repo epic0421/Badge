@@ -876,3 +876,60 @@ test("what the walk is handed is a copy, not the card itself", () => {
   known.get("abc").url = "https://cdn.medal.tv/injected.mp4";
   assert.equal(store.get()[0].url, "", "the grid never saw the write");
 });
+
+// ---- downloadCards ----
+
+test("the cards a batch is asked for come back in the order it asked", () => {
+  // The batch numbers its clips by position and the page matches a row to its own byte count by that
+  // number, so the order the caller asked in is the order it gets back.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/one"), card("https://medal.tv/clips/two"), card("https://medal.tv/clips/three")]);
+
+  const { cards, missing } = store.downloadCards(["https://medal.tv/clips/three", "https://medal.tv/clips/one"]);
+  assert.deepEqual(cards.map((c) => c.link), ["https://medal.tv/clips/three", "https://medal.tv/clips/one"]);
+  assert.deepEqual(missing, []);
+});
+
+test("every link asked for is answered, so nothing shifts onto the wrong row", () => {
+  // A card dropped in silence would move every clip after it onto the next row's byte count, so the
+  // answer is total: cards plus missing is exactly what was asked, one entry each.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/one")]);
+
+  const { cards, missing } = store.downloadCards(["https://medal.tv/clips/one", "https://medal.tv/clips/gone", null, 5]);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(missing, ["https://medal.tv/clips/gone", null, 5]);
+});
+
+test("any spelling of a link finds the clip", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/games/rl/clips/abc")]);
+
+  const { cards } = store.downloadCards(["https://medal.tv/clips/abc?utm_source=x"]);
+  assert.deepEqual(cards.map((c) => c.link), ["https://medal.tv/games/rl/clips/abc"]);
+});
+
+test("the queue's fresh card wins over the record's row", () => {
+  // A clip asked for again after saving has a fresh card on the queue beside its old row, and the
+  // fresh one is the clip being downloaded.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/old.mp4", title: "old" })]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "2026-01-01T00:00:00.000Z");
+  store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/new.mp4", title: "again" })]);
+
+  const { cards } = store.downloadCards(["https://medal.tv/clips/abc"]);
+  assert.equal(cards.length, 1, "one clip, one card");
+  assert.equal(cards[0].title, "again");
+  assert.equal(cards[0].url, "https://cdn.medal.tv/new.mp4");
+});
+
+test("what a batch is handed is a copy, not the card itself", () => {
+  // The job holds its work list for the whole save; a write through it would rewrite the grid behind
+  // every operation in this file.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc", { url: "" })]);
+
+  const { cards } = store.downloadCards(["https://medal.tv/clips/abc"]);
+  cards[0].url = "https://cdn.medal.tv/injected.mp4";
+  assert.equal(store.get()[0].url, "", "the grid never saw the write");
+});
