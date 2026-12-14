@@ -39,12 +39,13 @@ test("the row count is the box's only dimension", () => {
 });
 
 test("the template example is the sample clip's name, or nothing when the template is nothing", () => {
-  // The sample clip's date carries no zone, so it is read as the machine's local time — which is
-  // what the server does too, since it names clips in its own zone. Pinned in UTC so the expectation
-  // doesn't move with the machine running the suite.
+  // The sample clip's date carries an explicit zone, so the instant is the same on every machine and
+  // only the zone it is *named in* varies. Pinned in UTC, the answer is fixed; the machine running the
+  // suite can't move it. Before the date was zone-qualified it was read as local time, and this
+  // assertion passed in Los Angeles and failed in CI's UTC container.
   assert.equal(
     templateExample(DEFAULT_SETTINGS, "UTC"),
-    "Minecraft_username_Best-clip-title-ever_2026-01-17_22.05.33",
+    "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33",
   );
 
   // A template with every part unticked produces "clip", which is not a name worth a line of its own.
@@ -140,6 +141,11 @@ test("the sample clip is a fixed instant", () => {
     game: "Minecraft",
     username: "username",
     title: "Best clip title ever",
-    date: "2026-01-17T14:05:33",
+    date: "2026-01-17T14:05:33Z",
   });
+
+  // "Fixed" only holds if the string says so. Without the trailing zone, `new Date` reads it as the
+  // machine's local time and the instant moves with wherever the server happens to run — which is how
+  // the painted filename came to differ between a laptop and CI.
+  assert.match(SAMPLE_CLIP.date, /(?:Z|[+-]\d{2}:\d{2})$/, "the date must state its zone");
 });

@@ -42,7 +42,7 @@ test("every boot-state substitution still matches the shipped markup", () => {
 test("a populated server paints all four answers", () => {
   const out = applyBootState(HTML, {
     rows: 12,
-    template: "Minecraft_username_Best-clip-title-ever_2026-01-17_22.05.33",
+    template: "Minecraft_username_Best-clip-title-ever_2026-01-17_14.05.33",
     summary: "15 clips · about 13 MB",
     label: "Download 15 clips · 13 MB",
   });
@@ -52,7 +52,7 @@ test("a populated server paints all four answers", () => {
   assert.match(out, /<p id="template-line" class="template-line">/);
   assert.match(
     out,
-    /<span id="template-text">Files are named like Minecraft_username_Best-clip-title-ever_2026-01-17_22\.05\.33\.mp4<\/span>/,
+    /<span id="template-text">Files are named like Minecraft_username_Best-clip-title-ever_2026-01-17_14\.05\.33\.mp4<\/span>/,
   );
   assert.match(out, /<p id="summary" class="summary-line">15 clips · about 13 MB<\/p>/);
   assert.match(out, /<span id="download-label">Download 15 clips · 13 MB<\/span>/);
