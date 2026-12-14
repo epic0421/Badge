@@ -204,9 +204,55 @@ const batchFile = (name) => path.join(batchDir(), name);
 const batchFiles = () => fs.readdirSync(batchDir()).sort();
 
 test("a valid batch is refused with 400 when no clips are selected", async () => {
-  for (const payload of [[], {}, "nope", { clips: [] }]) {
-    const { statusCode } = await callDownload(payload);
+  for (const payload of [[], {}, { clips: [] }]) {
+    const { statusCode, text } = await callDownload(payload);
     assert.equal(statusCode, 400, `${JSON.stringify(payload)} should be refused`);
+    assert.match(text, /No clips selected/);
+  }
+});
+
+test("a body that isn't JSON is refused as bad JSON, not as an empty selection", async () => {
+  // The two used to answer the same sentence, because the shared JSON reader returns null for both
+  // and the route read that null as "no clips". A caller that sent `nope` was told to select clips.
+  for (const payload of ["nope", "{", '[{"url":']) {
+    const { statusCode, text } = await callDownload(payload);
+    assert.equal(statusCode, 400, `${JSON.stringify(payload)} should be refused`);
+    assert.match(text, /not valid JSON/);
+  }
+});
+
+test("a batch entry that isn't a clip is refused with 400, not 500", async () => {
+  // `null` used to reach the filename builder and throw on it, which answered 500 with a sentence
+  // about reading `username` of null. A malformed body is the caller's mistake and has to say so.
+  const { statusCode, text } = await callDownload([null]);
+  assert.equal(statusCode, 400);
+  assert.match(text, /Clip 1 of this batch isn't a clip/);
+});
+
+test("a clip field that isn't text is refused with 400, naming the field", async () => {
+  // The uploader's name goes into the file's name, which reads it as text. A number there used to
+  // throw `text.replace is not a function` inside the batch and answer 500.
+  const { statusCode, text } = await callDownload([{ link: "x", username: 5 }]);
+  assert.equal(statusCode, 400);
+  assert.match(text, /Clip 1 of this batch's "username" is not text/);
+
+  const later = await callDownload([clip(), clip({ title: {} })]);
+  assert.equal(later.statusCode, 400);
+  assert.match(later.text, /Clip 2 of this batch's "title" is not text/, "the entry's position is named too");
+});
+
+test("a null text field means absent, not malformed", async () => {
+  // The page sends `null` for a clip with no date, and a disguised clip has no url at all until the
+  // batch looks one up. Refusing either would cost the user a real save over a field that's simply
+  // empty — which is the mistake the check above had to avoid making.
+  cleanup();
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { snapshot } = await runBatch([clip({ title: null, game: null, username: null, thumbnail: null, date: null })]);
+    assert.equal(snapshot.done, 1, "the batch ran the clip rather than the request being refused");
+  } finally {
+    cdn.restore();
+    cleanup();
   }
 });
 
@@ -596,6 +642,7 @@ test("the legacy data=<json> form body is refused", async () => {
     const body = `data=${encodeURIComponent(JSON.stringify([clip({ title: "form" })]))}`;
     const result = await callDownload(body, undefined, "application/x-www-form-urlencoded");
     assert.equal(result.statusCode, 400);
+    assert.match(result.text, /not valid JSON/, "it's refused as the malformed body it is, not as an empty selection");
     assert.equal(cdn.asked.length, 0, "a refused body must not reach the CDN");
   } finally {
     cdn.restore();

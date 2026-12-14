@@ -641,6 +641,17 @@ The body must be a raw JSON array with `content-type: application/json`. The
 form post is the one cross-site request another website can send without a CORS preflight, and the
 content-type check (see [Cross-site requests](#cross-site-requests)) makes it unreachable.
 
+| Status | When |
+| --- | --- |
+| `400` `Request body was not valid JSON.` | the body isn't JSON at all — including a form-encoded body |
+| `400` `No clips selected.` | the body is JSON but holds no array of clips, or an empty one |
+| `400` `Clip N of this batch isn't a clip — …` / `…'s "username" is not text.` | an entry the batch can't name a file from. Refused here rather than part way through the batch, because the fields a file's name is built from are read as text and nothing else |
+| `400` `Refusing to fetch a URL that is not an allowed Medal video URL: …` | a clip's `url` is present but off-limits (see [Outbound requests are confined to one host](security.md#outbound-requests-are-confined-to-one-host)) |
+| `409` | a batch is already running |
+
+A `null` text field means *absent*, not malformed: a clip Medal disguises has no video url until the
+batch looks one up, and a clip with no date sends `null` for its date.
+
 ---
 
 ## `GET /download`
