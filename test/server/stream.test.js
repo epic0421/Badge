@@ -9,9 +9,10 @@ import { writeClipToDisk, MULTIPART_MIN_BYTES } from "../../src/cdn/stream.js";
 const URL = "https://cdn.medal.tv/mediac/abc.mp4?auth=x";
 
 /**
- * Serves one fixed file of `realBytes` over ranged requests and records the ranges asked for.
- * `delivered` caps what each piece actually sends, which is how a CDN that quietly gives up
- * partway through the file is simulated.
+ * Serves one fixed file of `realBytes`, over ranged requests *and* over a plain GET, and records
+ * the ranges asked for. `delivered` caps what each response actually sends, which is how a CDN that
+ * quietly gives up partway through the file is simulated — on both paths, so a test that expects a
+ * failure can't be rescued by the fallback it also exercises.
  */
 function stubRangedCdn(realBytes, { delivered = null } = {}) {
   const original = globalThis.fetch;
@@ -20,7 +21,15 @@ function stubRangedCdn(realBytes, { delivered = null } = {}) {
 
   globalThis.fetch = async (url, options) => {
     const range = options?.headers?.range;
-    if (!range) throw new Error("expected a Range header on a multipart fetch");
+    // A plain GET: the whole file, which is what the single-stream fallback asks for. A truncated
+    // one still advertises the real length — that's the whole point of the check, and a response
+    // that lied about its own length consistently would be indistinguishable from a short file.
+    if (!range) {
+      return new Response(delivered === null ? file : file.slice(0, delivered), {
+        status: 200,
+        headers: { "content-length": String(realBytes) },
+      });
+    }
     ranges.push(range);
 
     // The probe: one byte plus the file's real length, which is the only size the CDN states.
@@ -34,7 +43,15 @@ function stubRangedCdn(realBytes, { delivered = null } = {}) {
     const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range).map(Number);
     const piece = file.slice(start, Math.min(end, realBytes - 1) + 1);
     const sent = delivered === null ? piece : piece.slice(0, delivered);
-    return new Response(sent, { status: 206, headers: { "content-length": String(sent.length) } });
+    // A real 206 states both the window it is serving and the whole file's length; the header is
+    // what the downloader checks each piece against.
+    return new Response(sent, {
+      status: 206,
+      headers: {
+        "content-range": `bytes ${start}-${start + sent.length - 1}/${realBytes}`,
+        "content-length": String(sent.length),
+      },
+    });
   };
 
   return { file, ranges, restore: () => (globalThis.fetch = original) };
@@ -103,6 +120,11 @@ test("a piece that fails cancels the pieces still in flight", async () => {
 
   globalThis.fetch = async (url, options) => {
     const range = options?.headers?.range;
+    // The single-stream fallback: one plain GET of the whole file, which is what the clip is saved
+    // from once a piece has gone missing.
+    if (!range) {
+      return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+    }
     if (range === "bytes=0-0") {
       return new Response(new Uint8Array([0]), {
         status: 206,
@@ -127,12 +149,13 @@ test("a piece that fails cancels the pieces still in flight", async () => {
 
   const { dir, filePath } = tmpFile();
   try {
-    await assert.rejects(() => writeClipToDisk(URL, null, new AbortController().signal, filePath), /dropped this piece/);
+    const written = await writeClipToDisk(URL, null, new AbortController().signal, filePath);
     assert.ok(hung.length >= 2, `expected the rest of the file to have been requested, saw ${hung.length}`);
     assert.ok(
       hung.every((h) => h.aborted),
       `every in-flight piece should have been cancelled: ${JSON.stringify(hung)}`,
     );
+    assert.equal(written, real, "the clip should still have been saved by the fallback");
   } finally {
     globalThis.fetch = original;
     cleanup(dir);
@@ -269,6 +292,172 @@ test("a body the CDN never stated a length for is still saved whole", async () =
   const { dir, filePath } = tmpFile();
   try {
     assert.equal(await writeClipToDisk(URL, null, new AbortController().signal, filePath), whole.length);
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+// ---- The single-stream fallback -------------------------------------------
+//
+// A big clip is fetched in pieces, and every piece is checked. When one of those checks fails the
+// clip is not lost: the partial file is thrown away and the whole thing is fetched again with one
+// plain request, which needs none of the range machinery that just went wrong.
+
+/**
+ * A CDN that answers the probe correctly and then mis-answers every real piece in `bad`'s shape,
+ * while serving a plain GET of the whole file. `bad` receives the range that was asked for.
+ */
+function stubBrokenRanges(realBytes, bad) {
+  const original = globalThis.fetch;
+  const file = new Uint8Array(realBytes).fill(3);
+  const asked = [];
+
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    asked.push(range ?? "whole");
+    if (!range) {
+      return new Response(file, { status: 200, headers: { "content-length": String(realBytes) } });
+    }
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array([file[0]]), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${realBytes}` },
+      });
+    }
+    return bad(range, file, realBytes);
+  };
+
+  return { asked, file, restore: () => (globalThis.fetch = original) };
+}
+
+test("a big clip whose pieces go wrong is still saved by one plain request", async () => {
+  const real = 9 << 20;
+  // A CDN that answers 206 with the wrong window: exactly the case that used to produce a corrupt
+  // file reported as a success.
+  const cdn = stubBrokenRanges(real, (range) => {
+    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range).map(Number);
+    return new Response(new Uint8Array(end - start + 1), {
+      status: 206,
+      headers: { "content-range": `bytes ${start + 1}-${end + 1}/${real}` },
+    });
+  });
+  const { dir, filePath } = tmpFile();
+  try {
+    const written = await writeClipToDisk(URL, null, new AbortController().signal, filePath);
+    assert.equal(written, real);
+    assert.equal(fs.statSync(filePath).size, real);
+    assert.ok(cdn.asked.includes("whole"), "the clip should have been refetched as one stream");
+  } finally {
+    cdn.restore();
+    cleanup(dir);
+  }
+});
+
+test("the partial file from a failed ranged attempt is never left as the saved clip", async () => {
+  const real = 9 << 20;
+  // The first piece lands, the second is refused. Without the discard, the writer would open the
+  // file again on top of whatever the first piece had already written.
+  let pieces = 0;
+  const cdn = stubBrokenRanges(real, (range) => {
+    pieces += 1;
+    if (pieces === 1) {
+      const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range).map(Number);
+      return new Response(new Uint8Array(end - start + 1), {
+        status: 206,
+        headers: { "content-range": `bytes ${start}-${end}/${real}` },
+      });
+    }
+    return new Response(null, { status: 500 });
+  });
+  const { dir, filePath } = tmpFile();
+  try {
+    const written = await writeClipToDisk(URL, null, new AbortController().signal, filePath);
+    assert.equal(written, real, "the file must be the whole clip, not a piece plus a stream");
+    assert.equal(fs.statSync(filePath).size, real);
+  } finally {
+    cdn.restore();
+    cleanup(dir);
+  }
+});
+
+test("a cancelled save does not pay for a fallback request", async () => {
+  // The user pressed Cancel. A second attempt would be a whole clip's worth of bytes nobody is
+  // going to read, and it would keep the job's sockets busy past the point the user asked them to stop.
+  const real = 9 << 20;
+  let whole = 0;
+  const pieces = [];
+  const original = globalThis.fetch;
+
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    if (!range) {
+      whole += 1;
+      return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+    }
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array(1), { status: 206, headers: { "content-range": `bytes 0-0/${real}` } });
+    }
+    // Every piece hangs, so the only way the save can end is the caller giving up on it — which is
+    // what makes this a cancellation test rather than a failure test.
+    return new Promise((resolve, reject) => {
+      pieces.push(range);
+      options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  };
+
+  const { dir, filePath } = tmpFile();
+  const controller = new AbortController();
+  try {
+    const saving = writeClipToDisk(URL, null, controller.signal, filePath);
+    while (pieces.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    controller.abort();
+
+    await assert.rejects(() => saving, /aborted/);
+    assert.equal(whole, 0, "a cancelled clip must not be refetched as one stream");
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a probe whose content-range is wrong sends the clip down the single-stream path", async () => {
+  // The probe is the only thing the pieces are planned from. A probe that read a size out of a
+  // malformed header would plan a download from a number the CDN never stated, so a bad probe
+  // answer has to mean "don't split this" rather than "here's a size".
+  const original = globalThis.fetch;
+  const real = 64 * 1024;
+  const asked = [];
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    asked.push(range ?? "whole");
+    if (range) {
+      return new Response(new Uint8Array(1), { status: 206, headers: { "content-range": "bytes 0-0/*" } });
+    }
+    return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+  };
+  const { dir, filePath } = tmpFile();
+  try {
+    assert.equal(await writeClipToDisk(URL, null, new AbortController().signal, filePath), real);
+    assert.deepEqual(asked.filter((a) => a !== "whole"), ["bytes=0-0"], "no pieces should have been planned");
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a probe that reports a shifted one-byte piece is not trusted as a size", async () => {
+  const original = globalThis.fetch;
+  const real = 32 * 1024;
+  globalThis.fetch = async (url, options) => {
+    if (options?.headers?.range) {
+      return new Response(new Uint8Array(1), { status: 206, headers: { "content-range": "bytes 1-1/32768" } });
+    }
+    return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+  };
+  const { dir, filePath } = tmpFile();
+  try {
+    assert.equal(await writeClipToDisk(URL, null, new AbortController().signal, filePath), real);
   } finally {
     globalThis.fetch = original;
     cleanup(dir);

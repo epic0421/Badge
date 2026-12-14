@@ -178,6 +178,44 @@ test("a file that can't be moved into place is not retried as a dead url", async
   }
 });
 
+test("a stale signed url is retried once with a fresh one, and the clip is saved", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  // The clip page hands back a *different* signed url each time it's asked — which is exactly the
+  // situation a retry is for: the url the page was holding has gone stale (its signature window
+  // closed, or the CDN rotated it), and only a fresh ask produces one the CDN will serve.
+  const fresh = "https://cdn.medal.tv/mediac/fresh.mp4?auth=exp=9999999999~hmac=xyz";
+  const asked = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    asked.push(target);
+    if (target.includes("/clips/")) {
+      const body = `<script type="application/ld+json">${JSON.stringify({ "@type": "VideoObject", contentUrl: fresh })}</script>`;
+      return new Response(body, { status: 200 });
+    }
+    // The url the clip arrived with is refused (403 — the usual sign of an expired signature); the
+    // freshly recovered one is served.
+    if (target === clipUrl) return new Response("forbidden", { status: 403 });
+    return new Response(bytes, { status: 200, headers: { "content-length": String(bytes.length) } });
+  };
+  try {
+    const written = await saveClip(clip({ size: 4, link: "https://medal.tv/clips/stale" }), { fileName: "one.mp4", dir, index: 0, signal: null });
+    assert.equal(written, 4, "the retry saved the whole clip");
+    assert.deepEqual(fs.readdirSync(dir), ["one.mp4"]);
+
+    const cdn = asked.filter((url) => url.includes("cdn.medal.tv"));
+    assert.deepEqual(cdn, [clipUrl, fresh], "the stale url was tried, then the fresh one — not the stale url twice");
+    // The fresh url came from a real ask, not the cache: the cache still holds the url that just 403'd.
+    assert.ok(asked.some((url) => url.includes("/clips/stale")), "the clip page was asked for a new signed url");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("two clips sharing a title get different names", () => {
   const used = new Set();
   const first = uniqueFileName("Best clip", used);

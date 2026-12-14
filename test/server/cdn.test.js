@@ -2,7 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listenerCount } from "node:events";
 
-import { DisallowedRedirectError, isAllowedVideoUrl, fetchRange, fetchVideo } from "../../src/cdn/client.js";
+import {
+  DisallowedRedirectError,
+  RangeMismatchError,
+  isAllowedVideoUrl,
+  fetchRange,
+  fetchVideo,
+} from "../../src/cdn/client.js";
 import { CDN_CONNECTIONS } from "../../src/config.js";
 
 test("only https cdn.medal.tv on the default port is allowed", () => {
@@ -30,7 +36,16 @@ test("only https cdn.medal.tv on the default port is allowed", () => {
 test("fetchRange leaves no abort listener behind on the caller's signal", async () => {
   const original = globalThis.fetch;
   const url = "https://cdn.medal.tv/mediac/abc.mp4?auth=x";
-  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), { status: 206 });
+  // A 206 has to state the window it is serving, or the downloader refuses the piece — so the
+  // stub echoes back whatever range was asked for.
+  globalThis.fetch = async (url, options) => {
+    const [start, end] = /bytes=(\d+)-(\d+)/.exec(options.headers.range).slice(1).map(Number);
+    const bytes = new Uint8Array(end - start + 1);
+    return new Response(bytes, {
+      status: 206,
+      headers: { "content-range": `bytes ${start}-${end}/${end + 1}` },
+    });
+  };
 
   // One signal for a whole batch is what the job's cancel button is. A save opens hundreds of
   // ranged requests against it, so a listener kept per piece means the job retains one for every
@@ -57,10 +72,14 @@ test("a piece cancelled while queued for a socket never fetches", async () => {
   });
 
   // Every holder hangs, so the pool is genuinely full and the ninth request is genuinely queued.
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (url, options) => {
     asked += 1;
+    const [start, end] = /bytes=(\d+)-(\d+)/.exec(options.headers.range).slice(1).map(Number);
     await held;
-    return new Response(new Uint8Array([1]), { status: 206 });
+    return new Response(new Uint8Array(end - start + 1), {
+      status: 206,
+      headers: { "content-range": `bytes ${start}-${end}/${end + 1}` },
+    });
   };
 
   try {
@@ -108,7 +127,7 @@ test("every redirect hop is released, whether it's followed or refused", async (
       // A 3xx with a body is unusual but legal, and it's the one that leaks.
       return new Response(body, { status: hop.status, headers: { location: hop.location } });
     }
-    return new Response(new Uint8Array([1]), { status: 206 });
+    return new Response(new Uint8Array([1]), { status: 206, headers: { "content-range": "bytes 0-0/2" } });
   };
 
   let response;
@@ -147,6 +166,145 @@ test("fetchRange releases a refused range's body", async () => {
     // A CDN that ignores Range answers 200; `fetchRange` reports that as "this file won't split".
     assert.equal(await fetchRange("https://cdn.medal.tv/a.mp4", 0, 9, new AbortController().signal), null);
     assert.equal(cancelled, true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+// ---- Range integrity -------------------------------------------------------
+//
+// Every test below is a way a CDN can answer a byte range wrongly and, before the checks existed,
+// have the result renamed into place and reported to the user as a saved clip. The dangerous ones
+// are the cases that *look* fine: a piece whose window is shifted still arrives with the right
+// number of bytes, so the byte-count check the writer does passes and the file is simply stitched
+// together out of order.
+
+/** A `fetch` that answers every range with `headers` and `body`, echoing nothing it wasn't told to. */
+function stubRange({ status = 206, headers = {}, body = new Uint8Array(10) }) {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(body, { status, headers });
+  return { restore: () => (globalThis.fetch = original) };
+}
+
+const rangeUrl = "https://cdn.medal.tv/mediac/range.mp4?auth=x";
+
+/** Runs `fetchRange` for bytes 10-19 of a 100-byte file against the given stub. */
+async function fetchPiece(stub) {
+  try {
+    return await fetchRange(rangeUrl, 10, 19, new AbortController().signal, { total: 100 });
+  } finally {
+    stub.restore();
+  }
+}
+
+test("a 206 with no content-range header is refused", async () => {
+  const stub = stubRange({ headers: { "content-length": "10" }, body: new Uint8Array(10) });
+  await assert.rejects(() => fetchPiece(stub), RangeMismatchError);
+});
+
+test("a malformed content-range is refused", async () => {
+  for (const header of [
+    "bytes 10-19/*", // a total the CDN won't state
+    "bytes */100", // the 416 form, which never belongs on a 206
+    "items 10-19/100", // not bytes
+    "bytes 10-19", // no total
+    "bytes 10 - 19/100", // spaces the spec doesn't allow
+    "",
+  ]) {
+    const stub = stubRange({ headers: { "content-range": header }, body: new Uint8Array(10) });
+    await assert.rejects(() => fetchPiece(stub), RangeMismatchError, `"${header}" must not be accepted`);
+  }
+});
+
+test("a piece whose window is shifted is refused even though its length is right", async () => {
+  // The one that produces a corrupt-but-successful file. Bytes 11-20 are exactly 10 bytes, so the
+  // writer's byte count is satisfied; only the header says they're the wrong ten.
+  const stub = stubRange({ headers: { "content-range": "bytes 11-20/100" }, body: new Uint8Array(10) });
+  await assert.rejects(() => fetchPiece(stub), /starts at 11/);
+});
+
+test("a piece that stops short of the window is refused", async () => {
+  const stub = stubRange({ headers: { "content-range": "bytes 10-18/100" }, body: new Uint8Array(9) });
+  await assert.rejects(() => fetchPiece(stub), /stops at 18/);
+});
+
+test("a piece whose stated total moved is refused", async () => {
+  // The file changed length under us, so every remaining piece boundary is now wrong.
+  const stub = stubRange({ headers: { "content-range": "bytes 10-19/96" }, body: new Uint8Array(10) });
+  await assert.rejects(() => fetchPiece(stub), /planned as 100 bytes but .* says 96/);
+});
+
+test("a range the CDN answered with the whole file is refused", async () => {
+  const stub = stubRange({ headers: { "content-range": "bytes 0-99/100" }, body: new Uint8Array(100) });
+  await assert.rejects(() => fetchPiece(stub), RangeMismatchError);
+});
+
+test("a 206 whose body is shorter than the window it claims is refused", async () => {
+  // The header is fine; the CDN just gave up a megabyte in. Stitching a short piece into the
+  // middle of a file moves every later piece up, which is a corrupt clip that counts as complete.
+  const stub = stubRange({
+    headers: { "content-range": "bytes 10-19/100", "content-length": "10" },
+    body: new Uint8Array(4),
+  });
+  await assert.rejects(() => fetchPiece(stub), /sent 4 of the 10 bytes asked for/);
+});
+
+test("a 206 whose body is longer than the window it claims is refused", async () => {
+  const stub = stubRange({
+    headers: { "content-range": "bytes 10-19/100", "content-length": "10" },
+    body: new Uint8Array(16),
+  });
+  await assert.rejects(() => fetchPiece(stub), /sent 16 bytes for a 10-byte piece/);
+});
+
+test("a content-length that disagrees with the window is refused before a byte is read", async () => {
+  const stub = stubRange({
+    headers: { "content-range": "bytes 10-19/100", "content-length": "4096" },
+    body: new Uint8Array(10),
+  });
+  await assert.rejects(() => fetchPiece(stub), /stated 4096/);
+});
+
+test("a 206 with no body is refused rather than read as a refusal to split", async () => {
+  // `null` from fetchRange means "this file won't split", which sends the clip down the
+  // single-stream path. A CDN that says 206 and sends nothing is a broken answer, not that.
+  const stub = stubRange({ headers: { "content-range": "bytes 10-19/100" }, body: null });
+  await assert.rejects(() => fetchPiece(stub), /carried no body/);
+});
+
+test("a 416 is an error, not a 'this file won't split' answer", async () => {
+  // 416 means the range is outside the file. Read as "won't split" it would let a download be
+  // planned from a size the CDN has just told us it doesn't have.
+  const stub = stubRange({ status: 416, headers: { "content-range": "bytes */100" }, body: null });
+  await assert.rejects(() => fetchPiece(stub), /416/);
+});
+
+test("a CDN that ignores Range is still reported as a refusal to split", async () => {
+  // The one non-206 that must keep answering `null`: it's the normal way a server says "no
+  // byte ranges here", and the single-stream path handles it.
+  const stub = stubRange({ status: 200, headers: { "content-length": "100" }, body: new Uint8Array(100) });
+  assert.equal(await fetchPiece(stub), null);
+});
+
+test("the last piece of a file is accepted at its short window", async () => {
+  // 90-99 of 100 is a full piece, but 95-99 is the normal shape of a file that doesn't divide
+  // evenly, and rejecting that would fail every multipart download.
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(new Uint8Array(5), { status: 206, headers: { "content-range": "bytes 95-99/100" } });
+  try {
+    assert.equal((await fetchRange(rangeUrl, 95, 99, new AbortController().signal, { total: 100 })).length, 5);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a piece is accepted when the caller has no expected total to check against", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(new Uint8Array(10), { status: 206, headers: { "content-range": "bytes 10-19/100" } });
+  try {
+    assert.equal((await fetchRange(rangeUrl, 10, 19, new AbortController().signal)).length, 10);
   } finally {
     globalThis.fetch = original;
   }
