@@ -563,8 +563,8 @@ test("a clip removed from the queue while the batch ran is ignored", () => {
 
 test("marking a link with no clip id does nothing", () => {
   const store = createQueueStore();
-  store.addClips([card("https://medal.tv/u/Minism")]);
-  assert.equal(store.markSaved("https://medal.tv/u/Minism", "x.mp4", "t"), null);
+  store.addClips([card("https://medal.tv/u/exampleuser")]);
+  assert.equal(store.markSaved("https://medal.tv/u/exampleuser", "x.mp4", "t"), null);
 });
 
 test("a saved clip can be queued again, and saving it a second time grows a second row", () => {
@@ -621,8 +621,8 @@ test("marking a clip that isn't in the queue is ignored", () => {
 
 test("marking a link with no clip id does nothing", () => {
   const store = createQueueStore();
-  store.addClips([card("https://medal.tv/u/Minism")]);
-  assert.equal(store.markFailed("https://medal.tv/u/Minism", "boom", "t"), 0);
+  store.addClips([card("https://medal.tv/u/exampleuser")]);
+  assert.equal(store.markFailed("https://medal.tv/u/exampleuser", "boom", "t"), 0);
 });
 
 test("saving a clip clears its failure mark", () => {

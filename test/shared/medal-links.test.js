@@ -53,8 +53,8 @@ test("profileNameFrom handles trailing paths, slashes and locales", () => {
   // and the browser version never fell back the way the server's did.
   assert.equal(profileNameFrom("https://medal.tv/u/foo/bar"), "foo");
   assert.equal(profileNameFrom("https://medal.tv/u/foo/"), "foo");
-  assert.equal(profileNameFrom("https://medal.tv/en/u/Minism"), "Minism");
-  assert.equal(profileNameFrom("https://medal.tv/zh-Hans/u/Minism"), "Minism");
+  assert.equal(profileNameFrom("https://medal.tv/en/u/exampleuser"), "exampleuser");
+  assert.equal(profileNameFrom("https://medal.tv/zh-Hans/u/exampleuser"), "exampleuser");
   assert.equal(profileNameFrom("https://medal.tv/u/Jo%C3%A3o"), "João");
   assert.equal(profileNameFrom("https://medal.tv/clips/abc"), "");
   assert.equal(profileNameFrom("https://medal.tv/u/"), "");

@@ -820,7 +820,7 @@ The links box's text, held by the server so a reload or a second tab finds it. L
 curl http://localhost:21475/draft
 {"text":""}
 
-curl -X PUT --data '{"text":"https://medal.tv/u/Minism\nhttps://medal.tv/clips/abc"}' \
+curl -X PUT --data '{"text":"https://medal.tv/u/exampleuser\nhttps://medal.tv/clips/abc"}' \
   http://localhost:21475/draft
 {"ok":true,"bytes":54}
 ```

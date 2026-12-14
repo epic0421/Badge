@@ -36,7 +36,7 @@ export function parseLinks(text) {
       continue;
     }
 
-    // Keyed by name, so "/u/Minism" and "/en/u/Minism" count as the same profile.
+    // Keyed by name, so "/u/exampleuser" and "/en/u/exampleuser" count as the same profile.
     const name = profileNameFrom(line);
     const key = name ? `profile:${name.toLowerCase()}` : clipKey(line);
     if (seen.has(key)) continue; // duplicate

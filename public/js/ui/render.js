@@ -232,7 +232,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * `fraction` is 0..1 for a determinate bar, the string "indeterminate" for a bar that slides on its
    * own (a phase with no known total), or null to hide it.
    *
-   * `caption` is the sentence the bar belongs to — "Reading @Minism… 312 clips so far", "Looking up
+   * `caption` is the sentence the bar belongs to — "Reading @exampleuser… 312 clips so far", "Looking up
    * links 40 of 210". It used to be dropped on the floor here, on the theory that the status
    * line above would say it; in practice the status line is a running commentary that a finished size
    * probe or a filter hint overwrites, which left a percentage with nothing to explain it. The caption

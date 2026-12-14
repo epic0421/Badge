@@ -1207,7 +1207,7 @@ async function onFetchClicked() {
     if (added) revealGrid();
     // "Added N" leads, because that's the thing the user did. Anything else goes after it as a
     // separate sentence rather than being crammed in with "·" separators, which read like one
-    // run-on figure ("Added 167 clips · @Minism: 167") and repeated the total back.
+    // run-on figure ("Added 167 clips · @exampleuser: 167") and repeated the total back.
     const summary = added
       ? `Added ${added} clip${added === 1 ? "" : "s"} to your queue.`
       : notes.length

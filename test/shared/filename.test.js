@@ -21,7 +21,7 @@ import { MAX_STEM_BYTES, utf8Bytes } from "../../shared/filename-limit.js";
 
 const CLIP = {
   game: "league of legends",
-  username: "Minism",
+  username: "exampleuser",
   title: "My  Clip!!",
   date: "2024-03-05T10:11:12Z",
 };
@@ -60,7 +60,7 @@ test("titleCase leaves the tail of a contraction alone", () => {
 test("buildFilename joins the parts and sanitises them", () => {
   const name = buildFilename(CLIP, DEFAULT_SETTINGS, "UTC");
   // Spaces become hyphens, disallowed characters are dropped, parts are joined with "_".
-  assert.equal(name, "League-Of-Legends_Minism_My-Clip_2024-03-05_10.11.12");
+  assert.equal(name, "League-Of-Legends_exampleuser_My-Clip_2024-03-05_10.11.12");
 });
 
 test("buildFilename falls back to the defaults when handed nothing", () => {
@@ -106,7 +106,7 @@ test("only the enabled parts appear, in the order given", () => {
 
 test("a part that is off is left out even when it sits in the order", () => {
   const name = buildFilename(CLIP, settings({ enabled: ["game", "title", "date"] }), "UTC");
-  assert.doesNotMatch(name, /Minism/);
+  assert.doesNotMatch(name, /exampleuser/);
   assert.doesNotMatch(name, /\d\d\.\d\d\.\d\d/);
   assert.equal(name, "League-Of-Legends_My-Clip_2024-03-05");
 });
@@ -120,7 +120,7 @@ test("an enabled part whose text is empty is skipped, not left as a bare separat
 test("every part can be moved to the front", () => {
   const leads = {
     game: "League-Of-Legends_",
-    username: "Minism_",
+    username: "exampleuser_",
     title: "My-Clip_",
     date: "2024-03-05_",
     time: "10.11.12_",
