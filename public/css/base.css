@@ -2,6 +2,10 @@
    custom properties, so this one has to load first. */
 
 :root {
+  /* Dark page, always — no light theme. Declared on the root so the UA paints the canvas,
+     scrollbars, form controls and selection in dark from the moment base.css applies; the matching
+     `<meta name="color-scheme">` in index.html covers the frames *before* this file lands. */
+  color-scheme: dark;
   /* Neutral greys — matching medal.tv's own zinc-based dark surfaces. */
   --bg: #121212;
   --surface: #1c1c1c;
@@ -38,6 +42,12 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; }
+
+/* Reserve the scrollbar's space whether or not a scrollbar is showing, so the content column never
+   changes width when the page grows past one viewport. Without it, the first paint lays out at the
+   full width and the moment the page gets tall enough to scroll, the column narrows by the scrollbar
+   and every wrapping paragraph re-flows — a visible jump a fraction of a second after load. */
+html { scrollbar-gutter: stable; }
 
 body {
   background: var(--bg);
