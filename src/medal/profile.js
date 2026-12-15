@@ -92,7 +92,7 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   const fetchPage = async (offset) => {
     // Never rejects *for a reason the walk can recover from*: a page that fails is reported as a
     // failure, so a speculative fetch the walk ends up not needing can't surface as an unhandled
-    // rejection. A cancellation is the exception — swallowing it here is what let a cancelled walk
+    // rejection. A cancellation is the exception — swallowing it here would let a cancelled walk
     // keep looping through its remaining speculative pages.
     try {
       const response = await apiGet(
@@ -120,10 +120,9 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   let nextOffset = 0;
 
   // A speculative page that rejects after the walk has already returned has nobody left to await
-  // it, which would be an unhandled rejection and take the process with it. That's a live risk the
-  // moment a page is allowed to reject at all — a cancelled walk abandons up to three of these in
-  // the window — so every one carries its own sink. The walk still sees the rejection it's waiting
-  // for, because this is the *second* handler on the promise, not a replacement for the first.
+  // it, which would be an unhandled rejection and take the process with it — so every one carries
+  // its own sink. The walk still sees the rejection it's waiting for, because this is the *second*
+  // handler on the promise, not a replacement for the first.
   const swallow = (promise) => {
     promise.catch(() => {});
     return promise;
@@ -258,8 +257,6 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
   const newest = await walkAndRelease(createSession(), userId, "DESC", {
     signal,
     onPage: (page) => {
-      // Only worth a second window once the profile has proved it's big: the walk needs a
-      // guest session of its own, and signing one up is the rate limited part.
       if (page.length === PAGE_SIZE && ++fullPages === SECOND_WINDOW_AFTER_PAGES) {
         oldestWalk = walkAndRelease(createSession(), userId, "ASC", {
           signal,
@@ -274,8 +271,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
       return covered;
     },
   });
-  // The browser gave up (reloaded and cancelled, or navigated away): hand back what
-  // we've read so far instead of walking on. Reported as `cancelled`, not a stop
+  // The browser gave up: hand back what we've read so far. Reported as `cancelled`, not a stop
   // reason, because it says nothing about whether the profile was fully read.
   if (newest.cancelled || signal?.aborted) {
     return { clips: sortNewest(clips), stopReason: "", cancelled: true };

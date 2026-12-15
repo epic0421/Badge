@@ -99,9 +99,7 @@ const videoUrls = createUrlCache();
  * Resolutions currently in flight, one promise per clip id.
  *
  * `produce` runs for the first caller and everyone who arrives while it's still running awaits
- * the same promise. It matters because the cache is only written when a page *comes back*: two
- * passes that overlap each pay the full ~285 KB for the same clip, and the overlap is normal — a
- * download retry can land on a clip the link job's walk is mid-way through.
+ * the same promise — otherwise two overlapping passes each pay the full ~285 KB for one clip.
  *
  * The entry is dropped the moment the resolution settles, so a later caller gets a fresh attempt
  * rather than a stale answer: a failure must not be remembered, and a success is already in the

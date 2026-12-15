@@ -5,9 +5,8 @@
 // pulling the video down.
 //
 // The request itself is `fetchVideo`, the one the download path uses, so a probe can't be bounced
-// off-host by a redirect. Probing with a bare `fetch` and `redirect: "follow"` meant a CDN that
-// answered with a 302 to somewhere else handed back *that* host's headers, and a size learned from
-// a host we'd refuse to download a clip from.
+// off-host by a redirect: a size learned from a host we'd refuse to download a clip from is worse
+// than no size at all.
 //
 // Probes deliberately skip the CDN socket pool: a one-byte request holds its socket for
 // milliseconds, and the fetch job runs them many-wide on purpose (see ../jobs/add-jobs.js).
@@ -25,10 +24,9 @@
 
 import { fetchVideo } from "./client.js";
 
-// The CDN occasionally kills a concurrent HTTP/2 probe stream ("NGHTTP2_INTERNAL_ERROR"),
-// and a swallowed failure would silently count that clip as 0 bytes and leave the queue
-// total short. Probes are one byte, so retrying is nearly free — two extra tries almost
-// always lands the size.
+// The CDN occasionally kills a concurrent HTTP/2 probe stream ("NGHTTP2_INTERNAL_ERROR"), and a
+// swallowed failure would silently count that clip as 0 bytes and leave the queue total short.
+// Probes are one byte, so retrying is nearly free.
 const PROBE_ATTEMPTS = 3;
 
 /**

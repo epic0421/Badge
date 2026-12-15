@@ -11,9 +11,8 @@
 // minute. Waiting that out is unacceptable, so a throttled guest is simply replaced — a newly
 // created guest is served immediately.
 //
-// Guests are the scarce resource (sign-up is rate limited too, but recovers in seconds, so
-// that endpoint does wait), so they're created one at a time and any spares sit in a pool that
-// every session draws from. Medal's guest tokens never expire, so the pool is kept in a file
+// Guests are the scarce resource, so they're created one at a time and any spares sit in a pool
+// that every session draws from. Medal's guest tokens never expire, so the pool is kept in a file
 // and reloaded after a restart.
 
 import { randomUUID } from "node:crypto";
@@ -29,8 +28,7 @@ export const API = "https://medal.tv/api";
 const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [500, 1500, 3000];
 
-// Sign-up is rate limited too, but recovers in seconds, so that endpoint does wait out a 429
-// instead of trading in its guest.
+// Sign-up is rate limited too, but recovers in seconds, so that endpoint waits out a 429.
 const SIGNUP_RETRY_STATUSES = new Set([...TRANSIENT_STATUSES, 429]);
 const SIGNUP_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
@@ -44,11 +42,9 @@ const MAX_GUEST_ROTATIONS = 20;
 /**
  * Resolves after `ms`, or as soon as `signal` aborts — whichever comes first.
  *
- * A retry delay is the longest thing a request does: the clip-page backoff runs to twelve seconds,
- * and sign-up waits go to thirty. A caller that gave up during one of those (a cancelled job, a tab
- * that went away) would otherwise sit through the whole wait and then pay for another request it no
- * longer wants. Resolving early is deliberate: the caller re-checks its own signal and stops, and a
- * sleep that can't be cut short is a cancellation that arrives up to half a minute late.
+ * Retry delays are the longest thing a request does — the clip-page backoff runs to twelve seconds
+ * and sign-up waits to thirty — so a caller that gave up must not sit through one and then pay for
+ * another request it no longer wants.
  */
 function sleep(ms, signal) {
   return new Promise((resolve) => {
@@ -68,10 +64,10 @@ function sleep(ms, signal) {
 /**
  * The signal one attempt should be made with: the caller's, the per-attempt timeout, or both.
  *
- * Both is the normal case, and it's the part that used to be wrong. The timeout is what stops a
- * half-dead Medal endpoint hanging the request forever; the caller's signal is what makes a
- * cancelled job stop paying for requests. Combining them with `AbortSignal.any` keeps both, and
- * `reason` survives, so a caller can still tell its own cancellation from a timeout.
+ * Both is the normal case. The timeout is what stops a half-dead Medal endpoint hanging the request
+ * forever; the caller's signal is what makes a cancelled job stop paying for requests. Combining
+ * them with `AbortSignal.any` keeps both, and `reason` survives, so a caller can still tell its own
+ * cancellation from a timeout.
  */
 function attemptSignal(callerSignal, timeoutMs) {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -108,12 +104,8 @@ function retryAfterSeconds(response) {
  * A `signal` in `options` is the caller's cancel button and is honoured throughout: it's wired
  * into every attempt alongside that attempt's own timeout, it's checked before each attempt and
  * before each backoff, and aborting it stops the loop rather than merely interrupting one fetch.
- *
- * That wiring is the whole point of this function's shape. The per-attempt timeout used to be the
- * only signal passed to `fetch`, which quietly replaced whatever the caller had asked for — so a
- * cancelled profile scrape kept making requests until each one timed out on its own, and a walk
- * that had already been told to stop spent its remaining retries (and its guest tokens) on work
- * nobody was waiting for.
+ * Passing only the per-attempt timeout would silently replace the caller's signal, and a cancelled
+ * scrape would keep making requests until each one timed out on its own.
  */
 export async function fetchWithRetry(url, options = {}) {
   const {
@@ -135,8 +127,7 @@ export async function fetchWithRetry(url, options = {}) {
       const response = await fetch(url, { ...init, signal: attemptSignal(signal, timeoutMs) });
       if (!retryStatuses.has(response.status) || attempt === retryDelays.length) return response;
 
-      // Ask the server how long, when it's willing to say: its window is fixed, so an early
-      // retry is a wasted request. Drained so the socket goes back to the pool.
+      // Honour `retry-after` when it's there; the response is drained so its socket returns to the pool.
       const asked = honorRetryAfter ? retryAfterSeconds(response) : null;
       await drainBody(response);
       if (signal?.aborted) throw abortError(signal);
@@ -157,10 +148,9 @@ export async function fetchWithRetry(url, options = {}) {
 /**
  * The caller's own cancellation, with the reason it gave.
  *
- * `AbortSignal.timeout`'s reason is a `TimeoutError`, and a caller that cancelled on purpose gets
- * a `DOMException` named `AbortError`; either way the message is empty, which is useless in a log
- * line and in the queue's failure column. Naming it here is what turns "This operation was aborted"
- * into something a person can read.
+ * `AbortSignal.timeout`'s reason is a `TimeoutError`, and a caller that cancelled on purpose gets a
+ * `DOMException` named `AbortError`; either way the message is empty, which is useless in a log line
+ * and in the queue's failure column.
  */
 function abortError(signal) {
   const reason = signal?.reason;
@@ -262,9 +252,8 @@ function persistPool() {
  * requests can't stampede the sign-up endpoint; whoever loses the race loops back and picks up the
  * guest the winner just added.
  *
- * `signal` is the caller's cancel button, and it is honoured *while waiting* — which matters more
- * here than anywhere else in this file, because a sign-up that has to wait out Medal's rate limit
- * sleeps for up to thirty seconds. A cancelled walk should leave the queue, not sit in it.
+ * `signal` is the caller's cancel button, honoured *while waiting* — a sign-up that has to wait out
+ * Medal's rate limit sleeps for up to thirty seconds, and a cancelled walk should leave the queue.
  */
 async function takeGuest(signal) {
   for (;;) {
@@ -360,11 +349,9 @@ function newGuest(session, signal) {
 }
 
 /**
- * Hands a session's guest back to the pool once its walk is done. Guests are good for roughly a
- * dozen requests and a walk usually stops with several left — a walk that meets the other window
- * early, or a profile that ends on a short page, leaves a half-spent guest behind. Recycling
- * those is what keeps back-to-back scrapes off the sign-up endpoint, which is the part that
- * actually throttles.
+ * Hands a session's guest back to the pool once its walk is done. A walk usually stops with several
+ * of its dozen requests left unused, and recycling those is what keeps back-to-back scrapes off the
+ * sign-up endpoint, which is the part that actually throttles.
  *
  * A guest that has spent its whole budget goes the other way. It looks like a spare and is
  * accepted by nothing; handing it back only moves the wall of 429s to whoever draws it next,
