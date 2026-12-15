@@ -137,7 +137,7 @@ test("the link walk joins a page already being fetched for the same clip", async
   const url = signed("abc", 3600);
   const { asked, restore } = stubClipPage(url, { delayMs: 20 });
   try {
-    // The walk and a one-off lookup overlap: `POST /resolve` and the link job walk the same
+    // The walk and a one-off lookup overlap: the link job and a download retry walk the same
     // rate-limited page, so the second of them should ride along for free.
     const [a, b] = await Promise.all([
       realVideoUrl("abc", { preferRedirect: false }),

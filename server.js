@@ -9,7 +9,6 @@
 import http from "node:http";
 import { createRoutes } from "./src/router.js";
 import { handleAdd, handleAddStatus, handleAddCancel } from "./src/routes/add.js";
-import { handleResolve } from "./src/routes/resolve.js";
 import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./src/routes/download.js";
 import { handleDraft, handleDraftStatus } from "./src/routes/draft.js";
 import { handleFilenameSettings, handleFilenameSettingsStatus } from "./src/routes/filename-settings.js";
@@ -114,7 +113,6 @@ const routes = createRoutes({
   handleAdd,
   handleAddStatus,
   handleAddCancel,
-  handleResolve,
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,

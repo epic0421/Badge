@@ -66,7 +66,6 @@ src/                     the server
 
   routes/                one file per endpoint — start here to follow a request
     add.js               POST/GET/DELETE /add (the whole fetch: profile, clips, urls and sizes, as a job)
-    resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
     queue.js             GET/POST/DELETE /queue (the queue and done list; changes by operation)
     draft.js             GET/PUT /draft (the links box's text, one string in memory)
@@ -98,7 +97,7 @@ src/                     the server
     clip.js              reads one clip's info (API first, then page fallback)
     clip-url.js          finds the real file for a clip Medal shows as login-only
     clip-html.js         pulls clip data out of a clip page (JSON-LD, then meta tags)
-    records.js           turns Medal's clip records into our clip shape (profile, resolve)
+    records.js           turns Medal's clip records into our clip shape
     profile.js           reads every clip on a medal.tv/u/<name> profile
     url-cache.js         remembers resolved urls until each one's own signature expires, and shares
                          a resolution already in flight for the same clip
