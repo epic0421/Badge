@@ -60,9 +60,8 @@ export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fe
     // not ours, and only one save runs at a time (they share the one CDN socket pool), so this
     // request is refused rather than started.
     //
-    // Watching the other batch from here would be a lie: the page would report "Saved N clips" from
-    // a batch that counts *that* one, while the clips the user actually ticked were never fetched.
-    // Report it as busy and let the user wait for the first one to finish.
+    // Watching the other batch from here would be a lie: the page would report "Saved N clips" from a
+    // batch that counts *that* one, while the clips the user actually ticked were never fetched.
     if (answer.status === 409) return view.busy();
     if (answer.message) return view.fail(answer.message);
     return view.follow(answer.value);
@@ -92,9 +91,8 @@ export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fe
     // 404 is the documented answer to "is anything running?" when nothing is, and a page that can't
     // reach the server at all falls back to an idle load rather than an error — the batch, if there
     // is one, is still running and the next load will find it again.
-    // `idle` is the server's ordinary "nothing is running" answer to a question that named no job.
-    // A `404` here is a page that named a job which has been forgotten — also idle, since those
-    // clips aren't the ones this tab asked for.
+    // A `404` that names a job the server has forgotten is also idle: those clips aren't the ones this
+    // tab asked for.
     if (!answer || answer.notFound || answer.value?.idle) return view.idle();
     if (answer.message) return view.fail(answer.message);
     return view.follow(answer.value);
@@ -131,8 +129,7 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
    *
    * The Cancel button is live the instant the start request goes out, but the id only exists once the
    * server answers — so a fast click arrives with nothing to name. Rather than dropping it, remember
-   * it and send the stop the moment `follow` learns the id. Without this, a Cancel pressed during the
-   * round trip did nothing at all and the batch ran on.
+   * it and send the stop the moment `follow` learns the id.
    */
   let cancelRequested = false;
 
@@ -242,9 +239,6 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
        * the only thing that settles the promise the caller is awaiting. Stopping the poll here instead
        * leaves the page locked around a bar that will never move, because under polling nothing else
        * ever tells it the batch ended.
-       *
-       * Called before the batch has an id (a Cancel during the start request), it records the intent
-       * and lets `follow` send the stop the moment the id exists, rather than doing nothing.
        */
       cancel: async () => {
         if (!poll) {
@@ -313,9 +307,8 @@ function counts(snapshot) {
  * them keeps the line from flickering as clips start and stop.
  *
  * `file`, not `name`: a clip that has just started carries both the raw title (`name`) and the saved
- * filename (`file`, always ending `.mp4`), but one that's reporting bytes carries only `file`.
- * Preferring the title therefore makes the caption change the moment bytes start flowing — the
- * filename is what the clip is actually saved as, and it's the one field present on every entry.
+ * filename (`file`, always ending `.mp4`), but one reporting bytes carries only `file` — so preferring
+ * the title makes the caption change the moment bytes start flowing.
  *
  * The byte clause is printed only when the CDN has answered with a size. A clip that has just started
  * has no `total` yet, and "0 B of 0 B" is a worse guess than saying nothing.
@@ -333,11 +326,10 @@ export function progressLabel(finished, total, active) {
  *
  * Everything else — the url, the size, and the fields a file's name is built from — is read back from
  * the server's queue, which already holds a copy of this grid. That's what lets a save be started by a
- * tab that never held the clips, and what keeps a batch's naming out of the page's hands entirely: the
- * server builds each name when the batch starts, from the settings it stores (see `createJob` in
- * src/jobs/download-jobs.js), so a save that outlives its tab is named by the template the user
- * pressed Download with rather than by a page that has gone away. The page's preview and that writer
- * are the same code, in shared/filename.js.
+ * tab that never held the clips, and keeps naming out of the page's hands: the server builds each name
+ * when the batch starts, from the settings it stores (see `createJob` in src/jobs/download-jobs.js), so
+ * a save that outlives its tab is named by the template the user pressed Download with. The page's
+ * preview and that writer are the same code, in shared/filename.js.
  *
  * Order is kept, because the batch numbers its clips by position and the page matches a row to its own
  * byte count by that number.
@@ -372,8 +364,8 @@ export function clipFromCard(card) {
     sizeBytes: card.size ?? 0,
     // A batch's cards carry their position in the batch, which is also the key the snapshot's
     // `active` list uses. Carrying it across is what lets a row show its own byte count: the page
-    // can only match "clip 7 is at 40%" to a clip if the clip knows it is number 7. A stored
-    // stored card has no index, and gets no field.
+    // can only match "clip 7 is at 40%" to a clip if the clip knows it is number 7. A stored card
+    // has no index, and gets no field.
     ...(Number.isInteger(card.index) ? { index: card.index } : {}),
     // A card that came back with a size has already been asked; a card with none is still open, which
     // is what keeps the summary's "+" meaning something real rather than being permanently on.

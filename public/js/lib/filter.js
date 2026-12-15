@@ -1,8 +1,6 @@
 // @ts-check
-// Title matching for the queue's filter box.
-//
-// Split out from ui.js purely so the rules can be tested without a DOM — the rest of the filter
-// (rendering, paging) is all presentation.
+// Title matching for the queue's filter box. Split out from ui.js so the rules can be tested without
+// a DOM — the rest of the filter (rendering, paging) is all presentation.
 
 /**
  * The typed filter, split into the words that all have to appear. Empty input means no filter,

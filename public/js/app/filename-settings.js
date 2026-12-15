@@ -1,17 +1,13 @@
 // @ts-check
 // The filename template, as the server holds it.
 //
-// The panel used to own this: `lib/filename.js` kept the order, the enabled parts and the date format
-// in module state backed by `localStorage`, and every write persisted itself. That was fine while the
-// page also built the names, and stopped being fine the moment the batch did — a save runs on the
-// server's clock and can finish with every tab closed, so the thing that decides what the files are
-// called has to be somewhere that's still there.
+// The server holds one settings object (see ../../../src/settings/filename-settings.js), and this is
+// the page's half of it: read it at boot, send changes on a debounce, and — the part a
+// `localStorage` version never had to get right — put the panel back when the server says no. A save
+// runs on the server's clock and can finish with every tab closed, so the thing that decides what the
+// files are called has to be somewhere that's still there.
 //
-// So the server holds one settings object (see ../../../src/settings/filename-settings.js), and this
-// is the page's half of it: read it at boot, send changes on a debounce, and — the part a
-// `localStorage` version never had to get right — put the panel back when the server says no.
-//
-// The last one is the whole design. A panel that showed a name the server refused to store is worse
+// That last part is the whole design. A panel that showed a name the server refused to store is worse
 // than a panel that visibly failed: the user would press Download and get files named by settings they
 // can see are not the ones on screen. So `known` is the last thing the server agreed to, every write
 // sends a whole object (never a patch), and a failure re-adopts `known` rather than leaving the tiles
@@ -37,8 +33,7 @@ const DEBOUNCE_MS = 300;
 /**
  * The `localStorage` key the settings lived under before they moved to the server.
  *
- * Exported so the page can delete it after the one-time migration (see `migrate` below). Nothing reads
- * it any more except that migration.
+ * Exported so the page can delete it after the one-time migration (see `migrate` below).
  */
 export const LEGACY_STORAGE_KEY = "medal.filenameParts";
 
@@ -267,8 +262,7 @@ export function createFilenameSettingsSync({
    *
    * "Nothing stored" and "the defaults" are the same answer from the route's point of view, and
    * indistinguishable from the page's — which is fine, because a server holding the defaults is a
-   * server with nothing worth keeping, and uploading over it is exactly the migration we want. So this
-   * is really "did the first read happen, and did it look like nobody had set this yet".
+   * server with nothing worth keeping, and uploading over it is exactly the migration we want.
    */
   function hasStoredSettings() {
     return loaded && !same(known, DEFAULT_SETTINGS);

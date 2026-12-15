@@ -2,19 +2,17 @@
 // Asking the server how one of its jobs is going, on a timer, until it says the job is over.
 //
 // Both long-running jobs — a save and a profile read — run on the server's clock (see
-// src/jobs/job-store.js), so the page is only ever a *viewer* of them. This is the viewing: fetch a
-// snapshot, hand it to the caller, repeat, stop when the snapshot says there's nothing left to watch.
+// src/jobs/job-store.js), so the page is only ever a *viewer* of them: fetch a snapshot, hand it to
+// the caller, repeat, stop when the snapshot says there's nothing left to watch.
 //
 // Polling rather than a pushed stream is a deliberate choice, and the reason is Firefox. A page is
 // capped at six connections per server, so a stream per tab starves ordinary requests; and worse,
 // Firefox delays a *backgrounded* tab's request for a long-lived stream by multiples of a second
 // (measured at 3s, 6.6s and 20s, against 1–2ms in the foreground), so with eight tabs open only the
-// two that happened to be foregrounded would draw anything at all.
-//
-// A snapshot is an ordinary short request — Firefox serves those from a background tab in a couple of
-// milliseconds — and a poll that gets delayed or dropped costs nothing, because the next one is a
-// complete answer on its own. There is no state in the pipe to lose, so there is nothing to elect,
-// relay, or reconnect.
+// two that happened to be foregrounded would draw anything at all. A snapshot is an ordinary short
+// request — Firefox serves those from a background tab in a couple of milliseconds — and a poll that
+// gets delayed or dropped costs nothing, because the next one is a complete answer on its own. There
+// is no state in the pipe to lose, so there is nothing to elect, relay, or reconnect.
 //
 // What that costs is latency and bytes: progress moves at the poll interval rather than instantly,
 // and a page re-asks for the clips it's missing rather than being sent only the ones that just
@@ -44,8 +42,6 @@ export const POLL_INTERVAL_MS = 1_500;
 export const MAX_FAILURES = 8;
 
 /**
- * Starts polling `path` and calls `onSnapshot(snapshot)` for every answer.
- *
  * `path` names the job by id when one is known, or is bare to ask about whichever job of that kind
  * is running. `seen` is optional and only meaningful for a job that streams a growing list: it's
  * asked for before each request, and whatever it returns is sent as `?seen=`, which is how the
@@ -136,8 +132,7 @@ export function createJobPoll({
     if (stopped) return;
 
     // `notFound` is the server saying it has no such job; `null` is a request that got no answer at
-    // all, and a message is the server refusing. Only the first is a clean end — the others are
-    // worth another try, because the job is on the server's clock and is probably fine.
+    // all, and a message is the server refusing. Only the first is a clean end.
     if (answer?.notFound) return finish({ status: "gone" });
     const snapshot = answer?.value;
     if (snapshot) {

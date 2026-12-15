@@ -9,10 +9,9 @@
 // The name itself is built by shared/filename.js, the same module the batch uses, so the preview is
 // the name rather than an approximation of it.
 //
-// It used to be a row of draggable tiles in an "Advanced" panel that lived in the page's flow. Two
-// things changed: a tile you drag is the one control a keyboard and a thumb are both bad at, so the
-// parts are rows with a tick box and two move buttons; and a template is something you set once and
-// forget, so it lives in a dialog that's closed until you ask for it.
+// The parts are rows with a tick box and two move buttons rather than draggable tiles, because a tile
+// you drag is the one control a keyboard and a thumb are both bad at; and the whole thing lives in a
+// dialog that's closed until you ask for it, because a template is set once and forgotten.
 
 import {
   DATE_FORMATS,
@@ -40,7 +39,7 @@ const savedNote = document.getElementById("drawer-saved");
  */
 let settings = null;
 
-// Locked while a bulk save runs, so names can't change mid-download.
+// Locked while a bulk save runs.
 let locked = false;
 
 // The clip the preview is built from lives in shared/boot-state.js, so the server can paint the
@@ -66,7 +65,7 @@ function loadInstantDate() {
     const content = meta?.getAttribute("content");
     const parsed = content ? new Date(content) : null;
     // A page served without a boot state ships the meta empty; a malformed value should not poison
-    // the preview. Either way the caller falls back to the clock, which is the old behaviour.
+    // the preview. Either way the caller falls back to the clock.
     loadInstant = parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
   }
   return loadInstant;
@@ -205,9 +204,7 @@ formatSelect.onchange = () => {
   if (next) settings.change(next);
 };
 resetButton.onclick = () => {
-  // Straight away rather than on the debounce: a reset that waited would leave a window in which a
-  // reload — or a second tab — still found the old template, and a panel that had just been reset
-  // refilling itself reads as the button having failed.
+  // Immediate rather than debounced — see `set` in ../app/filename-settings.js.
   void settings.set({ ...DEFAULT_SETTINGS, order: [...DEFAULT_ORDER], enabled: [...DEFAULT_ORDER] });
 };
 

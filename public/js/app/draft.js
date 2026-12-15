@@ -8,9 +8,7 @@
 // It used to live in `localStorage`, and moving it costs a round trip per pause in typing. That's the
 // trade, and it buys the two things web storage couldn't: a second *browser* pointed at the same
 // server sees the same text, and the text is where the server can tell a user what it holds. It also
-// removes the case `localStorage` got wrong — a draft that outlived the server it was meant for, so a
-// machine that had moved its downloads folder found a box full of links to clips it could no longer
-// write where it wanted them.
+// removes the case `localStorage` got wrong — a draft that outlived the server it was meant for.
 //
 // Writes are debounced, so a paste costs one request rather than one per line. The last edit before a
 // reload is the one a debounce loses, so `pagehide` sends it again with `keepalive`.
@@ -197,10 +195,8 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    *
    * A request started from `pagehide` is only finished by the browser if it's small — the keepalive
    * budget is 64 KiB per origin, and the browser *fails* (not downgrades) a request over it. A draft
-   * is a paste, so it can be near the cap; over the budget the flag is left off, which means the
-   * browser may drop it, and that's the better of the two failures: a dropped write loses the last
-   * few seconds of typing, while a request the browser refuses outright is a request that never had a
-   * chance either way.
+   * can be near the cap, so over the budget the flag is left off: a dropped write loses the last few
+   * seconds of typing, which beats a request the browser refuses outright.
    */
   async function flushOnLeave() {
     if (timer !== null) {
@@ -208,7 +204,6 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       timer = null;
     }
     const text = box?.value ?? "";
-    // Nothing outstanding, or nothing the server doesn't already have: don't spend a request.
     if (text === known && !inFlight) return;
     if (utf8Bytes(text) > MAX_DRAFT_BYTES) return;
     await requestJson(fetchImpl, "/draft", {

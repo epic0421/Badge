@@ -1,19 +1,12 @@
 // The wiring: the page's controls, and the two long-running jobs they start.
 //
-// The two jobs themselves live in app/fetch-flow.js and app/save-flow.js. What's left here is the
-// page: the controls both flows share, the queue's link to the server, the settings drawer, and
-// the moment-to-moment question of who currently owns the list.
+// The jobs themselves live in app/fetch-flow.js and app/save-flow.js. Both are built by a factory and
+// handed the page's controls as collaborators, the same way app/queue.js's write scheduler does — which
+// is what lets either half be driven from a test with no DOM.
 //
-// Both flows are built by a factory and handed the page's controls as collaborators, the same way
-// app/queue.js's write scheduler does. That's what lets either half be driven from a test with
-// no DOM, and it keeps the page's own state (the tab bridge, the buttons, the links box) in one place
-// instead of duplicated across both flows.
-//
-// What they are *not* handed is a callback per control. The handful of page-wide flags everything
-// keys off — a fetch running, a save running — live in one observable (`lib/store.js`) that each flow
-// writes and this file watches. The subscriber below is the only thing that turns those flags into
-// buttons, so a flow never has to know what a control is, and the two flows no longer need to reach
-// each other at all.
+// What they are *not* handed is a callback per control. The page-wide flags everything keys off (a fetch
+// running, a save running) live in one observable (`lib/store.js`) that each flow writes and this file
+// watches; the subscriber below is the only thing that turns those flags into buttons.
 
 import { state } from "./app/state.js";
 import { createStore } from "./lib/store.js";
@@ -28,11 +21,9 @@ import { createSettingsDrawer } from "./ui/settings-drawer.js";
 import { initFilenamePanel, setFilenameLock, markFilenameSaved, templateExample } from "./ui/filename-panel.js";
 import { linkRows } from "../../shared/boot-state.js";
 
-// The page's controls, found once by the renderer. `createRenderer` owns the element handles, the row
-// map, the two page counters and the filter — all of which used to be module state that importing the
-// file created. It's handed `state` rather than a clip list because the lists are replaced wholesale
-// (a re-read, a clear), and a renderer holding a snapshot of them would be drawing last week's
-// queue.
+// `createRenderer` owns the element handles, the row map, the two page counters and the filter. It's
+// handed `state` rather than a clip list because the lists are replaced wholesale (a re-read, a clear),
+// and a renderer holding a snapshot of them would be drawing last week's queue.
 const renderer = createRenderer({ state });
 
 const {
@@ -65,8 +56,7 @@ const {
 
 const { linksBox, addButton, downloadButton, clearTextButton, cancelFetchButton, selectAll, templateEditButton } = elements;
 
-// The drawer's own elements. They're not the renderer's: nothing in ui/render.js draws inside the
-// dialog, and a renderer that held handles to both was a renderer with two jobs.
+// The drawer's own elements, not the renderer's: nothing in ui/render.js draws inside the dialog.
 const settingsDrawer = createSettingsDrawer({
   drawer: document.getElementById("settings-drawer"),
   backdrop: document.getElementById("drawer-backdrop"),
@@ -78,9 +68,8 @@ const settingsDrawer = createSettingsDrawer({
 /**
  * The clips a save would take: the ones on the queue the user has left ticked.
  *
- * This is the list `startSave` sends, and the count the summary and the button show, so all three
- * agree on what "Download" means. A clip that has been saved isn't in it, because a saved clip isn't
- * on the queue any more — getting one back is "Download again" on the done list, which puts it here.
+ * `startSave` sends this list and the summary and button show its count, so all three agree on what
+ * "Download" means. A saved clip isn't in it — it's off the queue until "Download again" puts it back.
  */
 const selectedClips = () => state.clips.filter((clip) => clip.selected !== false);
 
@@ -91,17 +80,16 @@ const failedClips = () => state.clips.filter((clip) => clip.failed === true);
 //
 // Three booleans decide almost everything the controls do. They live here, in one observable, because
 // each has exactly one writer (a flow) and several readers (the sync helpers below, the write
-// scheduler, the leave prompt) — and the alternative was a getter and a re-sync callback threaded
-// through both factories, which is how the two flows ended up needing each other at construction.
+// scheduler, the leave handler).
 //
 // `busy` is deliberately *not* stored. It's the same question as "is a save holding the list frozen",
 // and a flag that's always derivable from another is a flag that eventually disagrees with it.
 //
-// `fetching` and `addRunning` are the two halves of "is a fetch going", and they're kept apart because
-// the controls want different answers. `fetching` means clips are still arriving, which is the only
-// thing that makes a Download press or a new paste unsafe. `addRunning` means there's a fetch to stop,
-// which is what the bar's Cancel is for — and a fetch that's only measuring files is still a fetch the
-// user can stop, even though nothing about it makes a Download press unsafe.
+// `fetching` and `addRunning` are the two halves of "is a fetch going", kept apart because the controls
+// want different answers. `fetching` means clips are still arriving, which is the only thing that makes
+// a Download press or a new paste unsafe. `addRunning` means there's a fetch to stop, which is what the
+// bar's Cancel is for — a fetch that's only measuring files is still stoppable, even though nothing
+// about it makes a Download press unsafe.
 const store = createStore({
   fetching: false,
   saving: false,
@@ -113,8 +101,7 @@ const store = createStore({
 // Both live on the server, one per instance (see ../../../src/queue/store.js and
 // ../../../src/routes/draft.js). That's what makes a reload, a duplicated tab, and a tab opened hours
 // later all draw the same queue and show the same typed text without anything being copied between
-// them — and it's what lets the page be a renderer of server state rather than the one place either
-// can be lost.
+// them.
 //
 // The queue is changed by *operations* — add these clips, tick these, record these sizes, put this
 // saved clip back — and never by a page handing over a whole queue, so a tab whose view is a minute
@@ -129,13 +116,10 @@ const tabBridge = createTabBridge({
   // A sibling changed the queue. Re-read it rather than trying to apply their change here: two tabs
   // inventing the same merge is how the two of them drift apart.
   onQueue: () => adoptStoredQueue(),
-  // A sibling emptied the queue. Two things, in this order: stop drawing the jobs this tab was
-  // following, then empty the grid the clear just took away.
-  //
-  // The grid is emptied rather than re-read. `adoptStoredQueue` deliberately declines to replace a
-  // queue while a fetch owns it, and a tab mid-read is exactly the tab whose clips a clear removes —
-  // so re-reading left a thousand deleted clips on the screen of the tab that was fetching them. A
-  // clear is the one queue change whose answer is already known.
+  // A sibling emptied the queue. In this order: stop drawing the jobs this tab was following, then
+  // empty the grid the clear took away. The grid is emptied rather than re-read: `adoptStoredQueue`
+  // deliberately declines to replace a queue while a fetch owns it, and a tab mid-read is exactly the
+  // tab whose clips a clear removes. A clear is the one queue change whose answer is already known.
   onQueueCleared: () => {
     fetchFlow.onQueueCleared();
     emptyQueueInView();
@@ -144,14 +128,13 @@ const tabBridge = createTabBridge({
   // a box the user is typing in is not overwritten, however the change arrived.
   onDraft: () => draft.adopt(),
   // A sibling changed the filename template. Unlike the links box there's nothing to protect here: the
-  // drawer is a renderer of the server's settings and has no half-finished edit of its own, so this
-  // tab just re-reads and repaints.
+  // drawer is a renderer of the server's settings and has no half-finished edit of its own.
   onFilename: () => void filenameSettings.adopt(),
 });
 
 // When the writes happen, and what happens when the server refuses one, lives in app/queue.js
-// beside the writes it drives. It takes its collaborators here, which is the only place the page's own
-// state (the tab bridge, the status line, whether a save owns the list) is visible to it.
+// beside the writes it drives. It takes its collaborators here, the only place the page's own state
+// is visible to it.
 const grid = createQueueSync({
   announce: () => tabBridge.announceQueue(),
   setStatus: reportWriteFailure,
@@ -173,7 +156,7 @@ function reportWriteFailure(message) {
 }
 
 // The links box's text, same arrangement: the debounce, the byte cap and the rule about not
-// overwriting a box the user is in all live in app/draft.js, and this is where the box itself is.
+// overwriting a box the user is in all live in app/draft.js.
 const draft = createDraftSync({
   box: linksBox,
   announce: () => tabBridge.announceDraft(),
@@ -192,8 +175,7 @@ const draft = createDraftSync({
 
 // The filename template, same arrangement: the read, the debounced write, and the rule about putting
 // the drawer back when the server refuses all live in app/filename-settings.js. The drawer's section
-// (ui/filename-panel.js) is handed this sync at boot and repaints whenever `onChanged` fires — which
-// is boot, a sibling tab's change, or a write the server sent back.
+// (ui/filename-panel.js) repaints whenever `onChanged` fires.
 const filenameSettings = createFilenameSettingsSync({
   announce: () => tabBridge.announceFilename(),
   onChanged: () => {
@@ -213,8 +195,7 @@ const filenameSettings = createFilenameSettingsSync({
   },
 });
 
-// Painted once from the defaults before anything is read. The markup is already in the default state,
-// so this costs nothing visible; what it buys is that the section is wired to the sync — and so
+// Painted once from the defaults before anything is read, so the section is wired to the sync — and so
 // `setFilenameLock` has something to repaint — from the first frame rather than from whenever the
 // first `GET` lands.
 initFilenamePanel(filenameSettings);
@@ -222,7 +203,7 @@ initFilenamePanel(filenameSettings);
 // The renderer reports *what changed*; this decides which operation that is. Only three of the
 // renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
 // Everything else it reports (a re-render, a filter, a re-read) is the page reacting to the server,
-// and sending anything back for those is how a stale tab used to overwrite a newer one.
+// and sending anything back for those lets a stale tab overwrite a newer one.
 onQueueChange((kind, changed) => {
   if (kind === "selection") grid.persistSelection(changed ?? []);
   else if (kind === "remove") grid.removeClip(changed);
@@ -254,10 +235,8 @@ async function adoptStoredQueue() {
 }
 
 /**
- * Lays the server's cards over both lists, keeping the clip objects the page already has.
- *
- * The merge itself lives in app/queue.js beside the queue's other rules; this is the page's half,
- * which is only about deciding *when* the queue may be replaced.
+ * Lays the server's cards over both lists, keeping the clip objects the page already has. The merge
+ * itself lives in app/queue.js beside the queue's other rules.
  */
 function adoptStoredLists(lists) {
   const merged = mergeStoredLists(state.clips, state.done, lists);
@@ -270,15 +249,13 @@ function adoptStoredLists(lists) {
 // Everything "Fetch clips" starts is in app/fetch-flow.js; everything "Download" starts (a batch, its
 // progress bar, and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
-// They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`, and
-// because each was built from the other's name they had to be wired with lazy arrows that were only safe
-// to call later. Now each publishes its own flag and reads the other's from the store, so they're built
-// in either order and nothing is deferred. A save no longer asks the fetch for anything at all: the grid
-// it hands back is swept by `adoptStoredQueue`, which is the page's business rather than either flow's.
+// They don't need each other: each publishes its own flag and reads the other's from the store, so they
+// can be built in either order and nothing has to be deferred. A save doesn't ask the fetch for
+// anything — the grid it hands back is swept by `adoptStoredQueue`, which is the page's business.
 //
 // The render controls go across as one `ui` object rather than a dozen loose arguments: they're all
-// exports of ../ui/render.js, they always travel together, and bundling them is what keeps each
-// factory's signature a handful of named collaborators instead of a wall.
+// exports of ../ui/render.js, they always travel together, and bundling them keeps each factory's
+// signature a handful of named collaborators instead of a wall.
 const ui = {
   setStatus,
   setProgress,
@@ -306,7 +283,7 @@ const save = createSaveFlow({
 });
 
 // A failed clip stays in the queue, so the row's "try again" is a batch that takes just that clip —
-// the same thing "Retry N failed" does for the whole set. Registered after the save flow exists
+// the same thing "Retry N failed" does for the whole set. Registered here rather than in the flow
 // because the renderer owns the button and the flow owns the batch.
 onRetryDownload((clip) => void save.startSave([clip]));
 
@@ -325,7 +302,7 @@ store.subscribe(({ fetching, saving, addRunning }) => {
   setFetching(fetching);
   // Only a save locks the file-name section, because only a save reads the name while it runs: a batch
   // builds every file name up front, so changing it mid-download would leave the files on disk with
-  // names the drawer no longer shows. A fetch doesn't read the name at all.
+  // names the drawer no longer shows.
   setFilenameLock(saving);
   syncFetchButton(addRunning);
 });
@@ -344,12 +321,10 @@ store.subscribe(({ fetching, saving, addRunning }) => {
 function syncFetchButton(addRunning = store.get("addRunning")) {
   const fetching = store.get("fetching");
   const running = fetching || store.get("saving");
-  // The whole add side freezes while clips are arriving, and the box is frozen rather than merely
-  // greyed so a caret can't land in it mid-fetch: a paste aimed at a grid that's still being written is
-  // the one thing a fetch can't use.
+  // The box is frozen rather than merely greyed so a caret can't land in it mid-fetch: a paste aimed at
+  // a grid that's still being written is the one thing a fetch can't use.
   addButton.disabled = running || linksBox.value.trim() === "";
-  // "Clear text" has nothing to clear when the box is already blank, so it's disabled then too — the
-  // same rule the Add button uses, so the two can't disagree about whether there's anything to act on.
+  // Same rule as the Add button, so the two can't disagree about whether there's anything to act on.
   clearTextButton.disabled = running || linksBox.value.trim() === "";
   linksBox.disabled = fetching;
   // A disabled control is a mystery when the screen never states the reason, and this lock is the one
@@ -382,14 +357,12 @@ function syncFetchButton(addRunning = store.get("addRunning")) {
  */
 function onClearTextClicked() {
   void draft.setText("");
-  // The box grew to fit the links that were just cleared; without this it stays at that height.
   autoGrowLinks();
   setStatus("Cleared the links box.");
   syncFetchButton();
 }
 
-/** Empties the queue and the record of what this server has saved, leaving the links box untouched. */
-// True while a clear is in flight. The handler waits on the server, so without this a second click
+// True while a clear is in flight: the handler waits on the server, so without this a second click
 // during that gap would fire a second DELETE and announce a clear the first one hasn't settled.
 let clearInFlight = false;
 
@@ -412,11 +385,9 @@ async function onClearQueueClicked() {
  * re-reading the queue: `adoptStoredQueue` deliberately declines to replace a grid a fetch owns, and
  * the tab most likely to be mid-fetch is the tab whose clips this clear is removing.
  *
- * The queue only. "Done this session" is the record of what this server actually wrote to disk, and
- * emptying the queue throws away work in progress, not the history of work that finished — so the
- * record outlives the list it came from, and "Download again" still works afterwards. The files stay
- * on disk either way; this forgets the queue, not the downloads. The links box is left alone too —
- * that's "Clear text".
+ * The queue only. "Done this session" is the record of what this server actually wrote to disk, so it
+ * outlives the list it came from and "Download again" still works afterwards; the files on disk stay
+ * either way. The links box is left alone too — that's "Clear text".
  */
 function emptyQueueInView() {
   state.clips = [];
@@ -424,8 +395,7 @@ function emptyQueueInView() {
   // would put them back on the server's queue.
   grid.stopPending();
   // Which is also what makes "your queue isn't saved yet" false: the writes it was complaining about
-  // have been dropped rather than left waiting. A re-read used to clear this banner for a sibling;
-  // a clear is the one case where the answer is already known.
+  // have been dropped rather than left waiting.
   resolveProblem("writes");
   // A filter that was matching 900 clips matches nothing now, and a page 40 of a list that no longer
   // exists is a blank screen rather than the "your queue is empty" card.
@@ -444,15 +414,13 @@ async function doClearQueue() {
   // about the clear, which is what keeps the two tabs' behaviour identical.
   fetchFlow.onQueueCleared();
   emptyQueueInView();
-  // The queue is the browser's, not this tab's, so clearing it clears it for every tab — which
-  // is what the button says it does. The announcement is what makes the others empty themselves
-  // immediately rather than on their next load.
+  // The queue is the browser's, not this tab's, so the announcement is what makes the other tabs empty
+  // themselves immediately rather than on their next load.
   //
   // "queue-cleared" rather than the ordinary "queue" announcement, because a sibling can't answer a
   // clear by re-reading: a tab mid-fetch deliberately declines to adopt a queue while the fetch is
   // going, so it would ignore the message and then draw the clips its own next snapshot hands it. A
-  // clear is the one queue change a tab has to *act* on, and this is the only way a tab that didn't
-  // press the button learns that the grid its fetch was writing into is gone.
+  // clear is the one queue change a tab has to *act* on.
   //
   // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
   // would have a sibling empty a queue the server hasn't cleared yet, and if the clear fails outright
@@ -467,10 +435,9 @@ async function doClearQueue() {
  *
  * "Download again" is an `add`: it copies the clip back onto the queue, so the next Download press
  * takes it with whatever else is waiting, and leaves the row on the list — the row is the record of a
- * save that already happened, and asking for another copy doesn't undo it. There's no separate retry
- * path because there was never a separate retry list. "remove" takes just that row out of the record —
- * the file stays on disk, and any other row the same clip holds stays too, because the user deleted the
- * row they were looking at, not every copy of the clip.
+ * save that already happened, and asking for another copy doesn't undo it. "remove" takes just that row
+ * out of the record — the file stays on disk, and any other row the same clip holds stays too, because
+ * the user deleted the row they were looking at, not every copy of the clip.
  *
  * Both go through the write scheduler rather than fetching directly, so they're ordered against the
  * adds and removes already owed: a "Download again" followed by a remove has to reach the server that
@@ -495,8 +462,7 @@ onDoneAction((kind, clip) => {
  * part of this.
  *
  * The page drops its own copy first so the click answers immediately, then writes and re-reads — the
- * same order "Clear queue" uses. The scheduler announces the change to the other tabs as it lands, so
- * they empty their records too rather than on their next load.
+ * same order "Clear queue" uses. The scheduler announces the change to the other tabs as it lands.
  */
 onClearDone(async () => {
   const count = state.done.length;
@@ -521,9 +487,9 @@ onClearDone(async () => {
 // ---- the bulk bar and the finished card ----
 
 /**
- * "Retry N failed" is pressing Download over the failed clips, which is what the app has always meant
- * by retry: a failed clip never left the queue, so a batch that takes exactly those clips is the
- * whole of it. There's no separate endpoint because there's no separate list.
+ * "Retry N failed" is pressing Download over the failed clips: a failed clip never left the queue, so
+ * a batch that takes exactly those clips is the whole of it. There's no separate endpoint because
+ * there's no separate list.
  */
 function retryFailed() {
   const failed = failedClips();
@@ -570,12 +536,10 @@ selectAll.onchange = () => setAllSelected(selectAll.checked);
  * Sizes the links box to exactly what's typed or pasted — it never scrolls.
  *
  * The box's height is its `rows` attribute and nothing else: it doesn't wrap (`white-space: nowrap`)
- * and it doesn't scroll vertically, so `rows` lines is exactly how tall it is. Setting
- * `style.height` from `scrollHeight` instead measured the same height to within two pixels, but only
- * once this script had run — so every refresh resized the box once the saved draft had been read back,
- * and everything under it moved with it. `rows` is a number the server can compute from the draft text
- * without measuring anything, which is what lets the first paint be the right height (see
- * src/http/boot-state.js).
+ * and it doesn't scroll vertically, so `rows` lines is exactly how tall it is. `rows` is also a number
+ * the server can compute from the draft text without measuring anything, which is what lets the first
+ * paint be the right height (see src/http/boot-state.js) — `style.height` from `scrollHeight` can only
+ * be measured after this script has run, so it resizes the box on every refresh.
  */
 function autoGrowLinks() {
   const rows = linkRows(linksBox.value);
@@ -585,25 +549,22 @@ function autoGrowLinks() {
 linksBox.addEventListener("input", () => {
   autoGrowLinks();
   syncFetchButton();
-  // Typed or pasted text is remembered on the server as it goes (debounced), so a reload — or a
-  // second tab, or a second browser — finds the same draft. Only "Clear text" empties it, because
-  // "Add to queue" deliberately leaves the box alone.
+  // Remembered on the server as it goes (debounced), so a reload — or a second tab, or a second
+  // browser — finds the same draft.
   draft.typed();
 });
 
 // ---- Leaving the page ----
 //
-// Everything long-running is a job on the server's clock now — the save, the profile read, the
+// Everything long-running is a job on the server's clock — the save, the profile read, the
 // pasted-link lookup, the link walk and the size pass — so leaving the page doesn't stop any of them.
 // It only detaches this page, and the next load picks them up again (see `resumeRunningJobs` below).
 // Cancelling them here would undo the whole point of that: a tab that merely joined another tab's job
 // must not stop it by closing.
 //
-// So there is no "are you sure?" prompt any more, and there was a moment in this app's history where
-// one was right. It stopped being right the last time work moved to the server: every job outlives the
-// tab, the list is the server's, and a refresh loses nothing — so the prompt was a click to warn about
-// a loss that had stopped happening. What's left to do on the way out is flush the writes that haven't
-// reached the server and stop the polls.
+// That's also why there's no "are you sure?" prompt: every job outlives the tab, the list is the
+// server's, and a refresh loses nothing. What's left to do on the way out is flush the writes that
+// haven't reached the server and stop the polls.
 
 window.addEventListener("pagehide", (event) => {
   // Only when the page is really going away (a refresh, a close, a navigation) — not when it's
@@ -614,14 +575,12 @@ window.addEventListener("pagehide", (event) => {
   // now rather than being cancelled with the page — including a write that gave up retrying, which
   // keeps its place in the queue precisely so this is the last chance it gets.
   // `keepalive` is what lets the request outlive the page at all — without it the browser is free
-  // to drop the write the instant it starts unloading, which meant a refresh routinely lost the
-  // last half-second of work. It's size-gated inside the client, because the browser *fails* (not
-  // downgrades) a keepalive request over its 64 KiB budget. An operation is a handful of clips, so
-  // it nearly always fits — which is another reason the page doesn't send grids.
+  // to drop the write the instant it starts unloading. It's size-gated inside the client, because the
+  // browser *fails* (not downgrades) a keepalive request over its 64 KiB budget. An operation is a
+  // handful of clips, so it nearly always fits — which is another reason the page doesn't send grids.
   grid.flushOnLeave();
   // The same for the links box: the debounce means the last few seconds of typing may not have gone
-  // out yet, and a reload is exactly the thing a draft exists to survive. Size-gated inside the
-  // helper, because the browser *fails* (not downgrades) a keepalive request over its 64 KiB budget.
+  // out yet, and a reload is exactly the thing a draft exists to survive.
   void draft.flushOnLeave();
   // The BroadcastChannel is this tab's only handle on its siblings, and a tab that's gone away has no
   // business holding one: an unclosed channel keeps the tab's message port alive in the browser until
@@ -639,8 +598,7 @@ window.addEventListener("pagehide", (event) => {
  * was cancelled and the DOM is exactly as the user left it. What's stale is everything the page learned
  * from the server while it sat there — another tab may have changed the list, and a save may have
  * started, finished or been cancelled. The polls were throttled to nothing, so this asks them now
- * rather than waiting for a tick that may not come for minutes, and re-reads the list the same way a
- * sibling's announcement does.
+ * rather than waiting for a tick that may not come for minutes.
  *
  * It deliberately does *not* re-run the whole boot resume: a frozen page is still attached to its save,
  * and attaching a second watch to the same batch would give the page two progress bars counting the
@@ -652,8 +610,6 @@ window.addEventListener("pageshow", (event) => {
   // Another tab may have changed the links box while this one sat frozen. Whether this tab adopts is
   // the draft sync's call — a box the user is standing in is not overwritten.
   void draft.adopt();
-  // Same question for the filename template, and no reason to hesitate: the drawer has no half-finished
-  // edit of its own, so this tab just re-reads and repaints.
   void filenameSettings.adopt();
   save.refreshJobWatches();
 });
@@ -665,10 +621,9 @@ window.addEventListener("pageshow", (event) => {
 // back, and it comes back from the server: `resumeRunningJobs` below draws a batch's own clip list
 // when a save is in flight, and the queue and done list otherwise.
 //
-// The draft is awaited, and asked for *before* the Add button is enabled. A box that paints itself
-// a moment after the page has decided it's empty is an Add button that's disabled over text the user
-// can see — and the reverse, a button live a frame before the text arrives, is the same bug wearing a
-// different face. One order, and it's the one where the button is never wrong about the box.
+// The draft is awaited, and asked for *before* the Add button is enabled: the button's disabled state
+// depends on whether the box is empty, so there is exactly one order in which it's never wrong about
+// the box.
 boot();
 
 async function boot() {
@@ -679,13 +634,10 @@ async function boot() {
   // remembered draft was put back in the box — and the Add button's disabled state depends on the box
   // being empty. So this one is asked again, now that it isn't.
   syncFetchButton();
-  // The queue is read *before* the first render, not after it.
-  //
-  // Rendering first and adopting second drew the page twice: an empty queue first — which clears the
-  // summary line, empties the Download label and raises the "your queue is empty" panel — and the real
-  // queue a moment later. Every element the first of those two got wrong is an element that visibly
-  // moved, and the server had already told the browser the right answer in the HTML it sent (see
-  // src/http/boot-state.js), so the page was painting over a correct first paint with a wrong one.
+  // The queue is read *before* the first render, not after it. Rendering first would paint an empty
+  // queue — clearing the summary line, emptying the Download label and raising the "your queue is
+  // empty" panel — and then move every one of those elements a moment later, over a correct first
+  // paint the server had already made in the HTML it sent (see src/http/boot-state.js).
   //
   // `adoptStoredQueue` renders when it succeeds, and `render()` below still runs when it doesn't — a
   // queue the server won't answer for is an empty queue, which is what the markup already shows.
@@ -699,10 +651,9 @@ async function boot() {
  * only place it exists.
  *
  * The read has to come first: the migration's one question is "does the server already hold a
- * template?", and only the read can answer it. The migration then runs before the first paint of the
- * drawer matters — it repaints through the sync either way — and it is awaited so a page that started
- * a download a second after loading names its files with the template the user had already chosen
- * rather than with the defaults.
+ * template?", and only the read can answer it. It is awaited so a page that started a download a
+ * second after loading names its files with the template the user had already chosen rather than with
+ * the defaults.
  *
  * A server we can't reach is not an error worth a message: the drawer is already showing the defaults,
  * and the settings line will say so if the user goes on to change something.
@@ -720,10 +671,7 @@ async function loadFilenameSettings() {
  * Picks up whatever the server is still doing, and what it was asked to remember.
  *
  * A save and a profile scrape both run on the server's clock (see src/jobs/job-store.js), so a
- * reload doesn't stop them — it only detaches this page. Without this, refreshing mid-save left the
- * page idle while clips quietly landed in the downloads folder, with no way to tell whether the save
- * had finished, failed, or been thrown away with the tab; and a profile read that had collected four
- * hundred clips started again from nothing.
+ * reload doesn't stop them — it only detaches this page.
  *
  * Both watches are a `GET` with no job id, so each attaches to whichever job of its kind is running.
  * When nothing is, the server replies `404` and the watch settles "idle" — the normal case, and not

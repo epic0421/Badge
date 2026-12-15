@@ -1,8 +1,7 @@
 // The save progress bar, for one viewer.
 //
-// Lives apart from main.js so the ordering below can be unit-tested: the bug it guards is an
-// ordering bug, and it's invisible without a test because it only shows as a bar that flickers off
-// for a moment on a reload.
+// Lives apart from main.js so the ordering below can be unit-tested: getting it wrong only shows as a
+// bar that flickers off for a moment on a reload, which no test catches without this being importable.
 
 import { progressLabel } from "./download.js";
 
