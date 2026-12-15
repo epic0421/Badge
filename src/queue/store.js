@@ -534,6 +534,34 @@ export function createQueueStore() {
   }
 
   /**
+   * What the *queue* still owes, as `{ urls, sizes }`, for a caller that means to finish the grid.
+   *
+   * `sizeTargets` answers the narrower question for a size pass, and it walks the done list too. This
+   * is for the add job's sweep, which is a different question: "of the clips the user is about to
+   * download, which still need something bought for them?" A saved clip's size and url are already
+   * final, so walking the record would spend CDN round trips on numbers the done list is already
+   * showing.
+   *
+   * `urls` carries the refusal marks rather than leaving them out, so the caller can apply the
+   * retry rule itself: the store doesn't know that a clip Medal refused this morning isn't worth
+   * another clip page, and shouldn't have to.
+   *
+   * Copies throughout, as everywhere else here.
+   */
+  function outstandingTargets() {
+    const urls = [];
+    const sizes = [];
+    for (const card of queue) {
+      if (card.url) {
+        if (!card.probed) sizes.push({ link: card.link, url: card.url });
+        continue;
+      }
+      urls.push({ link: card.link, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt });
+    }
+    return { urls, sizes };
+  }
+
+  /**
    * Whole copies of the cards for `links`, as `clip id -> card`.
    *
    * `linkStateById` answers the same question for the link walk, which only ever needs three fields
@@ -645,6 +673,7 @@ export function createQueueStore() {
     stampLinkFailed,
     clearLinkFailed,
     sizeTargets,
+    outstandingTargets,
     linkStateById,
     cardsById,
     downloadCards,

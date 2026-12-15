@@ -99,6 +99,12 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
     urlsFailed: job.urlsFailed,
     urlsPending: Math.max(0, job.urls.length - job.urlCursor),
     sizesPending: Math.max(0, job.sizes.length - job.sizeCursor),
+    // The full width of the two back pumps, so a page can fill a bar during the long resolving and
+    // sizing phases rather than sliding an indeterminate one. They grow as the front pumps discover
+    // work, which is honest: a bar whose target climbs is telling the truth about a profile that keeps
+    // yielding clips, where a fixed target would read as progress that has stalled.
+    urlsTotal: job.urls.length,
+    sizesTotal: job.sizes.length,
     events: discarded ? [] : job.events.slice(from),
     // The absolute count of events this job has ever produced, so the caller can echo it back as the
     // next `?seen=`. It's the self-correcting cursor the other job endpoints use: a poll that was
@@ -334,11 +340,18 @@ async function readProfile(job, link) {
   // The order the finished read reports, sent with the "finished" event so a page can lay its own
   // copy of the grid over the same slots. The server's grid is already reordered above; a page that
   // didn't reorder too would jump to the server's order on its next re-read, which is a tile shuffle
-  // the user can see. Only sent when a reorder actually happened, and only as clip keys.
+  // the user can see.
+  //
+  // It's the clips *this read put on the grid*, in the read's order — not the whole read. A clip that
+  // was already on the grid isn't this read's to move, and a page reordering the whole read would
+  // drag such a clip along with the ones it contributed, which is a divergence from the server that
+  // shows up as a jump on the next re-read. Sending exactly the moved set means both ends call the
+  // same `reorderSlots` with the same keys and land on the same grid. Only sent when a reorder
+  // actually happened.
   let order = null;
-  if (Array.isArray(result.clips) && result.clips.length > 1) {
-    const moved = queueStore.reorderSlots([...contributed], result.clips.map((clip) => clipKey(clip.link)));
-    if (moved) order = result.clips.map((clip) => clipKey(clip.link));
+  if (Array.isArray(result.clips) && result.clips.length > 1 && contributed.size > 1) {
+    const readOrder = result.clips.map((clip) => clipKey(clip.link));
+    if (queueStore.reorderSlots(contributed, readOrder)) order = readOrder.filter((key) => contributed.has(key));
   }
 
   if (result.error) {
@@ -765,6 +778,40 @@ function appendLinks(job, links, { force = false } = {}) {
 }
 
 /**
+ * Queues whatever the *stored grid* still owes, so a page can ask for catch-up without naming it.
+ *
+ * This is the sweep a page asks for when it has just drawn a grid it didn't build — a reload, a
+ * sibling tab's announcement, a resumed batch. Those cards may still owe a clip page (a disguised
+ * clip the old walk never reached) or a size (a probe that died with the tab that asked for it), and
+ * nothing else in the app will ever go back for them.
+ *
+ * It used to be two requests from the page, and the page had to build both lists: a whole grid's
+ * worth of links to ask a question the server could answer for free. Now the page says "finish what's
+ * there" and the server reads its own grid.
+ *
+ * The retry rule is applied here rather than in the store: a clip Medal refused this morning is not
+ * owed another clip page, and the store has no business knowing that.
+ *
+ * `job.gridState` is seeded for everything found, so a link pasted a minute after a sweep is routed
+ * as a known card rather than scraped from scratch.
+ */
+function enqueueSweep(job) {
+  const { urls, sizes } = queueStore.outstandingTargets();
+  let added = 0;
+
+  for (const target of sizes) {
+    const id = clipIdFrom(target.link);
+    if (id && !job.gridState.has(id)) job.gridState.set(id, { url: target.url, linkFailed: false, linkFailedAt: "" });
+    if (enqueueSize(job, target.link, target.url)) added += 1;
+  }
+  for (const card of urls) {
+    if (!linkIsChasable(card)) continue;
+    if (enqueueUrl(job, card.link, card)) added += 1;
+  }
+  return added;
+}
+
+/**
  * Queues `links` on the running job, or starts one if there isn't one.
  *
  * Joining rather than refusing is what makes a reload and a second tab free: both arrive holding
@@ -776,8 +823,12 @@ function appendLinks(job, links, { force = false } = {}) {
  *
  * `force` means "ask Medal again even for a clip it has already refused". It's the user pressing
  * "ask again" on a refused card.
+ *
+ * `sweep` means "and finish whatever the stored grid still owes" — see `enqueueSweep`. It's what a
+ * page asks for after drawing a grid it didn't build, and it's the reason a page no longer has to
+ * send a copy of the grid to ask the server to complete it.
  */
-export function startAddJob(links, { force = false } = {}) {
+export function startAddJob(links, { force = false, sweep = false } = {}) {
   const wanted = [...new Set((Array.isArray(links) ? links : []).map((link) => String(link || "").trim()).filter(Boolean))];
 
   // Asked to stop: a job started now would be cancelled before it could store anything, so refuse it
@@ -787,35 +838,40 @@ export function startAddJob(links, { force = false } = {}) {
     return { ok: false, reason: "stopping" };
   }
 
-  if (!wanted.length) return { ok: false, reason: "empty" };
+  // A sweep with no links is a real request — "finish the grid" — so the empty-paste refusal only
+  // applies when there's nothing the sweep could do either.
+  if (!wanted.length && !sweep) return { ok: false, reason: "empty" };
 
   // `closed` matters here: a job whose work has run out is still `running` for the few microtasks it
   // takes its pumps to notice, and appending to one of those would be links nobody is going to read.
   const existing = store.running();
   if (existing && !existing.closed) {
     const { added } = appendLinks(existing, wanted, { force });
-    log.debug("add joined", { job: existing.id, links: wanted.length, added });
-    return { ok: true, job: existing, joined: true, added };
+    const swept = sweep ? enqueueSweep(existing) : 0;
+    log.debug("add joined", { job: existing.id, links: wanted.length, added, swept });
+    return { ok: true, job: existing, joined: true, added: added + swept };
   }
 
   const job = newJob();
   const { added: queued, usable } = appendLinks(job, wanted, { force });
+  const swept = sweep ? enqueueSweep(job) : 0;
   // Two different refusals, and the page has to be able to tell them apart. Nothing in the paste was
   // a Medal link at all, versus links that are all already finished — the first is a typo the user
-  // should hear about, the second is a fetch that simply had nothing left to do.
-  if (!queued) {
-    log.debug("add refused", { links: wanted.length, usable });
-    return { ok: false, reason: usable ? "nothing-new" : "empty" };
+  // should hear about, the second is a fetch that simply had nothing left to do. A sweep that found
+  // nothing owed is the second kind: an ordinary "nothing to do", not an error.
+  if (!queued && !swept) {
+    log.debug("add refused", { links: wanted.length, usable, sweep });
+    return { ok: false, reason: usable || sweep ? "nothing-new" : "empty" };
   }
 
   // Registered only once there's work in it, so a refused request can't leave a running job in the
   // registry for the next caller to join.
   store.add(job);
-  log.info("add started", { job: job.id, profiles: job.profiles.length, clips: job.clips.length });
+  log.info("add started", { job: job.id, profiles: job.profiles.length, clips: job.clips.length, swept: swept || undefined });
   // Deliberately not awaited: the job outlives the request that started it. Kept on the job so
   // `shutdownJobs` can wait for it to notice the cancel.
   job.settled = runAdd(job);
-  return { ok: true, job, joined: false, added: queued };
+  return { ok: true, job, joined: false, added: queued + swept };
 }
 
 /**

@@ -263,6 +263,10 @@ test("a pasted clip reaches the grid, and its size is asked about, with no page 
     assert.equal(snap.urlsFailed, 0);
     assert.equal(snap.sizesPending, 0);
     assert.equal(snap.phase, "done");
+    // The two back pumps' full widths, so a page can fill a bar during the long resolving and sizing
+    // phases rather than sliding an indeterminate one. Both clips were sized, so both totals are 2.
+    assert.equal(snap.sizesTotal, 2);
+    assert.equal(snap.urlsTotal, 0, "neither clip was disguised, so no clip page was ever owed");
   } finally {
     medal.restore();
   }
@@ -727,6 +731,72 @@ async function waitFor(check, what, limit = 400) {
   }
   assert.fail(`timed out waiting for ${what}`);
 }
+
+test("a sweep finishes what the stored grid still owes, without the page naming it", async () => {
+  reset();
+  // A grid left behind by an earlier job: one clip with a link that was never measured, and one
+  // disguised clip with no link at all. This is the state a reload or a sibling tab finds, and the
+  // page can't ask about it without sending a copy of the grid — which is what the sweep is for.
+  queueStore.addClips([
+    { link: link("sized-never"), url: videoUrl("sized-never"), title: "t", date: null },
+    { link: link("no-link"), url: "", title: "t", date: null },
+  ]);
+  const medal = fakeMedal({ size: () => 8_192 });
+  try {
+    const { job } = startAddJob([], { sweep: true });
+    await settle(job);
+
+    assert.deepEqual(medal.asked.cdn.sort(), ["no-link", "sized-never"], "both clips end up sized — the unmeasured one directly, the disguised one once its page unlocked a link");
+    assert.deepEqual(medal.asked.pages.sort(), ["no-link"], "and only the disguised clip's page was paid for");
+    const byId = Object.fromEntries(queueStore.get().map((card) => [clipIdOf(card.link), card]));
+    assert.equal(byId["sized-never"].size, 8_192);
+    assert.equal(byId["sized-never"].probed, true);
+    assert.equal(byId["no-link"].url, videoUrl("no-link"), "the unlocked link was stamped");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a sweep leaves a clip refused inside the wait alone", async () => {
+  reset();
+  // A clip Medal refused an hour ago. The retry rule (shared/link-retry.js) says a clip page isn't
+  // worth another clip page yet, and the sweep has to apply that rule rather than re-paying for every
+  // refusal the grid has ever been given.
+  const at = new Date(Date.now() - 60 * 60_000).toISOString();
+  queueStore.addClips([{ link: link("refused"), url: "", linkFailed: true, linkFailedAt: at, title: "t", date: null }]);
+  const medal = fakeMedal();
+  try {
+    const { ok, reason } = startAddJob([], { sweep: true });
+    assert.equal(ok, false);
+    assert.equal(reason, "nothing-new", "a grid with nothing owed is an ordinary nothing-to-do");
+    assert.equal(medal.asked.pages.length, 0, "and no clip page was spent");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a sweep joins the job that's already running rather than starting a second", async () => {
+  reset();
+  // A profile read is mid-flight, and a page arrives asking the server to finish the grid. The sweep
+  // goes onto the running job's queues; a second job would double the traffic and the two would fight
+  // over the same clips.
+  const medal = fakeMedal({ profile: { total: 90 }, holdFrom: PAGE_SIZE });
+  try {
+    const first = startAddJob([PROFILE]);
+    await waitFor(() => queueStore.get().length === PAGE_SIZE, "the first page to land");
+
+    const joined = startAddJob([], { sweep: true });
+    assert.equal(joined.joined, true);
+    assert.equal(joined.job.id, first.job.id, "the same job");
+    assert.equal(activeAddJobCount(), 1, "and still only one job");
+
+    medal.release();
+    await settle(first.job);
+    assert.equal(activeAddJobCount(), 0);
+  } finally {
+    medal.restore();
+  }
+});
 
 test("a running job is the one a poll finds when it names no id", async () => {
   reset();
