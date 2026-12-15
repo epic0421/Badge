@@ -37,6 +37,7 @@ import { cancelRunningJobs } from "../jobs/link-jobs.js";
 import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
 import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
 import { cancelRunningJobs as cancelRunningProfileJobs, isDiscardedJob } from "../jobs/profile-jobs.js";
+import { cancelRunningJobs as cancelRunningAddJobs } from "../jobs/add-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a queue it was told it could have: a 5 000-card queue measures
@@ -150,6 +151,12 @@ export function createQueueHandler({ store = queueStore } = {}) {
         // tab that merely joined the read has no way to know the queue was emptied. Dropping the
         // collected clips covers the scrape that finished a moment before the clear, whose snapshot
         // answers with the whole list to whoever asks next.
+        //
+        // The add job is both of those at once, which is why it has to be here: it inserts, and its
+        // clips reach a page through the snapshot. Leaving it running is the one way a clear can be
+        // undone — the grid empties, the job carries on reading, and the next `GET /queue` (a reload,
+        // a second tab) hands back the clips the user just deleted.
+        cancelRunningAddJobs();
         cancelRunningJobs();
         cancelRunningLookupJobs();
         cancelRunningProfileJobs();

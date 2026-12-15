@@ -945,12 +945,19 @@ export function cancelAddJob(id) {
  * Unlike a page's Cancel, this also sets `discard`: the grid the job was filling is gone, so an
  * answer that arrives after the clear is not work worth keeping but a deleted clip being put back.
  *
+ * A job that finished a moment before the clear gets the same treatment even though there's nothing
+ * to stop. It's still addressable, so a tab that never saw the clear polls it and is handed the whole
+ * event log — which is the re-add, arriving through a job that can no longer be cancelled.
+ *
  * Returns how many jobs were stopped, so a caller can log the fact without reaching into the
  * registry itself.
  */
 export function cancelRunningJobs() {
   let cancelled = 0;
-  for (const job of [...store.all()]) if (cancelJob(job.id, { discard: true })) cancelled += 1;
+  for (const job of [...store.all()]) {
+    if (cancelJob(job.id, { discard: true })) cancelled += 1;
+    else dropCards(job);
+  }
   return cancelled;
 }
 
