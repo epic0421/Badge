@@ -39,6 +39,18 @@ function zIndex(css, selector) {
   return value ? Number(value[1]) : null;
 }
 
+/**
+ * The `--columns` value the first rule whose selector matches `selectorRe` sets, or null. The row grid
+ * is one custom property now, so the tests read the property rather than a literal
+ * `grid-template-columns` declaration.
+ */
+function columnsOf(css, selectorRe) {
+  const block = new RegExp(`${selectorRe.source}\\s*\\{([^}]*)\\}`, "s").exec(css);
+  if (!block) return null;
+  const value = /--columns:\s*([^;]+);/.exec(block[1]);
+  return value ? value[1].trim() : null;
+}
+
 // ---- the action bar ----
 
 test("the queue's controls live in one bar at the top of the section", () => {
@@ -180,14 +192,14 @@ test("the bar's buttons are the actions for the state the page is in", () => {
 test("both lists share one row template, so their columns line up", () => {
   // The done list leaves the tick column empty rather than dropping it. Dropping a column would make
   // the two lists' rows sit at different x's, which reads as two unrelated tables.
-  const shared = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS);
+  const shared = columnsOf(QUEUE_CSS, /\.list-head,\n\.row/);
   assert.ok(shared, "the header and the rows must share one grid template");
   // Every column but the title is a fixed width. The last one used to be `auto`, which sized it to
   // whatever a row put there — and a row carrying an extra button ("Ask again" on a clip Medal
   // refused, "Download again" on a done row) took that width out of the flexible title column and slid
   // its Size and State (and the badge in them) left of the header's. The headers' empty action cells
   // are the other half of the fix.
-  assert.equal(shared[1].trim(), "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem");
+  assert.equal(shared, "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem");
   assert.doesNotMatch(INDEX, /cell-action-spacer/, "…and the invisible spacers the `auto` column needed are gone");
   // …and one builder, because two copies of the markup is how a change lands on one list only.
   assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
@@ -200,10 +212,10 @@ test("the action column is wide only for a list that's showing a word button", (
   // The narrow template is sized for the remove button alone, which is all a healthy row puts there,
   // and hands the rest back to the title — which is what pushes Size and State toward the right edge.
   // The wide one is sized for "Download again" beside the remove button.
-  const wide = /\.list-head\.actions-wide,\n\.rows\.actions-wide \.row \{ grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS);
+  const wide = columnsOf(QUEUE_CSS, /\.list-head\.actions-wide,\n\.rows\.actions-wide \.row/);
   assert.ok(wide, "there is a wide variant of the row grid");
-  const narrow = /\.list-head,\n\.row \{ display: grid; grid-template-columns: ([^;]+);/s.exec(QUEUE_CSS)[1].trim().split(/\s+/);
-  const wideCols = wide[1].trim().split(/\s+/);
+  const narrow = columnsOf(QUEUE_CSS, /\.list-head,\n\.row/).split(/\s+/);
+  const wideCols = wide.split(/\s+/);
   assert.equal(narrow.length, wideCols.length, "the two templates differ only in width, not in shape");
   assert.notEqual(narrow.at(-1), wideCols.at(-1), "the action column is the one that changes");
   assert.deepEqual(narrow.slice(0, -1), wideCols.slice(0, -1), "every other column is untouched");
@@ -605,15 +617,12 @@ test("the phone row keeps its thumbnail and sub line, and folds only size and st
   const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
   // The thumbnail column survives, narrowed: a phone row that's nothing but a title gives you nothing
   // to tell two clips from the same game apart.
-  assert.match(phone, /\.list-head,\n\s*\.row \{ grid-template-columns: 2\.5rem 3\.5rem minmax\(0, 1fr\) auto; \}/);
+  assert.equal(columnsOf(phone, /\.list-head,\n\s*\.row/), "2.5rem 3.5rem minmax(0, 1fr) auto");
   // The wide action column is a desktop idea. Below 640px the last column is `auto` and the size and
   // state cells are hidden, so the class has to be neutralised rather than left alone — it names more
   // selectors than the rule above and would win the grid otherwise, giving a phone row six columns for
   // four cells.
-  assert.match(
-    phone,
-    /\.list-head\.actions-wide,\n\s*\.rows\.actions-wide \.row \{ grid-template-columns: 2\.5rem 3\.5rem minmax\(0, 1fr\) auto; \}/,
-  );
+  assert.equal(columnsOf(phone, /\.list-head\.actions-wide,\n\s*\.rows\.actions-wide \.row/), "2.5rem 3.5rem minmax(0, 1fr) auto");
   assert.match(phone, /\.thumb-box \{ width: 56px; height: 32px; \}/);
   const hidden = /\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
   assert.ok(hidden, "the size and state columns are dropped below 640px — in both lists");

@@ -125,9 +125,14 @@
    per row is what the `auto` column did by accident, and it's the misalignment this whole block is
    here to prevent. */
 .list-head,
-.row { display: grid; grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem; align-items: center; }
+.row {
+  --columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem;
+  display: grid;
+  grid-template-columns: var(--columns);
+  align-items: center;
+}
 .list-head.actions-wide,
-.rows.actions-wide .row { grid-template-columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem; }
+.rows.actions-wide .row { --columns: 2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 10.5rem; }
 .list-head {
   margin-top: 0.9rem;
   /* 1px, not the rows' 0.35rem: a row's grid is inset by its own 1px border, and the header's cells
