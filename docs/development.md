@@ -141,8 +141,10 @@ public/                  what the browser loads
 
     app/                 long-running jobs and the state they share
       state.js           the two lists the page is showing: the queue and the done list
-      fetch-flow.js      everything "Fetch clips" starts: following a profile scrape, a clip lookup,
-                         a link walk and a size pass, and turning their answers into cards
+      fetch-flow.js      everything "Fetch clips" does on the page: sending the links, drawing the one
+                         server fetch's answers, its status line and bar, and what a clear refuses to draw
+      add.js             starts and follows the server's fetch (POST/GET/DELETE /add), and the cancel
+                         clicked before there's a job id to name
       save-flow.js       everything "Download" starts: the batch, its progress bar, and the idle
                          watch for another tab's batch
       profile.js         reads a profile by following its server job (POST/GET /profile)

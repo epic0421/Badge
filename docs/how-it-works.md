@@ -18,10 +18,10 @@ flowchart LR
     Medal["medal.tv<br/>API and pages"]
     CDN["cdn.medal.tv<br/>video files"]
 
-    UI -->|"POST / GET / DELETE<br/>/add, /profile, /lookup<br/>/sizes, /links, /download"| R
+    UI -->|"POST / GET / DELETE<br/>/add, /download"| R
     UI -->|"GET / POST / DELETE<br/>/queue · GET / PUT /draft"| R
     UI -->|"GET / PUT<br/>/filename-settings"| R
-    UI -.->|"every 1.5s: GET /add, /download, /profile,<br/>/lookup, /sizes, /links for a snapshot of the job"| R
+    UI -.->|"every 1.5s: GET /add and /download<br/>for a snapshot of the job"| R
     R --> J
     R --> M
     R --> C
@@ -132,7 +132,7 @@ clips used to go missing silently. Retries now honour `retry-after` (a probe tha
 recovered 255 of 256).
 
 **Remembering them.** Resolving a clip is the expensive part of a read, and the same clip gets
-asked for more than once: the link walk chases every clip that still has no link, and a failed
+asked for more than once: a fetch chases every clip that still has no link, and a failed
 download asks again. So `medal/url-cache.js` keeps the url it obtained, keyed by clip id, until the deadline
 inside that url passes — it reads `auth=exp=` rather than assuming
 a lifetime, and holds back a minute early so a url is never handed out on its last seconds. An
@@ -292,7 +292,8 @@ counts — is the only thing that tells the page the job is over. Stopping the p
 `DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
 stream; under polling it leaves the page locked around a bar that can never move.
 
-`GET /profile`, `GET /lookup`, `GET /sizes` and `GET /links` also take `?seen=N`: the page passes back
+`GET /add`, and the four per-stage `GET /profile`, `GET /lookup`, `GET /sizes` and `GET /links`, also
+take `?seen=N`: the page passes back
 the count it was last given and only the rest comes back, so a thousand-clip profile isn't re-serialised
 to every open tab on every poll. It's an optimisation and nothing else — leave it off and the reply is
 the same list from the beginning, which is what a page that has lost its place has to be sent.
@@ -357,7 +358,7 @@ Two of those fields record something that has already been *paid for* and can't 
 refused, and `savedAs`/`savedAt`, which is the name the save actually wrote — the page's template may
 have changed since, and a batch de-dups collisions with `_2` suffixes only the writer saw. Both are
 written by the server as the work happens rather than by a page reporting it afterwards, because the
-work outlives the page — a batch can finish with every tab closed, and so can a link walk. A page that
+work outlives the page — a batch can finish with every tab closed, and so can a fetch. A page that
 echoed them back would be claiming a fact it only ever heard from the server, and the one moment it
 could get that wrong is the moment it matters: mid-batch, from a snapshot it joined late. So
 `cardForClip` in `public/js/app/queue.js` doesn't send them.
