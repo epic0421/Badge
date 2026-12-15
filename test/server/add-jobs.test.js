@@ -81,6 +81,11 @@ function clipRecord(i, { disguised = false } = {}) {
  *                 connection that never completed.
  *   `size`      — what the CDN states for a file, or 0 for a CDN that won't say.
  *   `delay`     — makes one kind of request slow, which is how a case gets a job that's still running.
+ *   `sizeDelay` — makes only the CDN size probe slow, so a case can land clips quickly and still
+ *                 have a measurement in flight when it cancels.
+ *   `feedDelay` — makes a *profile feed* page slow. Unlike `holdFrom`, the wait ignores the abort
+ *                 signal, so the page still answers after a Cancel. That's the case a Cancel has to
+ *                 survive: a response already on the wire, arriving after the user stopped.
  */
 function fakeMedal({
   profile = { total: 0, disguised: 0 },
@@ -89,6 +94,8 @@ function fakeMedal({
   pageUrl = (id) => videoUrl(id),
   size = () => 2_048,
   delay = () => 0,
+  feedDelay = () => 0,
+  sizeDelay = () => 0,
   profileStatus = () => 200,
 } = {}) {
   const original = globalThis.fetch;
@@ -98,8 +105,7 @@ function fakeMedal({
   let released = false;
   let inFlight = 0;
 
-  const slow = async (id) => {
-    const wait = delay(id);
+  const slow = async (id, wait) => {
     if (!wait) return;
     inFlight += 1;
     await new Promise((resolve) => setTimeout(resolve, wait));
@@ -114,7 +120,7 @@ function fakeMedal({
     if (target.host === "cdn.medal.tv" && options?.headers?.range) {
       const id = href.match(/mediac\/([^/?#]+)\.mp4/)?.[1] ?? "";
       asked.cdn.push(id);
-      await slow(id);
+      await slow(id, sizeDelay(id));
       const bytes = size(id);
       if (!bytes) return new Response("<html>nope</html>", { status: 403 });
       return new Response(new Uint8Array(1), {
@@ -137,6 +143,10 @@ function fakeMedal({
     if (target.pathname === "/api/content" && target.searchParams.has("offset")) {
       const offset = Number(target.searchParams.get("offset"));
       if (offset >= holdFrom && !released) await parked(gate, options?.signal);
+      // Deliberately not `parked`: a feed page that ignores the abort signal is a response that was
+      // already on the wire when the user cancelled, which is the thing the job has to refuse.
+      const feedWait = feedDelay(offset);
+      if (feedWait) await new Promise((resolve) => setTimeout(resolve, feedWait));
       const page = [];
       for (let i = offset; i < Math.min(offset + PAGE_SIZE, profile.total); i++) {
         page.push(clipRecord(i, { disguised: i >= profile.total - profile.disguised }));
@@ -149,7 +159,7 @@ function fakeMedal({
     if (single) {
       const id = decodeURIComponent(single[1]);
       asked.clips.push(id);
-      await slow(id);
+      await slow(id, delay(id));
       const url = await clipUrl(id);
       if (!url) return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
       return jsonResponse({
@@ -168,7 +178,7 @@ function fakeMedal({
     if (page) {
       const id = decodeURIComponent(page[1]);
       asked.pages.push(id);
-      await slow(id);
+      await slow(id, delay(id));
       const url = await pageUrl(id);
       if (url === null) {
         // A 200 whose body dies part way through: the page was paid for and never arrived. That is a
@@ -543,6 +553,98 @@ test("cancelling stops the work and keeps what has already landed", async () => 
     assert.equal(queueStore.get().length, PAGE_SIZE, "the clips already read are still on the grid");
     assert.equal(snap.added, PAGE_SIZE, "and the snapshot still counts them");
     medal.release();
+  } finally {
+    medal.restore();
+  }
+});
+
+test("cancelling a paste stops the lookups already in flight", async () => {
+  reset();
+  // Every clip lookup is slow and none of them is watching the abort signal, so all of them answer
+  // *after* the Cancel. That's the case: the work is paid for, and the answer is already on the wire.
+  const medal = fakeMedal({ delay: () => 60 });
+  try {
+    const links = Array.from({ length: 30 }, (_, i) => link(`paste-${i}`));
+    const { job } = startAddJob(links);
+    await waitFor(() => medal.asked.clips.length >= 20, "the lookups to be in flight");
+    assert.equal(queueStore.get().length, 0, "nothing has landed yet");
+
+    cancelAddJob(job.id);
+    await settle(job);
+    // Longer than the slowest stub response, so a late answer has certainly arrived by now.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.state, "cancelled");
+    assert.equal(queueStore.get().length, 0, "a lookup that answered after the Cancel wrote nothing");
+    assert.equal(snap.added, 0, "and the snapshot doesn't count clips that never landed");
+    assert.deepEqual(snap.events, [], "and no tab polling this job is handed them");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("cancelling a paste stops the size probes already in flight", async () => {
+  reset();
+  // The clip lookup is quick so the card lands and its probe starts; the probe itself is slow, so it
+  // is still with the CDN when the Cancel lands. A CDN that answers afterwards is a real number, and
+  // writing it down would both settle the clip and tell every polling tab about it.
+  const medal = fakeMedal({ delay: () => 0, sizeDelay: () => 120 });
+  try {
+    const { job } = startAddJob([link("probe-1"), link("probe-2")]);
+    await waitFor(() => medal.asked.cdn.length === 2, "both probes to be in flight");
+
+    cancelAddJob(job.id);
+    await settle(job);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.state, "cancelled");
+    assert.ok(
+      queueStore.get().every((card) => !card.probed),
+      "a probe that answered after the Cancel recorded no size",
+    );
+    assert.deepEqual(
+      eventsOfType(snap, (event) => event.size !== undefined),
+      [],
+      "and no tab polling this job is told about a late size",
+    );
+  } finally {
+    medal.restore();
+  }
+});
+
+test("cancelling a profile read stops the lookups already in flight", async () => {
+  reset();
+  // Every clip the profile yields is disguised, so the first page that lands hands the url pump a
+  // batch of clip-page lookups. Those are slow, and `clipPageUrl` carries no abort signal, so they
+  // answer after the Cancel — which is the case: the walk stops, but the lookups it paid for don't.
+  // The second feed page is parked instead, so it dies with the walk and can't muddy the count.
+  const medal = fakeMedal({ profile: { total: 120, disguised: 120 }, holdFrom: PAGE_SIZE, delay: () => 120 });
+  try {
+    const { job } = startAddJob([PROFILE]);
+    await waitFor(() => queueStore.get().length === PAGE_SIZE, "the first page to land");
+    // Twelve lookups is the pump's width, so this says they're in flight rather than queued.
+    await waitFor(() => medal.asked.pages.length >= 10, "the lookups to be in flight");
+
+    cancelAddJob(job.id);
+    await settle(job);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.state, "cancelled");
+    // The clips that had already arrived are the user's; the ones that landed late are not.
+    assert.equal(queueStore.get().length, PAGE_SIZE, "only the page that landed first is on the grid");
+    assert.equal(snap.added, PAGE_SIZE, "and the count matches the grid rather than the whole read");
+    assert.ok(
+      queueStore.get().every((card) => !card.url),
+      "a lookup that answered after the Cancel stamped no url into the grid",
+    );
+    assert.deepEqual(
+      eventsOfType(snap, (event) => event.url !== undefined),
+      [],
+      "and no tab polling this job is told about a late url",
+    );
   } finally {
     medal.restore();
   }
