@@ -324,6 +324,13 @@ test("a profile's clips end up in the order the finished read reports, not the o
     const queued = queueStore.get().map((card) => card.date);
     const sorted = [...queued].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
     assert.deepEqual(queued, sorted, "newest first, which is the order a queue is meant to read");
+
+    // The finished event carries the same order, as clip keys, so a page can lay its own copy of the
+    // grid over the same slots instead of jumping to the server's order on its next re-read.
+    const done = snapshotPayload(job).events.find((event) => typeof event.count === "number");
+    assert.ok(Array.isArray(done.order), "the finished profile event carries the order");
+    assert.equal(done.order.length, 120);
+    assert.equal(done.order[0], "clip:clip-0", "in the order the read reported, not the order they arrived");
   } finally {
     medal.restore();
   }
