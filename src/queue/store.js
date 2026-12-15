@@ -39,7 +39,7 @@
 import { randomUUID } from "node:crypto";
 
 import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
-import { insertAt } from "../../shared/grid-insert.js";
+import { insertAt, reorderSlots as reorderIn } from "../../shared/grid-insert.js";
 import { MAX_CARDS } from "../../shared/queue-limit.js";
 import { sanitizeCard } from "./cards.js";
 
@@ -218,32 +218,8 @@ export function createQueueStore() {
    * Returns how many cards actually moved, so a caller can tell a real reorder from a no-op.
    */
   function reorderSlots(keys, orderedKeys) {
-    const wanted = keys instanceof Set ? keys : new Set(Array.isArray(keys) ? keys : []);
-    if (wanted.size < 2 || !Array.isArray(orderedKeys) || orderedKeys.length < 2) return 0;
-
-    const rank = new Map();
-    orderedKeys.forEach((key, index) => {
-      if (!rank.has(key)) rank.set(key, index);
-    });
-
-    const slots = [];
-    queue.forEach((card, index) => {
-      if (wanted.has(clipKey(card.link))) slots.push(index);
-    });
-    if (slots.length < 2) return 0;
-
-    const ordered = slots
-      .map((index) => queue[index])
-      .sort((a, b) => (rank.get(clipKey(a.link)) ?? 0) - (rank.get(clipKey(b.link)) ?? 0));
-
-    let moved = 0;
-    const next = [...queue];
-    slots.forEach((slot, index) => {
-      if (next[slot] === ordered[index]) return;
-      next[slot] = ordered[index];
-      moved += 1;
-    });
-    if (moved) queue = next;
+    const { list, moved } = reorderIn(queue, (card) => clipKey(card.link), keys, orderedKeys);
+    if (moved) queue = list;
     return moved;
   }
 
