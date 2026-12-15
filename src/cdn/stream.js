@@ -326,8 +326,6 @@ async function writeSingle(target, total, claimed, signal, filePath, onProgress)
     // Only a whole file may be written. `fetchVideo` follows the redirects it will follow, so
     // anything still 3xx here is a hop with no Location to follow; 204 says "there's no body"; and
     // a 4xx/5xx is an error page whose few hundred bytes would land as a playable-looking clip.
-    // Every one of them used to reach the writer as a short file that was then renamed into place
-    // and reported to the user as saved.
     if (upstream.status !== 200) {
       // Named by status, because "CDN responded 403" tells a person nothing they can act on, and
       // 403 and 404 are two different problems with two different fixes.

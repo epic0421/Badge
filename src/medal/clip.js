@@ -78,7 +78,6 @@ export async function scrapeClip(link) {
   const pageUrl = canonicalClipUrl(link);
 
   try {
-    // The API needs no page and answers essentially every clip, so try it alone first.
     let viaApi = null;
     try {
       viaApi = await fromApi(clipIdFrom(pageUrl));
@@ -87,8 +86,7 @@ export async function scrapeClip(link) {
     }
     if (viaApi?.url) return { ...viaApi, link: pageUrl };
 
-    // Only now is the page worth its weight: the fallbacks read it, and it's what gets
-    // saved for debugging when nothing works.
+    // Only now is the page worth its weight.
     const response = await fetchPage(pageUrl);
     const html = await response.text();
 

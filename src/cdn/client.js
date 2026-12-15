@@ -283,13 +283,12 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       // nothing. `null` would read as "this file won't split" and quietly cost a whole clip.
       if (!upstream.body) throw new RangeMismatchError("the 206 carried no body");
 
-      // Checked before a single byte is read: a piece whose header is wrong is worthless, and
-      // reading it anyway is what used to let a shifted window into the middle of the file.
+      // Checked before a single byte is read: a piece whose header is wrong is worthless, and a
+      // shifted window would otherwise land in the middle of the file.
       checkContentRange(upstream.headers.get("content-range"), { start, end, total });
 
-      // The header states how long the piece is, so the body can be checked against it rather
-      // than against nothing. A CDN that closes the stream a megabyte early used to hand back a
-      // short piece that the writer stitched in and reported as a complete clip.
+      // The header states how long the piece is, so the body can be checked against it: a CDN that
+      // closes the stream a megabyte early must not hand back a short piece.
       const wanted = end - start + 1;
       const stated = upstream.headers.get("content-length");
       if (stated !== null && /^\d{1,15}$/.test(stated.trim()) && Number(stated) !== wanted) {

@@ -48,8 +48,7 @@ const SHARE_RENDER = "content-social";
 
 // Medal rate-limits the clip page and answers 429 with `retry-after: 10`. A page fetch that gives
 // up on the first 429 is indistinguishable from a clip that really is unreadable, so every
-// throttled clip silently disappears from the results — which is where "N clips couldn't be read"
-// comes from on a big profile.
+// throttled clip silently disappears from the results.
 const PAGE_RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 // These are only a floor for responses that omit `retry-after`. Retrying early just burns another
 // request against the same window: a probe that retried on 0.3/1/2.5/6s recovered 19 of 67
@@ -122,15 +121,13 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
  *
  * A url Medal has already handed over is reused while its own signature still holds, and a clip
  * being resolved right now by someone else is waited on rather than bought again (see
- * ./url-cache.js), which is what makes a re-resolve of a queue the user already looked at
- * nearly free. `useCache: false` skips both and pays for the page again — the caller retrying a
+ * ./url-cache.js). `useCache: false` skips both and pays for the page again — the caller retrying a
  * failed download wants a *different* url, and handing it back the one that just failed, or the
  * one someone else is mid-way through fetching, is useless.
  *
  * Joining someone else's run is why the page is asked with `rethrow: true` here too, and the error
  * is swallowed at *this* level instead: the shared answer has to say whether the page failed or
- * Medal refused, because the other caller (`clipPageUrl`) tells those apart and must not be handed
- * a "refused" for what was a dropped connection.
+ * Medal refused, because the other caller (`clipPageUrl`) tells those apart.
  */
 export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true } = {}) {
   if (!clipId) return "";
@@ -154,7 +151,7 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
   }
 
   const { url, error } = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
-  // Best-effort, as this function has always been: a page nobody answered is one clip missing.
+  // Best-effort: a page nobody answered is one clip missing.
   if (error) return "";
   return url;
 }
@@ -165,15 +162,12 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  *
  * `realVideoUrl` folds both into `""`, which is the right call for a single lookup but not for the
  * fetch job (see ../jobs/add-jobs.js): a clip Medal refused is finished, while a clip whose fetch
- * threw is still worth chasing. Recording the second group as a refusal is what a server restart
- * part way through a profile would do to the tail of a thousand-clip list — the page would mark
- * those cards unavailable and stop asking.
+ * threw is still worth chasing. Marking the second group as a refusal would leave the tail of a
+ * thousand-clip list permanently marked unavailable after a server restart.
  *
  * Like `realVideoUrl`, a page already being fetched for this clip is joined rather than bought
- * again: the link job and a download retry walk the same rate-limited page, so a shared page is
- * one fewer 429 for everyone. The joined answer carries *why* it failed rather than a rejection,
- * so a "Medal refused" is never turned into a "nobody answered" — or the other way round — by
- * whichever caller happened to start the request.
+ * again, and the joined answer carries *why* it failed rather than a rejection, so a "Medal
+ * refused" is never turned into a "nobody answered" by whichever caller started the request.
  */
 export async function clipPageUrl(clipId) {
   if (!clipId) return "";
@@ -187,8 +181,7 @@ export async function clipPageUrl(clipId) {
     return fresh;
   });
 
-  // A run that never answered rethrows, exactly as this function always has: the walk has to be
-  // able to tell that from Medal's "no".
+  // A run that never answered rethrows: the walk has to be able to tell that from Medal's "no".
   if (error) throw error;
   return url;
 }
