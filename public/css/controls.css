@@ -1,5 +1,5 @@
-/* Panels and the shared form controls that live inside them: the links box, the buttons, the menu,
-   the error banner. */
+/* Panels and the shared form controls that live inside them: the links box, the buttons, the checkbox
+   every list and the drawer share, and the error banner. */
 
 /* Panels */
 .panel {
@@ -149,6 +149,44 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
 }
 .select:hover:not(:disabled) { border-color: var(--text-dim); background-color: var(--surface-hover); }
 .select:disabled { cursor: not-allowed; color: var(--text-dim); background-color: var(--surface); border-color: var(--border); opacity: 0.7; }
+
+/* The page's one tick box: the queue's per-row tick, the header's select-all, and the drawer's
+   "is this part on" box. They're the same control, so they're the same rules — the box is drawn
+   rather than left to the OS because the OS one can't be themed, and the mark is a pseudo-element
+   so it scales with the box instead of sitting inside it.
+
+   20px inside a 44px cell: the box is small so it reads as a mark, and the *cell* is what a thumb
+   has to hit. */
+.check {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.check::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: no-repeat center / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  opacity: 0;
+}
+.check:checked { background: var(--accent); border-color: var(--accent); }
+.check:checked::after { opacity: 1; }
+.check:hover:not(:disabled) { border-color: var(--text-dim); }
+.check:disabled { cursor: not-allowed; opacity: 0.5; }
+/* Half-ticked is its own answer — "some of these" — so it gets the accent fill and a dash instead of
+   the tick. It only ever applies to select-all, which is the one box that can be in that state. */
+.check:indeterminate { background: var(--accent); border-color: var(--accent); }
+.check:indeterminate::after {
+  opacity: 1;
+  background: no-repeat center / 12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+}
 
 /* The page's one error surface. Anything that has to outlive the next sentence the page says goes
    here rather than into the status line, which is a running commentary. */

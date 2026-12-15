@@ -174,50 +174,8 @@
 .row > .cell-size { justify-content: flex-start; }
 .row > .cell-action { justify-content: flex-end; padding-right: 0.5rem; }
 
-/* The tick box is 20px, centred in a 44px-tall cell so the cell is what a thumb has to hit. The row's
-   remove button is smaller than that — see .row-action. */
-.row-check {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--bg);
-  cursor: pointer;
-}
-.row-check::after,
-#select-all::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: no-repeat center / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-  opacity: 0;
-}
-.row-check:checked { background: var(--accent); border-color: var(--accent); }
-.row-check:checked::after { opacity: 1; }
-.row-check:hover:not(:disabled) { border-color: var(--text-dim); }
-.row-check:disabled { cursor: not-allowed; opacity: 0.5; }
-#select-all {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--bg);
-  cursor: pointer;
-}
-#select-all:checked, #select-all:indeterminate { background: var(--accent); border-color: var(--accent); }
-#select-all:checked::after { opacity: 1; }
-#select-all:indeterminate::after {
-  opacity: 1;
-  background: no-repeat center / 12px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
-}
+/* The tick box is 20px, centred in a 44px-tall cell so the cell is what a thumb has to hit — the
+   shared `.check` in controls.css. The row's remove button is smaller than that; see .row-action. */
 
 .thumb-box {
   position: relative;

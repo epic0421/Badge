@@ -506,7 +506,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function makeCheck(clip, row) {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.className = "row-check";
+    checkbox.className = "check";
     checkbox.checked = clip.selected !== false;
     checkbox.disabled = busy;
     checkbox.setAttribute("aria-label", `Include ${clip.title || "this clip"}`);
