@@ -343,3 +343,32 @@ test("a forced re-ask is accepted and reaches the job", async () => {
     assert.equal(queueStore.get().length, 1);
   });
 });
+
+test("a sweep with no links asks the server to finish its own grid", async () => {
+  await withAdd(null, async (server) => {
+    // A grid an earlier job left behind: a clip with a link that was never measured. The page has no
+    // way to ask about it without sending a copy of the grid, so it says "finish what's there" and
+    // names nothing.
+    queueStore.addClips([{ link: link("owed"), url: videoUrl("owed"), title: "t", date: null }]);
+
+    const response = await server.post([], { sweep: true });
+    assert.equal(response.statusCode, 202);
+    const started = body(response.text);
+    assert.equal(started.running, true);
+
+    const snap = await drain(server, started.job);
+    assert.equal(snap.state, "finished");
+    assert.equal(queueStore.get()[0].probed, true, "the outstanding clip was measured");
+  });
+});
+
+test("a sweep that finds nothing owed is an ordinary nothing-to-do, not an error", async () => {
+  await withAdd(null, async (server) => {
+    // An empty grid, or one where every clip is finished. A page asks this on every load, so a 400
+    // here would be a console error in every tab over nothing having gone wrong.
+    const response = await server.post([], { sweep: true });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(body(response.text), { idle: true, running: false, nothingNew: true });
+    assert.equal(activeAddJobCount(), 0);
+  });
+});

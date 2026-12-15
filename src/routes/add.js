@@ -48,6 +48,11 @@ const JOB_PARAM = {
  * `force` is a user asking for a refused clip's link again rather than the page chasing what it's
  * missing. It arrives here because the job decides whether a clip is worth a clip page by reading
  * the stored refusal, and only the server can clear that before the read happens.
+ *
+ * `sweep` asks for the stored grid's outstanding work too — the disguised clips and unmeasured files
+ * a previous job never got to. It's what a page sends after drawing a grid it didn't build, and it's
+ * why the page no longer has to send a copy of the grid to ask the server to finish it. With no
+ * `links`, it's the whole request: "finish what's there".
  */
 export async function handleAdd(request, response) {
   const body = await readJsonBody(request, {
@@ -65,7 +70,7 @@ export async function handleAdd(request, response) {
     return;
   }
 
-  const { ok, job, reason, joined, added } = startAddJob(links, { force: body.force === true });
+  const { ok, job, reason, joined, added } = startAddJob(links, { force: body.force === true, sweep: body.sweep === true });
   if (!ok) {
     // Three different refusals, worth telling apart: one is "this server is going away", one is
     // "you asked about nothing", and one is "there's nothing left to do". A page that shows the first

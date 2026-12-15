@@ -186,13 +186,24 @@ curl -X POST "http://localhost:21475/add" \
 
 | Field | Meaning |
 | --- | --- |
-| `links` | array of strings, required. Profile links and clip links mixed freely — the server decides what each one needs |
+| `links` | array of strings, required (empty is fine with `sweep`). Profile links and clip links mixed freely — the server decides what each one needs |
 | `force` | `true` to ask Medal again for clips it has already refused. This is the user's "ask again", not a retry the caller wants |
+| `sweep` | `true` to also finish what the **stored queue** still owes — see below |
 
 Answers `202` with the job's snapshot. A second `POST` while one runs **joins** it (`joined: true`) and
 only the links it hadn't queued are added (`queued`), so a reload, a second tab and a second paste are
-all free. `400` if the body isn't a `links` array of strings, or if none of them is a Medal link; `503`
-while the server is stopping.
+all free. `400` if the body isn't a `links` array of strings, or if none of them is a Medal link and
+`sweep` wasn't asked for; `503` while the server is stopping. If every link is already finished and the
+sweep found nothing owed either, the answer is `200` with `{ "idle": true, "running": false,
+"nothingNew": true }` — nothing to do, rather than an error.
+
+`sweep` is "finish what's already on the queue". A page that has just drawn a grid it didn't build —
+after a reload, or because a sibling tab's fetch put cards there — holds clips that may still owe a
+clip page or a size probe, and nothing else in the app goes back for them. Asking the server to
+complete them used to be two requests carrying a whole grid's worth of links; now it's one flag, and
+the server reads its own grid. Only the queue is swept: a saved clip's url and size are final, so
+re-probing one would spend a CDN round trip on a number the done list is already showing. A clip Medal
+refused today is skipped too — the retry rule lives with the job, and only `force` overrides it.
 
 What the server does with each link is the point of the endpoint. It used to be the page's business:
 the page scraped the profile, handed the clips to `/lookup`, handed the disguised ones to `/links` and
@@ -230,6 +241,8 @@ answers `{ "idle": true, "running": false }` when there isn't one.
   "urlsFailed": 0,
   "urlsPending": 4,
   "sizesPending": 30,
+  "urlsTotal": 42,
+  "sizesTotal": 118,
   "events": [
     { "link": "https://medal.tv/clips/1aaaaaaaaaaaaa", "clip": { "username": "exampleuser", "title": "…", "url": "https://cdn.medal.tv/…", "link": "https://medal.tv/clips/1aaaaaaaaaaaaa" } },
     { "link": "https://medal.tv/clips/1bbbbbbbbbbbbb", "duplicate": true },
@@ -249,14 +262,22 @@ answers `{ "idle": true, "running": false }` when there isn't one.
 | `dropped` | clips the grid wouldn't take, because it was full |
 | `urlsFailed` | clips it paid a page for and still has no url for |
 | `urlsPending` / `sizesPending` | work still queued behind the ones in flight |
+| `urlsTotal` / `sizesTotal` | the whole width of those two stages, so a progress bar can be filled rather than slid. They grow as the front of the pipeline discovers work, which is the truth about a profile that keeps yielding clips |
 | `stopped` | present only when a limit ended the job, and names the limit — the difference between a fetch that finished and one that gave up part way |
 | `error` | present only when the job failed outright |
 
 An event is one of: `{clip}` a new card (a copy — writing through it cannot reach the store),
-`{duplicate}` the grid already had it, `{failed}` Medal wouldn't take it, `{name, count}` a profile
-read finished, `{name, error}` a profile read failed, `{link, url}` a disguised clip's url (empty
-`url` means Medal refused, and `at` says when; `url: null` means it wasn't asked, and `skipped: true`
-says why), `{link, size, probed}` a size answer.
+`{duplicate}` the grid already had it, `{failed}` Medal wouldn't take it, `{name, count, order?}` a
+profile read finished, `{name, error}` a profile read failed, `{link, url}` a disguised clip's url
+(empty `url` means Medal refused, and `at` says when; `url: null` means it wasn't asked, and
+`skipped: true` says why), `{link, size, probed}` a size answer.
+
+`order` on a finished-profile event is the clip keys in the order the read reported them, and it's
+only sent when a reorder actually moved something. It names **the clips that read put on the grid**,
+not the whole read: a clip the grid already held isn't that read's to move, and a caller that reordered
+the whole read would drag such a clip along with the ones it contributed. Both ends of the app feed
+exactly those keys to the same shared `reorderSlots`, so the server's grid and the page's copy land on
+the same order instead of disagreeing until the next re-read.
 
 A fetch is capped at 2 000 links and 30 minutes. Either limit ends the job with `stopped` set rather
 than hanging.

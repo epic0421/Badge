@@ -219,6 +219,33 @@ test("a reorder leaves the done list alone", () => {
   );
 });
 
+// ---- outstandingTargets ----
+
+test("what the queue still owes splits into the clips owed a link and the ones owed a size", () => {
+  const store = createQueueStore();
+  store.addClips([
+    card("https://medal.tv/clips/sized", { url: "https://cdn/x.mp4" }),
+    card("https://medal.tv/clips/unmeasured", { url: "https://cdn/y.mp4" }),
+    card("https://medal.tv/clips/disguised", { url: "" }),
+  ]);
+  // One of them is already settled, so it isn't owed anything.
+  store.stampSizes([{ link: "https://medal.tv/clips/sized", size: 100, probed: true }]);
+
+  const { urls, sizes } = store.outstandingTargets();
+  assert.deepEqual(sizes.map((t) => t.link), ["https://medal.tv/clips/unmeasured"], "only the unmeasured clip with a url");
+  assert.deepEqual(urls.map((t) => t.link), ["https://medal.tv/clips/disguised"], "only the clip with no url");
+  assert.equal(urls[0].linkFailed, false, "the refusal marks travel so the caller can apply the retry rule");
+});
+
+test("outstandingTargets ignores the done list, because a saved clip's size and url are final", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/a", { url: "https://cdn/a.mp4" })]);
+  store.markSaved("https://medal.tv/clips/a", "a.mp4", "2026-01-01T00:00:00.000Z");
+  // The saved row still has no size, but re-probing it would be paying a CDN round trip for a number
+  // the done list is already showing.
+  assert.deepEqual(store.outstandingTargets().sizes, []);
+});
+
 // ---- removeClips ----
 
 test("removing clips takes them out and leaves the rest in order", () => {
