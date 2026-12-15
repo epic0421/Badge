@@ -417,10 +417,11 @@ test("a clip the batch is fetching leads the queue", () => {
     /function visibleClips\(\) \{[\s\S]*?const fetching = shown\.filter\(\(clip\) => clipState\(clip\) === "downloading"\);[\s\S]*?return fetching\.concat\(shown\.filter\(\(clip\) => clipState\(clip\) !== "downloading"\)\);/,
   );
   // A snapshot that only moves a byte counter repaints in place; only one that changes *which* clips
-  // are in flight pays for the rebuild that puts them in the new order.
+  // are in flight pays for the rebuild that puts them in the new order. The pattern skips comment
+  // lines so it says something about the code rather than about its prose.
   assert.match(
     RENDER,
-    /const key = \[\.\.\.activeTasks\.keys\(\)\]\.sort\(\(a, b\) => a - b\)\.join\(","\);[\s\S]*?if \(key !== downloadingKey\) \{\n\s*downloadingKey = key;\n\s*\/\/ `render\(\)` redraws the rows in their new order and, through `updateSummary`, the chips too\.\n\s*render\(\);\n\s*\} else \{\n\s*repaintRows\(\);\n\s*renderChips\(stateCounts\(\)\);\n\s*\}/,
+    /const key = \[\.\.\.activeTasks\.keys\(\)\]\.sort\(\(a, b\) => a - b\)\.join\(","\);[\s\S]*?if \(key !== downloadingKey\) \{\n\s*downloadingKey = key;\n\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*render\(\);\n\s*\} else \{\n\s*repaintRows\(\);\n\s*renderChips\(stateCounts\(\)\);\n\s*\}/,
   );
 });
 
