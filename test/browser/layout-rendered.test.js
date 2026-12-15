@@ -113,8 +113,12 @@ async function saveQueued() {
  * the laid-out ones, which makes every measurement below silently meaningless.
  */
 async function openDone() {
+  // The fold's open state is restored by the page's own first render, so straight after a reload it can
+  // still read as shut. Wait for that render rather than clicking on a hunch: clicking an already-open
+  // fold closes it.
+  await page.waitForSelector("#done-toggle");
   if (await page.prop("#done-body", "hidden")) await page.click("#done-toggle");
-  await page.waitForSelector("#done-list .row");
+  await page.waitForVisible("#done-list .row");
   assert.equal(await page.prop("#done-list", "offsetParent") !== null, true, "the record's rows are laid out, or their grid tracks read as specified rather than used");
 }
 
@@ -249,6 +253,11 @@ test("the tick box is one control, and a disabled one says so", { skip: NO_BROWS
   // An empty queue has nothing to select, so the box is disabled — and a disabled control that still
   // looks live and still shows a pointer cursor is the one thing that makes a user press it twice.
   await queue([]);
+  // The box ships enabled and the page disables it on its first render, so this waits for the state
+  // rather than for the node — otherwise it can read the markup's default. It can't wait for the box
+  // to be visible: an empty queue hides the whole list head, so the disabled box is a rule about a
+  // control that's put away, and the point of the check is that the rule exists and is right.
+  await page.waitForSelector("#select-all[disabled]");
   const disabled = await page.styleOf("#select-all", ["opacity", "cursor"]);
   assert.equal(await page.prop("#select-all", "disabled"), true, "the header's box is disabled over an empty queue");
   assert.ok(Number(disabled.opacity) < 1, "…and it dims, like every other disabled box on the page");
@@ -277,6 +286,11 @@ test("the finished card is a plain panel with its own dismiss button", { skip: N
   await queue();
   await saveQueued();
   await page.reload();
+  // `#finished` ships with `hidden` in the markup and the page lifts it on its first render, so reading
+  // its style straight after a reload races the very thing the card is: a state the page works out.
+  // Waiting for it to be laid out is also what makes `display: flex` below an assertion rather than a
+  // description of the hidden variant.
+  await page.waitForVisible("#finished");
   const card = await page.styleOf("#finished", ["position", "backgroundColor", "borderTopColor", "borderLeftColor", "display"]);
   assert.equal(card.position, "relative", "the card is the box its close button is pinned inside");
   assert.equal(card.display, "flex");
