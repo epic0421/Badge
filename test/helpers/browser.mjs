@@ -169,6 +169,30 @@ export async function openBrowser({ width = 1280, height = 900 } = {}) {
       }
       throw new Error(`timeout waiting for ${selector}`);
     },
+    /**
+     * Waits for the element to be *laid out*, not merely present.
+     *
+     * `waitForSelector` answers as soon as the node exists, and most of what this page draws is in the
+     * document but hidden — `#finished` ships with `hidden`, and the page only lifts it once its first
+     * render has run. A computed style read straight after a reload therefore measures the hidden
+     * variant, which is a different answer and sometimes no answer at all.
+     *
+     * "Laid out" is `display: none` off, `visibility: hidden` off and a box with a width, rather than
+     * `offsetParent`, which is null for a fixed element and so would never settle for one.
+     */
+    async waitForVisible(selector, timeoutMs = 20_000) {
+      for (let i = 0; i < timeoutMs / 50; i += 1) {
+        const shown = await evaluate(`{
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return false;
+          const style = getComputedStyle(el);
+          return style.display !== "none" && style.visibility !== "hidden" && el.getBoundingClientRect().width > 0;
+        }`);
+        if (shown) return;
+        await sleep(50);
+      }
+      throw new Error(`timeout waiting for ${selector} to be visible`);
+    },
     async click(selector) {
       await evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); return true`);
     },
