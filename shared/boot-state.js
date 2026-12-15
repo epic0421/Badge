@@ -3,10 +3,9 @@
 // `index.html` is served before any JavaScript runs, so whatever it says about the links box, the
 // filename template and the queue is what the browser paints first. When the module script finally
 // arrives — a second later on a slow connection — the renderer writes its own version of the same
-// facts, and every difference between the two is a visible jump: the box grows as the saved draft
-// fills it, the template line appears and pushes the queue down, the summary line materialises.
-// Measured on a populated queue, that one frame of disagreement accounted for a layout-shift score
-// of 0.08, which is Chromium's entire "good" budget spent on a page refresh.
+// facts, and every difference between the two is a visible jump. Measured on a populated queue, that
+// one frame of disagreement accounted for a layout-shift score of 0.08, which is Chromium's entire
+// "good" budget spent on a page refresh.
 //
 // So the server answers the questions it can already answer, and this module is where both sides
 // agree on the answers. It is deliberately pure: it takes the draft text, the filename settings and
@@ -29,8 +28,7 @@ import { buildFilename } from "./filename.js";
  *
  * The instant is always spelled with an explicit zone (`toISOString` ends in `Z`). A zone-less string
  * like `2026-01-17T14:05:33` is read as the machine's local time, so the same instant would name
- * differently on a Los Angeles box and a UTC container. With the zone spelled out, the name only ever
- * moves when the caller's `timeZone` argument does, which is the whole point.
+ * differently on a Los Angeles box and a UTC container.
  */
 export function sampleClip(date = new Date()) {
   return {
@@ -51,10 +49,6 @@ export const MIN_LINK_ROWS = 5;
  * wraps (`white-space: nowrap`), so its height is exactly `rows` lines of text. That is what makes
  * it usable from the server, which can count the newlines in the saved draft without measuring
  * anything.
- *
- * Setting `style.height` from `scrollHeight` instead — which is what this used to do — produced the
- * same height to within two pixels, but only after the script had run, so every refresh resized the
- * box once and everything below it moved with it.
  */
 export function linkRows(text) {
   const lines = String(text ?? "").split("\n").length;
@@ -65,15 +59,14 @@ export function linkRows(text) {
  * The filename the sample clip would produce, or `""` when there is nothing to say.
  *
  * `timeZone` is the caller's problem on purpose. The server only knows its own zone; the browser
- * knows the user's. When they disagree the sentence is off by an hour or a day — which is what the
- * client-side renderer was on its own, and the client still corrects it once its own settings
- * arrive. The correction changes digits, never length, so it costs no layout.
+ * knows the user's. When they disagree the sentence is off by an hour or a day, and the client still
+ * corrects it once its own settings arrive. The correction changes digits, never length, so it costs
+ * no layout.
  *
  * `date` pins the sample clip to one instant. The server passes the instant it stamps into the page
  * (see `src/http/boot-state.js`), and the browser reads that same instant back out of the page, so
  * the sentence the server paints and the one the renderer replaces it with name the same minute and
- * second. Left to their own clocks they would drift by however long the load took, and the seconds
- * would visibly tick — the one flicker a line of pure text can still cause.
+ * second. Left to their own clocks they would drift by however long the load took.
  */
 export function templateExample(settings, timeZone, date) {
   if (!settings) return "";
@@ -87,8 +80,7 @@ export function templateExample(settings, timeZone, date) {
  * Both sides of the page call this. The server's cards name the fields `size` and `probed`; the
  * browser renames them `sizeBytes`/`sizeProbed` when it adopts the list. Accepting both spellings is
  * what lets `render.js` build these sentences with this file rather than keeping a second copy of the
- * rules — and a second copy is how the two drifted: the server painted `Download` over an empty queue
- * while the renderer wrote `Download 0 clips`, and the button grew 48 pixels on every blank refresh.
+ * rules — and a second copy is how the two would drift.
  */
 function finalSize(clip) {
   const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
@@ -150,8 +142,7 @@ export function downloadLabel(cards) {
  * rate of 0.4 B/s picks units[-1] and prints "410 undefined" in the progress line.
  *
  * Lives here rather than in the browser's `lib/format.js` because the server has to write the same
- * strings into the first paint. One copy, so the sentence the page paints and the sentence the
- * renderer replaces it with are the same sentence.
+ * strings into the first paint, and one copy is what keeps the two sentences identical.
  *
  * @param {number} bytes
  * @returns {string}

@@ -2,9 +2,7 @@
 //
 // The server owns the grid, so it decides this for real. But the page holds its own copy of the grid
 // while it's drawing, and a job that adds a long paste a handful at a time lands those handfuls in the
-// grid in an order the page has to reproduce — otherwise the tiles jump around as the paste arrives,
-// and a page that re-reads the grid after a lookup finds its cards in a different order than it drew
-// them.
+// grid in an order the page has to reproduce — otherwise the tiles jump around as the paste arrives.
 //
 // So the rule is a function rather than a line at each call site. It's deliberately about *ends* and a
 // *cursor*, never a numeric index: an index is a claim about a grid this caller may not be looking at,
@@ -47,8 +45,7 @@ export function insertAt(list, keyOf, items, { at = "end", after = "" } = {}) {
  *
  * A key in `keys` that isn't in the list is simply not one of the slots, and a slot whose card isn't
  * in `orderedKeys` sorts to the front of the group (`?? 0`) rather than vanishing. Both are the
- * ordinary case rather than an error: a clip the grid already held isn't one the caller contributed,
- * and a card the user removed mid-read isn't coming back.
+ * ordinary case rather than an error.
  *
  * Copy-on-write, like `insertAt`: `list` is never mutated, and is handed straight back when nothing
  * moved, so a caller can assign the result unconditionally and a caller that skipped a no-op reorder
