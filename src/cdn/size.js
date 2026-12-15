@@ -10,7 +10,7 @@
 // a host we'd refuse to download a clip from.
 //
 // Probes deliberately skip the CDN socket pool: a one-byte request holds its socket for
-// milliseconds, and POST /sizes runs them many-wide on purpose (see ../routes/sizes.js).
+// milliseconds, and the fetch job runs them many-wide on purpose (see ../jobs/add-jobs.js).
 //
 // Two answers, and the difference between them is the reason they aren't both `0`:
 //

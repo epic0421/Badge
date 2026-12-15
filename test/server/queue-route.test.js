@@ -23,11 +23,9 @@ const card = (link, extra = {}) => ({ link, title: link.split("/").pop(), ...ext
  */
 async function startServer(store = createQueueStore()) {
   const routes = createRoutes({
-    handleMetadata: notReached,
-    handleProfile: notReached,
-    handleProfileStatus: notReached,
-    handleProfileCancel: notReached,
-    handleSizes: notReached,
+    handleAdd: notReached,
+    handleAddStatus: notReached,
+    handleAddCancel: notReached,
     handleResolve: notReached,
     handleDownload: notReached,
     handleDownloadStatus: notReached,

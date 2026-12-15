@@ -15,7 +15,7 @@ import { runPool } from "../utils/concurrency.js";
 // clip-list walks use. Past ~12 the extra workers mostly earn 429s and sit out the 10s window
 // they were told to wait for, which is slower than asking fewer at a time.
 //
-// Exported because the link job (../jobs/link-jobs.js) walks the same pages and has to share the
+// Exported because the fetch job (../jobs/add-jobs.js) walks the same pages and has to share the
 // one number: two walkers each at twelve would be twenty-four against a limit that allows seven.
 export const MAX_PARALLEL_URL_LOOKUPS = 12;
 
@@ -32,8 +32,8 @@ function isDisguised(item) {
  * One API clip record -> the shape the rest of the app uses for a clip.
  *
  * A disguised clip comes back with an empty `url` and `needsUrl: true`: its real file costs a
- * whole clip page to obtain, so it isn't worth paying for up front — the browser asks for it
- * lazily (see ../jobs/link-jobs.js) and only for the clips it's actually going to show or save.
+ * whole clip page to obtain, so it isn't worth paying for up front — the fetch job asks for it
+ * lazily (see ../jobs/add-jobs.js) and only for the clips it's actually going to show or save.
  */
 export function toClip(item) {
   const disguised = isDisguised(item);

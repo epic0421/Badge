@@ -44,22 +44,10 @@ export function createRoutes({
   handleAdd,
   handleAddStatus,
   handleAddCancel,
-  handleProfile,
-  handleProfileStatus,
-  handleProfileCancel,
-  handleLookup,
-  handleLookupStatus,
-  handleLookupCancel,
-  handleSizes,
-  handleSizesStatus,
-  handleSizesCancel,
   handleResolve,
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
-  handleLinks,
-  handleLinksStatus,
-  handleLinksCancel,
   handleDraft,
   handleDraftStatus,
   handleFilenameSettings,
@@ -83,26 +71,9 @@ export function createRoutes({
   add("POST", "/add", { handler: handleAdd });
   add("GET", "/add", { handler: handleAddStatus });
   add("DELETE", "/add", { handler: handleAddCancel });
-  // A profile read is a job the server owns (so a reload can resume it), addressed three ways.
-  add("POST", "/profile", { handler: handleProfile });
-  add("GET", "/profile", { handler: handleProfileStatus });
-  add("DELETE", "/profile", { handler: handleProfileCancel });
-  // Scraping a paste is a job the server owns, so it's addressed three ways too: the clips it earns
-  // are written into the stored grid as they land, which is what makes them outlive the tab.
-  add("POST", "/lookup", { handler: handleLookup });
-  add("GET", "/lookup", { handler: handleLookupStatus });
-  add("DELETE", "/lookup", { handler: handleLookupCancel });
-  // So is the size pass, for the same reason: a size costs a CDN round trip, and a reload used to
-  // buy the ones it had already paid for all over again.
-  add("POST", "/sizes", { handler: handleSizes });
-  add("GET", "/sizes", { handler: handleSizesStatus });
-  add("DELETE", "/sizes", { handler: handleSizesCancel });
+  // One clip link, answered on the spot. Not a job: it's what a failed download asks for to get a
+  // url that hasn't expired, and there's nothing to resume if the tab goes away.
   add("POST", "/resolve", { handler: handleResolve });
-  // Filling in disguised clips is a job the server owns, so it's addressed three ways too: the urls
-  // it earns are written into the stored grid as they land, which is what makes them outlive the tab.
-  add("POST", "/links", { handler: handleLinks });
-  add("GET", "/links", { handler: handleLinksStatus });
-  add("DELETE", "/links", { handler: handleLinksCancel });
   // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });

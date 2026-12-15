@@ -353,9 +353,9 @@ async function followedCategories(userId) {
  * Every public clip on a profile page, as { username, clips, note, error }. Never throws.
  *
  * The clips come back without their video urls: most of a profile's clips are disguised, and
- * chasing all of them costs minutes of clip pages for clips the user may never touch. The
- * link job fetches the urls it needs afterwards, so a profile read is quick and the links fill in
- * underneath it. See ../jobs/link-jobs.js.
+ * chasing all of them costs minutes of clip pages for clips the user may never touch. The fetch
+ * job resolves the urls it needs afterwards, so a profile read is quick and the links fill in
+ * underneath it. See ../jobs/add-jobs.js.
  *
  * `note` is a ready-made explanation when we couldn't read the whole profile, else "".
  */
