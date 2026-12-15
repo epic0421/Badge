@@ -13,8 +13,8 @@
 //
 // The cache can't help the second case: it's only written when a page comes back, so two passes
 // that overlap in time each buy the same page. That overlap is routine — `POST /resolve` and the
-// link job walk the same rate-limited page by design (see ../jobs/link-jobs.js), and a download
-// retry can land on a clip a walk is already holding.
+// fetch job ask for the same rate-limited page by design (see ../jobs/add-jobs.js), and a download
+// retry can land on a clip the job is already holding.
 //
 // The expiry is not guessed. Every signed url Medal gives carries its own deadline, nested inside
 // an `auth` parameter:
@@ -117,7 +117,7 @@ const inFlight = new Map();
  * Always resolves — a failure arrives as `{ error }` rather than a rejection. That's not a
  * convenience: the two callers read a failure differently and both are right. For `clipPageUrl`,
  * `""` means "Medal refused this clip" and a throw means "nobody answered", and the two lead to
- * different verdicts (see `resolveOne` in ../jobs/link-jobs.js); for `realVideoUrl` both are just
+ * different verdicts (see `askForUrl` in ../jobs/add-jobs.js); for `realVideoUrl` both are just
  * `""`. One *rejected* promise would hand whichever caller joined second the other's policy — so
  * the failure travels as a value, and each caller turns it back into the answer it means.
  *

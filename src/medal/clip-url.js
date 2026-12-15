@@ -164,7 +164,7 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  * clip, and a thrown error means nobody answered.
  *
  * `realVideoUrl` folds both into `""`, which is the right call for a single lookup but not for the
- * link walk (see ../jobs/link-jobs.js): a clip Medal refused is finished, while a clip whose fetch
+ * fetch job (see ../jobs/add-jobs.js): a clip Medal refused is finished, while a clip whose fetch
  * threw is still worth chasing. Recording the second group as a refusal is what a server restart
  * part way through a profile would do to the tail of a thousand-clip list — the page would mark
  * those cards unavailable and stop asking.

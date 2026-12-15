@@ -33,11 +33,7 @@
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { MAX_CARD_BYTES } from "../queue/cards.js";
-import { cancelRunningJobs } from "../jobs/link-jobs.js";
-import { cancelRunningJobs as cancelRunningLookupJobs } from "../jobs/lookup-jobs.js";
-import { cancelRunningJobs as cancelRunningSizeJobs } from "../jobs/size-jobs.js";
-import { cancelRunningJobs as cancelRunningProfileJobs, isDiscardedJob } from "../jobs/profile-jobs.js";
-import { cancelRunningJobs as cancelRunningAddJobs } from "../jobs/add-jobs.js";
+import { cancelRunningJobs } from "../jobs/add-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a queue it was told it could have: a 5 000-card queue measures
@@ -71,16 +67,6 @@ export function createQueueHandler({ store = queueStore } = {}) {
           if (!Array.isArray(body.clips)) {
             return sendError(response, 400, 'expected a JSON body like {"op":"add","clips":[…]}');
           }
-          // `job` names the profile scrape these clips came from, when they did. A scrape's clips only
-          // ever reach the grid because a page put them there, so "Clear queue" can't take them back on
-          // its own: the write a page issued a moment earlier may still be on the wire. Refusing a write
-          // from a discarded scrape is the other half of the cancel — see `isDiscardedJob`.
-          //
-          // The refusal answers 200 with the queue as it now stands rather than an error: the operation
-          // *is* applied, in the sense that the page's intent ("these clips are gone") is exactly what
-          // the empty queue says. A 4xx would have the page retry it three times and then tell the user
-          // the server wouldn't store their queue, over a queue they just emptied.
-          if (isDiscardedJob(body.job)) return sendJson(response, payload(store));
           // Echo what the queue holds now, not what was sent: cards that failed sanitisation were
           // dropped and clips already queued or already saved were skipped, and a page that adopts the
           // server's answer rather than its own intent can't drift from it. `dropped` is how many valid
@@ -121,9 +107,9 @@ export function createQueueHandler({ store = queueStore } = {}) {
           // clips. What it frees is the room the card cap counts both lists against — a record that
           // only shrinks one row at a time eventually refuses every add.
           //
-          // Unlike a DELETE, it stops nothing. The running jobs write into the *queue*, and the queue
-          // is untouched here — a size pass or a link walk mid-record-clear still holds every card it
-          // is working on, so cancelling them would throw away paid-for work for no reason.
+          // Unlike a DELETE, it stops nothing. The fetch writes into the *queue*, and the queue is
+          // untouched here — a job mid-record-clear still holds every card it is working on, so
+          // cancelling it would throw away paid-for work for no reason.
           const { cleared } = store.clearDone();
           return sendJson(response, cleared ? { ...payload(store), cleared: true } : payload(store));
         }
@@ -137,42 +123,26 @@ export function createQueueHandler({ store = queueStore } = {}) {
       case "DELETE": {
         // Cancelled *before* the queue is emptied, and every half is synchronous, so nothing can land
         // in between: a job whose write was already in flight has its clips cleared with everything
-        // else. What happens to a job that wakes up afterwards differs by kind, and the difference is
-        // deliberate. The walk and the size pass only ever *stamp* a card that is already on the
-        // queue, so a late answer is a no-op. A lookup is the one job that *inserts*, so cancelling it
-        // also sets `job.discard`, which makes its in-flight scrapes throw the answer away instead of
-        // adding a deleted clip back to the empty queue (see `flushBuffer` in jobs/lookup-jobs.js).
-        // Emptying the queue first would leave a real window open for that insert, so the order stays.
+        // else.
         //
-        // A profile scrape inserts nothing of its own — the *page* is what puts its clips on the grid —
-        // but it's the one job whose clips reach a page through the snapshot rather than only through
-        // the queue. So it gets `discard` too, and for a sharper reason: a snapshot that still carried
-        // the list would let any tab that's still polling re-add clips the user just cleared, and a
-        // tab that merely joined the read has no way to know the queue was emptied. Dropping the
-        // collected clips covers the scrape that finished a moment before the clear, whose snapshot
-        // answers with the whole list to whoever asks next.
+        // The order matters because the fetch both *inserts* and answers a poller from its own log.
+        // Cancelling sets `job.discard`, which makes an in-flight scrape throw its answer away instead
+        // of adding a deleted clip back to the empty grid, and it empties the clips a finished job would
+        // otherwise hand to the next tab that polls it. Emptying the queue first would leave a real
+        // window open for that insert.
         //
-        // The add job is both of those at once, which is why it has to be here: it inserts, and its
-        // clips reach a page through the snapshot. Leaving it running is the one way a clear can be
-        // undone — the grid empties, the job carries on reading, and the next `GET /queue` (a reload,
-        // a second tab) hands back the clips the user just deleted.
-        cancelRunningAddJobs();
+        // It has to be the server that does this. A page only cancels a job it *owns*, and the tab that
+        // started one may be closed, or may be a second tab that never sees this clear at all. The
+        // module logs the jobs it stops, so there's nothing to add here beyond calling it.
         cancelRunningJobs();
-        cancelRunningLookupJobs();
-        cancelRunningProfileJobs();
-        cancelRunningSizeJobs();
         store.clearQueue();
         // A job is only ever worth its requests while the queue it writes into still holds those
         // clips. Once the user has emptied it, every clip page, Medal page and CDN probe still to be
-        // made is spent on a card that no longer exists, so the clear stops the jobs rather than
-        // leaving them to notice.
+        // made is spent on a card that no longer exists, so the clear stops the job rather than leaving
+        // it to notice.
         //
-        // It has to be the server that does this. A page only cancels a job it *owns*, and the tab
-        // that started one may be closed, or may be a second tab that never sees this clear at all.
-        // Each module logs the jobs it stops, so there's nothing to add here beyond calling them.
-        //
-        // The links-box draft is left alone: it's the user's typing, not part of the queue, and
-        // the button that empties it says "Clear text".
+        // The links-box draft is left alone: it's the user's typing, not part of the queue, and the
+        // button that empties it says "Clear text".
         //
         // The done list is left alone too, and the answer carries it: the page re-reads from this
         // response, so sending `done: []` would empty the record on screen as well as on the server.

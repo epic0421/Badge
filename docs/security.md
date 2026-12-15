@@ -181,11 +181,11 @@ Worth stating plainly, so nobody is surprised:
   change it, or clear it. That's a nuisance on a shared machine, not a leak of anything secret —
   the queue is a working list of clip links, and the clips themselves are public on Medal. It's another
   reason the published port is the thing to keep at `127.0.0.1`.
-- **Long-running jobs are visible to anyone who can reach the port.** A profile read or a save is
-  addressable by id, and `GET /download` or `GET /profile` *without* an id names whichever job is
+- **Long-running jobs are visible to anyone who can reach the port.** A fetch or a save is addressable
+  by id, and `GET /download` or `GET /add` *without* an id names whichever job is
   running — that's how a reloaded page finds its own work. So a client on the same network can ask
   what's in flight and watch its progress. Stopping one still requires its id, which is random and
-  not guessable (a UUID for a profile read, 24 hex digits for a save) and is never published
+  not guessable (24 hex digits for both) and is never published
   anywhere — a `GET` that names no job answers the running one but never says what its id is. If you
   expose the port, the reverse proxy in front of it is what keeps this private.
 

@@ -7,10 +7,10 @@
 // save between a clip's last byte and its rename, leaving a hidden `.part` file and a clip nobody
 // was told about.
 //
-// That sequence is identical across the five job types; only *how* a job is cancelled differs, and
-// that stays with the job — a batch aborts a controller, a scrape flips a flag its fetcher polls, a
-// walk notices between clips. What lives here is the bookkeeping around it, so a new job type gets
-// the shutdown rules right by construction rather than by copying them.
+// That sequence is identical across the job types; only *how* a job is cancelled differs, and that
+// stays with the job — a batch aborts a controller, a fetch flips a flag its pumps notice between
+// items. What lives here is the bookkeeping around it, so a new job type gets the shutdown rules
+// right by construction rather than by copying them.
 //
 // Two rules the copies agreed on, and why they're here rather than in each module:
 //

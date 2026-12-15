@@ -242,9 +242,9 @@ resurrected.
 ## How a page learns what's happening
 
 Every long job answers one question the same way: **a page asks, and the answer is complete on its
-own.** `POST /add`, `POST /profile`, `POST /lookup`, `POST /sizes`, `POST /links` and `POST /download`
-start the work and reply `202` with a JSON snapshot; `GET` on the same path replies with that same
-snapshot again, as often as the page likes. Nothing is pushed, and no connection is held open.
+own.** `POST /add` and `POST /download` start the work and reply `202` with a JSON snapshot; `GET` on
+the same path replies with that same snapshot again, as often as the page likes. Nothing is pushed, and
+no connection is held open.
 
 ```mermaid
 sequenceDiagram
@@ -292,23 +292,24 @@ counts — is the only thing that tells the page the job is over. Stopping the p
 `DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
 stream; under polling it leaves the page locked around a bar that can never move.
 
-`GET /add`, and the four per-stage `GET /profile`, `GET /lookup`, `GET /sizes` and `GET /links`, also
-take `?seen=N`: the page passes back
-the count it was last given and only the rest comes back, so a thousand-clip profile isn't re-serialised
-to every open tab on every poll. It's an optimisation and nothing else — leave it off and the reply is
-the same list from the beginning, which is what a page that has lost its place has to be sent.
+`GET /add` and `GET /download` also take `?seen=N`: the page passes back the count it was last given
+and only the rest comes back, so a thousand-clip profile isn't re-serialised to every open tab on every
+poll. It's an optimisation and nothing else — leave it off and the reply is the same list from the
+beginning, which is what a page that has lost its place has to be sent. The snapshot restates the
+absolute count each time, so a poll that was dropped or never sent costs nothing: the next one picks the
+cursor back up.
 
-They then part company, because they write to different places. A profile scrape's list *is* its answer,
-so once it's over the whole sorted list goes out regardless of `seen` — finishing is the moment the
-order becomes the one the queue is meant to read. A lookup, a size pass and a link walk each write
-their answers into the queue as they land, so their `seen` slicing never stops, and a page
-that comes back late can read the clips, sizes or urls off `/queue` instead of polling at all.
+The slicing never stops, because the job's answers are not its answer. Every clip, url and size the
+fetch learns goes into the queue as it lands, so a page that comes back late can read them off `/queue`
+instead of catching up on the log at all — the events are what it needs to *paint*, not what it needs to
+*know*. The one thing the queue can't supply is the order a finished profile read wants its clips in, so
+that closing event carries it and the page shuffles its own copy to match.
 
-That difference is the reason all three are jobs at all. A disguised clip's url costs a whole clip page
-(~285 KB, ~7 a second), a pasted link costs a Medal request, and a size costs a CDN round trip — and all
-three used to run inside the page, streaming for as long as the tab stayed open, so a reload threw
-minutes of paid-for requests away and started buying the same ones again. On the server's clock they
-keep going with nobody watching, and a page that arrives halfway through is told where they got to.
+That the fetch is a job at all is the point. A disguised clip's url costs a whole clip page (~285 KB,
+~7 a second), a pasted link costs a Medal request, and a size costs a CDN round trip — and all three used
+to run inside the page, streaming for as long as the tab stayed open, so a reload threw minutes of
+paid-for requests away and started buying the same ones again. On the server's clock they keep going with
+nobody watching, and a page that arrives halfway through is told where they got to.
 
 ---
 

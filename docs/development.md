@@ -65,10 +65,7 @@ src/                     the server
   router.js              the route table (method checks, error shapes)
 
   routes/                one file per endpoint — start here to follow a request
-    profile.js           POST/GET/DELETE /profile (a whole medal.tv/u/<name> profile, as a job)
-    lookup.js            POST/GET/DELETE /lookup (scrapes a paste of clip links, as a job)
-    sizes.js             POST/GET/DELETE /sizes (the clips that owe a size, as a job)
-    links.js             POST/GET/DELETE /links (chases disguised clips' urls, as a job)
+    add.js               POST/GET/DELETE /add (the whole fetch: profile, clips, urls and sizes, as a job)
     resolve.js           POST /resolve (streams clip video urls, one-off)
     download.js          POST/GET/DELETE /download (writes each clip to the output folder, answers a snapshot)
     queue.js             GET/POST/DELETE /queue (the queue and done list; changes by operation)
@@ -85,14 +82,13 @@ src/                     the server
                          mark saved/failed, empty the queue, empty the done list, and the card cap
 
   jobs/                  work that runs on the server's clock, not the request's
-    job-store.js         the registry and finished-job sweep all five jobs share
-    job-queue.js         the cursor, limits and worker pool the three queue-shaped jobs share
+    job-store.js         the registry and finished-job sweep the jobs share
+    job-queue.js         the cursor, limits and worker pool the fetch's four pumps share
     job-lifecycle.js     the one-way shutdown gate every job module installs
     shutdown.js          stops every kind of job, for the server's shutdown
-    profile-jobs.js      a profile scrape as a resumable job
-    lookup-jobs.js       a paste of clip links as a resumable job, storing each clip as it's scraped
-    size-jobs.js         a file-size pass as a resumable job, stamping sizes onto the queue
-    link-jobs.js         a disguised-clip url walk as a resumable job, stamping urls onto the queue
+    add-jobs.js          the whole fetch as one resumable job: a profile read, a clip scrape, a url
+                         chase and a size pass, each a pump over its own queue, all four writing
+                         straight into the stored grid
     download-jobs.js     a save batch as a resumable job, moving each clip to the done list as its
                          file lands and marking the ones that couldn't be written
     download-file.js     the writing half of a save: the batch's folder, a safe unique name, the

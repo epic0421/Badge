@@ -12,18 +12,6 @@ as `{"error":"…"}`.
 | `POST` | `/add` | Any mix of Medal links → starts or joins the fetch (job), answers its snapshot |
 | `GET` | `/add` | One JSON snapshot of the fetch, plus only the events the caller hasn't seen |
 | `DELETE` | `/add` | Stop the fetch by id |
-| `POST` | `/profile` | One profile link → starts a scrape (job), answers its snapshot |
-| `GET` | `/profile` | One JSON snapshot of a running or finished profile job |
-| `DELETE` | `/profile` | Stop a profile job by id |
-| `POST` | `/lookup` | Many clip links → starts a lookup (job), answers its snapshot |
-| `GET` | `/lookup` | One JSON snapshot of a running or finished clip lookup |
-| `DELETE` | `/lookup` | Stop a clip lookup by id |
-| `POST` | `/sizes` | The clips that owe a size → starts a pass (job), answers its snapshot |
-| `GET` | `/sizes` | One JSON snapshot of a running or finished size pass |
-| `DELETE` | `/sizes` | Stop a size pass by id |
-| `POST` | `/links` | Many clip links → starts a link walk (job), answers its snapshot |
-| `GET` | `/links` | One JSON snapshot of a running or finished link walk |
-| `DELETE` | `/links` | Stop a link walk by id |
 | `POST` | `/resolve` | Many clip links → video urls (streamed, one-off) |
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
@@ -48,7 +36,7 @@ one thing the server persists, in `settings.json` in its data folder.
 
 ## The clip record
 
-`/lookup` and `/profile` return the same shape:
+`/add` reports each clip it learns in this shape:
 
 ```json
 {
@@ -63,23 +51,23 @@ one thing the server persists, in `settings.json` in its data folder.
 ```
 
 A clip Medal disguises comes back with `"url": ""` and `"needsUrl": true` — its real file costs
-a whole clip page to obtain, so it isn't paid for up front. Those are chased afterwards by a
-[`/links` job](#post-links), which writes each url into the queue as it lands. See
+a whole clip page to obtain, so it isn't paid for up front. The same fetch chases them afterwards and
+writes each url into the queue as it lands. See
 [Disguised clips](how-it-works.md#disguised-clips).
 
 ---
 
 ## Jobs
 
-`/add`, `/profile`, `/lookup`, `/sizes`, `/links` and `/download` all run as **jobs**: the work happens on the
-server's clock, not on the connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
+`/add` and `/download` run as **jobs**: the work happens on the server's clock, not on the
+connection that started it. `POST` starts the work and answers `202` with a JSON snapshot of it;
 `GET` answers that same snapshot again, on demand, as often as you like. Nothing is pushed and no
 connection is held open, so a reload, a navigation or a phone locking simply means the next question
 went unanswered for a while — the scrape or save carries on regardless, and any page can ask it how
 it's going.
 
-Each job has an id — a UUID for a profile read, 24 hex digits for a fetch, a lookup, a size pass, a
-link walk or a save. The two verbs that go with `POST` are the same on all six endpoints:
+Each job has an id — 24 hex digits, for a fetch and for a save alike. The two verbs that go with
+`POST` are the same on both endpoints:
 
 ```bash
 curl "http://localhost:21475/download?job=<id>"   # ask that job how it's going
@@ -136,13 +124,7 @@ the batch's counters:
 { "job": "…", "cancelled": true, "total": 23, "done": 12, "failed": 1 }
 ```
 
-`/profile` reports how far the scrape got instead:
-
-```json
-{ "job": "…", "cancelled": true, "clips": 180 }
-```
-
-Either way the reply is only the *request* to stop. The batch closes out on its own tick, so a page
+Either way the reply is only the *request* to stop. The job closes out on its own tick, so a page
 that wants to report the outcome keeps polling until a snapshot arrives with `running: false` — that
 snapshot, not this reply, carries the counts it should show.
 
@@ -206,14 +188,14 @@ re-probing one would spend a CDN round trip on a number the done list is already
 refused today is skipped too — the retry rule lives with the job, and only `force` overrides it.
 
 What the server does with each link is the point of the endpoint. It used to be the page's business:
-the page scraped the profile, handed the clips to `/lookup`, handed the disguised ones to `/links` and
-the rest to `/sizes`, and each hop was a round trip through a tab that might close. Now one job runs
-four workers over four queues on the server's clock and writes every answer straight into the queue, so
+the page scraped the profile, then asked for the clips it yielded, then for the disguised ones' urls,
+then for the sizes, and each hop was a round trip through a tab that might close. Now one job runs four
+workers over four queues on the server's clock and writes every answer straight into the queue, so
 closing the tab mid-fetch costs nothing but the reading of the progress line.
 
-The page asks only `/add` now. The four per-stage endpoints are still live and documented below — they
-are the same four workers reached one at a time, and they're useful to a script that wants one kind of
-work and nothing else — but nothing in the app calls them.
+Those four per-stage endpoints are gone. Reaching one worker at a time was only ever useful to a client
+that wanted one kind of work and nothing else, and the only client there was got the whole pipeline for
+free — so the extra four surfaces were four things to keep honest and nothing that depended on them.
 
 ---
 
@@ -307,343 +289,11 @@ whose read had finished but hadn't been polled yet.
 
 ---
 
-## `POST /lookup`
-
-Scrapes a paste of clip links as a **job** (see [Jobs](#jobs)), and writes each clip into the stored
-queue the moment it's known.
-
-```bash
-curl -X POST http://localhost:21475/lookup \
-     -H 'content-type: application/json' \
-     -d '{"links": ["https://medal.tv/clips/abc", "https://medal.tv/clips/def"]}'
-```
-
-Answers `202` with the lookup's snapshot, and `GET /lookup` answers it again from then on:
-
-```json
-{
-  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
-  "added": 1, "failed": 0, "dropped": 0,
-  "clips": [ { "link": "…", "clip": { "username": "…", "title": "…", "url": "…" } } ],
-  "joined": false, "queued": 2
-}
-```
-
-`clips` is only what has landed since the caller last asked — it passes back the `done` it was given as
-`?seen=` — so a page that has been watching is sent the records it hasn't drawn. A page that reloaded
-sends no `seen` and is handed the whole list, which is what lets a tab that closed halfway through a
-paste still draw everything the lookup found while it was gone.
-
-Each answer is one of three things, because the three mean different things to the page:
-
-| Answer | Meaning |
-| --- | --- |
-| `{ link, clip }` | a new card, already on the queue |
-| `{ link, failed: true }` | Medal was asked and gave nothing. It isn't a card, and the count is reported |
-| `{ link, duplicate: true }` | the queue or the done list already held this clip, so nothing was added |
-
-**A paste lands in the order it was pasted.** Scrapes come back out of order, so an answer waits until
-every link ahead of it has been answered and then the whole run is written at once. A paste is added
-above what's already on the queue, and a long paste is written a run at a time — each run behind the last
-clip of the run before it, because adding every run at the top would put the paste in reverse.
-
-Asking while a lookup is running **joins** it rather than starting a second one, and only the links it
-hasn't already queued are added — so a reload and a second tab both cost Medal one lookup over the same
-clip pages. `joined` says which of the two happened, and `queued` how many links the lookup didn't
-already have — spelled apart from `added`, which is the snapshot's own count of clips that reached the
-queue, and the number the page tells the user.
-
-| Limit | Value |
-| --- | --- |
-| Links per request | 5,000 (the size of the whole queue) |
-| Parallel scrapes | 20 |
-| Links per lookup | 5,000 |
-| Time per lookup | 30 minutes |
-
-A lookup that runs into one of its limits stops and says which in `stopped` (`"count"` or `"time"`),
-which is the difference between a paste that finished and one that gave up part way — a page that can't
-tell them apart tells the user the wrong thing about the links that never got answered.
-
-Each link is looked up through Medal's content API directly rather than by fetching the clip's page — a
-few times quicker and a fraction of the download. The page is only fetched as a fallback, if the API
-doesn't know the clip.
-
----
-
-## `GET /lookup`
-
-The question a page asks on a timer, and the way back to a lookup it started and lost by reloading, or
-one running in another tab.
-
-```bash
-curl "http://localhost:21475/lookup"                 # whichever lookup is running
-curl "http://localhost:21475/lookup?job=<id>&seen=4" # that lookup, minus the 4 records I have
-```
-
-The snapshot above, again, with `clips` sliced to what the caller hasn't reported. `?seen=` is an
-optimisation and nothing else: leave it off and the reply is the whole list from the beginning. The
-slicing continues after the lookup is over, which matters more than it looks — the page that *started*
-it doesn't hold the clips, the server wrote them into its copy of the queue.
-
-`DELETE /lookup?job=<id>` stops a lookup and replies with where it got to:
-
-```json
-{ "job": "…", "cancelled": true, "done": 12, "total": 40 }
-```
-
-The clips it had already scraped stay on the queue — they're paid for either way.
-
----
-
----
-
-## `POST /profile`
-
-```bash
-curl -X POST http://localhost:21475/profile \
-     -H 'content-type: application/json' \
-     -d '{"url": "https://medal.tv/u/username"}'
-```
-
-Answers `202` with the scrape's snapshot (see [Jobs](#jobs)); the read carries on whether or not
-anything asks about it again:
-
-```json
-{
-  "job": "…", "url": "https://medal.tv/u/username", "state": "running", "running": true,
-  "count": 120,
-  "clips": [],
-  "newClips": [ { "username": "…", "title": "…", "link": "…" } ],
-  "joined": false
-}
-```
-
-Once the scrape is over, the same shape carries the outcome — the same fields the old blocking reply
-had, `{ username, clips, note, error }`, so nothing downstream changed — and `clips` holds the whole
-list:
-
-```json
-{ "job": "…", "state": "finished", "running": false, "count": 180, "clips": [ … ], "newClips": [],
-  "username": "username", "note": "", "error": "" }
-```
-
-| Field | |
-| --- | --- |
-| `state` | `running`, `finished` or `cancelled` |
-| `running` | whether there's anything left to ask about — the page stops polling on `false` |
-| `count` | how many clips the scrape has, which is what `?seen=` is compared against |
-| `newClips` | while running: the clips this caller hasn't been sent yet |
-| `clips` | while finished: the whole list, newest-first. Empty while running, so a thousand-clip profile isn't serialised twice per poll |
-
-`joined` appears only on a `POST`'s answer, and only says whether that request started the scrape or
-joined one already running — it's what lets a page tell its own scrape from another tab's. A `GET`
-carries no `joined` key at all, because the server can't tell a reload from a second tab; the page
-settles that from its own claim instead.
-
-`note` carries a ready-made explanation when the profile couldn't be read in full ("Medal rate
-limited us, so some clips are missing"), or when the profile is simply empty. `error` is reserved
-for what's worth retrying — without that split, a quiet profile and a broken fetch look
-identical.
-
-`note` carries a ready-made explanation when the profile couldn't be read in full ("Medal rate
-limited us, so some clips are missing"), or when the profile is simply empty. `error` is reserved
-for what's worth retrying — without that split, a quiet profile and a broken fetch look
-identical.
-
-The clips arrive without their video urls (most of a profile's clips are disguised); a
-[`/links` job](#post-links) fills those in afterwards.
-
-| Limit | Value |
-| --- | --- |
-| Clips per profile | 5,000 |
-| Page size | 60 (the largest the API accepts) |
-| Concurrent profile jobs | 4 (a fifth is refused with `429`) |
-
-Asking for a profile that's already being scraped **joins** that job rather than starting a second
-one, so two tabs reading the same profile cost Medal one walk.
-
----
-
-## `GET /profile`
-
-```bash
-curl "http://localhost:21475/profile"                 # whichever scrape is running
-curl "http://localhost:21475/profile?job=<id>&seen=120"
-```
-
-One JSON snapshot, in the shape `POST /profile` answered with. This is the question a page asks on a
-timer, and the way back to a scrape it started and lost by reloading, or one running in another tab.
-
-`?seen=N` says how many clips the caller already holds, and only the rest come back in `newClips`.
-It's an optimisation and nothing else: leave it off and the reply is the same list from the beginning,
-which is what a page that has lost its place has to be sent. Once the scrape is over, the whole list
-goes out regardless of `seen` — finishing is the moment the order becomes the one the queue is
-meant to read, so a page holding 120 clips in arrival order has to be handed the sorted list rather
-than told to keep what it guessed.
-
----
-
-## `POST /sizes`
-
-Works out how big each clip's file is, as a **job** (see [Jobs](#jobs)), and writes each size into the
-queue the moment it's measured.
-
-```bash
-curl -X POST http://localhost:21475/sizes -H 'content-type: application/json' -d '{}'
-curl -X POST http://localhost:21475/sizes \
-     -H 'content-type: application/json' \
-     -d '{"links": ["https://medal.tv/clips/abc"]}'
-```
-
-With no `links`, the pass covers every clip on the queue that still owes a size — which
-is what a page asks on load, and why it doesn't have to hold a copy of the queue to ask. With `links`,
-it's narrowed to those clips: that's how a page asks about one clip whose link just landed. Either way
-the body names clip *links*, not CDN urls, and the job reads the urls out of the queue, so a clip
-the queue has forgotten is skipped rather than probed.
-
-Answers `202` with the pass's snapshot, and `GET /sizes` answers it again from then on. When nothing on
-the queue owes a size there's no pass to start, and the answer is the same `{ "idle": true, "running":
-false }` a `GET` with nothing running gives — `200`, not an error, because a page asks this on every
-load and a queue that's already sized is the ordinary case.
-
-```json
-{
-  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
-  "sizes": [ { "link": "…", "size": 43637588, "probed": true } ],
-  "joined": false, "queued": 2
-}
-```
-
-`sizes` is sliced by `?seen=` exactly as `/lookup` slices `clips`. A size of `0` with `probed: true` is
-a settled answer — "asked, and the CDN wouldn't say" — and it's worth storing because it's what stops
-the queue's "still counting" sign coming back for the same clip on every reload. A probe the pass
-itself cancelled is *not* recorded that way: it would settle the clip for good, and the next pass would
-skip a clip that was never measured.
-
-Probing from the browser is slow — it only holds a handful of HTTP/1.1 connections to the server, so a
-137-clip profile trickles through four at a time and each probe pays for a browser→server→CDN round
-trip. Asking the server instead lets the probes run 32-wide straight to the CDN, which measured ~10×
-faster on a full profile.
-
-| Limit | Value |
-| --- | --- |
-| Links per request | 5,000 (the size of the whole queue) |
-| Parallel probes | 32 |
-| Time per pass | 30 minutes |
-
-A pass that runs into its time limit stops and says so in `stopped`. `DELETE /sizes?job=<id>` stops one
-and replies with where it got to; the sizes already measured stay on the queue.
-
----
-
-## `POST /links`
-
-Chases the video urls of disguised clips as a **job** (see [Jobs](#jobs)), and writes each one into
-the stored queue the moment it's known.
-
-```bash
-curl -X POST http://localhost:21475/links \
-     -H 'content-type: application/json' \
-     -d '{"links": ["https://medal.tv/clips/abc"]}'
-```
-
-Answers `202` with the walk's snapshot, and `GET /links` answers it again from then on:
-
-```json
-{
-  "job": "…", "state": "running", "running": true, "total": 2, "done": 1,
-  "failed": 0, "unanswered": 0, "skipped": 0,
-  "urls": [ { "link": "…", "url": "https://cdn.medal.tv/…" } ],
-  "joined": false, "added": 2
-}
-```
-
-`urls` is only what has arrived since the caller last asked — it passes back the `done` it was given
-as `?seen=` — so a page that has been watching is sent the answers it hasn't painted and nothing
-else. A page that reloaded sends no `seen` and is handed the whole list.
-
-The slicing continues after the walk is over, which matters more than it looks: the page that
-*started* the walk doesn't hold the urls itself — the server wrote them into its copy of the
-queue — so a page whose walk finished before its first poll is still owed the answers.
-
-Each url is one of three things, because the three mean different things to the page:
-
-| Answer | Meaning |
-| --- | --- |
-| a url | here it is; it goes into the stored card |
-| `""` (`failed`) | Medal was asked and refused. The card says so and stops asking — for a while |
-| nothing (`unanswered`) | nobody answered — Medal unreachable, the server restarting. Says nothing about the clip, so it stays chaseable |
-
-**A refusal is remembered, with the moment it was paid for.** A clip page costs ~285 KB, so "Medal
-wouldn't give me this one" is an expensive verdict, and the walk writes it into the stored card as
-`linkFailed` plus `linkFailedAt` rather than rediscovering it on every reload. It isn't treated as
-permanent: a clip can be re-encoded, a rate limit can lift, Medal can have been briefly broken. So the
-walk leaves a refused clip alone for a day and asks again afterwards — the same rule the page applies
-before it hands the walk a list, in `shared/link-retry.js`. A card that gets a url has its refusal
-withdrawn.
-
-A refusal with no time on it is chased once, because the alternative is that a card written before the
-time was recorded is refused forever with nothing the user can do.
-
-`skipped` counts the clips the walk declined to re-ask because the queue already held a recent refusal
-for them. It's reported apart from `failed` on purpose: "Medal said no" and "we already knew Medal had
-said no" are different sentences.
-
-**`force` asks again now.** `{"links": […], "force": true}` clears the stored refusal on those clips
-before the walk consults it, which is what the card's **ask again** button does. It has to be a flag on
-the request rather than something the page does to its own copy: the walk decides whether a clip is
-worth a page by reading the *server's* queue, so a page that only cleared its own mark would watch the
-walk skip the clip anyway. Only the clips named are cleared — clearing them all would re-pay for every
-refusal the queue holds, which is the cost the wait exists to avoid.
-
-Asking while a walk is running **joins** it rather than starting a second one, and only the links it
-hasn't already queued are added — so a reload, a second tab, and the tail of a profile read all cost
-Medal one walk over the same clip pages. `joined` says which of the two happened, and `added` how many
-links the walk didn't already have. A clip the walk has already resolved is answered from the stored
-queue without buying a page, which is what makes joining free rather than merely deduped.
-
-| Limit | Value |
-| --- | --- |
-| Links per request | 5,000 (the size of the whole queue) |
-| Parallel lookups | 12 |
-| Concurrent walks | 1 |
-| Clip pages per walk | 2,000 |
-| Time per walk | 30 minutes |
-
-Either walk limit ends the walk *cleanly* and puts the reason in its snapshot as `stopped`
-(`"count"` or `"time"`) rather than leaving it running. It isn't a limit on the queue: a page that
-still has clips missing a link simply asks again and gets a fresh walk for the rest, which is what
-pressing **Fetch** does.
-
-The parallelism matches `POST /resolve`'s: both walk the same rate-limited clip page, and two walkers
-each at the limit would be double the traffic Medal allows.
-
----
-
-## `GET /links`
-
-```bash
-curl "http://localhost:21475/links"                    # whichever walk is running
-curl "http://localhost:21475/links?job=<id>&seen=40"
-```
-
-One JSON snapshot, in the shape `POST /links` answered with. This is the question a page asks on a
-timer, and the way back to a walk it started and lost by reloading, or one running in another tab. A
-page that reopens onto a walk it didn't start says so — "link lookup already running" — because the
-progress bar only appears once the first answer lands, which on a big profile is a minute of an
-apparently idle page.
-
-`?job=` must name a walk the server still remembers; a malformed id is a `400` and an unknown one a
-`404`, which is an ordinary answer rather than a failure — those clips are already resolved or already
-abandoned. `?seen=` is the same optimisation as `/profile`'s, and the same rule applies if it's left
-off: the whole list comes back.
-
----
-
 ## `POST /resolve`
 
 One-off version of the same lookup: it answers a single clip in one request, which is the right shape
-for a retry and the wrong shape for a thousand. The page's background pass uses `/links` instead.
+for a retry and the wrong shape for a thousand. The app's own fetch is a job rather than this, because
+a fetch that outlives its tab is the whole point.
 
 ```bash
 curl -N -X POST http://localhost:21475/resolve \
@@ -662,9 +312,10 @@ Responds `application/x-ndjson`:
 than an index, because resolution finishes out of order and the caller may be asking for a mix of
 clips it already has and clips it doesn't.
 
-Links are deduped server-side, so the same clip pasted as a share url and an invite url only
-costs one page. It also fixes a queue that has gone stale: a download that fails comes back
-through this endpoint for a fresh url and retries once before giving up.
+Links are deduped server-side, so the same clip pasted as a share url and an invite url only costs
+one page. Nothing in the app calls this any more — the fetch is a job, and a failed download buys its
+own fresh url on the server rather than asking over HTTP — but it stays as the one-request shape of the
+same lookup, for a script that wants a url for a handful of clips and no job to poll.
 
 | Limit | Value |
 | --- | --- |
@@ -907,21 +558,20 @@ is still sitting on `clips`. A clip removed from the queue while the batch ran i
 lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
 pressing **Download** again.
 
-`DELETE` empties the **queue**, leaving `done` alone — and stops any profile read, link walk, clip
-lookup or size pass that's running. Each
-of them spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into
-the queue, so once the queue is empty every request still to be made is spent on a card that no longer
+`DELETE` empties the **queue**, leaving `done` alone — and stops the fetch that's running. The fetch
+spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into the
+queue, so once the queue is empty every request still to be made is spent on a card that no longer
 exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
 *owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
 all. The server is the only place that knows the queue is gone.
 
-A stopped profile read is emptied as well as stopped: the clips it had collected are dropped, so the
-snapshot it answers with carries none. That includes a read that finished a moment before the clear and
-is no longer running — there's nothing left to stop, but its snapshot would otherwise hand the whole
-list to whoever polls next. Cancelling alone can't cover this, because a scrape's clips only reach the
-grid because a *page* put them there, so any tab still following the read would put back what the user
-just deleted. A page's own **Cancel** is not a clear and discards nothing: "stop reading" says nothing
-about the grid, so the clips already read stay on the snapshot for the page to draw.
+A stopped fetch is emptied as well as stopped: the clips it had collected are dropped, so the snapshot
+it answers with carries none. That includes a fetch that finished a moment before the clear and is no
+longer running — there's nothing left to stop, but its snapshot would otherwise hand the whole list to
+whoever polls next. Cancelling alone can't cover this, because a tab still following the job draws its
+grid from that snapshot, so any tab still polling would put back what the user just deleted. A page's own
+**Cancel** is not a clear and discards nothing: "stop fetching" says nothing about the grid, so the clips
+already fetched stay on the snapshot for the page to draw.
 
 The done list is left alone because it's the record of what this instance actually wrote, and the one
 button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
@@ -936,8 +586,8 @@ Two fields are the server's to write, not the page's, because both cost somethin
 `savedAs`/`savedAt` (and the failure marks), stamped as each file lands or fails, and `url`/`linkFailed`/
 `linkFailedAt`, stamped as each clip page is paid for. A page only ever reads them back — `cardForClip`
 in `public/js/app/queue.js` doesn't send them. Withdrawing a
-refusal is the one exception, and it goes through `POST /links` with `force` rather than through the
-queue — the walk decides whether a clip is worth a clip page by reading the stored mark, so the server
+refusal is the one exception, and it goes through `POST /add` with `force` rather than through the
+queue — the fetch decides whether a clip is worth a clip page by reading the stored mark, so the server
 has to clear it before that read.
 
 Every reply echoes what the server *kept*, so a caller can adopt the stored answer rather than its own
