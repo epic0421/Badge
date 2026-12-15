@@ -513,18 +513,13 @@ export function createQueueSync({
   /**
    * Puts clips on the server's grid.
    *
-   * `at` is "start" (a profile read lands above what's showing) or "end" (a paste below). The server
-   * dedupes by clip, so a scrape that streams the same clip twice, or a page that re-runs a fetch,
-   * can't produce a second tile.
-   *
-   * `job` names the profile scrape the clips came from, when they did. It's the server's handle for
-   * refusing them if its queue was emptied while this write was on the way — see `isDiscardedJob` in
-   * ../../../src/jobs/profile-jobs.js. A pasted-link lookup sends nothing here at all (its job writes
-   * its own cards), so only a scrape's adds carry it.
+   * `at` is "start" (a clip the user just asked for belongs with the newest ones) or "end" (below
+   * what's showing). The server dedupes by clip, so a page that re-runs a fetch can't produce a
+   * second tile.
    */
-  const addClips = (clips, at = "end", job = "") => {
+  const addClips = (clips, at = "end") => {
     if (!clips.length) return;
-    send({ op: "add", at, clips: clips.map(cardForClip), ...(job ? { job } : {}) });
+    send({ op: "add", at, clips: clips.map(cardForClip) });
   };
 
   /**

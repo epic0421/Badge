@@ -12,9 +12,9 @@
 // grid is a repaint of what the job echoes, never the thing the job reads. A page that closes
 // mid-fetch loses nothing but the drawing.
 //
-// There is no ownership here. A fetch is one shared job and any tab may stop it — see the Stage 3
-// plan — which is what lets `lib/job-claim.js` go away: the page no longer has to work out whether a
-// job it can see is a job it is allowed to cancel.
+// There is no ownership here. A fetch is one shared job and any tab may stop it, so the page never
+// has to work out whether a job it can see is a job it is allowed to cancel. That question used to
+// have a module of its own; the answer "any tab" is what made the module unnecessary.
 //
 // Everything is injectable (`fetchImpl`, `timer`) because the interesting failures are timing
 // failures — a cancel clicked before the job id exists, a poll that answers after the tab has moved
