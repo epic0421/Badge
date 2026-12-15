@@ -104,7 +104,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     downloadLabel: document.getElementById("download-label"),
     downloadIcon: document.getElementById("download-icon"),
     cancelIcon: document.getElementById("cancel-icon"),
-    cancelLookupButton: document.getElementById("cancel-lookup-button"),
+    cancelFetchButton: document.getElementById("cancel-fetch-button"),
     clearQueueButton: document.getElementById("clear-queue-button"),
     progressBar: document.getElementById("progress"),
     progressCaption: document.getElementById("progress-caption"),
@@ -396,14 +396,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // refresh when the selection changes and clear when it stops applying, without ever clobbering a
   // fresher message.
   let selectionHint = "";
-  // True while a lookup or a profile read is running. Unlike `busy` it locks nothing in the rows —
+  // True while clips are still arriving from a fetch. Unlike `busy` it locks nothing in the rows —
   // the cards arriving are the point of the job, and hiding their controls would be silly — but a
   // Download press during one would start a batch over a queue that's still being written.
   let fetching = false;
-  // True while the page is following a link walk. It's kept apart from `fetching` because the two
-  // answer different questions (see `publishFlags`), but they agree on the one thing the bar cares
-  // about: a Download press now would take clips whose links are still landing.
-  let linkWalking = false;
 
   // Pagination. Each list has its own page, because turning a page in the record must not move the
   // queue the user is working on.
@@ -756,7 +752,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Says, on the buttons a running job has taken away, why they can't be pressed.
    *
    * A disabled control is a mystery when the screen never states the reason: "Clear queue" going grey
-   * beside a live "Cancel lookup" reads as a broken button, not as a queue that's still being written.
+   * beside a live "Cancel fetch" reads as a broken button, not as a queue that's still being written.
    * `title` is what a hover or a long-press shows, and `aria-description` is what a screen reader
    * announces after the label — a disabled button is skipped by tab, so the tooltip alone never reaches
    * someone using a keyboard.
@@ -765,9 +761,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * isn't.
    */
   function explainBarLocks() {
-    const why = fetching ? "Stop the lookup first" : busy ? "Stop the download first" : "";
+    const why = fetching ? "Stop the fetch first" : busy ? "Stop the download first" : "";
     // Only a button that's actually disabled gets the reason. "Select all" is locked by a save but not
-    // by a lookup, so a blanket sentence would have it claiming it's stuck on a job that isn't.
+    // by a fetch, so a blanket sentence would have it claiming it's stuck on a job that isn't.
     for (const button of [elements.clearQueueButton, elements.selectAll, elements.clearDoneButton]) {
       if (why && button.disabled) {
         button.setAttribute("title", why);
@@ -864,30 +860,29 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.downloadButton.classList.toggle("primary", !cancel);
     elements.downloadButton.classList.toggle("danger", cancel);
     if (cancel) {
-      // The button is the only way to stop a batch, so it comes back even when a lookup or a walk has
-      // taken it out of the bar: a row's "Try again" (or another tab's batch, picked up by the idle
-      // watch) can start a save while a walk is still running, and a hidden Cancel is a batch nobody
-      // can stop.
+      // The button is the only way to stop a batch, so it comes back even when a fetch has taken it out
+      // of the bar: a row's "Try again" (or another tab's batch, picked up by the idle watch) can start a
+      // save while a fetch is still running, and a hidden Cancel is a batch nobody can stop.
       elements.downloadButton.hidden = false;
       elements.downloadLabel.textContent = "Cancel download";
       elements.downloadButton.disabled = false;
       return;
     }
-    // Back through the shared rule rather than `syncSelection` alone: a batch can end while a link
-    // walk is still running (a row's "Try again" starts one), and the Cancel branch above un-hid the
-    // button — so handing the bar back has to put the walk's hiding back on it.
-    syncDownloadVisibility();
+    // Back through the same rule `setFetching` applies rather than `syncSelection` alone: a batch can end
+    // while a fetch is still running, and the Cancel branch above un-hid the button — so handing the bar
+    // back has to put the fetch's hiding back on it.
+    elements.downloadButton.hidden = fetching;
+    syncSelection();
   }
 
   /**
-   * The bar's second button: "Cancel lookup", shown while a paste is being looked up, a profile is
-   * being read, or a link walk is running.
+   * The bar's second button: "Cancel fetch", shown while the server has a fetch this page can stop.
    *
-   * It lives in the bar rather than beside the links box because the bar is where the count the job is
+   * It lives in the bar rather than beside the links box because the bar is where the count the fetch is
    * changing is shown, and that's the number a decision to stop is made against.
    */
-  function setLookupButtonMode(mode) {
-    elements.cancelLookupButton.hidden = mode !== "cancel";
+  function setFetchButtonMode(mode) {
+    elements.cancelFetchButton.hidden = mode !== "cancel";
   }
 
   /**
@@ -926,50 +921,24 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /**
-   * Says whether a lookup or a profile read is running, which is a different lock from `setBusy`.
+   * Says whether clips are still arriving from a fetch, which is a different lock from `setBusy`.
    *
-   * A save freezes the rows because it's writing into clips the user is looking at. A lookup is
-   * *adding* clips, and the cards it brings in are the thing the user is watching — so its only
-   * effect is on the bar's buttons: you can't start a batch over a queue that's still being written.
+   * A save freezes the rows because it's writing into clips the user is looking at. A fetch is
+   * *adding* clips, and the cards it brings in are the thing the user is watching — so its only effect
+   * is on the bar's buttons: you can't start a batch over a queue that's still being written.
    *
    * The Download button is taken out of the bar outright rather than left there greyed. A disabled
-   * button still occupies its slot and still reads as the bar's primary action, so a lookup left a
-   * dead button next to a live "Cancel lookup" — two buttons, one of which couldn't be pressed for a
-   * reason the screen never stated. Hiding it leaves the bar's one live control unopposed, and it comes
-   * straight back when the lookup lands. A save and a lookup can't run at once (each flow refuses to
-   * start while the other's flag is set), so this never races the "Cancel download" state.
+   * button still occupies its slot and still reads as the bar's primary action, so a fetch left a dead
+   * button next to a live "Cancel" — two buttons, one of which couldn't be pressed for a reason the
+   * screen never stated. Hiding it leaves the bar's one live control unopposed, and it comes straight
+   * back when the fetch lands. A save and a fetch can't run at once (each flow refuses to start while
+   * the other's flag is set), so this never races the "Cancel download" state.
    */
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
-    syncDownloadVisibility();
-  }
-
-  /**
-   * Says whether the page is following a link walk.
-   *
-   * A walk is the one job that runs on the server's clock and still locks the add side of the page:
-   * typing links, clearing them or queueing them while clips' links are landing means the next "Add to
-   * queue" is aimed at a grid that's still being written. So the walk takes the Download button out of
-   * the bar (the same treatment a lookup gets) and hands the bar to "Cancel lookup". The rows stay
-   * live — a walk only fills in links, it never reorders or removes a card.
-   */
-  function setLinkWalking(value) {
-    if (linkWalking === value) return;
-    linkWalking = value;
-    syncDownloadVisibility();
-  }
-
-  /**
-   * One rule for whether the Download button belongs in the bar: it's out whenever a lookup, a profile
-   * read or a link walk is running, because all three mean a Download press would take clips whose
-   * links are still arriving. Both flags feed it so the button can't be left hidden by one job after
-   * the other has already handed the bar back.
-   */
-  function syncDownloadVisibility() {
-    const busyBar = fetching || linkWalking;
     // Unless the button is currently the batch's Cancel, in which case it's the only way to stop it.
-    elements.downloadButton.hidden = busyBar && saveMode !== "cancel";
+    elements.downloadButton.hidden = fetching && saveMode !== "cancel";
     syncSelection();
   }
 
@@ -999,7 +968,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Records a clip's video url ("" when Medal won't give one) and repaints its row.
    *
    * The refusal is stamped with the time here as well as in the stored grid, because the page's clip
-   * objects are what decide whether the *next* walk is asked to chase this one.
+   * objects are what decide whether the *next* fetch is asked to chase this one (shared/link-retry.js).
    */
   function setClipUrl(clip, url, at) {
     clip.url = url;
@@ -1007,20 +976,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     clip.linkFailedAt = url ? "" : (at || new Date().toISOString());
     if (url) delete clip.needsUrl;
     paintRow(clip);
-    renderChips(stateCounts());
-  }
-
-  /**
-   * Says whether `clips` are still waiting on a video link, and repaints their rows. Passing false is
-   * how a cancelled pass admits it isn't coming back — without it the rows keep saying "Waiting for
-   * link" about a lookup that no longer exists.
-   */
-  function setLinksWaiting(clips, waiting) {
-    for (const clip of clips) {
-      if (clip.url || clip.linkFailed) continue;
-      clip.linkWaiting = waiting;
-      paintRow(clip);
-    }
     renderChips(stateCounts());
   }
 
@@ -1563,14 +1518,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     setProgress,
     setSaveState,
     setSaveButtonMode,
-    setLookupButtonMode,
+    setFetchButtonMode,
     setFilenameTemplate,
-    setLinksWaiting,
     setClipUrl,
     setClipSize,
     setBusy,
     setFetching,
-    setLinkWalking,
     setAllSelected,
     resetFilter,
     resetPage,

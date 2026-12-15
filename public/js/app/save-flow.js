@@ -31,19 +31,18 @@ import { watchServerJobs } from "../lib/job-watch.js";
  * The save side of the page: the Download and Retry buttons, the batch this page is watching, and
  * the idle watch that notices a batch another tab started.
  *
- * Collaborators are the page's controls and the fetch side's grid helpers, which this module must
- * not reach for itself:
+ * Collaborators are the page's controls and the fetch side's one command, which this module must not
+ * reach for itself:
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes* `saving`
- *                         and reads `fetching` (the idle watch stands down if a fetch is busy) and
- *                         `linksFrozen` (whose freeze it inherits when a batch ends).
+ *                         and reads `fetching` (the idle watch stands down if a fetch is busy).
  *   `grid`              — the grid's write scheduler (see ./queue.js)
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
- *                         `setProgress`, `setClipSize`, `setLinksWaiting`, `setSaveButtonMode`,
- *                         `setSaveState`, `render`, `resetPage`. One object because they're one
- *                         module's exports and always travel together.
+ *                         `setProgress`, `setClipSize`, `setSaveButtonMode`, `setSaveState`, `render`,
+ *                         `resetPage`. One object because they're one module's exports and always
+ *                         travel together.
  *   `selectedClips`     — the clips a Download press would take
- *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back
- *   `missingLinks` / `probeAllSizes` — refilling a resumed batch's cards
+ *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back (which is
+ *                         also the point at which the grid's outstanding sizes and links are swept)
  */
 export function createSaveFlow({
   store,
@@ -51,8 +50,6 @@ export function createSaveFlow({
   ui = {},
   selectedClips,
   adoptStoredQueue = async () => {},
-  missingLinks = () => [],
-  probeAllSizes = () => {},
 } = {}) {
 
 // The render controls, pulled out of `ui` so the body reads the same as when each was its own
@@ -61,7 +58,6 @@ const {
   setStatus = () => {},
   setProgress = () => {},
   setClipSize = () => {},
-  setLinksWaiting = () => {},
   setSaveButtonMode = () => {},
   setSaveState = () => {},
   render = () => {},
@@ -439,42 +435,35 @@ async function lookForRunningSave() {
 }
 
 /**
- * Puts the batch's own cards on the page, and refills whatever they still need.
+ * Puts the batch's own cards on the page, and closes out the ones that can't be measured.
  *
- * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so
- * this is the same grid the progress bar is counting, whether this page started the save, reloaded
- * into it, or opened a fresh tab halfway through. That's why nothing is stored any more: the server
- * already had to remember what it's saving, and a second copy of that list in web storage was a
- * thing to keep in step rather than a feature.
+ * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so this
+ * is the same grid the progress bar is counting, whether this page started the save, reloaded into it,
+ * or opened a fresh tab halfway through. That's why nothing is stored any more: the server already had
+ * to remember what it's saving, and a second copy of that list in web storage was a thing to keep in
+ * step rather than a feature.
  *
- * Only the clips come back, never the work: `clipFromCard` leaves out `sizeQueued` and `linkWaiting`,
- * so the sizes are re-probed here rather than left waiting on a probe that died with an old page.
+ * A card with no url is closed out as "no size", which is what stops the summary hinting at a total
+ * that isn't coming: there's no file to measure until there's a link.
  *
- * The link walk is deliberately *not* restarted. A disguised clip costs a whole clip page to unlock
- * and the walk is slow by design; a save is using the same socket pool right now, and starting a walk
- * underneath it would slow the download the user is actually waiting on. So a card whose link this
- * page never got says "no link yet" — the same honest wording a cancelled walk leaves behind — and
- * its size is closed out so the summary stops hinting at a total that isn't coming. (The batch is
- * looking up that link itself; it just has no reason to tell the page it did.)
+ * The fetch is deliberately *not* woken here. A disguised clip costs a whole clip page to unlock, and
+ * the batch is looking up that link itself — a second buyer would pay for the same page twice. The
+ * queue's outstanding work is swept once the batch has handed the page back, by `adoptStoredQueue`.
  *
- * The grid is replaced, not merged. A tab that already shows something — an earlier batch it
- * followed, or a queue it fetched itself — has to show *this* batch, because the progress bar
- * it's about to draw is counting this batch's clips. Leaving the old cards up means a bar reading
- * "3/167" over fifteen tiles that have nothing to do with it.
+ * The grid is replaced, not merged. A tab that already shows something — an earlier batch it followed,
+ * or a queue it fetched itself — has to show *this* batch, because the progress bar it's about to draw
+ * is counting this batch's clips. Leaving the old cards up means a bar reading "3/167" over fifteen
+ * tiles that have nothing to do with it.
  *
- * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid
- * to show nothing would be a worse outcome than a bar with the previous tiles under it.
+ * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid to
+ * show nothing would be a worse outcome than a bar with the previous tiles under it.
  */
 function restoreQueue(cards) {
   if (!cards?.length) return;
   state.clips = cards.map(clipFromCard);
   resetPage();
   render();
-  probeAllSizes();
-
-  const stranded = missingLinks();
-  setLinksWaiting(stranded, false);
-  for (const clip of stranded) setClipSize(clip, 0);
+  for (const clip of state.clips) if (!clip.url) setClipSize(clip, 0);
 }
   return {
     onSaveClicked,

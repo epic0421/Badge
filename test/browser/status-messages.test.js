@@ -392,14 +392,14 @@ test("the tick hint tracks the selection instead of being written once", () => {
 
 test("a bar button disabled by a running job explains itself", () => {
   // A disabled control is a mystery when the screen never says why: "Clear queue" greyed beside a live
-  // "Cancel lookup" reads as a broken button, not as a queue still being written. `title` is the hover
+  // "Cancel fetch" reads as a broken button, not as a queue still being written. `title` is the hover
   // text; `aria-description` is what a screen reader says after the label, and it's needed because a
   // disabled button is skipped by tab, so the tooltip alone never reaches a keyboard user.
-  assert.match(RENDER, /const why = fetching \? "Stop the lookup first" : busy \? "Stop the download first" : "";/);
+  assert.match(RENDER, /const why = fetching \? "Stop the fetch first" : busy \? "Stop the download first" : "";/);
   assert.match(RENDER, /button\.setAttribute\("title", why\);/);
   assert.match(RENDER, /button\.setAttribute\("aria-description", why\);/);
   // Only a button that's actually disabled gets the reason — "Select all" is locked by a save but not a
-  // lookup, so a blanket sentence would have it claim a job that isn't running.
+  // fetch, so a blanket sentence would have it claim a job that isn't running.
   assert.match(RENDER, /if \(why && button\.disabled\) \{/);
   // And it's cleared when nothing runs, so a pressable button doesn't keep saying it isn't.
   assert.match(RENDER, /button\.removeAttribute\("title"\);\n\s*button\.removeAttribute\("aria-description"\);/);
