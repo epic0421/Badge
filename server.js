@@ -1,10 +1,7 @@
 // Badge server. Run `node server.js` (Node 26+, no deps), then open http://localhost:21475.
 //
-// Routes live in src/router.js: POST /add, /resolve and /download; the GET and DELETE halves of
-// /add and /download; the GET, POST and DELETE halves of /queue; the GET and PUT halves of /draft;
-// and GET /* for the static files.
-// This file only owns the socket-level concerns — the bind address, timeouts, headers, shutdown — so
-// the routing table stays readable.
+// The routing table lives in src/router.js. This file only owns the socket-level concerns — the bind
+// address, timeouts, headers, shutdown — so the routing table stays readable.
 
 import http from "node:http";
 import { createRoutes } from "./src/router.js";
@@ -84,7 +81,6 @@ const ALLOWED_HOST_SET = new Set(
 /** The host a request arrived for, with any port stripped, or "" when there wasn't one. */
 function requestHost(header) {
   if (!header) return "";
-  // "host:port" is the normal shape; strip it before matching the allow-list.
   return header.toLowerCase().replace(/:\d+$/, "");
 }
 
@@ -124,17 +120,14 @@ const routes = createRoutes({
   serveStatic,
 });
 
-// The API paths, so the access log can log a request at info but a page's file lookups at debug.
 const API_PATHS = routes.apiPaths();
 
 // The job endpoints, which a page asks two different questions of.
 //
 // A `GET` with no `?job=` is asked once per page load: "is anything running?" (see `resumeRunningJobs`
 // in public/js/main.js). `404` is that question's documented answer when nothing is, so it's not a
-// warning — and logging it as one made every ordinary refresh print two lines of nothing-wrong.
-//
-// A `GET` that *does* name a job is the poll: every open tab repeats it on a timer for as long as
-// that job runs, so a ten-minute batch would write several hundred identical lines per tab. It's
+// warning. A `GET` that *does* name a job is the poll: every open tab repeats it on a timer for as
+// long as that job runs, so a ten-minute batch would write several hundred identical lines per tab —
 // debug either way. A `404` naming a job still means that job was finished and forgotten, which is
 // why the level is chosen from the status too rather than from the path alone.
 const JOB_STATUS_PATHS = new Set(["/add", "/download"]);
@@ -199,11 +192,10 @@ const server = http.createServer(
  *
  * Static file serving is held to `debug` — a page load is a dozen requests, and at `info` the
  * interesting lines (a batch, a failure, a refused host) would drown. API calls and anything that
- * didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a save
- * progressing.
+ * didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a save progressing.
  *
- * The query string never reaches the line: Medal's CDN links carry a signed `?auth=` that works
- * as a standalone download link, and logs get pasted into issues.
+ * The query string never reaches the line: Medal's CDN links carry a signed `?auth=` that works as a
+ * standalone download link, and logs get pasted into issues.
  */
 function logAccess(request, response, url) {
   const isStatic = !API_PATHS.has(url.pathname);
@@ -236,14 +228,13 @@ server.on("clientError", (error, socket) => {
 });
 
 /**
- * Reports the configuration the process actually resolved, which is the single most useful thing
- * a container can print.
+ * Reports the configuration the process actually resolved, which is the single most useful thing a
+ * container can print: under Docker you can't see the environment without a shell, so when clip
+ * writes fail or every request comes back `bad host` the alternative is guessing.
  *
- * Under Docker you can't see the environment without a shell, and the app directory is mounted
- * read-only, so when clip writes fail or every request comes back `bad host` the alternative is
- * guessing. These lines are the effective values after defaults and validation, not the raw
- * environment — so a `TZ` that fell back is visible rather than implied. The user agent is reported
- * as `default` or `custom` rather than spelled out: it's long, and the value is already in `.env`.
+ * These are the effective values after defaults and validation, not the raw environment — so a `TZ`
+ * that fell back is visible rather than implied. The user agent is reported as `default` or `custom`
+ * rather than spelled out: it's long, and the value is already in `.env`.
  */
 function logStartup() {
   log.info("starting", {
@@ -294,9 +285,8 @@ function logStartup() {
 // login, and the Docker image is what opts out (its own network namespace is the boundary).
 server.listen(PORT, HOST, logStartup);
 
-// A hostname that doesn't resolve, or an address this machine doesn't have, fails here rather than at
-// startup logging — `listen` reports it asynchronously, so without this the process just sits there
-// with no server and no explanation.
+// `listen` reports failures asynchronously, so without this a hostname that doesn't resolve or an
+// address this machine doesn't have leaves the process sitting there with no server and no explanation.
 server.on("error", (error) => {
   if (error.code === "EADDRINUSE") {
     log.error(`port ${PORT} is already in use — set PORT, or stop whatever is holding it`);
@@ -318,10 +308,8 @@ server.on("error", (error) => {
  * clip's last byte and its rename, the user loses that clip *and* inherits a hidden `.part` file.
  * So the jobs are cancelled first and awaited, which is what lets `runTask`'s cleanup run.
  *
- * Cancelling rather than finishing is deliberate: a clip mid-write can't be completed inside the
- * stop grace period anyway, and a half-written file renamed into place is worse than one that was
- * never started. The clips already saved stay on disk, and the batch's own log lines say how far it
- * got.
+ * Cancelling rather than finishing is deliberate: a clip mid-write can't be completed inside the stop
+ * grace period anyway, and a half-written file renamed into place is worse than one never started.
  */
 async function shutdown(signal) {
   log.info("shutdown", { signal });
@@ -355,9 +343,9 @@ async function shutdown(signal) {
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shutdown(signal));
 
 process.on("uncaughtException", (error) => {
-  // Same net effect as Node's default — the process dies — but the crash lands in the log as one
-  // timestamped line instead of a bare multi-line dump interleaved into the access log, which is
-  // what makes a restart under `restart: unless-stopped` traceable to the code that caused it.
+  // Same net effect as Node's default — the process dies — but the crash lands as one timestamped
+  // line rather than a multi-line dump interleaved into the access log, which is what makes a
+  // restart under `restart: unless-stopped` traceable to the code that caused it.
   log.error("uncaught exception, exiting", { error: error?.stack || error });
   process.exit(1);
 });

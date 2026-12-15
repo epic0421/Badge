@@ -8,8 +8,8 @@
 //
 // In memory, deliberately. A draft is a few lines someone means to paste in a minute, and the cost of
 // losing it is retyping them; the cost of persisting it is a second file in the user's data folder and
-// the same write-and-rescue machinery the queue was just relieved of. A server restart empties it, and
-// a page reload or a new tab does not, because the server still has it.
+// the write-and-rescue machinery that goes with it. A server restart empties it; a page reload or a
+// new tab does not.
 //
 // There is no identity, exactly as with the queue: whoever can reach the port is the same person (see
 // ../queue/store.js). Two tabs both typing is last-write-wins, and the page is what keeps that
@@ -45,9 +45,7 @@ export function resetDraft() {
   draft = "";
 }
 
-/**
- * Handles `GET /draft`.
- */
+/** Handles `GET /draft`. */
 export async function handleDraftStatus(request, response) {
   sendJson(response, { text: draft });
 }

@@ -1,9 +1,7 @@
 // The filename settings: one small object, held by the server, written to disk.
 //
-// They used to live in `localStorage`, which is what made the same clip name differently in two
-// browsers on one machine — and, once the batch runs on the server's clock, made the server unable
-// to say what a clip would be called at all. A save can now finish with every tab closed, so the
-// thing that decides the names has to be somewhere that's still there.
+// They live here rather than in `localStorage` because a save can finish with every tab closed, so
+// the thing that decides the names has to be somewhere that's still there.
 //
 // So: one object, `{ order, enabled, dateFormat }`, one file, one instance. Unlike the queue and the
 // links box's draft — which are memory only, because losing a few minutes of work costs a re-paste —
@@ -51,12 +49,8 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
   if (file) load();
 
   /**
-   * Reads the file once, at boot.
-   *
-   * Three outcomes, and only the middle one is interesting: no file (a first run — keep the
-   * defaults), an unparseable file (a crash mid-write, a disk that filled — rescue it and keep the
-   * defaults), and a file that reads but isn't settings (a hand-edit that got away, or a future
-   * version's shape — keep the defaults and say so).
+   * Reads the file once, at boot. Every outcome except an unparseable file keeps the defaults and
+   * carries on; only that one is data worth rescuing.
    */
   function load() {
     let raw;

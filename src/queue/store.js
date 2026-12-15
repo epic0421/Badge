@@ -18,10 +18,10 @@
 //
 // Nothing here is written to disk. A queue is a few minutes of work the user is about to do, and a
 // restart that lost it costs a re-fetch — which is cheap, because a profile read is one request and
-// the clips themselves are on Medal's servers. Persisting it meant a file in the user's data folder,
-// an atomic write, a corrupt-file rescue, a flush at shutdown, and a set of rules about what a
-// half-saved grid means, all to save someone a click. So: a server restart empties the queue, the
-// done list and the links-box draft with it. The clips already on disk are untouched.
+// the clips themselves are on Medal's servers. Persisting it meant a file, an atomic write, a
+// corrupt-file rescue, a flush at shutdown and rules about half-saved grids, all to save a click. So:
+// a restart empties the queue, the done list and the links-box draft with it; files on disk are
+// untouched.
 //
 // What's stored is deliberately the *display* state (title, thumbnail, size, whether it's ticked)
 // and not the *work* state. Sizes and links are expensive to obtain, so they're worth keeping; a
@@ -33,8 +33,7 @@
 // an operation only ever touches the fields it's named for, so a tab whose view is a minute out of
 // date can't undo a link a job paid for by writing its own blank card over the stored one. A
 // whole-queue write would have to be merged to be safe, and a merge has to guess whether a card it
-// didn't receive means "removed" or "hasn't heard yet" — which is exactly the guess that used to need
-// a pile of carry-across rules to get wrong safely.
+// didn't receive means "removed" or "hasn't heard yet".
 
 import { randomUUID } from "node:crypto";
 
@@ -48,11 +47,7 @@ import { sanitizeCard } from "./cards.js";
 export { MAX_CARDS };
 
 /**
- * The store.
- *
- * There is no `file` option and no way to persist: everything below is process memory, and a new
- * instance starts empty. The tests construct one directly; the server uses the singleton at the
- * bottom of this file.
+ * The store. Tests construct one directly; the server uses the singleton at the bottom of this file.
  */
 export function createQueueStore() {
   /** The queue: the clips waiting to be downloaded, in the order they sit. */
@@ -62,9 +57,8 @@ export function createQueueStore() {
    * The clips this server has saved, oldest first.
    *
    * A clip arrives here the moment its file lands and leaves only when the user removes that row or
-   * clears the record (`clearDone`). It's the answer to "what have I already got?", and it's what makes
-   * re-fetching a profile cheap: a clip that's already been written is known, so it isn't
-   * queued a second time.
+   * clears the record (`clearDone`). It's what makes re-fetching a profile cheap: a clip that's
+   * already been written is known, so it isn't queued a second time.
    */
   let done = [];
 
@@ -107,45 +101,37 @@ export function createQueueStore() {
    * clip they can't ask for again — they may want a second copy, a different file-name template, or the
    * file back after deleting it. Asking for a saved clip puts a fresh card on the queue and leaves the
    * record's row exactly where it was, so the same clip can be on the queue and in the record at once,
-   * and can save a second time and grow a second row. "Download again" is that same ask: the page
-   * simply names the clip in an `add`, and the row it already has stays in the record.
+   * and can save a second time and grow a second row. "Download again" is that same ask.
    *
    * The fresh card is *seeded* from the record's copy for the two facts that cost money to rediscover —
-   * a video url a link walk paid a whole clip page for, and a size a CDN probe measured — so re-asking
-   * for a saved clip doesn't re-pay for work the server already bought. It is not seeded with the
-   * save's name or the row's handle: those belong to the record, and a queue card is not a row.
+   * a video url a link walk paid a whole clip page for, and a size a CDN probe measured. It is not
+   * seeded with the save's name or the row's handle: those belong to the record, and a queue card is
+   * not a row.
    *
    * A clip that's already queued is *left alone*, not overwritten. That's what makes an add from a
-   * stale tab harmless: a page that has never heard of a clip can name it all it likes and can't
-   * replace the stored card with its own blank one, so it can't undo a link a job paid for. Anything
-   * the page might want to change about a clip it didn't add has its own operation, and each of those
-   * only ever touches the fields it's named for.
+   * stale tab harmless: a page that has never heard of a clip can't replace the stored card with its
+   * own blank one, so it can't undo a link a job paid for. Anything the page might want to change about
+   * a clip it didn't add has its own operation.
    *
    * `at` is "start" or "end" — a profile read and a paste both go above what's already showing (see
-   * docs/usage.md: new clips land on top), and "end" is for a caller that wants them below. The page
-   * used to send a numeric index; nothing it does actually needs one, and an index is a claim about a
-   * queue this tab may not be looking at.
+   * docs/usage.md: new clips land on top). A numeric index isn't accepted: it's a claim about a queue
+   * this tab may not be looking at.
    *
-   * `after` is a clip *link*, and it's the exception that proves the rule above: the new cards go in
-   * immediately behind that clip. It exists for the clip-lookup job, which adds a long paste to the
-   * queue a handful at a time as the scrapes land and needs the second handful to sit under the first
-   * rather than above it. That's safe in a way a page-side index isn't, because the caller is the
-   * server itself — the job knows exactly which card it put in last, and nobody else's view of the
-   * queue enters into it. A link that isn't in the queue (the user removed it mid-job) falls back to
-   * `at`. It's deliberately not part of the HTTP `add` operation, which stays two-valued.
+   * `after` is a clip *link*, and it's the exception to that: the new cards go in immediately behind
+   * that clip. It exists for the clip-lookup job, which adds a long paste a handful at a time as the
+   * scrapes land and needs the second handful under the first. That's safe where a page-side index
+   * isn't, because the caller is the server itself — the job knows exactly which card it put in last.
+   * A link that isn't in the queue (the user removed it mid-job) falls back to `at`. It's deliberately
+   * not part of the HTTP `add` operation, which stays two-valued.
    *
    * Returns `{ cards, added, dropped, inserted }`: the queue, how many clips joined it, how many valid
-   * clips the cap refused, and the cards that actually joined. The last is the one worth telling a
+   * clips the cap refused, and the cards that actually joined. `dropped` is the one worth telling a
    * user about — a queue that quietly stops growing looks like the app is losing clips at random — and
-   * `inserted` is for the server's own callers: a job that adds a paste a handful at a time has to
-   * echo back what it stored, and the queue it was handed is no use for that.
+   * `inserted` is for the server's own callers, which have to echo back what they stored.
    */
   function addClips(incoming, { at = "end", after = "" } = {}) {
     const known = byClipKey(queue);
-    // The record's newest card per clip. A clip asked for again gets a *fresh* queue card, but the
-    // record's copy carries the url a link walk paid a whole clip page for and the size a probe
-    // measured — and the tab asking is exactly the kind that has never heard of either. Seeding the
-    // new card from it means re-asking for a saved clip doesn't re-pay for work already bought.
+    // The record's newest card per clip, for seeding a re-asked clip's fresh card.
     const recorded = new Map();
     for (const card of done) {
       const key = clipKey(card.link);
@@ -177,9 +163,8 @@ export function createQueueStore() {
 
     // The cap counts both lists. A queue capped on its own would let a session that saved 5 000 clips
     // accept 5 000 more, and the page's notice ("the newest N weren't saved") would be describing a
-    // total the server never agreed to hold. A clip that's already saved and is asked for again is a
-    // *new* queue card beside the record's row, so it needs a slot of its own — the row it left in the
-    // record still occupies one.
+    // total the server never agreed to hold. A re-asked clip is a *new* card beside the record's row,
+    // so it needs a slot of its own.
     let slots = Math.max(0, MAX_CARDS - queue.length - done.length);
     const kept = [];
     for (const card of fresh) {
@@ -209,11 +194,10 @@ export function createQueueStore() {
    * with the card rather than being reset by the move.
    *
    * A card whose key isn't in `orderedKeys` keeps its slot's place in the run (rank 0), which is the
-   * honest answer when the caller's list is shorter than the grid's: the caller is the job, and it
-   * only ever names clips it put there itself.
+   * honest answer when the caller's list is shorter than the grid's.
    *
    * The done list is not touched. Its order is the order clips were written to disk, which is a fact
-   * about the past rather than a layout, and re-fetching a profile has no business changing it.
+   * about the past rather than a layout.
    *
    * Returns how many cards actually moved, so a caller can tell a real reorder from a no-op.
    */
@@ -226,10 +210,9 @@ export function createQueueStore() {
   /**
    * Takes clips out of the queue (by link) and out of the record (by `doneId`).
    *
-   * Removal is its own operation rather than a side effect of a write that omits them, which is the
-   * whole reason the queue used to need a whole-grid write: a page had to say "these are all the clips"
-   * for a clip to be able to disappear. Naming the clips that left says the same thing in a few bytes,
-   * and it can't accidentally delete what another tab added in the meantime.
+   * Removal is its own operation rather than a side effect of a write that omits clips: naming the
+   * clips that left says "these are gone" in a few bytes, and can't accidentally delete what another
+   * tab added in the meantime.
    *
    * The two lists are addressed by different handles, and that's deliberate now that a clip can be in
    * both at once. A queue tile is removed by *link* — a clip is only ever queued once, so its link names
@@ -258,8 +241,7 @@ export function createQueueStore() {
    * Ticks or unticks queued clips.
    *
    * Ticking a box is the most common write there is, and it only ever changes one boolean — so it gets
-   * an operation that only ever changes one boolean. A tick can't disturb a link because it never looks
-   * at one.
+   * an operation that only ever changes one boolean.
    *
    * The queue only. A done clip isn't in the next download, so there's nothing for its tick to mean;
    * it gets its own "Download again" instead.
@@ -325,8 +307,8 @@ export function createQueueStore() {
    * the two ends spell a clip link differently — the page sends whatever it was given (`/clips/abc`,
    * `/games/x/clips/abc`) — and the id is the part both agree on.
    *
-   * A clip that isn't in the queue is ignored, and that's the case worth naming: the user can remove a
-   * clip while the batch is running, and a card they've thrown away is not this server's to put back.
+   * A clip that isn't in the queue is ignored: a card the user threw away is not this server's to put
+   * back.
    *
    * Returns the moved card, or null when nothing moved, so a caller can tell a hit from a miss.
    */
@@ -340,16 +322,15 @@ export function createQueueStore() {
     const [card] = queue.splice(index, 1);
     // The name the server actually wrote, and the moment it wrote it. `savedAs` can't be re-derived
     // from the page's template — a batch de-dups collisions with `_2` suffixes that only the writer
-    // saw — so it's recorded here and shown on the done card.
+    // saw.
     card.savedAs = savedAs;
     card.savedAt = savedAt;
     // A clip that just saved isn't also a clip that failed, and leaving the old mark beside the new
     // badge would tell the user two things that can't both be true.
     clearFailure(card);
-    // A fresh id for this save, and nothing else. The same clip can save again and land a second row,
-    // and each row has to be addressable on its own — "delete this one" is per-row, not per-clip. It's
-    // minted here rather than accepted from a page because the record is the server's, and a page that
-    // made up an id could collide two rows or delete one it never earned.
+    // Minted here rather than accepted from a page because the record is the server's, and a page that
+    // made up an id could collide two rows or delete one it never earned. The same clip can save again
+    // and land a second row, and each row has to be addressable on its own.
     card.doneId = randomUUID();
     done.push(card);
     return card;
@@ -360,10 +341,9 @@ export function createQueueStore() {
    *
    * A failed clip stays in the queue — "retry" is pressing Download again — so the *fact* has to live
    * on the card. Without it, a reload leaves the user staring at a clip that looks exactly like the
-   * ones still waiting, and a second tab never learns anything happened at all.
+   * ones still waiting, and a second tab never learns anything happened.
    *
-   * A clip that isn't in the queue is ignored, as everywhere else: a card the user removed isn't this
-   * server's to put back, and a failure about it is nobody's to record.
+   * A clip that isn't in the queue is ignored, as everywhere else here.
    *
    * Returns the number of cards marked, so a caller can tell a hit from a miss.
    */
@@ -404,8 +384,6 @@ export function createQueueStore() {
    * true, and a card left holding `linkFailed` beside a real url would still read as permanently
    * unsavable while the user looks at it.
    *
-   * A clip that isn't in either list is ignored, exactly as in `markSaved`.
-   *
    * Returns the number of cards stamped, so a caller can tell a hit from a miss.
    */
   function stampUrl(link, url) {
@@ -431,9 +409,6 @@ export function createQueueStore() {
    * worth remembering — but it isn't always permanent, so remembering it *without* its age would turn
    * a temporary "no" into a permanent one. The walk and the page both read the pair back through
    * `linkIsChasable` in shared/link-retry.js, which is what decides whether a clip is owed a page yet.
-   *
-   * A clip that isn't in either list is ignored, as everywhere else here: a refusal about a clip the
-   * user has already removed is nobody's business to re-add.
    */
   function stampLinkFailed(link, when) {
     const id = clipIdFrom(link);
@@ -460,8 +435,8 @@ export function createQueueStore() {
    * rather than forever — a re-encode, a lifted rate limit — and a user who knows better shouldn't
    * have to wait out the day (see shared/link-retry.js).
    *
-   * A card that has a url is left alone: it was never refused, and clearing a mark beside a real url
-   * would be writing a fact that isn't true.
+   * A card that has a url is left alone: clearing a mark beside a real url would be writing a fact
+   * that isn't true.
    */
   function clearLinkFailed(links) {
     const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
@@ -488,8 +463,7 @@ export function createQueueStore() {
    * A clip counts as owed when it has a url to ask the CDN about and no final answer: a size already
    * on the card is an answer, and `probed` is the page's way of saying "settled, don't ask again" —
    * which is what stops a clip Medal won't link from being probed on every reload. Passing `links`
-   * narrows the answer to those clips, which is how the page asks about one clip whose link just
-   * landed.
+   * narrows the answer to those clips.
    *
    * Copies, never the cards: a caller that kept a live reference could write through it and bypass
    * everything else in this file that owns the two lists.
@@ -521,11 +495,9 @@ export function createQueueStore() {
     if (!wanted.size) return found;
     for (const card of [...queue, ...done]) {
       const id = clipIdFrom(card.link);
-      // A copy, not the card itself: a caller that kept a live reference could write through it and
-      // bypass everything else in this file that owns the two lists.
-      // `size`/`probed` travel too so a caller can tell "this card has a url and is measured" from one
-      // that has a url and never got measured — the difference between a clip that's finished and one a
-      // previous job ran out of time on.
+      // Copies, not the cards themselves. `size`/`probed` travel too so a caller can tell "this card
+      // has a url and is measured" from one that has a url and never got measured — the difference
+      // between a clip that's finished and one a previous job ran out of time on.
       if (id && wanted.has(id)) {
         found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed });
       }
@@ -545,8 +517,6 @@ export function createQueueStore() {
    * `urls` carries the refusal marks rather than leaving them out, so the caller can apply the
    * retry rule itself: the store doesn't know that a clip Medal refused this morning isn't worth
    * another clip page, and shouldn't have to.
-   *
-   * Copies throughout, as everywhere else here.
    */
   function outstandingTargets() {
     const urls = [];
@@ -574,7 +544,6 @@ export function createQueueStore() {
     if (!wanted.size) return found;
     for (const card of [...queue, ...done]) {
       const id = clipIdFrom(card.link);
-      // A copy, as everywhere else here: a caller that kept the card itself could write through it.
       if (id && wanted.has(id)) found.set(id, { ...card });
     }
     return found;
@@ -591,8 +560,8 @@ export function createQueueStore() {
    * The answer is total: `cards.length + missing.length === links.length`, in the caller's order, with
    * nothing dropped in silence. That matters because the batch numbers its clips by position and the
    * page matches a row to its byte count by that number — so a card quietly dropped here would shift
-   * every clip after it onto the wrong row. A link that isn't text, and one the queue no longer holds
-   * (another tab cleared or removed the clip), both come back in `missing` for the route to refuse.
+   * every clip after it onto the wrong row. A link that isn't text, and one the queue no longer holds,
+   * both come back in `missing` for the route to refuse.
    *
    * Two links that name the same clip (a bare `…/clips/abc` beside a `…/games/x/clips/abc`) both
    * resolve to the same card, because that's what was asked for; the writer files the second under a
@@ -628,9 +597,7 @@ export function createQueueStore() {
    *
    * The done list stays. It's a record of what this server actually wrote to disk, and pressing
    * "Clear queue" throws away work in progress, not the history of work that finished — so the record
-   * outlives the list it came from, and "Download again" still works afterwards. Wiping both meant the
-   * one button on the bar that isn't labelled "undo" could quietly delete the only place a saved
-   * clip's file name was shown.
+   * outlives the list it came from, and "Download again" still works afterwards.
    *
    * The links-box draft is *not* touched either — it's the user's own typing, held elsewhere (see
    * ../routes/draft.js), and the button that empties it says "Clear text".
@@ -646,12 +613,12 @@ export function createQueueStore() {
    *
    * The other half of "Clear queue". A record that can only shrink one clip at a time is a record the
    * user can't get rid of, and because the card cap counts both lists, a session that saved thousands
-   * of clips would quietly refuse every new add — the only cure was restarting the server.
+   * of clips would quietly refuse every new add.
    *
    * Nothing on disk is touched. This is the store's memory of what was written, not the files.
    *
-   * Returns `{ cleared }` — whether there was anything to clear — in the shape the other operations
-   * answer with, so the route can say what actually happened rather than what it was asked to do.
+   * Returns `{ cleared }` in the shape the other operations answer with, so the route can say what
+   * actually happened rather than what it was asked to do.
    */
   function clearDone() {
     const cleared = done.length > 0;

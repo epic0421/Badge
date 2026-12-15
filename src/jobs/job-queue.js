@@ -5,9 +5,8 @@
 // two limits that end the job early. Only what a worker *does* with an item differs, and that stays
 // in each job's own module.
 //
-// This loop was written three times, and each copy carried the same three subtleties as comments —
-// which is the sign of a rule worth having in one place: get the cursor discipline wrong in one of
-// them and only that one job loses the tail of a user's list.
+// This loop was written three times before it was put here: get the cursor discipline wrong in one
+// copy and only that one job loses the tail of a user's list.
 
 /**
  * Runs `worker(index, item)` over `queue` in at most `limit` concurrent loops, until the queue runs
@@ -28,8 +27,7 @@
  * further.
  *
  * `maxMs` bounds the job's wall clock. It's checked here rather than on a timer because a job has no
- * timer: it's a handful of workers and nothing else, and a deadline nobody can miss is worth more
- * than one that has to be cleared on every exit path.
+ * timer: it's a handful of workers and nothing else.
  *
  * A worker that rejects ends the loop rather than taking the process with it: the answers already
  * recorded are still worth having, so the caller decides what to report.
@@ -67,8 +65,7 @@ export async function drainQueue(job, queue, { limit, worker, maxCount = Infinit
  *
  * Only the first worker to notice gets to say why: the others are already on their way out through
  * the `job.stopped` check, and letting them overwrite the reason would turn "this walk covered 2 000
- * of your 3 000 clips" into "this walk ran out of time", which is a different sentence to tell the
- * user.
+ * of your 3 000 clips" into "this walk ran out of time".
  */
 export function stopAtLimit(job, reason, log, noun, total) {
   if (job.stopped) return;

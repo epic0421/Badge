@@ -1,18 +1,16 @@
 // The cross-site gate: decides whether a *browser on another site* is allowed to make this
 // request, which is a different question from "is this a Host we recognise".
 //
-// The Host check in server.js answers which server the client thinks it's talking to, and that is
-// what stops DNS rebinding. It cannot stop a page at `evil.test` from simply fetching
-// `http://localhost:21475/download` — the Host header on that request is legitimately `localhost`,
-// so it passes. Without a gate, any site the user visits can start saves into the output folder,
-// start profile scrapes, or stop jobs in flight.
+// The Host check in server.js is what stops DNS rebinding, but it cannot stop a page at `evil.test`
+// from simply fetching `http://localhost:21475/download` — that request's Host is legitimately
+// `localhost`, so it passes. Without a gate, any site the user visits can start saves into the output
+// folder, start profile scrapes, or stop jobs in flight.
 //
 // Three headers answer the real question:
 //
 //   `Origin`          — which site the browser says the request came from. Sent on every
 //                       cross-origin request and on every `POST`/`DELETE` a browser makes,
-//                       including a plain HTML form post, which is the request this gate exists
-//                       to stop.
+//                       including a plain HTML form post — the request this gate exists to stop.
 //   `Sec-Fetch-Site`  — the browser's own verdict on the relationship: `same-origin`,
 //                       `same-site`, `cross-site`, `cross-origin`, or `none` (an address bar
 //                       navigation or a native client). Fetch Metadata; supported by every current
@@ -33,10 +31,9 @@ const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const FORM_CONTENT_TYPES = /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
 
 /**
- * `[::1]` -> `::1`. A URL's `hostname` keeps the brackets that wrap an IPv6 address, because they're
- * what tell `http://[::1]:21475` where the host ends and the port begins — but a Host header's
- * brackets are stripped below, so comparing the two raw means `::1` never equals `[::1]` and every
- * write from an IPv6 page is refused. Both sides go through this.
+ * `[::1]` -> `::1`. A URL's `hostname` keeps an IPv6 address's brackets, but a Host header's are
+ * stripped below, so comparing the two raw means `::1` never equals `[::1]` and every write from an
+ * IPv6 page is refused. Both sides go through this.
  */
 function unbracket(host) {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
@@ -119,10 +116,9 @@ export function checkAccess(request) {
     }
   }
 
-  // A JSON-only body is required for anything that carries one. This is the check that survives
-  // even if a future browser changes what it sends where, because a cross-origin form post can
-  // never claim to be JSON. (`PUT` is here for the same reason as `POST` — the draft write carries a
-  // body, and a form post can be made to look like any method except a JSON one.)
+  // A JSON-only body is required for anything that carries one: a cross-origin form post can never
+  // claim to be JSON, so this check survives even if a future browser changes what it sends where.
+  // `PUT` is here for the same reason as `POST` — a form post can look like any method but a JSON one.
   if (request.method === "POST" || request.method === "PUT") {
     const type = request.headers["content-type"];
     if (!contentIsJson(type)) {

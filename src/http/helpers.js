@@ -15,10 +15,9 @@ export class BodyTooLargeError extends Error {
 /**
  * Reads a request body, refusing anything over `maxBytes` so a huge POST can't exhaust memory.
  *
- * Chunks are collected as Buffers and decoded once at the end: concatenating them into a
- * string instead corrupts any multi-byte character that happens to straddle two chunks, which
- * silently mangles non-ASCII profile names ("João" arriving split as "Jo??o"). The limit is
- * also counted in bytes rather than characters, so the cap means what it says.
+ * Chunks are collected as Buffers and decoded once at the end: concatenating them into a string
+ * corrupts any multi-byte character straddling two chunks. The limit is counted in bytes rather than
+ * characters, so the cap means what it says.
  */
 export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES) {
   const chunks = [];
@@ -103,9 +102,9 @@ export function openNdjsonStream(response) {
  * `idNoun` the shorter form that reads well inside "Expected ?job=<<idNoun> id>".
  *
  * `idle`, when given, is what a `GET` that named no job is answered with when nothing is running.
- * It exists because "is anything running?" and "where's the job I asked about?" are different
- * questions, and only the second one has failed when the answer is nothing: a page asks the first
- * one on a timer, and a `404` on every tick shows up as a console error in every open tab.
+ * "Is anything running?" and "where's the job I asked about?" are different questions, and only the
+ * second has failed when the answer is nothing: a page asks the first on a timer, and a `404` on
+ * every tick shows up as a console error in every open tab.
  */
 export function resolveJobParam(url, response, { find, running, pattern, noun, idNoun = noun, requireId = false, idle }) {
   const requested = url?.searchParams?.get("job") ?? "";
@@ -148,6 +147,5 @@ export function isIpLiteral(host) {
   // stripping a trailing ":digits" first would eat the last group of "::1".
   const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(host);
   if (bracketed) return isIP(bracketed[1]) === 6;
-  // An IPv4 literal is unambiguous either with or without its port.
   return isIP(host) !== 0 || isIP(host.replace(/:\d+$/, "")) !== 0;
 }

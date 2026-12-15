@@ -12,7 +12,7 @@
 // items. What lives here is the bookkeeping around it, so a new job type gets the shutdown rules
 // right by construction rather than by copying them.
 //
-// Two rules the copies agreed on, and why they're here rather than in each module:
+// Two rules:
 //
 //   - The gate is one-way. A second SIGTERM must not restart a wait that's already been paid for,
 //     and a job started after the signal would be cancelled before it could report anything, so it
@@ -45,8 +45,8 @@ export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
 
     log.info(`stopping ${noun} for shutdown`, { jobs: running.length });
     for (const job of running) cancel(job);
-    // Each job's runner swallows its own errors, so this never rejects; the catch is only here so a
-    // future change that lets one throw can't strand the shutdown in an unhandled rejection.
+    // Each job's runner swallows its own errors; the catch only keeps a future change that lets one
+    // throw from stranding the shutdown in an unhandled rejection.
     await Promise.all(running.map((job) => job.settled?.catch(() => {})));
   }
 
