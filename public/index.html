@@ -20,6 +20,19 @@
     and the seconds visibly tick — a flicker in the one field that is otherwise pure text.
   -->
   <meta name="badge:load-instant" content="">
+  <!--
+    Which jobs the server is busy with, if either. A fetch or a download keeps running when the tab
+    goes away, so a reload lands on a page whose controls must already be locked: the served markup
+    ships them unlocked, and the module script only learns the truth after it has asked. Waiting for
+    the answer leaves a window where everything is clickable, which is how a refresh mid-fetch
+    briefly lets you press "Add to queue" again. The add job is named by phase rather than by a
+    yes/no because a fetch that has finished collecting clips and is only measuring sizes must not
+    lock the links box; the page decides that with `isWritingPhase` in shared/boot-state.js, which
+    the server uses too. Both metas ship empty, meaning no job, so an idle server sends the file out
+    unchanged. See src/http/boot-state.js.
+  -->
+  <meta name="badge:running-add" content="">
+  <meta name="badge:running-save" content="">
   <title>Badge</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">

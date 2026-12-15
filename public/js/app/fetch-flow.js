@@ -27,14 +27,15 @@ import { clipKey } from "../../../shared/medal-links.js";
 import { insertAt, reorderSlots } from "../../../shared/grid-insert.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
 import { MAX_CARDS } from "../../../shared/queue-limit.js";
+import { isWritingPhase } from "../../../shared/boot-state.js";
 import { clipFromCard } from "./download.js";
 import { startAdd, watchRunningAdd } from "./add.js";
 
 // The phases in which the job is still putting clips on the grid, as opposed to filling in facts about
 // clips that are already there. It's the difference the controls care about: while cards are arriving, a
 // Download press would take a queue that isn't finished being written and a paste would be aimed at the
-// same half-written grid. While only sizes are outstanding, neither is true.
-const WRITING = new Set(["reading", "resolving"]);
+// same half-written grid. While only sizes are outstanding, neither is true. The shared helper answers
+// it so the server's first-paint locks (src/http/boot-state.js) and this can't disagree.
 
 const READING = "Reading Medal links";
 const RESOLVING = "Looking up clip links";
@@ -64,6 +65,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
     render = () => {},
     resetPage = () => {},
     revealGrid = () => {},
+    onAddAnswer = () => {},
   } = ui;
 
   const saveOwnsGrid = () => store.get("saving");
@@ -77,7 +79,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
       // Cards are still arriving. This is the flag that locks the bar and the add side, and it waits on
       // `addLive` rather than the handle alone because a boot-time resume installs a handle in order to
       // *ask* whether a fetch is running, and the ordinary answer is "no".
-      fetching: fetchInFlight || (!!addHandle && addLive && WRITING.has(phase)),
+      fetching: fetchInFlight || (!!addHandle && addLive && isWritingPhase(phase)),
       // There is a fetch this page can stop. Deliberately wider than `fetching`: the bar's Cancel has to
       // stay live through the sizing tail too, or the one control the user has for a job that runs on
       // the server's clock disappears while the job is still going.
@@ -420,6 +422,10 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
       addLive = ready.status === "attached" && ready.running !== false;
       if (ready.status !== "attached") addHandle = null;
       publishFlags();
+      // The page may have been locking the add side on the server's word alone, from the markup that
+      // carried it (./boot-locks.js). This is the first answer this page asked for itself, so from here
+      // on the flags above are the whole story and the page can stop adding the boot claim to them.
+      onAddAnswer(ready);
       // A refusal from the server is the only answer whose reason the user hasn't already seen.
       if (status) setStatus(status);
       if (ready.status !== "attached" && ready.message) setStatus(ready.message);

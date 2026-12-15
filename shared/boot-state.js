@@ -43,6 +43,24 @@ export function sampleClip(date = new Date()) {
 export const MIN_LINK_ROWS = 5;
 
 /**
+ * The add-job phases in which cards can still land on the grid.
+ *
+ * The server names the phase (`src/jobs/add-jobs.js`); the page decides what the phase means for the
+ * controls. Both have to answer "is this fetch still writing?", and a page that answered it from its
+ * own copy of the list would be one renamed phase away from unlocking a box mid-fetch — so the list
+ * lives here, next to the other facts both sides share.
+ *
+ * `sizing` is excluded on purpose: by then every clip is already on the grid and only its size is
+ * outstanding, which locks nothing.
+ */
+export const ADD_WRITING_PHASES = Object.freeze(["reading", "resolving"]);
+
+/** Whether an add job in `phase` can still add clips. An unknown phase counts as writing. */
+export function isWritingPhase(phase) {
+  return phase === undefined || ADD_WRITING_PHASES.includes(phase);
+}
+
+/**
  * How many rows the links box should occupy for `text`.
  *
  * The box is sized by its `rows` attribute and nothing else: it never scrolls vertically and never

@@ -36,6 +36,11 @@ const TARGETS = [
   ['<p id="done-empty" class="done-hint">', "the record's empty line"],
   ['<div id="done-head" class="list-head" hidden>', "the record's column header, hidden"],
   ['<div id="done-list" class="rows" hidden></div>', "the record's rows container, hidden"],
+  ['<meta name="badge:running-add" content="">', "the empty running-add meta"],
+  ['<meta name="badge:running-save" content="">', "the empty running-save meta"],
+  ['autocomplete="off"></textarea>', "the links box, unlocked"],
+  ['<button id="cancel-fetch-button" class="btn danger" type="button" hidden>', "the bar's Cancel, hidden"],
+  ['<button id="download-button" class="btn primary" type="button" disabled>', "the bar's Download, disabled"],
 ];
 
 test("every boot-state substitution still matches the shipped markup", () => {
@@ -73,6 +78,82 @@ test("an empty server sends the markup out unchanged", () => {
   // This is the case a fresh process is in, and the one the markup tests read the file against. If it
   // ever stops holding, the shipped HTML and the served HTML have quietly diverged.
   assert.equal(applyBootState(HTML, { rows: 5, template: "", summary: "", label: "Download", hasDone: false }), HTML);
+});
+
+test("a fetch that is still adding clips locks the add side in the markup itself", () => {
+  // The metas are read by the module script, and the module script runs after the first paint — which
+  // is the moment the page is clickable. A refresh mid-fetch used to offer a live links box and no way
+  // to stop the job for a frame or two; locking the controls in the HTML is what closes that.
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    addPhase: "reading",
+    saveRunning: false,
+  });
+
+  assert.match(out, /<meta name="badge:running-add" content="reading">/);
+  assert.match(out, /<textarea id="links" rows="5"[^>]*disabled>/);
+  assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button">/);
+  assert.match(out, /<button id="download-button" class="btn primary" type="button" disabled hidden>/);
+  // The save meta stays empty — nothing is downloading.
+  assert.match(out, /<meta name="badge:running-save" content="">/);
+});
+
+test("a fetch that is only measuring sizes locks the bar but not the links box", () => {
+  // `sizing` is the one add phase in which no more clips can arrive, so a Download press and a fresh
+  // paste are both safe. The bar's Cancel still has to be reachable, because the job is still running.
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    addPhase: "sizing",
+    saveRunning: false,
+  });
+
+  assert.match(out, /<meta name="badge:running-add" content="sizing">/);
+  assert.doesNotMatch(out, /<textarea id="links" rows="5"[^>]*disabled>/);
+  assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button">/);
+  assert.match(out, /<button id="download-button" class="btn primary" type="button" disabled hidden>/);
+});
+
+test("a running download locks the file-name section through its meta", () => {
+  // The save side is only named here, not locked in the markup: the renderer can't be told a save is
+  // running before it has the queue to repaint from without wiping the summary line painted above.
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    addPhase: null,
+    saveRunning: true,
+  });
+
+  assert.match(out, /<meta name="badge:running-save" content="running">/);
+  assert.match(out, /<meta name="badge:running-add" content="">/);
+  assert.doesNotMatch(out, /<textarea id="links" rows="5"[^>]*disabled>/);
+  assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button" hidden>/);
+});
+
+test("an idle server leaves the job metas empty and the controls alone", () => {
+  // The shape `bootState()` actually returns when nothing is running: both facts present and both
+  // negative. The test above covers the older shape that omits them entirely.
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    addPhase: null,
+    saveRunning: false,
+  });
+
+  assert.equal(out, HTML);
 });
 
 test("a record on the server paints the record's populated shape", () => {

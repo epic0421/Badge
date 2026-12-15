@@ -130,8 +130,11 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
  * Approximate by design: the pumps overlap, so "sizing" while a profile is still being read is a
  * true statement about the *waiting* work and a false one about the only work. Reading wins the
  * tie because it's the part a user waits longest for and the one whose name they typed.
+ *
+ * Exported for `src/http/boot-state.js`, which has to answer "can this job still bring in clips?"
+ * before any page has asked a question.
  */
-function phaseOf(job) {
+export function phaseOf(job) {
   if (job.state !== "running") return "done";
   if (job.profileCursor < job.profiles.length) return "reading";
   if (job.clipCursor < job.clips.length) return "reading";
