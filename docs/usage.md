@@ -59,13 +59,13 @@ A paste of clip links is looked up on the server, one link at a time, and each c
 queue the moment it's known — so a long paste doesn't have to be sat through:
 
 ```
-Looking up 412 of 932 links…
+Looking up clip links 412 of 932 · running on the server, safe to close this tab
 ```
 
 Closing the tab mid-way costs nothing. Reopen and the clips the lookup had already found are on the
 queue, the ones it hadn't got to are still being looked up, and the page tells you where it finished.
-**Fetch clips** doubles as the cancel control for a lookup this tab started; on one another tab
-started, it stops following it and leaves it running.
+**Cancel fetch** in the action bar stops it, from whichever tab you press it in — the fetch is one
+shared job, so there's no "is this mine to stop?" about it.
 
 Be considerate about rate limits when scripting against the server. Badge already works hard to
 respect Medal's — see [Guest sessions](how-it-works.md#guest-sessions) and
@@ -95,20 +95,20 @@ link plays it fine. Badge fetches the real file the way the clip page does — s
 [Disguised clips](how-it-works.md#disguised-clips).
 
 Those clips are *not* resolved during the profile read — each one costs a whole clip page.
-Instead the read hands every clip over immediately (title, thumbnail, link) and a link walk chases
+Instead the read hands every clip over immediately (title, thumbnail, link) and the same fetch chases
 the rest on the server, counting up as it goes:
 
 ```
-Getting clip links 412/932
+Looking up clip links 412 of 932 · running on the server, safe to close this tab
 ```
 
 The queue is on screen in about two seconds either way, and stays usable while the links land —
 you can tick clips, change the filename, or start a download of what's already resolved. Closing the
-tab doesn't stop the walk either: it keeps going, writes each url into the queue as it
+tab doesn't stop the chase either: it keeps going, writes each url into the queue as it
 finds it, and the next page you open picks the count up where it left off.
 
-**Fetch clips** doubles as the cancel control for the walk, and what's listed when you stop is
-exactly what's ready to save.
+**Cancel fetch** in the action bar stops it, and what's listed when you stop is exactly what's ready to
+save.
 
 Only clips Medal won't hand over at all end up without a link, and those are reported as
 `couldn't be read`.
@@ -118,9 +118,9 @@ it again for a day, because each attempt costs a whole clip page. A refusal isn'
 though (a clip can be re-encoded, a limit lifted), so the wait expires on its own and the clip is
 chased again the next day. If you don't want to wait, **Ask again** on the row asks now.
 
-Reopening the page onto a walk that's still running says `Link lookup already running…`, so it's
-obvious the server is still working rather than the queue having quietly stopped filling in. A walk that
-runs into its own limit (2,000 clips, or half an hour) says which, rather than looking like it finished.
+Reopening the page onto a fetch that's still chasing links says `Looking up clip links…`, so it's
+obvious the server is still working rather than the queue having quietly stopped filling in. A fetch that
+runs into its own limit (2,000 links, or half an hour) says which, rather than looking like it finished.
 
 ---
 
@@ -216,7 +216,7 @@ Because a filter or a state chip can hide clips a press would still take, the st
 the two numbers disagree: *Download will take all 1,204 clips in the queue, not just the 12 you can
 see.*
 
-**Clear queue**, **Download**, **Cancel lookup** and the save's progress bar live in the action bar at
+**Clear queue**, **Download**, **Cancel fetch** and the save's progress bar live in the action bar at
 the top of the page, with the `40 clips · about 4.0 GB · 3 failed` summary and the status line beside
 them. **Clear queue** sits to the left of **Download** rather than behind a menu — it's the one
 queue-wide action besides the save itself, so it's worth the space. The bar stays stuck to the top of
@@ -317,19 +317,19 @@ The phrases worth knowing:
 
 | Message | Meaning |
 | --- | --- |
-| `Reading @name… 412 clips so far` | A profile is streaming in. The count climbs as pages land. |
+| `Reading Medal links… 412 clips so far` | A profile is streaming in. The count climbs as pages land. |
 | `Added 167 clips to your queue.` | The headline result of a Fetch. |
-| `Nothing new to fetch.` | Every link in the box is already queued or saved. |
+| `Nothing new to fetch.` | The box held nothing readable, though the queue already has clips in it. |
 | `Nothing new to add — those clips are already in your queue.` | The links were fetched, but added nothing. |
-| `Paste some Medal links first.` | The box was empty. |
+| `Paste some Medal links first.` | The box held nothing readable and the queue is empty. |
 | `3 links couldn't be read` | Medal wouldn't hand those pasted links over. |
-| `Getting clip links 412/932` | The server is still chasing video links in the background. |
-| `5 clips couldn't be read, and 2 clips didn't get an answer.` | The walk finished: 5 clips Medal won't hand over, 2 it never spoke about (worth another go). |
-| `Link lookup already running…` | The page reopened onto a walk another tab started. The server is still working; the queue will keep filling in. |
-| `the lookup stopped at its 2,000-clip limit` | A walk covers at most 2,000 clips. Press **Fetch** again for the rest. |
-| `the lookup stopped after its 30-minute limit` | Same, on time rather than count. |
-| `Stopped following that link fetch — it's still running on the server.` | You cancelled the page's view of a walk another tab started, or one you're rejoining. |
-| `Stopped reading @name.` | You cancelled a profile read. |
+| `Looking up clip links 412 of 932 · running on the server, safe to close this tab` | The server is still chasing video links. It's the bar's caption, not the status line, so a size probe can't overwrite it. |
+| `Checking file sizes 30 of 118 · running on the server, safe to close this tab` | Same, for the sizes that ride along behind the links. |
+| `Medal wouldn't give a link for 5 clips` | The fetch finished: 5 clips it paid a page for and still has no url for. |
+| `the fetch stopped at its 2,000-link limit` | A fetch covers at most 2,000 links. Press **Fetch** again for the rest. |
+| `the fetch stopped after its 30-minute limit` | Same, on time rather than count. |
+| `Stopped following that fetch — it's still running on the server.` | The page gave up asking about a fetch it couldn't reach. The fetch itself is fine. |
+| `Stopped after 118 clips.` | You pressed **Cancel fetch**; 118 clips had landed. |
 | `@name has no public clips.` | A real answer, not a failure — the profile is empty. |
 | `@name: Medal rate limited us, so some clips are missing` | The profile is bigger than what could be read. |
 | `Couldn't read @name — Couldn't reach Medal — please try again.` | Worth retrying. |
@@ -357,7 +357,7 @@ screen — it comes back the next time there's nothing ticked and something save
 
 A save that was already running when the page loaded is picked up again silently — the page asks the
 server how it's going, the progress line resumes where it left off, and the queue comes back with it.
-The same goes for a profile read, a paste of links being looked up, a link walk and a size pass.
+The same goes for a fetch — the profile read, the link lookups and the size probes are all one job now.
 Reloading never stops any of them; they run on the server's clock, and leaving the page only stops
 *asking* about them.
 
@@ -366,9 +366,8 @@ waiting. The queue lives in the server's memory, so a reload keeps it, a second 
 a tab you open an hour later still has it. A *server restart* does not — see [The session](#the-session).
 
 Nothing the page does any more is worth a "are you sure?" prompt, which is why there isn't one. Every
-slow thing — a profile read, a paste of links, a link walk, a size pass, a save — is a job on the
-server's clock that writes its results into the queue as it goes, so closing the tab mid-way
-loses nothing: reopen and the clips are there, the links are filled in, the sizes are counted, and the
+slow thing — a fetch, a save — is a job on the server's clock that writes its results into the queue as
+it goes, so closing the tab mid-way loses nothing: reopen and the clips are there, the links are filled in, the sizes are counted, and the
 work that hadn't finished is still running. The page used to warn you about a metadata and link fetch
 that ran inside the tab and really did have to be paid for twice; that fetch is a server job now, so
 the prompt went with it.
@@ -384,12 +383,11 @@ list.
 Selection is part of the queue, so ticking a few clips and opening a new tab leaves them ticked, and
 **Clear queue** empties it for every tab rather than for the one you pressed it in. It empties the
 queue and leaves **Done this session** alone — that's what **Clear done list** is for — and stops a
-profile read, a link walk, a clip lookup or a size pass that's running: once the clips are gone there's
-nothing for them to be useful to, and every clip page, Medal page and CDN probe they still make would be
-spent on a card you've just deleted. A read that's stopped is emptied too, so a tab still watching one
-can't quietly put the cleared clips back. The files
-stay on disk; this forgets the queue, not the downloads. The links box is left alone — that's **Clear
-text**.
+fetch that's running: once the clips are gone there's nothing for them to be useful to, and every clip
+page, Medal page and CDN probe it still makes would be spent on a card you've just deleted. The fetch is
+cancelled and its half-read pages emptied, so a tab still watching one can't quietly put the cleared
+clips back. The files stay on disk; this forgets the queue, not the downloads. The links box is left
+alone — that's **Clear text**.
 
 Only one save runs at a time, because every save shares one pool of connections to Medal's CDN —
 two batches at once don't finish any sooner, they only make each other slower. (It isn't a folder

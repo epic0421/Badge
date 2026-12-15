@@ -211,8 +211,9 @@ the rest to `/sizes`, and each hop was a round trip through a tab that might clo
 four workers over four queues on the server's clock and writes every answer straight into the queue, so
 closing the tab mid-fetch costs nothing but the reading of the progress line.
 
-Those four per-stage endpoints are still live and documented below, because the page still drives them
-directly. They go away once the page asks for `/add` instead.
+The page asks only `/add` now. The four per-stage endpoints are still live and documented below — they
+are the same four workers reached one at a time, and they're useful to a script that wants one kind of
+work and nothing else — but nothing in the app calls them.
 
 ---
 
