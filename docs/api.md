@@ -494,10 +494,10 @@ they now stand:
 
 | `op` | Body | What it does |
 | --- | --- | --- |
-| `add` | `{"clips":[…],"at":"start"\|"end","job":"…"}` | Appends or prepends clips that aren't already queued; a clip that's on `done` gets a fresh queue card beside its row. `job` is optional and only a page adding a profile read's clips sends it — see below |
+| `add` | `{"clips":[…],"at":"start"\|"end"}` | Appends or prepends clips that aren't already queued; a clip that's on `done` gets a fresh queue card beside its row |
 | `remove` | `{"links":[…],"doneIds":[…]}` | Takes those queue tiles (by link) and record rows (by `doneId`) out |
 | `select` | `{"updates":[{"link":…,"selected":…}]}` | Ticks or unticks clips on the queue |
-| `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records the sizes the page has learned |
+| `sizes` | `{"updates":[{"link":…,"size":…,"probed":…}]}` | Records sizes the server has measured. The add job stamps these itself as it sizes each clip; a page no longer sends them |
 | `clearDone` | — | Empties `done` |
 
 ```bash
@@ -538,14 +538,10 @@ doesn't name, so no tab needs to be current to write safely:
   refuses every new add. It touches nothing on disk, and it stops no jobs: the running jobs write into
   the queue, which this leaves alone.
 
-`add` optionally names the profile read its clips came from, as `job`. A scrape's clips are the one
-thing on this server that reach the queue *through a page* rather than through a job, so the write that
-puts them there can be on the wire at the moment a `DELETE` empties the grid. The server can't tell that
-write from one the user just asked for — the clips look identical — unless the write says which read it
-came from, so a page's add names the scrape it's following. A `job` the server has marked as discarded
-by a clear answers `200` with the lists as they stand and stores nothing. It's a `200` rather than a
-`4xx` because the page retries a refused write three times and then tells the user the server wouldn't
-store their queue — which is exactly the wrong sentence after the user emptied it.
+A fetch's clips never pass through a page at all: the add job writes them into the grid itself, so a
+`DELETE` that empties the grid and a write still on the wire can't race. What a clear does instead is
+mark the job *discarded*, which stops it adding anything further and stops it echoing the clips it had
+already read.
 
 Clips are matched by clip id, so `/clips/abc`, `/games/x/clips/abc` and a locale-prefixed spelling are
 one clip everywhere. `at` is a side rather than an index — an index is a claim about a queue this tab
