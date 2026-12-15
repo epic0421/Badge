@@ -66,11 +66,11 @@ export function createRoutes({
   };
 
   // "Fetch" is one job the server owns: pasted links go in, a queue comes out, and every stage of
-  // the pipeline between them runs on the server's clock. Addressed three ways like the rest.
+  // the pipeline between them runs on the server's clock.
   add("POST", "/add", { handler: handleAdd });
   add("GET", "/add", { handler: handleAddStatus });
   add("DELETE", "/add", { handler: handleAddCancel });
-  // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
+  // A download is a job the server owns too, so both are addressed three ways.
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });
   add("DELETE", "/download", { handler: handleDownloadCancel });
@@ -83,7 +83,7 @@ export function createRoutes({
   add("GET", "/draft", { handler: handleDraftStatus });
   add("PUT", "/draft", { handler: handleDraft });
   // The filename template, one per instance and the only thing written to disk. `PUT` for the same
-  // reason as the draft: it replaces the whole object, and the page sends it on a debounce.
+  // reason as the draft; the page sends it on a debounce.
   add("GET", "/filename-settings", { handler: handleFilenameSettingsStatus });
   add("PUT", "/filename-settings", { handler: handleFilenameSettings });
 

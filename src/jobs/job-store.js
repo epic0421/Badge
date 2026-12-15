@@ -5,8 +5,7 @@
 // that runs on the server's clock rather than on the request that started it, and staying
 // addressable by id afterwards so a page that reloaded can find its way back. Only the *payload*
 // differs — what a snapshot says, how the work is driven — and that stays in each job's own module.
-//
-// What lives here is the part that was written twice: the id→job map and the sweep that bounds it.
+// What lives here is the id→job map and the sweep that bounds it.
 //
 // A job has nothing to push to — pages ask for a snapshot on a timer (see docs/how-it-works.md,
 // "How a page learns what's happening") — so it only has to keep its counters honest for whoever

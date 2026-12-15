@@ -10,8 +10,7 @@
 //   {"clips":[],"done":[…]}    nothing queued; a DELETE answers with what's left, which is the record
 //
 // There is one queue and no identity: the app has no login and binds to loopback by default, so the
-// reach of the port is already the reach of the queue. Keying it per browser would only separate two
-// browsers on one machine, and cost a cookie, a per-client cap and an idle sweep to keep.
+// reach of the port is already the reach of the queue.
 //
 // A change is an *operation*, not a queue. `op` says which, and each one carries only what it's about:
 //
@@ -36,15 +35,12 @@ import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { cancelRunningJobs } from "../jobs/add-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
-// and when they do the page loses a queue it was told it could have: a 5 000-card queue measures
-// 761 bytes a card, which is 3.81 MB — so a flat 4 MB body limit would have refused the write while
-// the store was still accepting cards, and one more field's worth of title text would have closed the
-// gap entirely. `MAX_CARD_BYTES` is that measurement with room to spare, so the two limits move
-// together.
+// and when they do the page loses a queue it was told it could have — a flat 4 MB body limit would
+// have refused a 5 000-card write while the store was still accepting cards. `MAX_CARD_BYTES` is a
+// measured card with room to spare, so the two limits move together.
 const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
-// "Select all" on a big profile is one write, and a page that batches its ticks could plausibly send
-// a thousand at once. Past the queue's own size the request is refused rather than silently
-// half-applied, because a page that got a refusal knows to send less.
+// "Select all" on a big profile is one write. Past the queue's own size the request is refused rather
+// than silently half-applied, because a page that got a refusal knows to send less.
 const MAX_UPDATES = MAX_CARDS;
 
 /** Both lists, in the shape the page draws them in. */
@@ -68,10 +64,10 @@ export function createQueueHandler({ store = queueStore } = {}) {
             return sendError(response, 400, 'expected a JSON body like {"op":"add","clips":[…]}');
           }
           // Echo what the queue holds now, not what was sent: cards that failed sanitisation were
-          // dropped and clips already queued or already saved were skipped, and a page that adopts the
-          // server's answer rather than its own intent can't drift from it. `dropped` is how many valid
-          // clips the card cap refused — the page tells the user, because losing the tail of a big list
-          // silently looks like the clips vanished.
+          // dropped and clips already queued were skipped, and a page that adopts the server's answer
+          // rather than its own intent can't drift from it. `dropped` is how many valid clips the card
+          // cap refused — the page tells the user, because losing the tail of a big list silently looks
+          // like the clips vanished.
           const { cards, added, dropped } = store.addClips(body.clips, { at: body.at === "start" ? "start" : "end" });
           const out = payload(store);
           if (added) out.added = added;
@@ -107,43 +103,31 @@ export function createQueueHandler({ store = queueStore } = {}) {
           // clips. What it frees is the room the card cap counts both lists against — a record that
           // only shrinks one row at a time eventually refuses every add.
           //
-          // Unlike a DELETE, it stops nothing. The fetch writes into the *queue*, and the queue is
-          // untouched here — a job mid-record-clear still holds every card it is working on, so
-          // cancelling it would throw away paid-for work for no reason.
+          // Unlike a DELETE, it stops nothing: the fetch writes into the *queue*, which is untouched
+          // here, so cancelling a mid-clear job would throw away paid-for work for no reason.
           const { cleared } = store.clearDone();
           return sendJson(response, cleared ? { ...payload(store), cleared: true } : payload(store));
         }
 
         // An unknown or missing `op` is refused rather than treated as a no-op: a page that got a 400
-        // here knows its write didn't land, and can say so, rather than showing a change the server
-        // never made.
+        // here knows its write didn't land, rather than showing a change the server never made.
         return sendError(response, 400, 'expected {"op":"add"|"remove"|"select"|"sizes"|"clearDone", …}');
       }
 
       case "DELETE": {
         // Cancelled *before* the queue is emptied, and every half is synchronous, so nothing can land
-        // in between: a job whose write was already in flight has its clips cleared with everything
-        // else.
-        //
-        // The order matters because the fetch both *inserts* and answers a poller from its own log.
-        // Cancelling sets `job.discard`, which makes an in-flight scrape throw its answer away instead
-        // of adding a deleted clip back to the empty grid, and it empties the clips a finished job would
-        // otherwise hand to the next tab that polls it. Emptying the queue first would leave a real
+        // in between. The order matters because the fetch both *inserts* and answers a poller from its
+        // own log: cancelling sets `job.discard`, which makes an in-flight scrape throw its answer away
+        // instead of adding a deleted clip back to the empty grid, and empties the clips a finished job
+        // would otherwise hand to the next tab that polls it. Emptying the queue first leaves a real
         // window open for that insert.
         //
-        // It has to be the server that does this. A page only cancels a job it *owns*, and the tab that
-        // started one may be closed, or may be a second tab that never sees this clear at all. The
-        // module logs the jobs it stops, so there's nothing to add here beyond calling it.
+        // It has to be the server that does this: a page only cancels a job it *owns*, and the tab that
+        // started one may be closed, or may be a second tab that never sees this clear at all. And the
+        // clear has to stop the job — every clip page and CDN probe still to be made is spent on cards
+        // that no longer exist.
         cancelRunningJobs();
         store.clearQueue();
-        // A job is only ever worth its requests while the queue it writes into still holds those
-        // clips. Once the user has emptied it, every clip page, Medal page and CDN probe still to be
-        // made is spent on a card that no longer exists, so the clear stops the job rather than leaving
-        // it to notice.
-        //
-        // The links-box draft is left alone: it's the user's typing, not part of the queue, and the
-        // button that empties it says "Clear text".
-        //
         // The done list is left alone too, and the answer carries it: the page re-reads from this
         // response, so sending `done: []` would empty the record on screen as well as on the server.
         return sendJson(response, payload(store));

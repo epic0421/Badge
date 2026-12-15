@@ -3,18 +3,15 @@
 // A save tied to the HTTP request that started it dies with it — `response.on("close")` aborts the
 // whole batch, so reloading the tab (or a phone locking its screen) kills every clip that's
 // mid-write. So `POST /download` creates a job that keeps running whether or not anyone is watching,
-// and a page finds out how it's going by asking. A viewer can detach (reload, navigate away) and come
-// back to `GET /download?job=…`, which answers with where the job has got to.
-//
-// That answer is one JSON object rather than a stream the page holds open:
+// and a page finds out how it's going by asking: `GET /download?job=…` answers with one JSON object
+// rather than a stream the page holds open:
 //
 //   { job, total, done, failed, cancelled, running, error, active: [ … ], clips: [ … ] }
 //
 // `active` is the clips being fetched right now, with their byte counts, which is what the page's
 // caption is built from; `clips` is the batch's work list, so a page that never saw the save begin
-// can draw the cards the progress bar is counting. Both are state, not history: a job holds a
-// handful of counters and the clips in flight, never a log, and a page that arrives halfway through
-// is drawn from the same answer as one that was there from the start.
+// can draw the cards the progress bar is counting. Both are state, not history: a job holds counters
+// and the clips in flight, never a log.
 //
 // See docs/how-it-works.md, "How a page learns what's happening", for why the page asks rather
 // than being told.
@@ -57,8 +54,7 @@ const lifecycle = createJobLifecycle({
 
 /**
  * A job: the clips to fetch, the counters a page reads from its snapshot, and the clips currently
- * in flight. Nothing here is tied to a request — a job nobody ever asks about still runs to
- * completion, which is the entire point.
+ * in flight.
  *
  * `timeZone` is the requesting browser's IANA zone name (see `readTimeZone` in ../routes/download.js),
  * or null for "this server's own zone". It decides both the file names' date and time and the batch
@@ -77,10 +73,9 @@ function createJob(clips, timeZone) {
   // The template is read the moment the batch starts, not per clip: a batch that changed names
   // halfway through would file some clips under settings the user never pressed Download with.
   const settings = filenameSettings.get();
-  // A batch that spans more than one profile files each uploader's clips into their own folder under
-  // the dated one. Computed once, here, so the split is decided by the batch's whole work list rather
-  // than clip by clip — and so the collision suffixes (`_1`, `_2`) are assigned serially, the same way
-  // the filenames are. Empty when there's nothing to split.
+  // Computed once, over the batch's whole work list, so the split is decided up front and the
+  // collision suffixes (`_1`, `_2`) are assigned serially, the same way the filenames are. Empty
+  // when there's nothing to split.
   const subDirs = profileDirs(clips);
   job.tasks = clips.map((clip, index) => ({
     clip,
@@ -119,8 +114,7 @@ export function startJob(clips, timeZone) {
   store.sweep();
 
   // A batch asked for during shutdown would never get to finish, so it's refused rather than
-  // started and immediately cancelled — the caller gets a refusal it can explain rather than a
-  // batch that dies mid-clip.
+  // started and immediately cancelled.
   if (lifecycle.isShuttingDown()) return { ok: false, reason: "stopping" };
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
@@ -138,15 +132,12 @@ export function startJob(clips, timeZone) {
  * stands. This is the only way a page learns how a save is going, so everything the progress bar,
  * the caption and the batch's own cards are drawn from has to be here.
  *
- * `clips` is the batch's work list rather than a record of what happened. Unlike a profile scrape,
- * that list is fixed the moment the batch is created and never grows — so a page that has already
- * been handed it needs nothing more from it, and `seen` lets it say so.
- *
- * `seen` is how many cards the caller says it already holds (it passes back the `count` from its
- * last answer). While the batch runs, only the cards past that point come back — which, for a page
- * that attached and got the whole list, is none of them, so a long batch stops re-serialising its
- * full work list to every open tab on every poll. A page that reloads sends no `seen` and is handed
- * the whole list, exactly what one that lost its grid needs.
+ * `clips` is the batch's work list rather than a record of what happened, and it is fixed the moment
+ * the batch is created — so a page that has already been handed it needs nothing more, and `seen`
+ * (how many cards the caller says it holds, passed back as the `count` from its last answer) lets it
+ * say so. While the batch runs only the cards past that point come back, so a long batch stops
+ * re-serialising its full work list to every open tab on every poll; a page that reloads sends no
+ * `seen` and is handed the whole list.
  *
  * Once the batch is over the whole list goes out regardless of `seen`: the final answer is where a
  * page reads which clips were saved (`savedAs`) and which failed, and it can only do that from the
@@ -154,8 +145,7 @@ export function startJob(clips, timeZone) {
  */
 export function snapshotPayload(job, seen = 0) {
   const running = job.status === "running";
-  // Only a running batch is trimmed; a finished one always sends the whole list so the saved and
-  // failed cards are all present. `seen` past the end just means "I have everything" — an empty tail.
+  // `seen` past the end just means "I have everything" — an empty tail.
   const from = running && Number.isInteger(seen) && seen > 0 ? Math.min(seen, job.tasks.length) : 0;
   return {
     job: job.id,
@@ -166,9 +156,7 @@ export function snapshotPayload(job, seen = 0) {
     // Whether there's still work to do. A page that comes back to a batch that finished while it
     // was away reports the outcome rather than showing a progress bar that never moves.
     running,
-    // How many cards the batch has in total, so a page can pass it back as `seen` and be sent only
-    // what it's missing. It never changes mid-batch (the list is fixed), but sending it every time
-    // keeps the answer self-describing for a page that joined part way through.
+    // Sending it every time keeps the answer self-describing for a page that joined part way through.
     count: job.tasks.length,
     // Only a batch that never got to fetch anything carries one, and it's the one thing the user
     // can act on — see `failBatch`.
@@ -189,11 +177,8 @@ export function cancelJob(job) {
 /**
  * Stops every batch for shutdown and resolves once they have let go of their files.
  *
- * A batch runs on the server's clock, not the request's, so closing the HTTP server says nothing
- * about it: without this, `docker stop` kills a save that nobody is watching, and — worse — kills
- * it *between* writing a clip's last byte and renaming its temp file into place, which leaves a
- * hidden `.badge-*.part` in the output folder and a clip nobody was told about. Hence the wait on
- * `job.settled` rather than just the cancel: `runTask` deletes the temp file in its `catch`.
+ * Cancelling alone isn't enough: the wait on `job.settled` is what lets `runTask` delete a clip's
+ * temp file instead of leaving a hidden `.badge-*.part` behind. See ./job-lifecycle.js.
  */
 export const shutdownJobs = lifecycle.shutdownJobs;
 
@@ -247,10 +232,9 @@ async function runTask(job, task, dir) {
   const progress = makeProgressReporter(job, index, fileName);
   const { signal } = job.controller;
 
-  // A multi-profile batch files this clip under its uploader's folder; a flat batch (or a clip with
-  // no uploader in a split one) writes straight into the dated folder. The folder is made here, just
-  // before the write, so a batch that never reaches a clip never leaves an empty folder behind — and
-  // inside the `try`, so a folder that can't be made fails this clip rather than the whole batch.
+  // The folder is made here, just before the write, so a batch that never reaches a clip never leaves
+  // an empty folder behind — and inside the `try`, so a folder that can't be made fails this clip
+  // rather than the whole batch.
   const clipDir = task.subDir ? path.join(dir, task.subDir) : dir;
 
   track(job, { index, name: clip.title, file: fileName, status: "start" });
@@ -261,16 +245,13 @@ async function runTask(job, task, dir) {
     const bytes = await saveClip(clip, { fileName, dir: clipDir, index, signal, onProgress: progress, log, context: { job: job.id } });
 
     job.done += 1;
-    // Recorded on the task so the snapshot can echo it, which is how a page learns this clip is
-    // already on disk. It's the *name that was written*, not one re-derived from the page's template:
-    // a batch de-duplicates collisions with `_2` suffixes, so only the writer knows the real name.
+    // The *name that was written*, not one re-derived from the page's template: a batch de-duplicates
+    // collisions with `_2` suffixes, so only the writer knows the real name.
     task.savedAs = fileName;
     task.savedAt = new Date().toISOString();
-    // The same fact, acted on in the queue as the file lands. A page moves its own card when it's
-    // there to see the batch end, but a batch that finishes with every tab closed has no page to do
-    // it — so the server moves it itself, and a queue re-read later already shows the clip in the
-    // done list rather than still waiting. A clip the user removed from the queue mid-batch is simply
-    // not found, which is the right answer: a card they threw away isn't this server's to put back.
+    // The server moves the queued card itself, because a batch that finishes with every tab closed
+    // has no page to do it. A clip the user removed from the queue mid-batch is simply not found,
+    // which is the right answer: a card they threw away isn't this server's to put back.
     queueStore.markSaved(clip.link, task.savedAs, task.savedAt);
     // One line per saved clip. This is what makes `docker logs -f` show a save moving during a
     // long batch, which is otherwise invisible from outside a container.
@@ -283,9 +264,8 @@ async function runTask(job, task, dir) {
       job.failed += 1;
       task.failedAt = new Date().toISOString();
       task.failedMessage = error.message;
-      // The same fact, on the queued card as it happens. A failed clip stays in the queue — "retry"
-      // is pressing Download again — so the mark is what tells a reload, or a tab that wasn't here,
-      // that this clip has already been tried and what went wrong.
+      // A failed clip stays in the queue — "retry" is pressing Download again — so the mark is what
+      // tells a reload, or a tab that wasn't here, that this clip has already been tried.
       queueStore.markFailed(clip.link, error.message, task.failedAt);
       log.warn("clip failed", {
         job: job.id,
@@ -305,8 +285,7 @@ async function runTask(job, task, dir) {
 const MAX_TITLE_CHARS = 500;
 const MAX_URL_CHARS = 2_000;
 // A saved file's name. The writer built it from `uniqueFileName`, which is bounded by MAX_STEM_BYTES
-// plus the `.mp4`, so this is a backstop rather than a real limit — a path component can't exceed 255
-// bytes, and 300 characters is comfortably more than that in any encoding.
+// plus the `.mp4`, so this is a backstop: a path component can't exceed 255 bytes.
 const MAX_FILENAME_CHARS = 300;
 // One line of a failure, echoed to the page. The same cap the stored card uses, so a message that
 // fits on a queue card also fits on the batch card it came from.
@@ -316,10 +295,9 @@ const MAX_FAILURE_CHARS = 200;
  * The page-facing half of a stored clip: what a card is drawn from, plus the filename the clip is
  * being saved as.
  *
- * The fields are listed rather than spread from the stored clip on purpose. Everything here goes
- * back out to the page on every poll, and a page renders clip text with `textContent` and clip urls
- * through `thumbnailUrl`/`medalPageUrl` — so a hostile value can't execute, but it still shouldn't
- * be echoed in unlimited quantity or under names the page never asked for.
+ * The fields are listed rather than spread from the stored clip on purpose: everything here goes back
+ * out to the page on every poll, and shouldn't be echoed in unlimited quantity or under names the
+ * page never asked for.
  */
 function cardFor(task) {
   const clip = task.clip;
@@ -338,12 +316,11 @@ function cardFor(task) {
     // narrowing this to a number would blank every date on a mirrored card.
     date: typeof clip.date === "string" || typeof clip.date === "number" ? clip.date : null,
     size: Number.isFinite(clip.size) && clip.size > 0 ? clip.size : 0,
-    // Present only once this clip has actually been written. A page keeps these on its card so a
-    // reload — or a second tab — can show the clip as downloaded and leave it out of the next batch.
+    // Present only once this clip has actually been written, so a reload — or a second tab — can show
+    // the clip as downloaded and leave it out of the next batch.
     ...(task.savedAs ? { savedAs: text(task.savedAs, MAX_FILENAME_CHARS), savedAt: task.savedAt } : {}),
-    // And only once it has actually failed. A page that reloaded mid-batch, or a second tab that
-    // joined one, has no other way to tell which of the clips still on screen have already been
-    // tried: the counts say how many failed, and these say which, and why.
+    // And only once it has actually failed: the counts say how many clips failed, these say which and
+    // why, which is the only way a page that reloaded mid-batch can tell.
     ...(task.failedAt
       ? { failed: true, failedAt: task.failedAt, failedMessage: text(task.failedMessage, MAX_FAILURE_CHARS) }
       : {}),
@@ -398,8 +375,7 @@ function finish(job, status, error) {
  * Records what one clip is doing, so the next snapshot can name it.
  *
  * The job keeps the in-flight set because the progress caption is built from it — "Downloading 4/23 —
- * My clip.mp4" needs the clip's name and byte count, not just the totals. Nothing is pushed to
- * anybody: whoever polls gets the set in their snapshot.
+ * My clip.mp4" needs the clip's name and byte count, not just the totals.
  */
 function track(job, event) {
   if (job.status !== "running") return;

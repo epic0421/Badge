@@ -24,9 +24,6 @@
 // navigation, a phone locking simply means the next question goes unanswered for a while. That's
 // what lets a page come back to a save that's still running and pick the progress up where it left
 // off.
-//
-// Each saved file's modified time is set to the clip's original date, so the file on disk reflects
-// when the clip was recorded rather than when it was downloaded.
 
 import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
 import { MAX_URL_CHARS } from "../queue/cards.js";
@@ -36,10 +33,9 @@ import { isValidTimeZone } from "../../shared/timezone.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 // A save is a subset of the grid, so the largest batch the page can build is the largest grid it
-// can hold. The body is only links now, so the widest one the store will keep is a link, capped at
-// `MAX_URL_CHARS` characters — and a link is a url, which is ASCII, so the character cap and the byte
-// cap agree. The number is still far above what a real batch measures (a few tens of bytes a clip),
-// and a body this big is refused before anything is resolved.
+// can hold. The body is only links, and a link is a url, which is ASCII, so `MAX_URL_CHARS`'s
+// character cap and the byte cap agree. The number is far above what a real batch measures, and a
+// body this big is refused before anything is resolved.
 const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
 const JOB_ID = /^[0-9a-f]{24}$/;
@@ -50,8 +46,8 @@ const JOB_PARAM = {
   pattern: JOB_ID,
   noun: "download",
   // "Is anything running?" answered by a page that asks on a timer. It's a `200` carrying `idle`,
-  // not a `404`: nothing has gone missing, and a 404 on every tick is a console error in every open
-  // tab. A `GET` that *named* a job still 404s, because that one really has failed.
+  // not a `404`: a 404 on every tick is a console error in every open tab. A `GET` that *named* a
+  // job still 404s, because that one really has failed.
   idle: () => ({ idle: true, running: false }),
 };
 
@@ -80,10 +76,9 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  // A batch is one request and one answer, so one unusable entry refuses the whole thing — and it has
-  // to be refused *here*, with its position, rather than three lines further on. A link is read as
-  // text and nothing else: anything else used to throw inside the batch and answer 500 with a
-  // sentence about `replace` that told the page nothing it could fix.
+  // A batch is one request and one answer, so one unusable entry refuses the whole thing — and it
+  // has to be refused *here*, with its position, rather than three lines further on. A link is read
+  // as text and nothing else.
   const malformed = links.findIndex((link) => typeof link !== "string");
   if (malformed >= 0) {
     sendError(response, 400, `Clip ${malformed + 1} of this batch isn't a link — expected a Medal clip url like "https://medal.tv/clips/…".`);
@@ -93,8 +88,7 @@ export async function handleDownload(request, response) {
   // Everything the batch needs beyond the link comes from the queue, which is the server's own copy
   // of the grid. A link the queue no longer holds means this page's grid is stale — another tab
   // cleared or removed the clip — so the whole request is refused rather than quietly saving fewer
-  // clips than the user ticked. Saving some of them would report "Saved 4 clips" for a press that
-  // asked for six, and the batch's own total is what its progress bar counts against.
+  // clips than the user ticked: the batch's own total is what its progress bar counts against.
   const { cards, missing } = queueStore.downloadCards(links);
   if (missing.length) {
     const named = missing.slice(0, 3).join(", ");
@@ -131,10 +125,9 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  // 202 rather than 200 because the work is only queued at this point — nothing has been fetched.
-  // The body is the job's own snapshot, in the shape `GET /download` answers with, so the page that
-  // started a batch and a page that comes back to it are drawn from the same thing and the page
-  // doesn't have to make a second request before it can show a progress bar.
+  // 202 rather than 200 because the work is only queued at this point — nothing has been fetched. The
+  // body is the job's own snapshot, in the shape `GET /download` answers with, so the page doesn't
+  // have to make a second request before it can show a progress bar.
   sendJson(response, snapshotPayload(job), 202);
 }
 
@@ -149,8 +142,7 @@ export async function handleDownloadStatus(request, response, url) {
   if (!job) return;
 
   // 200, not the POST's 202: this request asks a question and gets the whole answer back, so there
-  // is nothing "accepted, work still pending" about it. The body is the same snapshot the POST gave,
-  // which is what lets a page that started a batch and one that came back to it be drawn the same.
+  // is nothing "accepted, work still pending" about it.
   //
   // `?seen=N` says how many cards the caller already holds, and while the batch runs only the rest
   // come back — which, for a page that attached and got the whole work list, is none of them. It's
@@ -189,9 +181,8 @@ export async function handleDownloadCancel(request, response, url) {
  *
  * Three answers, and they're deliberately different:
  *   - a name this runtime recognises — that zone;
- *   - a header that isn't a name (`480`, `UTC+8`, a probe) — `UTC`, because the client tried to say
- *     something and said it wrongly, so guessing its zone from the server's clock would be a guess
- *     about a place nobody named;
+ *   - a header that isn't a name (`480`, `UTC+8`, a probe) — `UTC`, because guessing the client's
+ *     zone from the server's clock would be a guess about a place nobody named;
  *   - no header at all — null, meaning "the server's own zone", which is what a scripted client that
  *     has no opinion about zones gets.
  */

@@ -11,8 +11,8 @@
 // because the page sends it on a debounce and a second tab may send the same thing a moment later.
 //
 // The rules for what a valid object is live in ../../shared/filename.js, next to the code that turns
-// an object into a name — so the panel can't offer something the server would refuse. This file only
-// owns the HTTP shape: the body cap, the `400` wording, and the reply.
+// an object into a name — so the panel can't offer something the server would refuse. This file owns
+// only the HTTP shape.
 
 import { readJsonBody, sendError, sendJson, BodyTooLargeError } from "../http/helpers.js";
 import { filenameSettings } from "../settings/filename-settings.js";
@@ -29,10 +29,9 @@ import { filenameSettings } from "../settings/filename-settings.js";
 export const MAX_BODY_BYTES = 4096;
 
 /**
- * Handles `GET /filename-settings`.
- *
- * Always `200`, always a complete object: a page that got nothing back would have to invent defaults
- * of its own, and a default stated in two places is a default that eventually differs.
+ * Handles `GET /filename-settings`. Always `200`, always a complete object: a page that got nothing
+ * back would have to invent defaults of its own, and a default stated in two places is a default that
+ * eventually differs.
  */
 export async function handleFilenameSettingsStatus(request, response) {
   sendJson(response, filenameSettings.get());
@@ -64,7 +63,7 @@ export async function handleFilenameSettings(request, response) {
   const result = filenameSettings.set(body);
   if (!result.ok) return sendError(response, 400, result.message);
 
-  // The settings back rather than `{ ok: true }`: the page has to know what the server settled on,
-  // and echoing the stored object is the only answer that can't disagree with the next `GET`.
+  // The settings back rather than `{ ok: true }`: echoing the stored object is the only answer that
+  // can't disagree with the next `GET`.
   return sendJson(response, result.settings);
 }

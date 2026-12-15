@@ -72,7 +72,6 @@ export function resolveStaticPath(pathname) {
   const root = pickRoot(decoded);
   if (!root) return null;
 
-  // Strip the mount prefix so the rest of the path is relative to the directory itself.
   const relative = root.mount === "/" ? decoded : decoded.slice(root.mount.length - 1);
 
   // path.resolve (rather than join) normalises ".." away before we compare, so the containment
@@ -147,10 +146,8 @@ export function serveStatic(request, response, pathname) {
   const mtimeSeconds = Math.floor(stat.mtimeMs / 1000) * 1000;
   const lastModified = new Date(mtimeSeconds).toUTCString();
 
-  // Conditional request: the browser already has a copy and is asking whether it's still good.
-  // If-None-Match wins over If-Modified-Since when both are present (RFC 9110). A 304 carries
-  // the validators but no body, so the browser reuses what it has — the whole point of keeping
-  // `no-cache` below: always revalidate, but revalidate cheaply.
+  // If-None-Match wins over If-Modified-Since when both are present (RFC 9110). A 304 carries the
+  // validators but no body, so the browser reuses what it has.
   const ifNoneMatch = request.headers["if-none-match"];
   const ifModifiedSince = request.headers["if-modified-since"];
   const notModified = !rewritten &&
@@ -192,9 +189,8 @@ export function serveStatic(request, response, pathname) {
     // Small enough to hold in memory (a few KB), and it must be, since the length has to be
     // correct after the substitution rather than taken from the file's stat.
     let body = fs.readFileSync(filePath, "utf8").replaceAll(NONCE_MARKER, nonce);
-    // The queue, the draft and the settings go in too, so the first paint is the settled page
-    // rather than an empty one the script has to correct. A store that can't be read is not a
-    // reason to fail the request: the page still loads, it just paints the way it used to.
+    // The queue, the draft and the settings go in too, so the first paint is the settled page. A
+    // store that can't be read is not a reason to fail the request: the page still loads, just empty.
     try {
       body = applyBootState(body);
     } catch {

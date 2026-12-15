@@ -5,8 +5,7 @@
 // This is the whole of "Fetch": the links the user pasted go in, and a queue comes out. Profile
 // links, clip links, disguised clips and file sizes are all the server's business from here — the
 // page doesn't say which kind of work a link needs, and it doesn't hand clips from one stage of the
-// pipeline to the next. It used to do both, which is why a reload cost so much: the half of the
-// pipeline that lived in the tab went away with it.
+// pipeline to the next.
 //
 //   POST /add -> { job, state, running, phase, total, read, added, … , events: [ … ] }
 //
@@ -23,8 +22,7 @@ import { MAX_CARDS } from "../queue/store.js";
 import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from "../jobs/add-jobs.js";
 
 // A job fills at most the whole grid, so the largest list the page can build is the largest grid the
-// store will hold. The default 1 MB body cap already refuses anything much bigger: a real link is
-// ~50 bytes, so 5 000 of them is a quarter of that.
+// store will hold. The default 1 MB body cap already refuses anything much bigger.
 const MAX_LINKS_PER_REQUEST = MAX_CARDS;
 
 // Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
@@ -36,8 +34,7 @@ const JOB_PARAM = {
   pattern: JOB_ID,
   noun: "add job",
   idNoun: "add",
-  // See the same field in ./download.js: "is anything running?" is a question with an ordinary
-  // empty answer, not a missing resource.
+  // "Is anything running?" is a question with an ordinary empty answer, not a missing resource.
   idle: () => ({ idle: true, running: false }),
 };
 
@@ -50,9 +47,9 @@ const JOB_PARAM = {
  * the stored refusal, and only the server can clear that before the read happens.
  *
  * `sweep` asks for the stored grid's outstanding work too — the disguised clips and unmeasured files
- * a previous job never got to. It's what a page sends after drawing a grid it didn't build, and it's
- * why the page no longer has to send a copy of the grid to ask the server to finish it. With no
- * `links`, it's the whole request: "finish what's there".
+ * a previous job never got to. It's what a page sends after drawing a grid it didn't build, so the
+ * page never has to send a copy of the grid to ask the server to finish it. With no `links`, it's the
+ * whole request: "finish what's there".
  */
 export async function handleAdd(request, response) {
   const body = await readJsonBody(request, {

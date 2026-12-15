@@ -3,8 +3,7 @@
 // This is the half of a save that has nothing to do with jobs: pick a safe name, make the batch's
 // folder, fetch the bytes to a temporary file, rename it into place, and give it the clip's own
 // date. It's split out of ./download-jobs.js so that half can be read — and tested — without a job,
-// a snapshot, or a page. What stays in the job module is the bookkeeping: the counters, the in-flight
-// set a progress caption is built from, and the marks written onto the queue's card.
+// a snapshot, or a page.
 //
 // Two rules run through this file and are worth stating once:
 //
@@ -36,10 +35,9 @@ import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
  * batch so duplicates get a numeric suffix instead of overwriting each other.
  *
  * The base is bounded in *bytes*, not characters: a path component may be at most 255 bytes of UTF-8
- * on Linux and macOS, and 120 CJK characters is 360 bytes. Trimming by character count let the final
- * rename fail with ENAMETOOLONG — after the clip had already been downloaded in full.
- * `buildFilename` already trims to the same number, so this is the backstop that keeps the promise
- * whatever the stem's provenance turns out to be.
+ * on Linux and macOS, and 120 CJK characters is 360 bytes — a character-count trim fails the final
+ * rename with ENAMETOOLONG, after the clip has been downloaded in full. `buildFilename` already trims
+ * to the same number, so this is the backstop that keeps the promise whatever the stem's provenance.
  */
 export function uniqueFileName(name, used) {
   let base = String(name ?? "")
@@ -89,11 +87,10 @@ export async function batchOutputDir(timeZone) {
     } catch (error) {
       if (error.code === "EEXIST") continue; // a batch already claimed this second
       // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
-      // There is deliberately no fallback that saves into OUTPUT_DIR itself: it could never rescue
-      // anything, since the same permissions that blocked the `mkdir` block the flat write too, so
-      // all it would do is trade a clear failure for a silent one — `fs.rename` overwrites, so a
-      // batch landing there quietly replaces the previous batch's identically-named clips.
-      // The OS message already names the path, so it isn't repeated here.
+      // There is deliberately no fallback that saves into OUTPUT_DIR itself: the same permissions
+      // that blocked the `mkdir` block the flat write too, so all it would do is trade a clear
+      // failure for a silent one — `fs.rename` overwrites, so a batch landing there quietly replaces
+      // the previous batch's identically-named clips.
       throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
     }
   }
@@ -106,11 +103,6 @@ export async function batchOutputDir(timeZone) {
  * didn't send one (see `readTimeZone` in ../routes/download.js). The fields are read through
  * `Intl` in that zone, so the stamp is that zone's wall clock whatever `process.env.TZ` happens to
  * be.
- *
- * It used to take a UTC offset in minutes and shift the instant, then read the shifted instant's
- * **UTC** fields — a two-step that cancelled out only when the server ran in UTC, and that was wrong
- * for half the year in any zone with daylight saving, because one offset is a fact about one moment
- * rather than about a place.
  */
 function fetchStamp(date, timeZone) {
   const p = zonedParts(date, resolveTimeZone(timeZone, TIMEZONE));
@@ -121,11 +113,10 @@ function fetchStamp(date, timeZone) {
  * The per-profile subfolders inside a batch's dated folder, keyed by clip index.
  *
  * A batch that spans several profiles — the usual result of ticking clips from more than one page —
- * used to drop every file into one dated folder, where the only thing telling two people's clips
- * apart was the uploader buried in each filename. So when a batch carries more than one uploader,
- * each uploader's clips get their own folder under the dated one. A single-profile batch (or one
- * where nothing carries an uploader) keeps the flat layout: a lone folder for one profile is just a
- * folder nobody asked to open.
+ * gives each uploader their own folder under the dated one, so two people's clips aren't told apart
+ * only by the uploader buried in each filename. A single-profile batch (or one where nothing carries
+ * an uploader) keeps the flat layout: a lone folder for one profile is just a folder nobody asked to
+ * open.
  *
  * The name is the uploader run through the same `clean` the filename's Uploader part uses, so the
  * folder reads like the file inside it; two uploaders that clean to the same name get `_1`, `_2` so

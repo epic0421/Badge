@@ -20,10 +20,9 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  * the container would otherwise come up looking healthy while refusing every request, or quietly
  * stamping every batch folder in a zone the operator never picked.
  *
- * Absent is different from empty, and stays fine: running without Docker normally sets none of
- * them, and the defaults below are what that gets. `USER_AGENT` is deliberately left out of this
- * set — a blank one falls back to the default UA, which is itself a working value, so emptying the
- * line is a harmless way to say "use the default" rather than a mistake worth aborting over.
+ * Absent is different from empty, and stays fine: running without Docker normally sets none of them,
+ * and the defaults below are what that gets. `USER_AGENT` is left out because a blank one falls back
+ * to the default UA, which is itself a working value.
  */
 const REQUIRED_WHEN_SET = new Set(["PORT", "HOST", "ALLOWED_HOSTS", "TZ"]);
 
@@ -48,11 +47,8 @@ function numberFromEnv(name, fallback) {
 }
 
 /**
- * A current desktop Chrome UA, named so the startup log and the docs can point at one value
- * instead of repeating a literal. It's what `USER_AGENT` falls back to.
- *
- * Medal doesn't gate on it today, but it's cheap insurance against bot checks and matches the
- * desktop markup the scraper expects.
+ * A current desktop Chrome UA — what `USER_AGENT` falls back to. Medal doesn't gate on it today, but
+ * it's cheap insurance against bot checks and matches the desktop markup the scraper expects.
  */
 export const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
@@ -109,8 +105,8 @@ export const OUTPUT_DIR = readSetting("OUTPUT_DIR", path.join(APP_ROOT, "downloa
  * and they should be able to clear it without losing anything the server cares about, or vice versa.
  *
  * Defaults to `<APP_ROOT>/data`. Under Docker it's `/data/state`, which the Compose files
- * bind-mount from the host — the app directory is mounted read-only, so anything the server writes has
- * to live on a writable mount or the write fails.
+ * bind-mount from the host — the app directory is read-only there, so anything the server writes has
+ * to live on a writable mount.
  */
 export const DATA_DIR = readSetting("DATA_DIR", path.join(APP_ROOT, "data"));
 
@@ -148,11 +144,10 @@ export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
  * The timezone the server reports dates in, and the one it stamps a batch folder with when the
  * browser didn't send its own offset.
  *
- * The default is the machine's own zone rather than a name written into this file. A hardcoded
- * default meant a fresh `node server.js` stamped every batch folder in Los Angeles no matter who ran
- * it, and the only way to find out was to notice the folder names were hours out. `Intl` reads the
- * same thing `date` does — `TZ` if the environment sets it, otherwise the system's zone file — so
- * the default is now "whatever you already told this machine".
+ * The default is the machine's own zone rather than a name written into this file, so the default is
+ * "whatever you already told this machine": `Intl` reads the same thing `date` does — `TZ` if the
+ * environment sets it, otherwise the system's zone file. A hardcoded default would stamp every batch
+ * folder in one city no matter who ran it.
  *
  * Docker is unaffected in practice: `docker/.env` is required and sets `TZ` explicitly, so the
  * container never reaches the default. That matters, because the container's own zone *is* UTC and

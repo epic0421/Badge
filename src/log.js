@@ -3,12 +3,11 @@
 // It exists because bare `console` calls have three problems under Docker: no timestamps of the
 // app's own (Docker stamps them, but `node server.js` has none), no levels (so a genuine failure sits
 // next to a startup banner and neither can be turned down), and no record of what the process was
-// actually *configured* with — which is the first thing you want when a container misbehaves and you
-// can't see its environment.
+// actually *configured* with — the first thing you want when a container misbehaves and you can't see
+// its environment.
 //
-// Records are single lines of fixed-shape text rather than JSON. `docker logs` is read by a
-// person in a terminal far more often than it is parsed, and `key=value` tails and greps
-// cleanly either way:
+// Records are single lines of fixed-shape text rather than JSON. `docker logs` is read by a person in
+// a terminal far more often than it is parsed, and `key=value` tails and greps cleanly either way:
 //
 //   2026-12-10T00:22:01.318-08:00  info   badge   listening  port=21475  tz=America/Los_Angeles
 //   2026-12-10T00:22:04.001-08:00  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
@@ -53,7 +52,7 @@ export function logLevel() {
 
 /**
  * Changes the level for the whole process. Returns false if the name isn't a level. Useful for
- * tests, and for raising a live server to `debug` from a REPL without restarting it.
+ * tests, and for raising a live server to `debug` from a REPL.
  */
 export function setLevel(name) {
   const value = String(name ?? "").trim().toLowerCase();
@@ -69,11 +68,10 @@ export function isEnabled(level) {
 /**
  * A timestamp in the machine's local wall clock, with its UTC offset: `2026-12-10T00:22:01.318-08:00`.
  *
- * `toISOString()` is always UTC, so under a container whose `TZ` is set (which `config.js` does
- * from the `TZ` setting) the app's own clock read eight hours off Docker's stamp and the operator's
- * watch. Shifting the instant by the offset first lets `toISOString()` do all the formatting; the
- * `Z` it appends is replaced by the real offset, which is what makes `00:22:01-08:00` and
- * `08:22:01Z` the same instant rather than a coincidence.
+ * `toISOString()` is always UTC, so under a container whose `TZ` is set (which `config.js` does from
+ * the `TZ` setting) the app's own clock reads eight hours off Docker's stamp and the operator's watch.
+ * Shifting the instant by the offset first lets `toISOString()` do all the formatting; the `Z` it
+ * appends is replaced by the real offset.
  */
 function localTimestamp(date = new Date()) {
   // getTimezoneOffset() is minutes *behind* UTC (Los Angeles in winter: +480), so flip the sign.
@@ -126,14 +124,12 @@ export function redactUrl(raw) {
   if (typeof raw !== "string" || raw === "") return String(raw ?? "");
   const cut = raw.search(/[?#]/);
   if (cut === -1) return raw;
-  // Only what's between "?" and "#" is a query. A fragment is never sent to a server, so it isn't
-  // part of what we fetched and carries nothing a log line needs — dropping it also stops a bare
-  // `…#top` from reading as one param called "top".
+  // Only what's between "?" and "#" is a query. A fragment is never sent to a server, so it carries
+  // nothing a log line needs — dropping it also stops a bare `…#top` reading as one param called "top".
   const hash = raw.indexOf("#", cut);
   const query = raw.slice(cut + 1, hash === -1 ? undefined : hash);
   const params = query ? query.split("&").filter(Boolean).length : 0;
-  // Nothing to report: a bare `#fragment` (which a browser never even sends) shouldn't come back
-  // claiming something was hidden.
+  // A bare `#fragment` has nothing to report and shouldn't claim something was hidden.
   if (params === 0) return raw.slice(0, cut);
   return `${raw.slice(0, cut)}?<${params} param${params === 1 ? "" : "s"} redacted>`;
 }

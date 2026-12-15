@@ -1,14 +1,7 @@
-// index.html, with the answers the server already knows written into it.
-//
-// The page used to ship a picture of an empty queue and let the module script correct it: the links
-// box grew by a hundred and fifty pixels as the saved draft filled it, the template line appeared and
-// pushed the queue down, the summary line and the Download label materialised. Every one of those
-// corrections is a layout shift, and on a populated queue they added up to a score of 0.08 —
-// Chromium's whole "good" budget, spent on a page refresh.
-//
-// The server can answer these questions without a round trip, because it holds the answers: the draft
-// text, the filename settings, and the queue (both the pending clips and the done record). So it writes
-// them into the HTML on the way out and the browser's first paint is already the settled page.
+// index.html, with the answers the server already knows written into it, so the browser's first paint
+// is already the settled page rather than an empty one the module script corrects a frame later —
+// every such correction is a layout shift. The server holds the draft text, the filename settings and
+// the queue (pending clips and the done record), so it can answer without a round trip.
 //
 // The substitutions are string swaps against the markup as it exists on disk, not markers in it. That
 // keeps index.html readable — it still says what the page looks like with nothing in it, which is what
@@ -16,8 +9,7 @@
 // file out byte-for-byte unchanged.
 //
 // The cost is that a markup edit can silently stop a swap matching. `test/server/boot-state.test.js`
-// asserts every swap still lands, so that shows up as a failing test rather than a regression in the
-// page's stability.
+// asserts every swap still lands.
 
 import { TIMEZONE } from "../config.js";
 import { getDraft } from "../routes/draft.js";
@@ -47,9 +39,8 @@ function escapeHtml(value) {
  *
  * `now` is the one instant the page is named at. It is stamped into the served HTML (see the meta
  * swap in `applyBootState`) and the browser reads it back rather than asking its own clock, so the
- * sentence the server paints and the one the renderer writes a moment later name the same second.
- * Without it, the two are built from clocks read seconds apart and the seconds digit ticks on a slow
- * load — the only flicker a line of pure text can still cause.
+ * sentence the server paints and the one the renderer writes a moment later name the same second —
+ * two clocks read seconds apart make the seconds digit tick on a slow load.
  */
 export function bootState(now = new Date()) {
   const cards = queueStore.get();
@@ -61,9 +52,8 @@ export function bootState(now = new Date()) {
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
     // Whether the record has anything in it. The renderer decides which of the record's four pieces
-    // show from this one number, and it used to be the only part of the page's shape the server left
-    // for the module script to correct — so a refresh with the fold open painted a record with rows
-    // and then swapped to the empty line (or the other way round) a frame later.
+    // show from this one number; without it, a refresh with the fold open paints a populated record
+    // and swaps to the empty line (or the other way round) a frame later.
     hasDone: done.length > 0,
   };
 }
@@ -81,10 +71,8 @@ function swap(html, from, to) {
 export function applyBootState(html, state = bootState()) {
   let out = html;
 
-  // The instant the page was named at, for the browser to reuse. It ships empty (a fresh server with
-  // no boot state sends the file out unchanged, as everywhere else in this file); when there is one,
-  // the browser reads it back instead of asking its own clock, so the preview and the sentence never
-  // tick. See `bootState`.
+  // The instant the page was named at, for the browser to reuse instead of asking its own clock. It
+  // ships empty, so a fresh server with no boot state sends the file out unchanged. See `bootState`.
   if (state.now) {
     out = swap(out, '<meta name="badge:load-instant" content="">', `<meta name="badge:load-instant" content="${escapeHtml(state.now)}">`);
   }

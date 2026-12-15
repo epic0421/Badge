@@ -1,26 +1,18 @@
 // The add job: one job that turns whatever the user pasted into a queue.
 //
-// Filling the grid used to be four jobs — a profile read, a pasted-link lookup, a link walk and a
-// size pass — with the page in the middle passing work from one to the next. The page decided when a
-// profile's clips were ready to have their links chased, and when a link had landed it was worth
-// probing. That's why a reload cost so much: the half of the pipeline that lived in the tab went
-// away with it, and the clips it had already handed on were the only part anyone remembered.
+// It reads profiles, scrapes pasted links, unlocks disguised clips and measures files, and it writes
+// each clip into the stored grid the moment it's known. The page asks for links and then asks how
+// it's going; it owns nothing in between.
 //
-// So the pipeline is one job now. It reads profiles, scrapes pasted links, unlocks disguised clips
-// and measures files, and it writes each clip into the stored grid the moment it's known. The page
-// asks for links and then asks how it's going; it owns nothing in between.
-//
-// The four kinds of work run as four *pumps* over four queues that grow as earlier pumps feed them.
-// That's what keeps the pipelining the page used to provide — a clip's size is asked about while the
-// profile that yielded it is still being read — without a tab in the middle to do the feeding.
+// The four kinds of work run as four *pumps* over four queues that grow as earlier pumps feed them,
+// so a clip's size is asked about while the profile that yielded it is still being read.
 //
 // A page's answer is one JSON object:
 //   { job, state, running, phase, total, read, added, failed, dropped,
 //     urlsFailed, urlsPending, sizesPending, events: [ … ] }
 //
 // `events` is only what has happened since the caller last asked (it passes back the `done` from its
-// last poll), so a page that has been watching pays for what it hasn't seen and a page that just
-// reloaded, which sends no `seen`, is handed the whole log.
+// last poll); a page that just reloaded sends no `seen` and is handed the whole log.
 //
 // The registry and the finished-job sweep live in ./job-store.js. What's here is the pipeline itself
 // and the shape of its answer.
@@ -43,9 +35,9 @@ import { createLogger } from "../log.js";
 
 const log = createLogger("add");
 
-// Each pump keeps the width its own job used to run at. They're different kinds of request: a clip
-// page is ~285 KB against a rate limit of ~7 a second, a size probe is a 2 KB range request, and a
-// profile read is a walk that would only make itself slow by competing with itself.
+// The pumps run at different widths because they're different kinds of request: a clip page is
+// ~285 KB against a rate limit of ~7 a second, a size probe is a 2 KB range request, and a profile
+// read is a walk that would only make itself slow by competing with itself.
 const MAX_PARALLEL_SCRAPES = 20;
 const MAX_PARALLEL_PROBES = 32;
 // One profile walk at a time. Two at once doesn't finish sooner — Medal's feed is the bottleneck —
@@ -73,8 +65,7 @@ export function runningJob() {
  * The job's state as one JSON object — the only way a page learns how it's going.
  *
  * `seen` is how many events the caller says it already holds, and `events` is what has happened
- * since. It's an optimisation and nothing else: leave it off and the reply is the whole log from the
- * beginning, which is what a page that has lost its grid has to send.
+ * since. Leave it off and the reply is the whole log from the beginning.
  *
  * A job whose clips were thrown away by "Clear queue" answers with an empty log and an added count of
  * zero. Its clips are the ones the user just deleted, and a tab that's still polling — the tab that
@@ -86,9 +77,8 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
   return {
     job: job.id,
     state: job.state,
-    // Spelled out alongside `state` rather than left to the caller to infer, because it's the field
-    // the poller stops on (see public/js/lib/job-poll.js) and every job endpoint answers that
-    // question the same way.
+    // Spelled out rather than left to the caller to infer: it's the field the poller stops on
+    // (see public/js/lib/job-poll.js), and every job endpoint answers it the same way.
     running: job.state === "running",
     phase: phaseOf(job),
     total: job.profiles.length + job.clips.length,
@@ -101,18 +91,17 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
     sizesPending: Math.max(0, job.sizes.length - job.sizeCursor),
     // The full width of the two back pumps, so a page can fill a bar during the long resolving and
     // sizing phases rather than sliding an indeterminate one. They grow as the front pumps discover
-    // work, which is honest: a bar whose target climbs is telling the truth about a profile that keeps
-    // yielding clips, where a fixed target would read as progress that has stalled.
+    // work: a climbing target tells the truth about a profile that keeps yielding clips, where a
+    // fixed one would read as progress that has stalled.
     urlsTotal: job.urls.length,
     sizesTotal: job.sizes.length,
     events: discarded ? [] : job.events.slice(from),
     // The absolute count of events this job has ever produced, so the caller can echo it back as the
-    // next `?seen=`. It's the self-correcting cursor the other job endpoints use: a poll that was
-    // dropped or never sent costs nothing, because the next snapshot restates the number.
+    // next `?seen=`. A poll that was dropped or never sent costs nothing: the next snapshot restates
+    // the number.
     seen: job.events.length,
-    // Which limit ended the job, when it ran into one. It's the difference between a job that
-    // finished and one that gave up part way, and a page that can't tell them apart tells the user
-    // the wrong thing about the clips that never got answered.
+    // Which limit ended the job, when it ran into one. A page that can't tell "finished" from "gave
+    // up part way" tells the user the wrong thing about the clips that never got answered.
     ...(job.stopped ? { stopped: job.stopped } : {}),
     ...(job.error ? { error: job.error } : {}),
     // `joined`, when the caller is the POST that started or joined this job: it's the only thing that
@@ -141,8 +130,8 @@ function finish(job, result = {}) {
   if (job.state !== "running") return;
   job.state = result.cancelled ? "cancelled" : result.error ? "failed" : "finished";
   job.finishedAt = Date.now();
-  // Nothing can be owed a wake after this, but a pump that parked a moment ago has to be let out or
-  // `settled` never resolves and shutdown waits on the deadline instead of on the job.
+  // A pump that parked a moment ago has to be let out or `settled` never resolves and shutdown waits
+  // on the deadline instead of on the job.
   wake(job);
 
   log.at(result.error ? "warn" : "info", "add finished", {
@@ -165,15 +154,14 @@ function fail(job, message) {
 
 // ---- The pumps ----
 //
-// `drainQueue` (./job-queue.js) is the loop the other jobs use, and it can't be used here: it
-// returns the moment its queue runs dry, which is right for a job whose queue is fixed when it
-// starts and wrong for one whose queue is fed by a *different* pump. A pump here has to wait.
+// `drainQueue` (./job-queue.js) can't be used here: it returns the moment its queue runs dry, which
+// is wrong for a queue fed by a *different* pump. A pump here has to wait.
 //
-// Waiting means the job can't simply be "out of work" — it might be about to receive some. So the
-// job closes when, and only when, no worker is running and every cursor has caught up with its
-// queue. `settle` is that check, and it runs synchronously in the moment after each completed item,
-// which is what makes the close race-free: a POST is a macrotask and cannot slip a link in between
-// the last worker giving up and the job closing.
+// So the job isn't simply "out of work" — it might be about to receive some. It closes when, and only
+// when, no worker is running and every cursor has caught up with its queue. `settle` is that check,
+// and it runs synchronously in the moment after each completed item, which is what makes the close
+// race-free: a POST is a macrotask and cannot slip a link in between the last worker giving up and
+// the job closing.
 
 /** Parks the calling pump until something is appended to one of its queues, or the job ends. */
 function wait(job) {
@@ -203,10 +191,9 @@ function stopJob(job, reason) {
 /**
  * Closes the job when its work has run out.
  *
- * Called after every completed item rather than on a timer, because "is anything still owed?" is a
- * question that only changes answer when an item finishes or something is appended — and appending
- * can't be the moment that answers it, since a pump is always about to be handed work it hasn't
- * looked at yet.
+ * Called after every completed item rather than on a timer, because "is anything still owed?" only
+ * changes answer when an item finishes or something is appended — and appending can't be the moment
+ * that answers it, since a pump is always about to be handed work it hasn't looked at yet.
  */
 function settle(job) {
   if (job.closed || job.state !== "running") return;
@@ -265,9 +252,8 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
 /**
  * Drives the job: four pumps over four queues, and the one place that says how the job ended.
  *
- * The pumps are started together rather than one after another. That's the whole point — a clip's
- * size is asked about while the profile that yielded it is still being read, which is what the page
- * used to arrange by hand and what a reload used to throw away.
+ * The pumps are started together rather than one after another: a clip's size is asked about while
+ * the profile that yielded it is still being read.
  */
 async function runAdd(job) {
   await Promise.all([
@@ -281,8 +267,8 @@ async function runAdd(job) {
       maxCount: MAX_CARDS,
     }),
     runPump(job, job.urls, "urlCursor", {
-      // The same slot count the old walk used: these are the same rate-limited clip pages, and a
-      // second walker would only be double the traffic Medal allows.
+      // These are the same rate-limited clip pages, so the same slot count; a second walker would
+      // only be double the traffic Medal allows.
       limit: MAX_PARALLEL_URL_LOOKUPS,
       worker: (_index, link) => resolveUrl(job, link),
       maxCount: MAX_LINKS_PER_JOB,
@@ -293,9 +279,9 @@ async function runAdd(job) {
     }),
   ]);
 
-  // Whatever is still sitting in the reorder buffer is answered but couldn't be flushed in order — a
-  // cancelled job, or one that stopped at a limit. It goes into the grid anyway: the work is paid
-  // for, and a page that never hears about it can't explain the clips it's missing.
+  // Whatever is still sitting in the reorder buffer couldn't be flushed in order; `force` drains it
+  // anyway, since the work is paid for and a page that never hears about it can't explain the clips
+  // it's missing.
   if (!job.discard) flushClipBuffer(job, true);
 
   if (job.state !== "running") return;
@@ -309,8 +295,7 @@ async function runAdd(job) {
  * Reads one profile, streaming its clips onto the grid as each page arrives.
  *
  * The streaming is the point: a thousand-clip profile is a thousand clips the user can start working
- * with before the walk is over, and a job that waited for the end would be a job whose partial work
- * a reload still threw away.
+ * with before the walk is over.
  *
  * What the walk leaves behind is the order. A big profile is read from both ends of the feed and then
  * game by game, so its pages land out of order; the finished list is the sorted one, so the slots
@@ -342,12 +327,11 @@ async function readProfile(job, link) {
   // didn't reorder too would jump to the server's order on its next re-read, which is a tile shuffle
   // the user can see.
   //
-  // It's the clips *this read put on the grid*, in the read's order — not the whole read. A clip that
-  // was already on the grid isn't this read's to move, and a page reordering the whole read would
-  // drag such a clip along with the ones it contributed, which is a divergence from the server that
-  // shows up as a jump on the next re-read. Sending exactly the moved set means both ends call the
-  // same `reorderSlots` with the same keys and land on the same grid. Only sent when a reorder
-  // actually happened.
+  // It's the clips *this read put on the grid*, in the read's order — not the whole read: a clip that
+  // was already on the grid isn't this read's to move, and dragging it along diverges from the server
+  // in a way that shows up as a jump on the next re-read. Sending exactly the moved set means both
+  // ends call the same `reorderSlots` with the same keys and land on the same grid. Only sent when a
+  // reorder actually happened.
   let order = null;
   if (Array.isArray(result.clips) && result.clips.length > 1 && contributed.size > 1) {
     const readOrder = result.clips.map((clip) => clipKey(clip.link));
@@ -425,7 +409,6 @@ function flushClipBuffer(job, force) {
     job.clipNext += 1;
   }
   if (force) {
-    // Out of order, but not lost: these are clips the server has already bought.
     for (const [, record] of [...job.clipBuffer.entries()].sort((a, b) => a[0] - b[0])) run.push(record);
     job.clipBuffer.clear();
   }
@@ -491,10 +474,9 @@ function recordUrl(job, link, url, skipped = false) {
     return;
   }
   if (url === "") {
-    // A refusal is written into the grid too, with the moment it was refused. It used to be left out
-    // on the grounds that a blank stamped into a card would read as "no url yet" and be chased again
-    // — but the flag and the timestamp say "refused, and not yet again" plainly enough that the walk
-    // can skip the clip instead of re-paying a page for it on every reload. See shared/link-retry.js.
+    // A refusal is written into the grid too, with the moment it was refused: the flag and the
+    // timestamp say "refused, and not yet again" plainly enough that the walk can skip the clip
+    // instead of re-paying a page for it on every reload. See shared/link-retry.js.
     const at = new Date().toISOString();
     job.urlsFailed += 1;
     queueStore.stampLinkFailed(link, at);
@@ -504,9 +486,9 @@ function recordUrl(job, link, url, skipped = false) {
     pushEvent(job, { link, url: "", at });
     return;
   }
-  // `skipped` is reported separately from an unanswered clip. "Medal said no" and "we already knew
+  // `skipped` is reported separately from an unanswered clip: "Medal said no" and "we already knew
   // Medal had said no, and it hasn't been long enough to ask again" are different sentences, and the
-  // second one is the one that explains why a clip is still unavailable after pressing Fetch again.
+  // second explains why a clip is still unavailable after pressing Fetch again.
   pushEvent(job, skipped ? { link, url: null, skipped: true } : { link, url: null });
 }
 
@@ -519,8 +501,8 @@ function recordUrl(job, link, url, skipped = false) {
  * `probed` says whether the size is *final*, and it's only true when the CDN actually stated one —
  * including a 0 it stated, because "asked, and there's nothing there" is a settled answer and it's
  * what stops the summary's "still counting" sign coming back for the same clip on every reload. A
- * probe that never got a file is not settled: it's reported with `probed: false` and written nowhere,
- * so the next pass — which may hold a fresher url — asks again.
+ * probe that never got a file is reported with `probed: false` and written nowhere, so the next pass
+ * — which may hold a fresher url — asks again.
  */
 async function probeOne(job, target) {
   const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
@@ -530,9 +512,8 @@ async function probeOne(job, target) {
 
   const settled = answer !== null;
   const update = { link: target.link, size: settled ? answer : 0, probed: settled };
-  // The grid write is the whole reason this is a server job. `stampSizes` ignores an unprobed zero,
-  // so a failed probe writes nothing at all, and it only ever updates a card already on the grid, so
-  // a probe that lands after "Clear queue" is harmless.
+  // `stampSizes` ignores an unprobed zero, so a failed probe writes nothing at all, and it only ever
+  // updates a card already on the grid, so a probe that lands after "Clear queue" is harmless.
   queueStore.stampSizes([update]);
   if (!job.discard) pushEvent(job, update);
 }
@@ -561,10 +542,9 @@ function insertCards(job, records, contributed = null) {
   // contributed from being scraped again when someone pastes its link a minute later.
   const fresh = records.filter((record) => !record.failed);
 
-  // The first batch of a job goes above everything already on the grid, which is where new clips
-  // have always landed. Every batch after it goes *behind the last clip of the batch before it* —
-  // adding each batch at the top would put a long profile in reverse, page by page, because the
-  // second page would arrive above the first.
+  // The first batch of a job goes above everything already on the grid. Every batch after it goes
+  // *behind the last clip of the batch before it* — adding each batch at the top would put a long
+  // profile in reverse, page by page, because the second page would arrive above the first.
   const { added = 0, dropped = 0, inserted = [] } = fresh.length
     ? queueStore.addClips(fresh, job.lastLink ? { at: "start", after: job.lastLink } : { at: "start" })
     : {};
@@ -578,8 +558,7 @@ function insertCards(job, records, contributed = null) {
   for (const card of inserted) {
     const key = clipKey(card.link);
     if (key) job.keys.add(key);
-    // Only the clips this batch actually put on the grid: reordering a card this profile didn't add
-    // would move a tile the user put somewhere by hand.
+    // Only the clips this batch actually put on the grid (see `contributed` in readProfile).
     if (contributed) contributed.add(key);
     // A copy: the grid's own cards are live objects, and handing one to a page would let that page
     // write through it into the store.
@@ -599,8 +578,8 @@ function insertCards(job, records, contributed = null) {
  * Queues whatever a newly-stored card still owes: a link if it has none, a size if it has one and no
  * final answer.
  *
- * This is the edge between the pumps — the moment a clip stops being "a clip" and starts being "a
- * clip that needs a page" — and it's the reason the pipeline doesn't need a page in the middle.
+ * This is the edge between the pumps, and it's the reason the pipeline doesn't need a page in the
+ * middle.
  */
 function enqueueWork(job, card) {
   if (card.url) {
@@ -642,8 +621,7 @@ function pushEvent(job, event) {
 function newJob() {
   const job = store.createJob(randomBytes(12).toString("hex"));
   job.state = "running";
-  // The four queues, and the four cursors. Each pump reads its own queue through its own cursor;
-  // nothing else advances them.
+  // The four queues and their cursors — each pump advances only its own.
   job.profiles = [];
   job.clips = [];
   job.urls = [];
@@ -654,7 +632,6 @@ function newJob() {
   job.sizeCursor = 0;
   // Live workers. The job is only over when this is zero *and* every cursor has caught up.
   job.active = 0;
-  // Parked pumps, waiting for something to do.
   job._waiters = [];
   // Set by `settle` the moment the work runs out, which is what lets a late POST start a fresh job
   // rather than append to one whose pumps have given up.
@@ -686,15 +663,13 @@ function newJob() {
   job.failed = 0;
   job.dropped = 0;
   job.urlsFailed = 0;
-  // The last card this job put on the grid, as a link. It's the cursor the next batch is added
-  // behind, and it's what keeps a long profile in page order rather than in reverse by page.
+  // The last card this job put on the grid: the cursor the next batch is added behind, which keeps a
+  // long profile in page order rather than in reverse by page.
   job.lastLink = "";
 
   job.controller = new AbortController();
   job.startedAt = Date.now();
-  // Not registered here: `startAddJob` only registers a job once it has work in it, so a request
-  // that turns out to be nothing to do can't leave a running job in the registry for the next caller
-  // to join.
+  // Not registered here — `startAddJob` does that, once the job has work in it.
   return job;
 }
 
@@ -734,9 +709,8 @@ function routeLink(job, link, { force = false } = {}) {
       if (known.probed || known.size) return false;
       return enqueueSize(job, link, known.url);
     }
-    // `force` is the user pressing "ask again" on a refused card. The clip has already been down
-    // this road once in this job, so the one-ask-per-clip rule has to be lifted for it or the
-    // button would do nothing at all.
+    // The clip has already been down this road once in this job, so the one-ask-per-clip rule has to
+    // be lifted for a forced re-ask or the button would do nothing at all.
     if (force && id) job.urlIds.delete(id);
     return enqueueUrl(job, link, known);
   }
@@ -750,22 +724,20 @@ function routeLink(job, link, { force = false } = {}) {
  * Adds the links a joining caller holds to the job's queues. Returns how many were new.
  *
  * Only ever called on a job that hasn't closed, so there's always a pump that will be handed the
- * link — `wake` is what lets a pump that had run dry look again. A caller can't slip in *after* the
- * last worker gave up either: `settle` runs synchronously in the moment after each completed item,
- * and a request handler is a macrotask, so it cannot interleave there.
+ * link — `wake` is what lets a pump that had run dry look again.
  *
  * A joined link sits at the end of its queue, so it lands in the grid after the links it joined
- * rather than in the middle of them. That's the honest order: the two callers' pastes are different
- * pastes, and interleaving them would be worse than sequencing them.
+ * rather than in the middle of them: the two callers' pastes are different pastes, and interleaving
+ * them would be worse than sequencing them.
  */
 function appendLinks(job, links, { force = false } = {}) {
   let added = 0;
   // How many of them were Medal links at all. It's what lets a refusal say "those aren't links"
   // rather than "there's nothing left to do" about a paste that was nothing but typos.
   let usable = 0;
-  // Before routing, so a forced re-ask sees the cleared marks: a refusal that is being re-asked is
-  // not a refusal any more, and the walk reads the stored marks to decide whether a clip is owed a
-  // page. If the new attempt fails too, `recordUrl` stamps a fresh one with a fresh time.
+  // Before routing, so a forced re-ask sees the cleared marks: the walk reads the stored marks to
+  // decide whether a clip is owed a page. If the new attempt fails too, `recordUrl` stamps a fresh
+  // one with a fresh time.
   if (force) queueStore.clearLinkFailed(links);
   for (const [id, state] of queueStore.linkStateById(links)) job.gridState.set(id, state);
   for (const link of links) {
@@ -782,12 +754,8 @@ function appendLinks(job, links, { force = false } = {}) {
  *
  * This is the sweep a page asks for when it has just drawn a grid it didn't build — a reload, a
  * sibling tab's announcement, a resumed batch. Those cards may still owe a clip page (a disguised
- * clip the old walk never reached) or a size (a probe that died with the tab that asked for it), and
- * nothing else in the app will ever go back for them.
- *
- * It used to be two requests from the page, and the page had to build both lists: a whole grid's
- * worth of links to ask a question the server could answer for free. Now the page says "finish what's
- * there" and the server reads its own grid.
+ * clip nobody reached) or a size (a probe that died with the tab that asked for it), and nothing else
+ * in the app will ever go back for them.
  *
  * The retry rule is applied here rather than in the store: a clip Medal refused this morning is not
  * owed another clip page, and the store has no business knowing that.
@@ -825,8 +793,7 @@ function enqueueSweep(job) {
  * "ask again" on a refused card.
  *
  * `sweep` means "and finish whatever the stored grid still owes" — see `enqueueSweep`. It's what a
- * page asks for after drawing a grid it didn't build, and it's the reason a page no longer has to
- * send a copy of the grid to ask the server to complete it.
+ * page asks for after drawing a grid it didn't build.
  */
 export function startAddJob(links, { force = false, sweep = false } = {}) {
   const wanted = [...new Set((Array.isArray(links) ? links : []).map((link) => String(link || "").trim()).filter(Boolean))];
@@ -855,10 +822,10 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
   const job = newJob();
   const { added: queued, usable } = appendLinks(job, wanted, { force });
   const swept = sweep ? enqueueSweep(job) : 0;
-  // Two different refusals, and the page has to be able to tell them apart. Nothing in the paste was
-  // a Medal link at all, versus links that are all already finished — the first is a typo the user
-  // should hear about, the second is a fetch that simply had nothing left to do. A sweep that found
-  // nothing owed is the second kind: an ordinary "nothing to do", not an error.
+  // Two different refusals, and the page has to be able to tell them apart: nothing in the paste was
+  // a Medal link at all (a typo the user should hear about), versus links that are all already
+  // finished (a fetch that simply had nothing left to do). A sweep that found nothing owed is the
+  // second kind.
   if (!queued && !swept) {
     log.debug("add refused", { links: wanted.length, usable, sweep });
     return { ok: false, reason: usable || sweep ? "nothing-new" : "empty" };
@@ -885,7 +852,7 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
  * `discard` is a different question, and the two must not be collapsed into one flag. "Stop buying
  * more" is what a Cancel means, and an answer that has already arrived is still worth keeping. "The
  * grid you were writing into has been emptied" is what a clear means, and an answer that arrives now
- * would put a clip the user just deleted back on the grid. Only `cancelRunningJobs` passes it.
+ * would put a deleted clip back on the grid. Only `cancelRunningJobs` passes it.
  */
 function cancelJob(id, { discard = false } = {}) {
   const job = store.find(id);
@@ -930,8 +897,7 @@ export function cancelAddJob(id) {
  * page only ever stops a job it owns, and the tab that started this one may be closed, or may be a
  * second tab that never sees the clear. The server is the only place that knows the grid is gone.
  *
- * Unlike a page's Cancel, this also sets `discard`: the grid the job was filling is gone, so an
- * answer that arrives after the clear is not work worth keeping but a deleted clip being put back.
+ * Unlike a page's Cancel, this also sets `discard`.
  *
  * A job that finished a moment before the clear gets the same treatment even though there's nothing
  * to stop. It's still addressable, so a tab that never saw the clear polls it and is handed the whole
