@@ -348,7 +348,9 @@ function syncFetchButton(addRunning = store.get("addRunning")) {
   // greyed so a caret can't land in it mid-fetch: a paste aimed at a grid that's still being written is
   // the one thing a fetch can't use.
   addButton.disabled = running || linksBox.value.trim() === "";
-  clearTextButton.disabled = running;
+  // "Clear text" has nothing to clear when the box is already blank, so it's disabled then too — the
+  // same rule the Add button uses, so the two can't disagree about whether there's anything to act on.
+  clearTextButton.disabled = running || linksBox.value.trim() === "";
   linksBox.disabled = fetching;
   // A disabled control is a mystery when the screen never states the reason, and this lock is the one
   // the user didn't ask for — they clicked nothing, the page just reopened onto a job. So the add side

@@ -62,7 +62,7 @@ test("Clear queue is a button beside Download, not an item behind a menu", () =>
     controls.indexOf('id="clear-queue-button"') < controls.indexOf('id="download-button"'),
     "Clear queue sits to the left of the button that starts the work",
   );
-  assert.match(INDEX, /<button id="clear-queue-button" class="btn ghost" type="button">/);
+  assert.match(INDEX, /<button id="clear-queue-button" class="btn ghost" type="button" disabled>/);
   // The menu it came out of is gone outright, rather than left empty beside the button.
   assert.doesNotMatch(INDEX, /id="more-button"|id="more-menu"|class="more-wrap"/);
   assert.doesNotMatch(RENDER, /setMenu|moreButton|moreMenu/, "and the renderer has no menu left to open");
@@ -149,26 +149,30 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderChips(")), /downloadLabel/);
   // A fetch gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
-  assert.match(RENDER, /function setFetchButtonMode\(mode\) \{\n\s*elements\.cancelFetchButton\.hidden = mode !== "cancel";/);
+  assert.match(RENDER, /function setFetchButtonMode\(mode\) \{\n\s*\/\/[^\n]*\n\s*fetchActive = mode === "cancel";/);
   // …and while it runs, Download leaves the bar rather than sitting there greyed. A disabled primary
   // button still reads as the bar's action and still can't be pressed, so a fetch left a dead button
-  // beside a live "Cancel fetch". One flag drives it now — the fetch is one job — so there's no pair of
-  // flags to keep in step, but the rule that Cancel download is never hidden still has to hold, because
-  // it's the only way to stop a batch.
+  // beside a live "Cancel fetch". One rule drives it now (`syncDownloadVisibility`), keyed on the
+  // wider `fetchActive` so Download stays out for the whole fetch — including the sizing tail, when
+  // `fetching` has already gone false — and the rule that Cancel download is never hidden still has to
+  // hold, because it's the only way to stop a batch.
   assert.match(
     RENDER,
-    /function setFetching\(value\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching && saveMode !== "cancel";/,
+    /function syncDownloadVisibility\(\) \{\n\s*if \(saveMode === "cancel"\) return;\n\s*elements\.downloadButton\.hidden = fetching \|\| fetchActive;/,
     "…and Cancel download is never hidden, because it's the only way to stop a batch",
   );
+  // Both the fetch flag and the fetch's own control route the button through that one rule, so the two
+  // flags can't disagree about who owns the bar.
+  assert.match(RENDER, /function setFetching\(value\) \{[\s\S]*?syncDownloadVisibility\(\);/);
   // Handing the bar back after a batch goes through the same rule rather than `syncSelection` alone: a
   // batch can end while a fetch is still running, and the Cancel branch above un-hid the button.
   assert.match(
     RENDER,
-    /function setSaveButtonMode\(mode\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching;\n\s*syncSelection\(\);/,
+    /function setSaveButtonMode\(mode\) \{[\s\S]*?syncDownloadVisibility\(\);\n\s*syncSelection\(\);/,
   );
   // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
-  // still writing into it.
-  assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching;/);
+  // still writing into it. It's also disabled on an empty queue, where there's nothing to clear.
+  assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching \|\| total === 0;/);
 });
 
 // ---- the rows ----
