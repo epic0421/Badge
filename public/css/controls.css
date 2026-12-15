@@ -131,7 +131,6 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
   background: none;
   padding: 0;
   font: inherit;
-  font-size: inherit;
   color: var(--accent-strong);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -212,6 +211,6 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
   border-radius: var(--radius-sm);
 }
 .banner-icon { flex: none; color: var(--danger-strong); }
-.banner-text { margin: 0; flex: 1; font-size: 0.9rem; color: var(--text); }
+.banner-text { margin: 0; flex: 1; font-size: 0.9rem; }
 .banner .icon-button { color: var(--danger-strong); }
 .banner .icon-button:hover { color: var(--text); background: rgba(255, 107, 107, 0.18); border-color: var(--danger); }

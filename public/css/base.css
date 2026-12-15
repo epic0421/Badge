@@ -93,7 +93,7 @@ body {
 
 /* Footer */
 .foot { text-align: center; font-size: 0.78rem; color: var(--text-dim); }
-.disclaimer { margin: 0; line-height: 1.5; max-width: 56rem; margin-inline: auto; }
+.disclaimer { margin: 0; max-width: 56rem; margin-inline: auto; }
 
 /* One focus ring, everywhere. Anything focusable gets it unless it deliberately restates it. */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

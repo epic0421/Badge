@@ -132,6 +132,5 @@
   border-radius: var(--radius-sm);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.82rem;
-  color: var(--text);
   overflow-wrap: anywhere;
 }
