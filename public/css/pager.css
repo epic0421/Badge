@@ -20,13 +20,10 @@
   min-height: var(--tap);
   padding: 0 0.75rem;
   background: var(--surface-2);
-  color: var(--text-dim);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-color: var(--border-strong);
   font: inherit;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
 }
 .pager-nav:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
 .pager-nav:disabled { opacity: 0.45; cursor: default; }
@@ -39,14 +36,9 @@
   min-width: 2.1rem;
   min-height: var(--tap);
   padding: 0 0.4rem;
-  background: none;
-  color: var(--text-dim);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
   font: inherit;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
 }
 .pager-page:hover { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
 /* The page you're on is a state, not a destination, so it's painted rather than offered: it keeps the

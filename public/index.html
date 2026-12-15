@@ -86,7 +86,7 @@
         <path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
       </svg>
       <p id="error-banner-text" class="banner-text"></p>
-      <button id="error-banner-dismiss" class="icon-button" type="button" aria-label="Dismiss">
+      <button id="error-banner-dismiss" class="btn-plain icon-button" type="button" aria-label="Dismiss">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 6 6 18" /><path d="m6 6 12 12" />
         </svg>
@@ -205,7 +205,7 @@
             </svg>
           </span>
           <input id="filter" class="filter-input" type="search" placeholder="Filter by title" aria-label="Filter the queue by clip title" spellcheck="false" autocomplete="off">
-          <button id="filter-clear" class="filter-clear" type="button" aria-label="Clear filter" hidden>
+          <button id="filter-clear" class="btn-plain filter-clear" type="button" aria-label="Clear filter" hidden>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M18 6 6 18" /><path d="m6 6 12 12" />
             </svg>
@@ -252,7 +252,7 @@
           X as a row's remove button, so the one gesture the page uses for "take this off the
           screen" looks the same everywhere.
         -->
-        <button id="finished-close" class="row-action" type="button" aria-label="Dismiss">
+        <button id="finished-close" class="btn-plain row-action" type="button" aria-label="Dismiss">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 6 6 18" /><path d="m6 6 12 12" />
           </svg>
@@ -302,13 +302,13 @@
       <nav id="pager" class="pager" aria-label="Queue pages" hidden>
         <p id="pager-info" class="pager-info"></p>
         <div class="pager-nav-group">
-          <button id="pager-prev" class="pager-nav" type="button">
+          <button id="pager-prev" class="btn-plain pager-nav" type="button">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
             <span>Prev</span>
           </button>
           <!-- Filled by renderPager: the page numbers, with an ellipsis where the run is broken. -->
           <div id="pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>
-          <button id="pager-next" class="pager-nav" type="button">
+          <button id="pager-next" class="btn-plain pager-nav" type="button">
             <span>Next</span>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
           </button>
@@ -381,12 +381,12 @@
         <nav id="done-pager" class="pager" aria-label="Done list pages" hidden>
           <p id="done-pager-info" class="pager-info"></p>
           <div class="pager-nav-group">
-            <button id="done-pager-prev" class="pager-nav" type="button">
+            <button id="done-pager-prev" class="btn-plain pager-nav" type="button">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
               <span>Prev</span>
             </button>
             <div id="done-pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>
-            <button id="done-pager-next" class="pager-nav" type="button">
+            <button id="done-pager-next" class="btn-plain pager-nav" type="button">
               <span>Next</span>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
             </button>
@@ -443,7 +443,7 @@
     <div class="drawer-head">
       <h2 id="drawer-title" class="drawer-title">Settings</h2>
       <span id="drawer-saved" class="drawer-saved" aria-live="polite"></span>
-      <button id="drawer-close" class="icon-button" type="button" aria-label="Close settings">
+      <button id="drawer-close" class="btn-plain icon-button" type="button" aria-label="Close settings">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M18 6 6 18" /><path d="m6 6 12 12" />
         </svg>

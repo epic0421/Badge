@@ -466,7 +466,7 @@ test("the finished card is dismissed, not answered with a queue-clearing button"
   // It wears the same round X as a row's remove button and is pinned to the card's corner rather than
   // parked in the button row, so the one gesture for "take this off the screen" looks the same here as
   // it does on every row.
-  assert.match(INDEX, /<button id="finished-close" class="row-action" type="button" aria-label="Dismiss">/);
+  assert.match(INDEX, /<button id="finished-close" class="btn-plain row-action" type="button" aria-label="Dismiss">/);
   assert.match(QUEUE_CSS, /\.finished \{[^}]*position: relative;[^}]*\}/);
   assert.match(QUEUE_CSS, /#finished-close \{[^}]*position: absolute;[^}]*\}/);
 
@@ -575,7 +575,7 @@ test("the drawer slides in and out without the dialog logic changing", () => {
 
 test("the drawer behaves like a dialog rather than a fixed div", () => {
   assert.match(INDEX, /<div id="settings-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>/);
-  assert.match(INDEX, /<button id="drawer-close" class="icon-button" type="button" aria-label="Close settings"/);
+  assert.match(INDEX, /<button id="drawer-close" class="btn-plain icon-button" type="button" aria-label="Close settings"/);
   // Focus in, focus back out, Escape closes, Tab can't walk out, page can't scroll.
   assert.match(DRAWER, /lastFocus = opener \?\? document\.activeElement;/);
   assert.match(DRAWER, /\(focusables\(\)\[0\] \?\? closeButton\)\.focus\(\);/);

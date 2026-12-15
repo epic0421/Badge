@@ -85,11 +85,9 @@
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-2);
-  color: var(--text-dim);
   font: inherit;
   font-size: 0.85rem;
   white-space: nowrap;
-  cursor: pointer;
 }
 .chip:hover { color: var(--text); border-color: var(--text-dim); }
 /* The active chip is filled rather than outlined, so a chip's state reads without relying on colour
@@ -231,6 +229,9 @@
 .badge-waiting { background: var(--warn-tint); border-color: rgba(240, 180, 41, 0.45); color: var(--warn); }
 .badge-failed { background: var(--danger-ink); border-color: rgba(255, 107, 107, 0.45); color: var(--danger-strong); }
 
+/* A little more air between the remove button and whatever sits to its left. The shared `.row-actions`
+   gap is what separates the action buttons from each other, and the X read as crowded against the word
+   button beside it; the extra goes on the X alone rather than widening the gap for every pair. */
 .row-action {
   display: inline-flex;
   align-items: center;
@@ -238,11 +239,8 @@
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid transparent;
+  margin-left: 0.35rem;
   border-radius: 999px;
-  background: transparent;
-  color: var(--text-dim);
-  cursor: pointer;
 }
 /* Removing a clip is not a destructive act — the file stays on disk, and the clip can be re-added — so
    the button doesn't wear the red that means "stop". Hovering only brightens the X: a filled round chip
@@ -257,19 +255,13 @@
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--bg);
-  color: var(--text-dim);
   font: inherit;
   font-size: 0.78rem;
   white-space: nowrap;
-  cursor: pointer;
 }
 .row-again:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
 .row-again:disabled { opacity: 0.45; cursor: not-allowed; }
 .row-actions { display: flex; align-items: center; gap: 0.3rem; }
-/* A little more air between the remove button and whatever sits to its left. The shared `.row-actions`
-   gap is what separates the action buttons from each other, and the X read as crowded against the
-   word button beside it; the extra goes on the X alone rather than widening the gap for every pair. */
-.row-action { margin-left: 0.35rem; }
 
 /* A downloading row carries its own 4px bar along its bottom edge, so the row you're watching and the
    number in the bar agree without your eye travelling between them. */
