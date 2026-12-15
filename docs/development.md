@@ -29,6 +29,24 @@ around them rather than directly, which is why a handful of tests (`status-messa
 
 Everything is pure Node — no external tools needed to run the suite.
 
+### Tests that use a real browser
+
+`test/browser/layout-rendered.test.js` is the exception. It starts the real server as a child process
+with a fake Medal (`test/helpers/server.mjs`, `test/helpers/fake-medal.mjs`) and drives the page in
+headless Chrome over the DevTools socket (`test/helpers/browser.mjs`), then asserts on what elements
+actually compute to — track widths, stacking order, thumb-target sizes, where a word's text really
+starts.
+
+Those guarantees used to be regexes over `public/css/*.css`. A regex can pass while the rule it matched
+is overridden by a later one, and it can fail while the behaviour survives in another file, so the
+checks moved to the rendered result. What stays as text in `queue-layout.test.js` is what only a text
+check can say: that a dead selector, a removed element id, or a second breakpoint isn't hiding
+somewhere.
+
+The driver uses Node 26's built-in `fetch` and `WebSocket`, so nothing is installed for it, and the
+browser is found on the machine rather than downloaded. A machine with no Chrome binary skips those
+tests instead of failing them, so the suite still runs anywhere.
+
 ### Type checking
 
 `jsconfig.json` configures the editor: strict, `noEmit`, and `checkJs` off, so a file is only
