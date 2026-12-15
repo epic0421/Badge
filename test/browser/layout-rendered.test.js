@@ -422,11 +422,12 @@ test("the phone row keeps its thumbnail and its second line, and folds only size
   // `auto` resolves per grid, so the header's empty action cell and a row's buttons give different
   // used widths — that's inherent, and nothing visible depends on it. What has to line up is where the
   // columns *start*, which is what the fixed tracks before them decide.
-  // Two pixels out, because the phone gives a row's text cell a slightly tighter left padding than the
-  // header's cells carry. Pre-existing, and invisible; what would matter is a whole column of drift.
+  // The columns have to start in the same place, which is what the fixed tracks before them decide.
+  // They land exactly together now: below 640px a row's text cell and the header's cells carry the same
+  // left padding, so there is no drift to allow for.
   const titleX = await page.contentX("#done-head > .cell-title");
   const textX = await page.contentX("#done-list .row > .cell-text");
-  assert.ok(Math.abs(titleX - textX) <= 2, `the Title label starts at ${titleX}px and the titles at ${textX}px`);
+  assert.equal(titleX, textX, `the Title label starts at ${titleX}px and the titles at ${textX}px`);
 
   // The drawer is the whole screen below 640px. A 440px panel on a 390px window leaves a strip of the
   // queue visible beside a modal, and a border down one edge of it. Two rules hold it there — the

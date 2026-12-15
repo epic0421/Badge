@@ -100,7 +100,6 @@
   .row > .cell-size,
   .row > .cell-state { display: none; }
   .thumb-box { width: 56px; height: 32px; }
-  .row > .cell-text { padding-left: 0.25rem; }
   .row-inline { display: flex; }
 
   /* The pills wrap onto a second line instead of scrolling sideways. Sideways scrolling hid the
