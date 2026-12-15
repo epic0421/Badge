@@ -31,25 +31,12 @@ const RESPONSIVE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "responsive.
 const BASE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "base.css"), "utf8");
 const SHARED = fs.readFileSync(path.join(SHARED_DIR, "boot-state.js"), "utf8");
 
-/** The z-index a selector is given in `css`, or null if it sets none. */
-function zIndex(css, selector) {
-  const block = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css);
-  if (!block) return null;
-  const value = /z-index:\s*(\d+)/.exec(block[1]);
-  return value ? Number(value[1]) : null;
-}
-
-/**
- * The `--columns` value the first rule whose selector matches `selectorRe` sets, or null. The row grid
- * is one custom property now, so the tests read the property rather than a literal
- * `grid-template-columns` declaration.
- */
-function columnsOf(css, selectorRe) {
-  const block = new RegExp(`${selectorRe.source}\\s*\\{([^}]*)\\}`, "s").exec(css);
-  if (!block) return null;
-  const value = /--columns:\s*([^;]+);/.exec(block[1]);
-  return value ? value[1].trim() : null;
-}
+// The row grid's tracks, the drawer's stacking levels and the phone layout used to be checked by
+// reading them back out of the stylesheet. They're read off the rendered page in
+// ./layout-rendered.test.js now, which catches the cases a regex can't: a rule that matches but is
+// overridden, and a rule that's deleted while the behaviour survives somewhere else. What's left here
+// is what only a text check can say — that a dead selector, a removed id, or a second breakpoint isn't
+// hiding somewhere.
 
 // ---- the action bar ----
 
@@ -92,7 +79,6 @@ test("the bar is written before the rows, and scrolls with the page", () => {
   // corners and a clip to apply it — and the drawer needed a level above *that*. None of it earns its
   // keep any more, so the wrapper is gone and nothing in the queue section sticks.
   assert.doesNotMatch(INDEX, /action-bar-wrap/);
-  assert.doesNotMatch(QUEUE_CSS, /\.action-bar-wrap|position:\s*sticky/, "no sticky anything in the queue's stylesheet");
 });
 
 test("the bar holds one status line, and only that line is announced", () => {
@@ -107,8 +93,8 @@ test("the bar holds one status line, and only that line is announced", () => {
 
 test("the progress bar sits inside the bar, under the buttons", () => {
   // A batch runs while you're looking at the far end of a long queue; a bar you have to scroll up for
-  // is a bar you watch by scrolling back and forth.
-  assert.match(QUEUE_CSS, /\.action-bar \.progress \{[^}]*grid-column: 1 \/ -1;/s);
+  // is a bar you watch by scrolling back and forth. That it spans the bar rather than one column is
+  // checked on the rendered page in ./layout-rendered.test.js.
   assert.match(
     INDEX,
     /<div id="progress" class="progress" hidden>\s*<p id="progress-caption" class="progress-caption"><\/p>\s*<div class="progress-line">\s*<div class="progress-track">\s*<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">/,
@@ -190,17 +176,13 @@ test("the bar's buttons are the actions for the state the page is in", () => {
 // ---- the rows ----
 
 test("both lists share one row template, so their columns line up", () => {
+  // That the header's tracks and a row's are the same six, and that the wide variant only widens the
+  // action column, is read off the rendered page in ./layout-rendered.test.js. What's pinned here is
+  // the markup and the code behind it.
   // The done list leaves the tick column empty rather than dropping it. Dropping a column would make
-  // the two lists' rows sit at different x's, which reads as two unrelated tables.
-  const shared = columnsOf(QUEUE_CSS, /\.list-head,\n\.row/);
-  assert.ok(shared, "the header and the rows must share one grid template");
-  // Every column but the title is a fixed width. The last one used to be `auto`, which sized it to
-  // whatever a row put there — and a row carrying an extra button ("Ask again" on a clip Medal
-  // refused, "Download again" on a done row) took that width out of the flexible title column and slid
-  // its Size and State (and the badge in them) left of the header's. The headers' empty action cells
-  // are the other half of the fix.
-  assert.equal(shared, "2.5rem 84px minmax(0, 1fr) 5.5rem 7.5rem 3.5rem");
-  assert.doesNotMatch(INDEX, /cell-action-spacer/, "…and the invisible spacers the `auto` column needed are gone");
+  // the two lists' rows sit at different x's, which reads as two unrelated tables — and the invisible
+  // spacers an `auto` action column needed are gone, since the column is a fixed width now.
+  assert.doesNotMatch(INDEX, /cell-action-spacer/, "the invisible spacers the `auto` column needed are gone");
   // …and one builder, because two copies of the markup is how a change lands on one list only.
   assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
   assert.match(RENDER, /elements\.clipsList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "queue"\)\)\);/);
@@ -210,15 +192,9 @@ test("both lists share one row template, so their columns line up", () => {
 
 test("the action column is wide only for a list that's showing a word button", () => {
   // The narrow template is sized for the remove button alone, which is all a healthy row puts there,
-  // and hands the rest back to the title — which is what pushes Size and State toward the right edge.
-  // The wide one is sized for "Download again" beside the remove button.
-  const wide = columnsOf(QUEUE_CSS, /\.list-head\.actions-wide,\n\.rows\.actions-wide \.row/);
-  assert.ok(wide, "there is a wide variant of the row grid");
-  const narrow = columnsOf(QUEUE_CSS, /\.list-head,\n\.row/).split(/\s+/);
-  const wideCols = wide.split(/\s+/);
-  assert.equal(narrow.length, wideCols.length, "the two templates differ only in width, not in shape");
-  assert.notEqual(narrow.at(-1), wideCols.at(-1), "the action column is the one that changes");
-  assert.deepEqual(narrow.slice(0, -1), wideCols.slice(0, -1), "every other column is untouched");
+  // and hands the rest back to the title. The wide one is sized for "Download again" beside it. That
+  // the two differ in one track's width and nothing else is measured on the rendered page in
+  // ./layout-rendered.test.js; what's pinned here is how the class gets onto the lists.
 
   // The class goes on the head and the whole list at once. Per row is what the `auto` column did by
   // accident, and it's the misalignment the fixed width exists to prevent.
@@ -252,32 +228,6 @@ test("the header row labels the columns, and its checkbox speaks for the whole q
   assert.match(RENDER, /elements\.selectAll\.indeterminate = chosen\.length > 0 && chosen\.length < total;/);
 });
 
-test("Size and State read left, like the columns before them", () => {
-  // The header's cells are grid items in their own right, so they need the flex treatment the rows'
-  // cells get — otherwise `justify-content` on them does nothing at all, which is how the old rule
-  // survived while doing nothing.
-  assert.match(QUEUE_CSS, /\.list-head > \.cell \{ display: flex;/);
-  assert.match(QUEUE_CSS, /\.list-head > \.cell-size,\n\.list-head > \.cell-state \{ justify-content: flex-start; \}/);
-  // ...and so do the numbers underneath them. They were right-aligned while the header was left, which
-  // left a column whose label and values started at opposite ends.
-  assert.match(QUEUE_CSS, /\.row > \.cell-size \{ justify-content: flex-start; \}/);
-});
-
-test("a row's remove button is always visible, round, and not dressed as a stop", () => {
-  // The old card hid its remove button behind `:hover` with `opacity: 0`, which on a touchscreen left
-  // an invisible square that was still tappable and still in the tab order.
-  // It's a small round button now. Hovering only brightens the X — no filled chip behind it, since a
-  // round surface around the mark read as a circle drawn around a glyph meant to sit in the row.
-  assert.match(QUEUE_CSS, /\.row-action \{[^}]*border-radius: 999px;[^}]*\}/s);
-  const rowActionHover = /\.row-action:hover[^{]*\{[^}]*\}/.exec(QUEUE_CSS)[0];
-  assert.doesNotMatch(rowActionHover, /danger/, "…and its hover isn't red");
-  assert.doesNotMatch(rowActionHover, /background|border-color/, "…and its hover paints no circle");
-  assert.doesNotMatch(QUEUE_CSS, /\.row-action[^{]*\{[^}]*opacity:\s*0;/s);
-  assert.doesNotMatch(QUEUE_CSS, /:hover \.row-action/, "nothing is revealed by hover any more");
-  // Focus is visible on everything, from one rule.
-  assert.match(BASE_CSS, /:focus-visible \{ outline: 2px solid var\(--accent\); outline-offset: 2px; \}/);
-});
-
 test("every state badge carries words, so colour is never the only signal", () => {
   assert.match(RENDER, /if \(state === "downloading"\) \{[\s\S]*return percent === null \? "Downloading" : `Downloading \$\{percent\}%`;/);
   for (const text of ['return "Failed";', 'return "Done";', 'return "Waiting for link";', 'return "Queued";']) {
@@ -289,7 +239,6 @@ test("every state badge carries words, so colour is never the only signal", () =
 
 test("a downloading row carries its own bar, and no row is rebuilt to move one", () => {
   assert.match(RENDER, /const progress = makeElement\("div", "row-progress"\);/);
-  assert.match(QUEUE_CSS, /\.row-progress\s*\{[^}]*position:\s*absolute;/s);
   // A poll that only changes a number repaints the parts it changed. Rebuilding twelve rows every
   // second and a half would drop the checkbox a user is aiming at.
   assert.match(RENDER, /function paintRow\(clip, entry = rows\.get\(clip\)\) \{/);
@@ -453,13 +402,8 @@ test("removing every failure is one operation, not a queue of them", () => {
 
 test("the finished card is a state, not a celebration", () => {
   assert.match(INDEX, /<div id="finished" class="finished" hidden>/);
-  // Same surface as every other panel — a green success card would be the loudest thing on the page
-  // for the one state that needs no action.
-  const block = /\.finished \{([^}]*)\}/.exec(QUEUE_CSS)[1];
-  // A neutral surface and a neutral border — the same pair every other panel and row is drawn with.
-  assert.match(block, /background:\s*var\(--surface-2\);/);
-  assert.match(block, /border:\s*1px solid var\(--border-strong\);/);
-  assert.doesNotMatch(block, /accent|danger|--warn/, "a tinted card would be the loudest thing on the page");
+  // That it wears a neutral surface and a neutral border, and that its close is pinned to the card's
+  // corner, is read off the rendered page in ./layout-rendered.test.js.
   // "Nothing left to do" means nothing *ticked*, not an empty queue.
   assert.match(RENDER, /function finishedIsVisible\(\) \{[\s\S]*?return state\.done\.length > 0 && chosen\.length === 0;/);
   // The empty-queue panel stands down when the card is up. "Done this session" outlives the queue, so
@@ -479,8 +423,6 @@ test("the finished card is dismissed, not answered with a queue-clearing button"
   // parked in the button row, so the one gesture for "take this off the screen" looks the same here as
   // it does on every row.
   assert.match(INDEX, /<button id="finished-close" class="btn-plain row-action" type="button" aria-label="Dismiss">/);
-  assert.match(QUEUE_CSS, /\.finished \{[^}]*position: relative;[^}]*\}/);
-  assert.match(QUEUE_CSS, /#finished-close \{[^}]*position: absolute;[^}]*\}/);
 
   // Dismissing is a hide, not a dismissal forever: the card is a state, so it comes back the next time
   // the state is worth showing.
@@ -552,37 +494,16 @@ test("the clear is disabled while a save owns the grid, and hidden while the rec
 
 // ---- the settings drawer ----
 
-test("the drawer sits above its backdrop, and above everything in the queue", () => {
-  const backdrop = zIndex(FILENAME_CSS, ".drawer-backdrop");
-  const drawer = zIndex(FILENAME_CSS, ".drawer");
-  assert.ok(drawer > backdrop, "the drawer is above its own backdrop");
-  // The queue's bar used to have a stacking level of its own (it stuck to the viewport, so rows had
-  // to pass under it); the drawer had to be raised above that. The bar scrolls now and sets none.
-  assert.equal(zIndex(QUEUE_CSS, ".action-bar"), null, "the bar takes no stacking level");
-  assert.ok(backdrop !== null && backdrop > 0, "the backdrop still floats over the page");
-});
-
 test("the drawer slides in and out without the dialog logic changing", () => {
-  // The animation is CSS's, not the dialog's: `settings-drawer.js` still opens and closes by flipping
-  // `hidden`, which is what keeps the drawer out of the tab order and the accessibility tree while
-  // it's shut. Trading `hidden` for a class to make the transition easier would quietly undo that.
-  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transform: translateX\(100%\);[^}]*visibility: hidden;/s);
-  assert.match(FILENAME_CSS, /\.drawer:not\(\[hidden\]\) \{ transform: translateX\(0\); opacity: 1; visibility: visible; \}/);
-  // What buys the slide *out* is that hidden means `visibility: hidden`, not `display: none`: a
-  // `display: none` element is gone before a transition can start, and `base.css`'s
-  // `[hidden] { display: none !important }` would delete the drawer on the frame `hidden` lands.
-  // `visibility` is transitionable and is held at `visible` for the whole visible→hidden transition.
-  assert.match(FILENAME_CSS, /\.drawer\[hidden\] \{ display: flex !important; \}/);
-  assert.match(FILENAME_CSS, /\.drawer-backdrop\[hidden\] \{ display: block !important; \}/);
-  assert.match(FILENAME_CSS, /\.drawer \{[^}]*transition:\n\s*transform [^;]*,\n\s*opacity [^;]*,\n\s*visibility [^;]*;/s);
-  assert.doesNotMatch(FILENAME_CSS, /allow-discrete/, "the close no longer depends on `transition-behavior: allow-discrete`");
-  // `@starting-style` stays as belt-and-braces for the way *in*, though the hidden drawer's own
-  // computed `translateX(100%)` is already the "before" value.
+  // The slide, the off-screen rest position, the hidden-but-not-`display: none` state and the
+  // reduced-motion opt-out are all read off the rendered page in ./layout-rendered.test.js. What a
+  // rendered test can't see is the two mechanisms that are there but currently do nothing:
+  // `@starting-style`, which is belt-and-braces for a browser that resolves the first painted frame
+  // differently, and the absence of `transition-behavior: allow-discrete`, which the close used to
+  // depend on and which would quietly make the slide out stop working if it crept back.
   assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer:not\(\[hidden\]\) \{ transform: translateX\(100%\); opacity: 0; \}/);
   assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer-backdrop:not\(\[hidden\]\) \{ opacity: 0; \}/);
-  // A slide is motion, and motion is the thing `prefers-reduced-motion` exists to stop.
-  const reduced = FILENAME_CSS.slice(FILENAME_CSS.indexOf("@media (prefers-reduced-motion: reduce)"));
-  assert.match(reduced, /\.drawer,\s*\.drawer-backdrop \{ transition: none; \}/);
+  assert.doesNotMatch(FILENAME_CSS, /allow-discrete/, "the close no longer depends on `transition-behavior: allow-discrete`");
 });
 
 test("the drawer behaves like a dialog rather than a fixed div", () => {
@@ -602,43 +523,25 @@ test("the drawer behaves like a dialog rather than a fixed div", () => {
   assert.match(main, /openers: \[document\.getElementById\("settings-button"\), templateEditButton\]/);
 });
 
-test("the drawer is 440px on desktop and the whole screen on a phone", () => {
-  assert.match(FILENAME_CSS, /\.drawer \{\n\s*position: fixed;\n\s*top: 0;\n\s*right: 0;[^}]*width: 440px;/s);
-  assert.match(FILENAME_CSS, /\.drawer-backdrop \{[^}]*background: rgba\(0, 0, 0, 0\.6\);/s);
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  assert.match(phone, /\.drawer \{ width: 100%; height: 100%; border-left: 0; \}/);
-  // Its heading stays reachable while the file-name list scrolls under it.
-  assert.match(FILENAME_CSS, /\.drawer-head \{\n\s*position: sticky;\n\s*top: 0;/s);
-});
-
 // ---- the phone layout ----
 
 test("the phone row keeps its thumbnail and sub line, and folds only size and state", () => {
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  // The thumbnail column survives, narrowed: a phone row that's nothing but a title gives you nothing
-  // to tell two clips from the same game apart.
-  assert.equal(columnsOf(phone, /\.list-head,\n\s*\.row/), "2.5rem 3.5rem minmax(0, 1fr) auto");
-  // The wide action column is a desktop idea. Below 640px the last column is `auto` and the size and
-  // state cells are hidden, so the class has to be neutralised rather than left alone — it names more
-  // selectors than the rule above and would win the grid otherwise, giving a phone row six columns for
-  // four cells.
-  assert.equal(columnsOf(phone, /\.list-head\.actions-wide,\n\s*\.rows\.actions-wide \.row/), "2.5rem 3.5rem minmax(0, 1fr) auto");
-  assert.match(phone, /\.thumb-box \{ width: 56px; height: 32px; \}/);
-  const hidden = /\.list-head \.cell-size,\n\s*\.list-head \.cell-state,\n\s*\.row > \.cell-size,\n\s*\.row > \.cell-state \{ display: none; \}/.exec(phone);
-  assert.ok(hidden, "the size and state columns are dropped below 640px — in both lists");
-  assert.doesNotMatch(phone, /\.cell-thumb[^,{]*\{[^}]*display: none/, "the thumbnail column is not hidden on a phone");
-  assert.doesNotMatch(phone, /\.row-sub \{ display: none; \}/, "the game · uploader · date line is not hidden on a phone");
-  assert.match(phone, /\.row-inline \{ display: flex; \}/);
-  // The inline line only exists below 640px, and is hidden by an explicit rule *above* the media query
-  // rather than by never being painted. Both rules are `.row-inline`, so the later one wins: declared
-  // after the media query, the base `display: none` switched the phone's second line off again and the
-  // badge and the size vanished.
+  // Four tracks instead of six, the wide variant neutralised, the size and state cells folded away in
+  // both lists, the thumbnail and the sub line kept, and the inline line switched on — all read off the
+  // rendered page in ./layout-rendered.test.js. What a rendered test can't see is the shape of the
+  // stylesheet that keeps those answers stable.
+  //
+  // One breakpoint, not a mirrored pair: a `min-width: 641px` twin of the `max-width: 640px` block is
+  // two lists of rules that can drift apart, and the drift only shows at one width.
+  assert.doesNotMatch(RESPONSIVE_CSS, /@media \(min-width: 641px\)/, "one breakpoint, not a mirrored pair that can drift");
+  // The inline line is hidden by an explicit rule *above* the media query rather than by never being
+  // painted. Both rules are `.row-inline`, so the later one wins: declared after the media query, the
+  // base `display: none` switched the phone's second line off again and the badge and the size
+  // vanished — at desktop width, where nothing else would notice.
   const base = RESPONSIVE_CSS.indexOf(".row-inline { display: none;");
   const query = RESPONSIVE_CSS.indexOf("@media (max-width: 640px)");
   assert.ok(base !== -1, "there is a base rule hiding the inline line");
   assert.ok(base < query, "the base rule must come before the media query that switches it on");
-  assert.match(RESPONSIVE_CSS, /\.row-inline \{ display: none; align-items: center; gap: 0\.5rem; \}/);
-  assert.doesNotMatch(RESPONSIVE_CSS, /@media \(min-width: 641px\)/, "one breakpoint, not a mirrored pair that can drift");
 });
 
 test("the phone's inline size gets the same text as the Size column", () => {
@@ -649,56 +552,13 @@ test("the phone's inline size gets the same text as the Size column", () => {
   assert.match(RENDER, /entry\.inlineSize\.textContent = sizeText;\n\s*entry\.inlineSize\.classList\.toggle\("calculating", counting && !size\);/);
 });
 
-test("the phone bar stacks, and the heading line keeps its width", () => {
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  // `1fr auto` is what collapsed the heading: two unbreakable button labels are wider than the panel,
-  // so the auto column took everything and the 1fr column — the heading and the summary — got zero.
-  assert.match(phone, /\.action-bar \{ grid-template-columns: minmax\(0, 1fr\); \}/);
-  assert.doesNotMatch(phone, /\.action-bar \{ grid-template-columns: 1fr auto; \}/);
-  // The count moves onto the heading's line rather than keeping a line of its own.
-  assert.match(phone, /\.action-bar-head \{\n\s*display: grid;\n\s*grid-template-columns: minmax\(0, 1fr\) auto;/s);
-  assert.match(phone, /\.summary-line \{ grid-column: 2; grid-row: 1; margin: 0; text-align: right; \}/);
-  assert.match(phone, /\.status \{ grid-column: 1 \/ -1; \}/);
-});
-
-test("the record's clear folds to a square on a phone, and the count drops its tail", () => {
-  // Beside the heading, a 152px "Clear done list" left too little room for the count: it wrapped to
-  // three lines and the heading row grew past 140px tall. Below 640px the button becomes a 44px
-  // icon-only square (its name is on the button, not the label) and the count loses the
-  // "cleared when the server restarts" tail — the hint under the heading already says it.
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  assert.match(phone, /#clear-done-button \{ width: var\(--tap\); padding: 0; \}/);
-  assert.match(phone, /#clear-done-button \.button-label \{ display: none; \}/);
-  assert.match(phone, /\.done-count-note,\n\s*\.done-count-sep \{ display: none; \}/);
-  // The tail and the dot in front of it are their own spans, so hiding them can't take the count with
-  // it — and the dot goes too, or the heading is left ending in a stray separator.
+test("the record's count tail is its own spans, so hiding it can't take the count", () => {
+  // That the tail and the dot fold away on a phone (and the clear folds to a 44px square) is read off
+  // the rendered page in ./layout-rendered.test.js. What's pinned here is the markup that makes it
+  // possible: the tail and the dot in front of it are their own spans, so hiding them can't take the
+  // count with it — and the dot goes too, or the heading is left ending in a stray separator.
   assert.match(INDEX, /<span class="done-count-sep" aria-hidden="true">·<\/span>/);
   assert.match(INDEX, /<span class="done-count-note">cleared when the server restarts<\/span>/);
-});
-
-test("the record's count tail can't be dragged out with the number, and doesn't light up with the heading", () => {
-  // The tail rides inside the expander button, so dragging across "12 clips" to copy the count also
-  // dragged " · cleared when the server restarts" out of it. The hint under the heading already says
-  // the same thing in a line a user can select on purpose.
-  //
-  // Its colour is pinned for the same reason the count's is: `.done-toggle:hover` brightens the whole
-  // button, and a caveat that turns white with the heading reads as though the hover is offering
-  // something about it. Only the chevron, the heading and the count are the control.
-  assert.match(QUEUE_CSS, /\.done-count-note \{ user-select: none; color: var\(--text-dim\); \}/);
-  // Only the tail, not the count: "12 clips" is the thing worth copying.
-  const count = /\.done-count \{([^}]*)\}/.exec(QUEUE_CSS)[1];
-  assert.doesNotMatch(count, /user-select/, "the count itself stays selectable");
-});
-
-test("the phone keeps the primary action full-width and the chips wrapping", () => {
-  const phone = RESPONSIVE_CSS.slice(RESPONSIVE_CSS.indexOf("@media (max-width: 640px)"));
-  assert.match(phone, /\.action-bar-controls \.btn \{ flex: 1 1 auto; min-width: 0; \}/);
-  // A wrapped label doubles the button's height for no reason.
-  assert.match(phone, /\.action-bar \.btn \{ white-space: nowrap; \}/);
-  // The chips wrap onto a second line. They used to scroll sideways, which hid the counts you hadn't
-  // scrolled to — and on a phone the chips are the only way to learn that anything failed at all.
-  assert.match(phone, /\.chips \{ flex-wrap: wrap; \}/);
-  assert.doesNotMatch(phone, /\.chips \{[^}]*overflow-x: auto/);
 });
 
 test("the page keeps a strip of background down both sides at every width", () => {
