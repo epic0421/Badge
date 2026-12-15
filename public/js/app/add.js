@@ -91,16 +91,17 @@ function createAddView({
    */
   let seenCount = 0;
   /** The most recent answer, which is what the fetch's end reports. */
+  /** @type {any} */
   let last = null;
 
-  function accept(snapshot) {
+  function accept(/** @type {any} */ snapshot) {
     if (abandoned) return;
     last = snapshot;
     if (Number.isInteger(snapshot?.seen)) seenCount = snapshot.seen;
     onSnapshot(snapshot);
   }
 
-  function finish(outcome) {
+  function finish(/** @type {string} */ outcome) {
     poll?.stop();
     poll = null;
     settlePromise({ status: outcome, ...lastish() });
@@ -231,7 +232,7 @@ function createAddView({
      * already paying for. The server appends the ones it hasn't queued and answers with the same job,
      * so this is one small request that paints whatever it happened to resolve.
      */
-    async append(links, { force = false } = {}) {
+    async append(/** @type {string[]} */ links, { force = false } = {}) {
       if (abandoned || !links.length) return;
       const answer = await requestJson(fetchImpl, "/add", {
         method: "POST",

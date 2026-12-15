@@ -26,6 +26,7 @@ export const TAB_CHANNEL = "badge.tabs";
  *   channel?: string,
  *   broadcast?: (new (name: string) => BroadcastChannel) | undefined,
  *   onQueue?: () => void,
+ *   onQueueCleared?: () => void,
  *   onDraft?: () => void,
  *   onFilename?: () => void,
  * }} [options]
@@ -35,7 +36,7 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
   let bus = null;
 
   /** The one thing both announcements do. */
-  function announce(type) {
+  function announce(/** @type {string} */ type) {
     try {
       bus?.postMessage({ type });
     } catch {

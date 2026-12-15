@@ -82,8 +82,8 @@ export const PARTS = {
   game: { label: "Game", trimmable: true, build: (/** @type {any} */ clip) => clean(titleCase(clip.game || "")) },
   username: { label: "Uploader", trimmable: true, build: (/** @type {any} */ clip) => clean(clip.username || "") },
   title: { label: "Title", trimmable: true, build: (/** @type {any} */ clip) => clean(clip.title || "") },
-  date: { label: "Date", build: (/** @type {any} */ clip, /** @type {any} */ ctx) => dateFragment(clip.date, ctx.dateFormat, ctx.timeZone) },
-  time: { label: "Time", build: (/** @type {any} */ clip, /** @type {any} */ ctx) => timeFragment(clip.date, ctx.timeZone) },
+  date: { label: "Date", trimmable: false, build: (/** @type {any} */ clip, /** @type {any} */ ctx) => dateFragment(clip.date, ctx.dateFormat, ctx.timeZone) },
+  time: { label: "Time", trimmable: false, build: (/** @type {any} */ clip, /** @type {any} */ ctx) => timeFragment(clip.date, ctx.timeZone) },
 };
 
 export const ALL_PARTS = Object.keys(PARTS);
@@ -143,7 +143,7 @@ export const isPart = (part) => typeof part === "string" && Object.hasOwn(PARTS,
 export const isFormat = (format) => typeof format === "string" && Object.hasOwn(DATE_FORMATS, format);
 
 /**
- * @typedef {{ order: string[], enabled: string[], dateFormat: string }} FilenameSettings
+ * @typedef {{ readonly order: readonly string[], readonly enabled: readonly string[], dateFormat: string }} FilenameSettings
  */
 
 /**
