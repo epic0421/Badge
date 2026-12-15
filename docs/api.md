@@ -80,9 +80,8 @@ state in the pipe, so there is nothing to reconnect, replay, resume, or hand ove
 replaced a server-pushed stream.
 
 `GET` with no `?job=` answers whichever job is currently running — that's how a reloaded page
-finds its work again — and `{ "idle": true, "running": false }` when there isn't one. A save is one
-at a time, so there is never any ambiguity there; up to four profile reads can run at once, and a
-bare `GET` then names an arbitrary one of them, so a page that started a read asks for it by id.
+finds its work again — and `{ "idle": true, "running": false }` when there isn't one. One fetch and one
+save run at a time, so there is never more than one of each to name.
 
 The empty answer is a `200` rather than a `404` on purpose: a page asks "is anything running?" on a
 timer, and a 404 on every tick is a console error in every open tab. A `GET` that *named* a job still
@@ -186,15 +185,10 @@ the server reads its own grid. Only the queue is swept: a saved clip's url and s
 re-probing one would spend a CDN round trip on a number the done list is already showing. A clip Medal
 refused today is skipped too — the retry rule lives with the job, and only `force` overrides it.
 
-What the server does with each link is the point of the endpoint. It used to be the page's business:
-the page scraped the profile, then asked for the clips it yielded, then for the disguised ones' urls,
-then for the sizes, and each hop was a round trip through a tab that might close. Now one job runs four
-workers over four queues on the server's clock and writes every answer straight into the queue, so
-closing the tab mid-fetch costs nothing but the reading of the progress line.
-
-Those four per-stage endpoints are gone. Reaching one worker at a time was only ever useful to a client
-that wanted one kind of work and nothing else, and the only client there was got the whole pipeline for
-free — so the extra four surfaces were four things to keep honest and nothing that depended on them.
+One job runs four workers over four queues — profile reads, clip scrapes, disguised-url lookups and
+size probes — on the server's clock, and writes every answer straight into the queue. So closing the
+tab mid-fetch costs nothing but the reading of the progress line. See
+[Reading a profile](how-it-works.md#reading-a-profile) for what each worker has to work around.
 
 ---
 
@@ -395,10 +389,8 @@ The name is bounded in *bytes*, not characters: a path component may be at most 
 on Linux and macOS, and the browser trims to 240 so the server's `.mp4` and dedup suffix still fit.
 A scripted client that skips the browser is trimmed to the same number server-side.
 
-The body must be a raw JSON array with `content-type: application/json`. The
-`application/x-www-form-urlencoded` `data=<json>` encoding this endpoint used to accept is gone: a
-form post is the one cross-site request another website can send without a CORS preflight, and the
-content-type check (see [Cross-site requests](#cross-site-requests)) makes it unreachable.
+The body must be a raw JSON array with `content-type: application/json`. A form-encoded body is refused
+for the same reason (see [Cross-site requests](#cross-site-requests)).
 
 | Status | When |
 | --- | --- |
@@ -445,9 +437,7 @@ since it started, oldest first, each card carrying the `savedAs`/`savedAt` the s
 clip is in exactly one of the two.
 
 There's no login and no identity: the app binds to loopback by default, so whoever can reach the port
-is the same person. It used to be keyed to a `badge_client` cookie so each browser had its own grid;
-that only separated two browsers on one machine, and cost a cookie, a per-client cap and an idle sweep.
-See [security.md](security.md#the-clip-queue).
+is the same person. See [The clip queue](security.md#the-clip-queue).
 
 A change is an **operation**, sent as `POST` with `op`, and every operation answers with both lists as
 they now stand:
@@ -469,12 +459,8 @@ curl -X POST --data '{"op":"add","at":"start","clips":[{"link":"https://medal.tv
 curl -X POST --data '{"op":"clearDone"}' http://localhost:21475/queue
 ```
 
-There is no whole-queue write, and that's the point. A page sending "this is the queue" forces the server
-to guess whether a card it didn't receive means "removed" or "hasn't heard yet", and guessing wrong is
-how a clip silently disappears from somebody's list. It's also why the server used to have to carry a
-save mark or a resolved url across from the old queue on every write: a stale tab's whole-queue
-write would otherwise erase what the server itself had recorded. An operation can't erase what it
-doesn't name, so no tab needs to be current to write safely:
+There is no whole-queue write, and that's the point. An operation can't erase what it doesn't name, so
+no tab needs to be current to write safely:
 
 - `add` **skips** a clip that's already queued rather than overwriting it, so a tab that has never
   heard of a clip can name it all it likes and can't replace the stored card with its own blank one.
@@ -482,12 +468,9 @@ doesn't name, so no tab needs to be current to write safely:
 - A clip that's on `done` instead is **queued again beside its row**: a fresh card lands on `clips`,
   seeded with the resolved url and measured size the record's copy already holds (so a stale tab's add
   doesn't re-pay for them), while the old `savedAs`/`savedAt` and any failure mark stay on the row, not
-  the new card. Asking for a clip you already downloaded is a request, not a mistake — you may want a
-  second copy, a different file-name template, or the file back after deleting it — and the clip can now
-  be on both lists at once, and can save again and grow a second row. This is what the done list's
-  **Download again** button does: it names the clip in an `add`, so the clip is *copied* onto the queue
-  and none of its rows are touched — a row is the record of a save that already happened, and asking for
-  another copy says nothing about it.
+  the new card. The clip is now on both lists at once and can save again, growing a second row. This is
+  what the done list's **Download again** button does — it names the clip in an `add`, so the clip is
+  *copied* onto the queue and none of its rows are touched.
 - `select` touches `selected` and nothing else; `sizes` touches `size` and `probed` and nothing else.
 - `remove` names what left, so it can't delete what another tab added in the meantime. A queue tile is
   named by `link` (a clip is only ever queued once); a record row is named by its `doneId`, because the
@@ -514,20 +497,12 @@ is still sitting on `clips`. A clip removed from the queue while the batch ran i
 lands. There is no retry endpoint and no retry list: a failed clip never left the queue, so retrying is
 pressing **Download** again.
 
-`DELETE` empties the **queue**, leaving `done` alone — and stops the fetch that's running. The fetch
-spends a request per clip (a clip page, a Medal page, a CDN probe) and writes the answers into the
-queue, so once the queue is empty every request still to be made is spent on a card that no longer
-exists. It can't be left to the tab that started the job, because a page only ever cancels a job it
-*owns*: the tab that started one may be closed, or may be a second tab that never sees this clear at
-all. The server is the only place that knows the queue is gone.
-
-A stopped fetch is emptied as well as stopped: the clips it had collected are dropped, so the snapshot
-it answers with carries none. That includes a fetch that finished a moment before the clear and is no
-longer running — there's nothing left to stop, but its snapshot would otherwise hand the whole list to
-whoever polls next. Cancelling alone can't cover this, because a tab still following the job draws its
-grid from that snapshot, so any tab still polling would put back what the user just deleted. A page's own
-**Cancel** is not a clear and discards nothing: "stop fetching" says nothing about the grid, so the clips
-already fetched stay on the snapshot for the page to draw.
+`DELETE` empties the **queue**, leaving `done` alone — and stops the fetch that's running. It has to be
+the server that stops it: the tab that started a fetch may be closed, or may be a second tab that never
+sees this clear at all. A stopped fetch is emptied as well as stopped, so the snapshot it answers with
+carries no clips — including a fetch that finished a moment before the clear and is no longer running,
+whose snapshot would otherwise hand the whole list to whoever polls next. A page's own **Cancel** is not
+a clear and discards nothing: "stop fetching" says nothing about the grid.
 
 The done list is left alone because it's the record of what this instance actually wrote, and the one
 button on the bar that isn't labelled "undo" shouldn't quietly delete the only place a saved clip's
