@@ -100,6 +100,10 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
     urlsPending: Math.max(0, job.urls.length - job.urlCursor),
     sizesPending: Math.max(0, job.sizes.length - job.sizeCursor),
     events: discarded ? [] : job.events.slice(from),
+    // The absolute count of events this job has ever produced, so the caller can echo it back as the
+    // next `?seen=`. It's the self-correcting cursor the other job endpoints use: a poll that was
+    // dropped or never sent costs nothing, because the next snapshot restates the number.
+    seen: job.events.length,
     // Which limit ended the job, when it ran into one. It's the difference between a job that
     // finished and one that gave up part way, and a page that can't tell them apart tells the user
     // the wrong thing about the clips that never got answered.
@@ -327,8 +331,14 @@ async function readProfile(job, link) {
   job.read += 1;
   if (job.discard) return;
 
+  // The order the finished read reports, sent with the "finished" event so a page can lay its own
+  // copy of the grid over the same slots. The server's grid is already reordered above; a page that
+  // didn't reorder too would jump to the server's order on its next re-read, which is a tile shuffle
+  // the user can see. Only sent when a reorder actually happened, and only as clip keys.
+  let order = null;
   if (Array.isArray(result.clips) && result.clips.length > 1) {
-    queueStore.reorderSlots([...contributed], result.clips.map((clip) => clipKey(clip.link)));
+    const moved = queueStore.reorderSlots([...contributed], result.clips.map((clip) => clipKey(clip.link)));
+    if (moved) order = result.clips.map((clip) => clipKey(clip.link));
   }
 
   if (result.error) {
@@ -341,7 +351,13 @@ async function readProfile(job, link) {
 
   // A profile that came back empty is worth its own sentence rather than a "0 from @name" count,
   // which reads like a bug when it's just a profile with nothing public on it.
-  pushEvent(job, { link, name, count: Array.isArray(result.clips) ? result.clips.length : 0, note: result.note || undefined });
+  pushEvent(job, {
+    link,
+    name,
+    count: Array.isArray(result.clips) ? result.clips.length : 0,
+    note: result.note || undefined,
+    ...(order ? { order } : {}),
+  });
 }
 
 /**
