@@ -911,18 +911,6 @@ function dropCards(job) {
   job.added = 0;
 }
 
-/**
- * True when `id` names a job whose clips were thrown away by "Clear queue".
- *
- * Kept so the queue route can refuse a write that names it, for as long as any client still adds
- * clips through that route.
- */
-export function isDiscardedJob(id) {
-  if (!id) return false;
-  const job = store.find(id);
-  return Boolean(job?.discard);
-}
-
 export function findJob(id) {
   return store.find(id);
 }
