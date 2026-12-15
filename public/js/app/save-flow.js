@@ -60,6 +60,7 @@ const {
   setSaveState = () => {},
   render = () => {},
   resetPage = () => {},
+  onSaveAnswer = () => {},
 } = ui;
 
 /**
@@ -391,6 +392,8 @@ async function lookForRunningSave() {
   // handle has to go either way: `refreshJobWatches` would otherwise poke a watch that has ended.
   if (ready.status !== "attached") {
     if (saveHandle === download) saveHandle = null;
+    // Nothing is saving, and this page asked, so the boot claim on `saving` (./boot-locks.js) is spent.
+    onSaveAnswer(ready);
     return;
   }
 
@@ -402,6 +405,10 @@ async function lookForRunningSave() {
     // Locked first, so the size probes `restoreQueue` starts know the save owns the progress
     // bar and keep their own count off it (see `linkProgress`).
     enterSavingState(download.cancel);
+    // The store carries `saving` now, so the boot claim is spent. Asked after `enterSavingState` on
+    // purpose: releasing first would leave a beat with neither the claim nor the flag, and the page's
+    // controls would flick open around a batch that is still running.
+    onSaveAnswer(ready);
     // The batch's own cards. Without them the progress bar is attached to a batch whose clips nobody
     // can see, and the counts on screen have nothing to point at. Painted before the bar so both
     // appear together — a bar that shows up a frame ahead of the cards it's downloading reads as two

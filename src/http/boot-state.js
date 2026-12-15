@@ -15,7 +15,16 @@ import { TIMEZONE } from "../config.js";
 import { getDraft } from "../routes/draft.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
-import { MIN_LINK_ROWS, downloadLabel, linkRows, summaryLine, templateExample } from "../../shared/boot-state.js";
+import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
+import { runningJob as runningSaveJob } from "../jobs/download-jobs.js";
+import {
+  MIN_LINK_ROWS,
+  downloadLabel,
+  isWritingPhase,
+  linkRows,
+  summaryLine,
+  templateExample,
+} from "../../shared/boot-state.js";
 
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -55,7 +64,18 @@ export function bootState(now = new Date()) {
     // show from this one number; without it, a refresh with the fold open paints a populated record
     // and swaps to the empty line (or the other way round) a frame later.
     hasDone: done.length > 0,
+    // Which jobs the server is busy with, if any. A job outlives a page: reload mid-fetch and the
+    // work carries on, so the controls have to be locked from the first frame. The renderer only
+    // learns the answer after `resumeRunningJobs()` has asked, and until then the store says "idle",
+    // which unlocks everything the served markup had correctly locked. See the two meta swaps.
+    addPhase: phaseOfOrNull(runningAddJob()),
+    saveRunning: Boolean(runningSaveJob()),
   };
+}
+
+/** The running add job's phase, or null when nothing is adding. */
+function phaseOfOrNull(job) {
+  return job ? phaseOf(job) : null;
 }
 
 /** Replaces `from` with `to`, but only if `from` is still there. */
@@ -116,6 +136,35 @@ export function applyBootState(html, state = bootState()) {
     out = swap(out, '<p id="done-empty" class="done-hint">', '<p id="done-empty" class="done-hint" hidden>');
     out = swap(out, '<div id="done-head" class="list-head" hidden>', '<div id="done-head" class="list-head">');
     out = swap(out, '<div id="done-list" class="rows" hidden></div>', '<div id="done-list" class="rows"></div>');
+  }
+
+  // The two jobs, named by phase rather than by a yes/no. The page has to know more than "something
+  // is running": an add that has finished fetching and is only measuring sizes must not lock the
+  // links box, and `isWritingPhase` in the shared module is what decides that. An idle server leaves
+  // both metas empty, which is how the page tells "no job" from "job in phase X".
+  if (state.addPhase) {
+    out = swap(out, '<meta name="badge:running-add" content="">', `<meta name="badge:running-add" content="${escapeHtml(state.addPhase)}">`);
+  }
+  if (state.saveRunning) {
+    out = swap(out, '<meta name="badge:running-save" content="">', '<meta name="badge:running-save" content="running">');
+  }
+
+  // The same news in the controls themselves. The metas are for the script, and the script runs after
+  // the first paint — which is the moment the page is clickable, and therefore the moment a refresh
+  // mid-fetch used to offer a live links box and no way to stop the job. Locking the markup is what
+  // makes the first frame agree with the job.
+  //
+  // Only the add side is locked here, and only while cards are still arriving: the queue-side locks
+  // (the row controls, "Clear queue") are the renderer's, and the renderer can't be told about them
+  // before it has the queue to repaint from without wiping the summary line painted above.
+  if (state.addPhase && isWritingPhase(state.addPhase)) {
+    out = swap(out, 'autocomplete="off"></textarea>', 'autocomplete="off" disabled></textarea>');
+  }
+  if (state.addPhase) {
+    // The bar's pair: a fetch has one live control, and it is the one that stops it. Mirrors
+    // `syncDownloadVisibility` and `setFetchButtonMode` in the renderer.
+    out = swap(out, '<button id="cancel-fetch-button" class="btn danger" type="button" hidden>', '<button id="cancel-fetch-button" class="btn danger" type="button">');
+    out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn primary" type="button" disabled hidden>');
   }
 
   return out;

@@ -20,6 +20,7 @@ import { createRenderer } from "./ui/render.js";
 import { createSettingsDrawer } from "./ui/settings-drawer.js";
 import { initFilenamePanel, setFilenameLock, markFilenameSaved, templateExample } from "./ui/filename-panel.js";
 import { linkRows } from "../../shared/boot-state.js";
+import { createBootLocks } from "./app/boot-locks.js";
 
 // `createRenderer` owns the element handles, the row map, the two page counters and the filter. It's
 // handed `state` rather than a clip list because the lists are replaced wholesale (a re-read, a clear),
@@ -55,6 +56,12 @@ const {
 } = renderer;
 
 const { linksBox, addButton, downloadButton, clearTextButton, cancelFetchButton, selectAll, templateEditButton } = elements;
+
+// What the server said was running when it sent this page, and the locks that follow from it. Built and
+// applied here, at load, rather than in `boot()`: `boot()` waits on the remembered draft before it does
+// anything, and a frame spent waiting is a frame the page would otherwise spend unlocked.
+const bootLocks = createBootLocks({ elements, filenameLock: setFilenameLock });
+bootLocks.apply();
 
 // The drawer's own elements, not the renderer's: nothing in ui/render.js draws inside the dialog.
 const settingsDrawer = createSettingsDrawer({
@@ -266,6 +273,18 @@ const ui = {
   render,
   resetPage,
   revealGrid,
+  // The two answers that end the boot claims. A flow's flags are published before these are called, so
+  // dropping a claim here can't uncover a gap: the store is already holding the truth.
+  //
+  // Each re-syncs by hand rather than waiting for a notification, because `store.set` only notifies on
+  // a *change* — and the common case is a probe that says "nothing running", which changes nothing and
+  // so would never hand the controls back.
+  onAddAnswer: () => {
+    if (bootLocks.releaseAdd()) syncFlags(store.all());
+  },
+  onSaveAnswer: () => {
+    if (bootLocks.releaseSave()) syncFlags(store.all());
+  },
 };
 
 const fetchFlow = createFetchFlow({ store, ui, linksBox });
@@ -295,17 +314,60 @@ onRetryDownload((clip) => void save.startSave([clip]));
  * free, in one place, in the same order. `setBusy` is derived rather than stored: only a save freezes
  * the rows, because only a save is writing into clips the user is looking at.
  */
-store.subscribe(({ fetching, saving, addRunning }) => {
-  setBusy(saving);
+/**
+ * Turns a flag snapshot into controls. The only place that happens, so a flag can't be half-applied.
+ *
+ * Every flag read here is the *effective* one: the store's answer, or the server's for as long as this
+ * page's own probe has not replaced it (see app/boot-locks.js). Without that, the store's first answer
+ * on a reload — "nothing running", because nothing has been asked yet — unlocks what the served markup
+ * had correctly locked.
+ */
+function syncFlags(snapshot) {
+  const flags = bootLocks.effective(snapshot);
+  setBusy(flags.saving);
   // A fetch locks nothing in the rows — the cards it brings in are the point — but it does lock the
   // bar: starting a batch over a queue that's still being written is a batch over the wrong clips.
-  setFetching(fetching);
+  setFetching(flags.fetching);
   // Only a save locks the file-name section, because only a save reads the name while it runs: a batch
   // builds every file name up front, so changing it mid-download would leave the files on disk with
   // names the drawer no longer shows.
-  setFilenameLock(saving);
-  syncFetchButton(addRunning);
+  setFilenameLock(flags.saving);
+  syncFetchButton(flags.addRunning);
+}
+
+// The store calls a new subscriber the instant it registers, with whatever the page knows at that
+// moment — and before any flow has asked the server anything, what the page knows is "nothing running".
+// That first call used to unlock the add side the served markup had just locked, which is the flash this
+// corner of the page exists to prevent. So it is skipped: the markup and the locks applied at load are
+// the page's first answer, and the first *change* is the first one worth painting.
+//
+// It is skipped here rather than by seeding the store with the boot answer, because `set` only notifies
+// on a change — seeding would make the flows' first honest "nothing is running" a change, and the
+// repaint that follows would wipe the summary line and the Download label the server had painted.
+let firstStoreCall = true;
+
+store.subscribe((snapshot) => {
+  if (firstStoreCall) {
+    firstStoreCall = false;
+    return;
+  }
+  syncFlags(snapshot);
 });
+
+/**
+ * Gives the renderer the boot answer, once the page has a queue to repaint from.
+ *
+ * `syncFlags` is deliberately not called at load even though it is the right answer then: `setBusy` and
+ * `setFetching` both repaint the summary line and the Download label from the in-memory queue, and at
+ * load that queue is empty, so painting it would erase the numbers the server had just written into the
+ * HTML. This runs the same thing once the queue has been read back, where the repaint reproduces those
+ * strings instead of erasing them. A no-op once the flows have answered and the claims are gone.
+ */
+function paintBootJobFlags() {
+  const flags = bootLocks.effective(store.all());
+  if (flags.fetching === store.get("fetching") && flags.saving === store.get("saving") && flags.addRunning === store.get("addRunning")) return;
+  syncFlags(store.all());
+}
 
 /**
  * The add button, and the bar's "Cancel".
@@ -318,9 +380,9 @@ store.subscribe(({ fetching, saving, addRunning }) => {
  * snapshot — and because the two flags answer different questions: the add side freezes while cards are
  * still landing, but the bar's Cancel is live for as long as there's a fetch to stop.
  */
-function syncFetchButton(addRunning = store.get("addRunning")) {
-  const fetching = store.get("fetching");
-  const running = fetching || store.get("saving");
+function syncFetchButton(addRunning = bootLocks.effective(store.all()).addRunning) {
+  const { fetching, saving } = bootLocks.effective(store.all());
+  const running = fetching || saving;
   // The box is frozen rather than merely greyed so a caret can't land in it mid-fetch: a paste aimed at
   // a grid that's still being written is the one thing a fetch can't use.
   addButton.disabled = running || linksBox.value.trim() === "";
@@ -642,6 +704,12 @@ async function boot() {
   // `adoptStoredQueue` renders when it succeeds, and `render()` below still runs when it doesn't — a
   // queue the server won't answer for is an empty queue, which is what the markup already shows.
   await adoptStoredQueue();
+  // The queue is on the page, so the renderer can be told about the jobs the server named in the
+  // markup. Before this point it can't: both of its flags repaint the summary line and the Download
+  // label from a queue that isn't here yet. After it, the repaint reproduces what the server painted
+  // rather than erasing it — and until the probes below are answered, this is the only thing keeping
+  // "Clear queue" and "Select all" out of reach over a fetch that is still writing the grid.
+  paintBootJobFlags();
   render();
   resumeRunningJobs();
 }

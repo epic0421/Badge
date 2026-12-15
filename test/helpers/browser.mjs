@@ -162,6 +162,18 @@ export async function openBrowser({ width = 1280, height = 900 } = {}) {
         await sleep(50);
       }
     },
+    /**
+     * Runs `source` on every document this page loads from now on, including the ones reached by a
+     * reload, and before any of the page's own scripts.
+     *
+     * The only way to observe the first frames of a reload: a `page.evaluate` sampling loop dies with
+     * "Execution context was destroyed" the moment the navigation starts, so anything recorded that way
+     * is missing exactly the frames worth checking. Write into `window` here and read it back after.
+     */
+    async addInitScript(source) {
+      await send("Page.addScriptToEvaluateOnNewDocument", { source });
+      return true;
+    },
     async waitForSelector(selector, timeoutMs = 20_000) {
       for (let i = 0; i < timeoutMs / 50; i += 1) {
         if (await evaluate(`return Boolean(document.querySelector(${JSON.stringify(selector)}))`)) return;

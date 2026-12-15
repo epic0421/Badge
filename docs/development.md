@@ -81,8 +81,8 @@ shared/
   link-walk-limits.js    how far one link walk or lookup may go — same reason
   link-retry.js          whether a clip Medal refused a link for is worth asking about again
   grid-insert.js         where new clips land in the queue — same reason
-  boot-state.js          the first-paint strings (summary line, Download label, sample clip) the
-                         server writes into index.html and the page redraws — same reason
+  boot-state.js          the first-paint strings (summary line, Download label, sample clip) and the
+                         running-job phases the server writes into index.html and the page redraws
 
 src/                     the server
   config.js              shared constants and environment configuration
@@ -175,6 +175,8 @@ public/                  what the browser loads
                          and decides when they go out (a tick at once, sizes batched, both retried)
       draft.js           the links box's text, kept on the server: the debounce, the byte cap, and
                          when to refuse to overwrite the box
+      boot-locks.js      the jobs the server named in the served markup, held as the page's first answer
+                         so a reload mid-fetch is locked before any probe has been answered
       filename-settings.js the filename template, kept on the server: the debounce, the one-time
                          migration off localStorage, and putting the drawer back when a write fails
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
