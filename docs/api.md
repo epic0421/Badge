@@ -276,7 +276,9 @@ page stop a fetch a different tab started a moment ago. Replies with the counts 
 That reply is only the *request* to stop. The job closes out on its own tick, so a page that wants to
 report the outcome keeps polling until a snapshot arrives with `running: false`.
 
-Stopping a fetch keeps everything already on the grid — the user pressed Cancel, not Delete. "Clear
+Stopping a fetch keeps everything already on the grid — the user pressed Cancel, not Delete. What it
+does not keep is anything still on the wire: a lookup or a size probe that answers after the stop is
+dropped rather than written, so the grid doesn't carry on growing a second after the press. "Clear
 queue" is `DELETE /queue`, which stops the fetch *and* drops the clips it had collected, including any
 whose read had finished but hadn't been polled yet.
 

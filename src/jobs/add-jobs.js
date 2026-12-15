@@ -48,6 +48,20 @@ const MAX_PARALLEL_PROFILES = 1;
 const isRunning = (job) => job.state === "running";
 const store = createJobStore({ isRunning });
 
+/**
+ * Whether a late answer may still write anything: into the grid, into the event log, or into a
+ * counter.
+ *
+ * Every way a job stops disqualifies it, for different reasons. A cancelled job has been told to
+ * stop buying more, so an answer that arrives afterwards is one the user asked to stop at — the
+ * clips already on the grid stay, but nothing new goes in. A job whose clips were discarded is
+ * writing into a grid the user has emptied, so any answer at all is a deleted clip put back.
+ *
+ * Every write goes through one of the four guarded functions below — `insertCards`, `recordUrl`,
+ * `probeOne` and the buffer flush — so this is asked there rather than at each call site.
+ */
+const mayWrite = (job) => job.state === "running" && !job.discard;
+
 const lifecycle = createJobLifecycle({
   store,
   isRunning,
@@ -281,8 +295,9 @@ async function runAdd(job) {
 
   // Whatever is still sitting in the reorder buffer couldn't be flushed in order; `force` drains it
   // anyway, since the work is paid for and a page that never hears about it can't explain the clips
-  // it's missing.
-  if (!job.discard) flushClipBuffer(job, true);
+  // it's missing. A cancelled job is the exception and is already excluded: it was told to stop, so
+  // the clips it hadn't reported yet are ones the user asked to stop at, not ones it owes them.
+  if (mayWrite(job)) flushClipBuffer(job, true);
 
   if (job.state !== "running") return;
   if (job.error) fail(job, job.error);
@@ -366,9 +381,10 @@ async function readProfile(job, link) {
  */
 async function readClip(job, link, index) {
   const record = await scrapeClip(link);
-  // The grid this job was writing into has been emptied. The scrape is already paid for, but the clip
-  // it describes is one the user has just deleted, so the answer goes nowhere.
-  if (job.discard) return;
+  // The scrape is already paid for, but the job that asked for it has stopped. A cancelled job was
+  // told to stop buying more, and a discarded one was writing into a grid the user has emptied —
+  // either way the answer goes nowhere, and buffering it would only hand it to the final flush.
+  if (!mayWrite(job)) return;
 
   job.read += 1;
   // A refusal is an answer about a clip that isn't in the queue, so it's reported as a bare
@@ -397,7 +413,7 @@ async function readClip(job, link, index) {
  * answered and the clips behind them are already paid for.
  */
 function flushClipBuffer(job, force) {
-  if (job.discard) {
+  if (!mayWrite(job)) {
     job.clipBuffer.clear();
     return;
   }
@@ -441,7 +457,6 @@ async function resolveUrl(job, link) {
   }
 
   const url = await askForUrl(link);
-  if (job.discard) return;
   recordUrl(job, link, url);
 }
 
@@ -467,6 +482,9 @@ async function askForUrl(link) {
  * clip being put back.
  */
 function recordUrl(job, link, url, skipped = false) {
+  // Every url answer the job gives comes through here, including the ones taken from the grid without
+  // a request, so this is where "a stopped job says nothing about clips" is enforced.
+  if (!mayWrite(job)) return;
   if (url) {
     pushEvent(job, { link, url });
     queueStore.stampUrl(link, url);
@@ -509,6 +527,9 @@ async function probeOne(job, target) {
   // A probe this job cancelled answers null, and recording that as "asked, and there's no answer"
   // would settle the clip for good: the next pass would skip it, and it would never be measured.
   if (job.aborted && answer === null) return;
+  // A probe that lands after the job stopped is not an answer the job owes: writing it would both
+  // settle the clip and tell every polling tab about a size for a clip the user stopped at.
+  if (!mayWrite(job)) return;
 
   const settled = answer !== null;
   const update = { link: target.link, size: settled ? answer : 0, probed: settled };
@@ -534,7 +555,7 @@ async function probeOne(job, target) {
  * pump's cursor for putting its clips back in the finished scrape's order.
  */
 function insertCards(job, records, contributed = null) {
-  if (job.discard) return;
+  if (!mayWrite(job)) return;
 
   // Nothing is dropped here. `addClips` is the one place that knows what's on the grid, and a
   // job-local dedupe would drop a clip the grid was about to accept and report it to pages as a
@@ -845,14 +866,19 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
  * Marks the job cancelled.
  *
  * Cancellation is cooperative: a pump notices between items, and a fetch already in flight runs to
- * the end of that fetch — it's paid for either way, and its answer is still worth storing. The
- * profile walk is the exception: it gets a real signal, because a cancel landing a whole page (and
- * up to a thirty-second sign-up backoff) late is a cancel nobody can see.
+ * the end of that fetch because there's no un-paying for it. The profile walk is the one place a
+ * real signal goes, because a cancel landing a whole page (and up to a thirty-second sign-up
+ * backoff) late is a cancel nobody can see.
  *
- * `discard` is a different question, and the two must not be collapsed into one flag. "Stop buying
- * more" is what a Cancel means, and an answer that has already arrived is still worth keeping. "The
- * grid you were writing into has been emptied" is what a clear means, and an answer that arrives now
- * would put a deleted clip back on the grid. Only `cancelRunningJobs` passes it.
+ * Running to the end of a fetch is not the same as keeping its answer. Once a job has stopped, the
+ * answers that arrive late write nothing — see `mayWrite`. A Cancel means "stop", and a clip that
+ * quietly appears a second after the user pressed it is a Cancel that didn't work; the clips that
+ * landed *before* the press stay, because those are the ones the user was looking at.
+ *
+ * `discard` is a different question, and the two must not be collapsed into one flag. "Stop" is what
+ * a Cancel means, and it leaves the grid alone. "The grid you were writing into has been emptied" is
+ * what a clear means, and it also throws away what the job had already put there, so that a tab still
+ * polling can't draw the deleted clips again. Only `cancelRunningJobs` passes it.
  */
 function cancelJob(id, { discard = false } = {}) {
   const job = store.find(id);
