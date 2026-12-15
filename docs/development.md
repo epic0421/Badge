@@ -37,9 +37,10 @@ import map in `index.html`, which is the one thing TypeScript can't see on its o
 
 Opting a file in is a deliberate act: the annotation is a second place to keep a thing true, so it
 pays for itself in the DOM-free modules with real logic (`lib/`, `shared/`, `app/state.js`) and not
-in the ones that are mostly DOM. There is no `typecheck` script and no CI step, because running
-`tsc` means installing TypeScript — see the no-dependencies convention below. Checking happens where
-it's useful, in the editor.
+in the ones that are mostly DOM. The opted-in files are kept error-free and gated in CI: the test job
+installs TypeScript and `@types/node` with `--no-save` (so `package.json` stays dependency-free and
+there's no lockfile) and runs `tsc --project jsconfig.json`. Checking happens in the editor as you
+type, and CI makes sure what the editor saw is still true at merge time.
 
 ---
 
@@ -191,7 +192,8 @@ test/                    node --test suite, mirroring the source layout
 - **`shared/` must stay runtime-agnostic.** No Node APIs, no DOM: it is imported by both ends.
 - **No dependencies.** Adding one means a lockfile, an install step, and an audit surface. The
   absence of both is the feature; the tests use Node's runner and everything the app needs comes
-  from the standard library.
+  from the standard library. The one exception is CI's type check, which installs TypeScript with
+  `--no-save` — it never enters `package.json`, so there's still no lockfile and nothing to audit.
 
 ---
 

@@ -51,6 +51,16 @@ jobs:
       # No dependencies to install — package.json has none — so this is just the test script.
       - run: node --test test/
 
+      # Type checking is opt-in per file (`// @ts-check`) and configured by jsconfig.json. It is not
+      # part of the app — the image ships no dependencies and no build step — so TypeScript lives here
+      # in CI only: `--no-save` keeps package.json clean (no lockfile, no dependency), node_modules is
+      # gitignored, and the versions are pinned so the check is reproducible. @types/node is needed
+      # because the server files opt in and use Node APIs.
+      - name: Type check
+        run: |
+          npm install --no-save typescript@5.9.3 @types/node@26.6.12
+          npx --no-install tsc --project jsconfig.json
+
   build:
     # A pull request has nothing to publish and no business holding a registry token.
     if: github.event_name != 'pull_request'

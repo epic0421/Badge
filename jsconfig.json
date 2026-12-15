@@ -3,8 +3,9 @@
   //
   // The project has no dependencies and no build step, and that's deliberate — so nothing here
   // requires either. An editor that already ships a TypeScript language service (VS Code does)
-  // reads this file and checks the opted-in files as you type, which is the whole benefit; a
-  // `typecheck` script would only be worth adding once the tree is clean enough to gate a merge on it.
+  // reads this file and checks the opted-in files as you type, which is the whole benefit. CI also
+  // gates on it: the test job installs TypeScript with `--no-save` (so the app stays dependency-free)
+  // and runs `tsc --project jsconfig.json`, keeping the opted-in files error-free at merge time.
   //
   // `checkJs: false` is what makes it opt-in rather than a mass migration. Turning it on globally
   // would surface a few hundred errors at once, none of which anyone would read.
