@@ -42,14 +42,16 @@ const DEBOUNCE_MS = 300;
  */
 export const LEGACY_STORAGE_KEY = "medal.filenameParts";
 
+/** @typedef {import("../../../shared/filename.js").FilenameSettings} Settings */
+
 /** A copy, so what the panel renders and what this module compares can never be the same object. */
-const copy = (settings) => ({
+const copy = (/** @type {Settings} */ settings) => ({
   order: [...settings.order],
   enabled: [...settings.enabled],
   dateFormat: settings.dateFormat,
 });
 
-const same = (a, b) =>
+const same = (/** @type {Settings} */ a, /** @type {Settings} */ b) =>
   a.dateFormat === b.dateFormat &&
   a.order.join() === b.order.join() &&
   a.enabled.slice().sort().join() === b.enabled.slice().sort().join();
@@ -70,14 +72,15 @@ export function createFilenameSettingsSync({
   announce = () => {},
   onChanged = () => {},
   onSaved = () => {},
-  setStatus = () => {},
-  fetchImpl = (url, init) => fetch(url, init),
+  setStatus = (/** @type {string} */ _message) => {},
+  fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
 } = {}) {
-  /** @type {import("../../../shared/filename.js").FilenameSettings} */
+  /** @type {Settings} */
   let current = copy(DEFAULT_SETTINGS);
   /** The settings the server last agreed to. A failed write puts the panel back to this. */
   let known = copy(DEFAULT_SETTINGS);
   /** The pending debounced write, or null. */
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
@@ -117,7 +120,7 @@ export function createFilenameSettingsSync({
    * one request. The panel is left showing `settings` while it waits — a preview that snapped back on
    * every keystroke would make the panel feel broken.
    */
-  function change(settings) {
+  function change(/** @type {Settings} */ settings) {
     current = copy(settings);
     onChanged();
     if (timer !== null) clearTimeout(timer);
@@ -134,7 +137,7 @@ export function createFilenameSettingsSync({
    * reload (or a second tab) still found the old template, and a panel that had just been reset
    * refilling itself reads as the button having failed.
    */
-  async function set(settings) {
+  async function set(/** @type {Settings} */ settings) {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
@@ -147,6 +150,8 @@ export function createFilenameSettingsSync({
    *
    * The reply is the authority, not the body we sent: if the server stored something else, the panel
    * shows what the server has, because that's what the next file will be named by.
+   *
+   * @param {Settings} settings
    */
   async function send(settings) {
     // Checked here as well as there so a template the server would refuse never costs a round trip —
@@ -193,7 +198,7 @@ export function createFilenameSettingsSync({
   }
 
   /** Puts the panel back on the last settings the server agreed to, and says why. */
-  function restore(message) {
+  function restore(/** @type {string} */ message) {
     current = copy(known);
     setStatus(message);
     onChanged();

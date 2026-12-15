@@ -53,7 +53,7 @@ export function watchServerJobs({
   isIdle = () => true,
   onLook = () => {},
   fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
-  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => setTimeout(fn, ms), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
+  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => /** @type {number} */ (/** @type {unknown} */ (setTimeout(fn, ms))), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = WATCH_INTERVAL_MS,
 } = {}) {
   let stopped = false;

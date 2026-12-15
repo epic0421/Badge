@@ -37,7 +37,7 @@ const formatters = new Map();
  * Constructing the formatter is what throws, so this asks the same question the formatter will.
  *
  * @param {unknown} name
- * @returns {boolean}
+ * @returns {name is string}
  */
 export function isValidTimeZone(name) {
   if (typeof name !== "string") return false;
@@ -60,7 +60,7 @@ export function isValidTimeZone(name) {
  */
 export function resolveTimeZone(name, fallback = UTC) {
   if (!isValidTimeZone(name)) return fallback;
-  return /** @type {string} */ (/** @type {unknown} */ (name.trim()));
+  return name.trim();
 }
 
 /**

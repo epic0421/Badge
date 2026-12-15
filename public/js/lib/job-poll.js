@@ -88,7 +88,7 @@ export function createJobPoll({
   onSnapshot = () => {},
   onEnd = () => {},
   fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
-  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => setTimeout(fn, ms), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
+  timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => /** @type {number} */ (/** @type {unknown} */ (setTimeout(fn, ms))), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = POLL_INTERVAL_MS,
   maxFailures = MAX_FAILURES,
   /**
