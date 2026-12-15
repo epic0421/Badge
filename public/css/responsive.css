@@ -89,12 +89,12 @@
      but a wall of titles gives you nothing to tell two clips apart. The thumb shrinks to 56px so the
      title still gets ~200px of the 342px row. */
   .list-head,
-  .row { grid-template-columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
+  .row { --columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
   /* The wide action column is a desktop idea: on a phone the last column is `auto` and the Size and
      State cells are hidden, so the class has to be neutralised rather than merely left alone — it
      carries more selectors than the rule above and would win the grid otherwise. */
   .list-head.actions-wide,
-  .rows.actions-wide .row { grid-template-columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
+  .rows.actions-wide .row { --columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
   .list-head .cell-size,
   .list-head .cell-state,
   .row > .cell-size,
