@@ -10,7 +10,7 @@ The architecture, and the interesting problems Medal presents.
 flowchart LR
     UI["Browser<br/>public/js/main.js"]
     R["router.js"]
-    J["src/jobs<br/>add + profile + lookup<br/>+ sizes + links + download"]
+    J["src/jobs<br/>add-jobs + download-jobs"]
     M["src/medal"]
     C["src/cdn"]
     S["src/settings<br/>filename-settings"]
@@ -48,11 +48,10 @@ through any of them and find the work still there — each job writes its answer
 learns them. See [Jobs](api.md#jobs).
 
 The fetch is one job, not four. Reading a profile, looking up pasted clip links, chasing a disguised
-clip's url and probing a file size used to be four separate endpoints that the page stitched together,
-passing each stage's output to the next. That worked, but the stitching lived in the tab, so a reload
-midway through a big profile threw away every request it had already paid for and started buying them
-again. `POST /add` takes the links the user pasted and runs all four stages itself, writing straight
-into the queue. See [`POST /add`](api.md#post-add).
+clip's url and probing a file size run as four workers over four queues inside one `POST /add`, which
+writes every answer straight into the queue. Splitting them across the tab instead meant a reload
+midway through a big profile threw away every request it had already paid for. See
+[`POST /add`](api.md#post-add).
 
 ---
 
@@ -202,12 +201,11 @@ clips download at once (up to the CDN socket cap), and the page is told which cl
 how far each has got every time it asks — a clip that fails is counted and skipped rather than
 aborting the batch. Each file's modified date is stamped with the date the clip was recorded.
 
-**Who names the file.** The server does. The page sends clip records and no filename; when a batch
-starts, the server builds each name from the stored template (see
-[the filename template](#the-filename-template)) and the clip's own fields, then truncates and
-de-duplicates as it always has. That's what lets a save finish correctly with its tab closed: the
-names were decided before the first byte, from settings the server holds rather than a page that may
-be gone.
+**Who names the file.** The server does. The page sends clip links and nothing else; when a batch
+starts, the server reads each clip's record off its own queue, builds the name from the stored template
+(see [the filename template](#the-filename-template)) and the clip's own fields, then truncates and
+de-duplicates. That's what lets a save finish correctly with its tab closed: the names were decided
+before the first byte, from settings the server holds rather than a page that may be gone.
 
 The date and time in both the file names and the subfolder's stamp are in the *browser's* timezone
 rather than the server's: the page sends its IANA zone name (`America/Los_Angeles`) with the request,
@@ -266,18 +264,16 @@ and therefore nothing to reconnect, replay, resume, or hand over between tabs. A
 navigation, a phone locking its screen, and a tab Firefox has put in the background are all the same
 thing: a question that went unanswered for a while.
 
-The alternative was tried first and removed. Each page held a long-lived response that the server
-wrote progress lines to as they happened. It works, but every line is a piece of state that exists
-only in that pipe, so the design grows a machine around it: a doorbell endpoint announcing that a job
-exists, a per-job stream that has to seed a late viewer, a reconnect-and-resume path, and — because
-Firefox caps one origin at six persistent connections — a leader election so only one tab of six
-holds the socket and relays frames to its siblings over `BroadcastChannel`. Roughly 700 lines of
-client code existed to move bytes that a `GET` could have fetched.
+The alternative was tried first and removed: a long-lived response per page that the server wrote
+progress lines to. It works, but every line is state that exists only in that pipe, so the design grows
+a machine around it — a doorbell endpoint announcing that a job exists, a per-job stream that has to
+seed a late viewer, a reconnect-and-resume path, and (because Firefox caps one origin at six persistent
+connections) a leader election so only one tab of six holds the socket and relays frames to its siblings
+over `BroadcastChannel`. Roughly 700 lines of client code existed to move bytes a `GET` could fetch.
 
-The measured reason for the rewrite: Firefox delays a *backgrounded* tab's request for a long-lived
-stream by 3–20 seconds, while short requests from the same tab go out in 1–2 ms. So a save looked
-frozen in every tab except the one in front. Polling is immune to that, and it also means a tab that
-opens mid-save needs no special path at all — it asks, and draws.
+The measured reason: Firefox delays a *backgrounded* tab's request for a long-lived stream by 3–20
+seconds, while short requests from the same tab go out in 1–2 ms. So a save looked frozen in every tab
+except the one in front. Polling is immune to that, and a tab that opens mid-save needs no special path.
 
 Two intervals, deliberately different: **1.5 s** while watching a job, because progress has to look
 live, and **5 s** for the idle question "did another tab start a save?", which nobody is waiting on.
@@ -289,8 +285,7 @@ isn't answering" and is drawn differently.
 One consequence worth naming: **Cancel does not stop the asking.** Pressing it sends the `DELETE` and
 then polls *sooner*, because the terminal snapshot — the one with `running: false` and the final
 counts — is the only thing that tells the page the job is over. Stopping the poll alongside the
-`DELETE` was the old behaviour, and it was harmless when the server pushed a closing line down the
-stream; under polling it leaves the page locked around a bar that can never move.
+`DELETE` leaves the page locked around a bar that can never move.
 
 `GET /add` and `GET /download` also take `?seen=N`: the page passes back the count it was last given
 and only the rest comes back, so a thousand-clip profile isn't re-serialised to every open tab on every
@@ -304,12 +299,6 @@ fetch learns goes into the queue as it lands, so a page that comes back late can
 instead of catching up on the log at all — the events are what it needs to *paint*, not what it needs to
 *know*. The one thing the queue can't supply is the order a finished profile read wants its clips in, so
 that closing event carries it and the page shuffles its own copy to match.
-
-That the fetch is a job at all is the point. A disguised clip's url costs a whole clip page (~285 KB,
-~7 a second), a pasted link costs a Medal request, and a size costs a CDN round trip — and all three used
-to run inside the page, streaming for as long as the tab stayed open, so a reload threw minutes of
-paid-for requests away and started buying the same ones again. On the server's clock they keep going with
-nobody watching, and a page that arrives halfway through is told where they got to.
 
 ---
 
@@ -329,30 +318,24 @@ decide for the same reason the save is: a batch can finish with every tab closed
 **In memory, deliberately, and nothing about it is written to disk.** A queue is a few minutes of work
 whose cost of losing is re-pasting a link; the cost of persisting it is a file in the user's data
 folder, the write-and-rescue machinery that goes with it, and a list that outlives the machine it was
-meant for — a Badge that had moved its downloads folder used to come back with a grid full of clips
-already saved somewhere it no longer wrote. So a server restart empties both lists, and a page reload
-or a new tab does not. The `data` folder and its bind mount stay because the server's own files live
-there — today that's `settings.json`, the filename template (see
-[the filename template](#the-filename-template)); only the queue stopped using it.
+meant for. So a server restart empties both lists, and a page reload or a new tab does not. The `data`
+folder and its bind mount stay because the server's own files live there — today that's `settings.json`,
+the filename template (see [the filename template](#the-filename-template)).
 
-There is one queue per server instance. It used to be keyed to a per-browser cookie, which only
-separated two browsers on one machine; with no login anywhere and the port loopback-only by default,
-whoever can reach the port is already the same person.
+There is one queue per server instance, and no identity: with no login anywhere and the port
+loopback-only by default, whoever can reach the port is already the same person.
 
 The store keeps *display* state (title, thumbnail, size, whether it's ticked) and not *work* state.
 Sizes and links are expensive to obtain, so they're worth keeping; a running scrape or save is a job
 with its own store and its own rules, and the queue knows nothing about either.
 
 The queue changes by **operations** — add clips, remove clips, set selection, record sizes, clear the
-record — rather than by a page handing over a whole queue. That's not a saving in bytes, it's the
-thing that makes a stale tab
-harmless. A page sending "this is the queue" forces the server to guess whether a card it didn't receive
-means *removed* or *hasn't heard about yet*, and it used to have to carry a save mark or a resolved
-url across from the old queue on every write precisely so that guess couldn't erase what the server itself
-had recorded. An operation can't erase what it doesn't name: `add` skips a clip the server already holds
-instead of overwriting it, `select` touches `selected` and nothing else, `remove` names the clips that
-left. So no tab has to be current to write safely, and the merges that worked around stale writes are
-gone.
+record — rather than by a page handing over a whole queue. That's not a saving in bytes, it's the thing
+that makes a stale tab harmless: a page sending "this is the queue" forces the server to guess whether a
+card it didn't receive means *removed* or *hasn't heard about yet*. An operation can't erase what it
+doesn't name: `add` skips a clip the server already holds instead of overwriting it, `select` touches
+`selected` and nothing else, `remove` names the clips that left. So no tab has to be current to write
+safely.
 
 Two of those fields record something that has already been *paid for* and can't be re-derived:
 `linkFailed`/`linkFailedAt`, which is what stops a walk re-buying a clip page for a clip Medal already
@@ -366,26 +349,20 @@ could get that wrong is the moment it matters: mid-batch, from a snapshot it joi
 
 A clip that has been saved is queued again by naming it: an `add` that matches a clip on the done list
 puts a fresh card on the queue and leaves the done row exactly where it is, so the clip now sits in both
-lists at once. It used to refuse, on the theory that re-reading a profile you'd half-downloaded shouldn't
-quietly put the saved ones back — but that turned a paste that overlapped a finished batch into a silent
-no-op, and a clip you've downloaded is a clip you may well want again: a second copy, a different
-file-name template, or the file back after deleting it. It then moved the card and dropped the row, which
-kept a clip out of both lists but threw away the record of the copy you already had. Keeping the row is
-the better trade: the fresh card inherits the resolved `url`/`size` the record already paid for, and the
-old row survives as its own history. Each save mints a fresh `doneId` on the card, so downloading the
-same clip twice grows a second row rather than overwriting the first. **Download again** is that same
-`add` — it copies the clip onto the queue and touches none of its rows — while **Remove** names one row
-by its `doneId`, because the user's X is on one row of possibly several.
+lists at once. A clip you've downloaded is a clip you may well want again — a second copy, a different
+file-name template, or the file back after deleting it — and keeping the row means the fresh card
+inherits the resolved `url`/`size` the record already paid for while the old row survives as its own
+history. Each save mints a fresh `doneId` on the card, so downloading the same clip twice grows a second
+row rather than overwriting the first. **Download again** is that same `add` — it copies the clip onto
+the queue and touches none of its rows — while **Remove** names one row by its `doneId`, because the
+user's X is on one row of possibly several.
 
-Tabs still tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
+Tabs tell each other when either list changes, over `BroadcastChannel`, so a change is instant in
 every open tab rather than waiting for one of them to reload. The channel is scoped to one browser, so
 it reaches the tabs sharing this page's queue right now; the server is what makes a change survive a
 reload, reach a tab that opens later, or reach a tab in another browser pointed at the same server.
-Both halves are needed — the channel makes a change instant, the server makes it shared.
-
-What the channel no longer does is carry job progress. Since every tab asks the server for that
-itself, there is nothing for one tab to relay to another, and no tab has to be elected to ask on the
-others' behalf.
+Both halves are needed — the channel makes a change instant, the server makes it shared. The channel
+carries announcements only, never job progress: every tab asks the server for that itself.
 
 ---
 
@@ -396,9 +373,9 @@ The queue is the server's, and so is the text in the links box (`src/routes/draf
 like the queue is.
 
 It's the one thing on the page that holds text nothing on the server can re-derive: the queue comes
-back from the queue, but the paste that produced it does not. It used to live in `localStorage`, which
-bought the same convenience for a reload and cost two things: a second *browser* on the same server
-couldn't see it, and a draft could outlive the server it was meant for.
+back from the queue, but the paste that produced it does not. `localStorage` would have bought the same
+convenience for a reload, but a second *browser* on the same server couldn't see it and a draft could
+outlive the server it was meant for.
 
 The page writes on a 400 ms debounce and once more from `pagehide` with `keepalive` (size-gated,
 because the browser *fails* rather than downgrades a keepalive request over its 64 KiB budget), and
