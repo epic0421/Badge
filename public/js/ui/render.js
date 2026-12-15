@@ -400,6 +400,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // the cards arriving are the point of the job, and hiding their controls would be silly — but a
   // Download press during one would start a batch over a queue that's still being written.
   let fetching = false;
+  // True while the server has a fetch this page is following, across every phase of it — reading,
+  // looking links up, and measuring sizes. `fetching` goes false the moment the cards have all
+  // landed and only sizes are left, because by then a fresh paste is safe; but the bar's Download
+  // button should stay out for the whole fetch, not just its first half, or it reappears beside
+  // "Cancel fetch" while the job is still running. This is the flag that keeps it out.
+  let fetchActive = false;
 
   // Pagination. Each list has its own page, because turning a page in the record must not move the
   // queue the user is working on.
@@ -683,6 +689,22 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   let filterTerms = [];
   let chip = "all";
 
+  // A state chip is selected, so a clip whose state changes moves in or out of the list the user is
+  // looking at. While a fetch is still resolving links or measuring sizes, that happens clip by clip
+  // and nothing else redraws the grid — `setClipUrl`/`setClipSize` repaint the row and the chip counts
+  // but leave the rows and the pager line as they were. So the "Waiting for link" list keeps showing
+  // clips that have since resolved, and "showing 1–12 of 1,251" over a shrinking set. This coalesces a
+  // burst of state changes into one re-paginating render on the next microtask.
+  let gridRefreshQueued = false;
+  function queueGridRefresh() {
+    if (chip === "all" || gridRefreshQueued) return;
+    gridRefreshQueued = true;
+    queueMicrotask(() => {
+      gridRefreshQueued = false;
+      render();
+    });
+  }
+
   function matchesChip(clip) {
     return chip === "all" || clipState(clip) === chip;
   }
@@ -811,7 +833,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // and the button grew 48 pixels on every blank refresh.
     elements.downloadLabel.textContent = downloadLabel(state.clips);
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
-    elements.clearQueueButton.disabled = busy || fetching;
+    // Nothing to clear once the queue is empty, so the button is disabled then too — matching the way
+    // the Download button is disabled when nothing is ticked.
+    elements.clearQueueButton.disabled = busy || fetching || total === 0;
     // Two standing hints about the gap between what's ticked and what a press would take: nothing is
     // ticked at all, or a filter is hiding some of what is. Both are derived from the current selection
     // every pass, so they refresh when it changes and disappear when they stop applying — the old
@@ -868,11 +892,26 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       elements.downloadButton.disabled = false;
       return;
     }
-    // Back through the same rule `setFetching` applies rather than `syncSelection` alone: a batch can end
-    // while a fetch is still running, and the Cancel branch above un-hid the button — so handing the bar
-    // back has to put the fetch's hiding back on it.
-    elements.downloadButton.hidden = fetching;
+    // Back through the same rule `syncDownloadVisibility` applies rather than `syncSelection` alone: a
+    // batch can end while a fetch is still running, and the Cancel branch above un-hid the button — so
+    // handing the bar back has to put the fetch's hiding back on it.
+    syncDownloadVisibility();
     syncSelection();
+  }
+
+  /**
+   * Whether the bar's Download button is in the bar: out for the whole time a fetch is running, back
+   * the moment it isn't — unless the button is currently the batch's Cancel, which is the only way to
+   * stop a batch and so always stays.
+   *
+   * Keyed on `fetchActive` (a fetch is running, any phase) rather than `fetching` (clips are still
+   * arriving) so the button doesn't reappear beside "Cancel fetch" during the sizing tail, when the
+   * cards have all landed but the job is still measuring files. `fetching` is the narrower lock the
+   * add side uses; the bar wants the wider one.
+   */
+  function syncDownloadVisibility() {
+    if (saveMode === "cancel") return;
+    elements.downloadButton.hidden = fetching || fetchActive;
   }
 
   /**
@@ -882,7 +921,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * changing is shown, and that's the number a decision to stop is made against.
    */
   function setFetchButtonMode(mode) {
-    elements.cancelFetchButton.hidden = mode !== "cancel";
+    // The same fact drives both controls: a running fetch shows the Cancel and takes the Download out.
+    fetchActive = mode === "cancel";
+    elements.cancelFetchButton.hidden = !fetchActive;
+    syncDownloadVisibility();
   }
 
   /**
@@ -937,8 +979,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
-    // Unless the button is currently the batch's Cancel, in which case it's the only way to stop it.
-    elements.downloadButton.hidden = fetching && saveMode !== "cancel";
+    // The button's visibility is one rule shared with `setFetchButtonMode` (see
+    // `syncDownloadVisibility`), so the two flags can't disagree about who owns the bar.
+    syncDownloadVisibility();
     syncSelection();
   }
 
@@ -977,6 +1020,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (url) delete clip.needsUrl;
     paintRow(clip);
     renderChips(stateCounts());
+    // A resolved link moves the clip out of "Waiting for link" and into "Queued", so under either of
+    // those chips the visible list and its pager line have to follow. No-op on the "All" chip.
+    queueGridRefresh();
   }
 
   /**
