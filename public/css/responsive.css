@@ -46,11 +46,17 @@
      right — but the clip link is 42 characters, wider than a phone's box, so the row split the URL across
      two lines and left the label ("one clip") a 33px sliver that wrapped to two more. Below 640px each
      example stacks: the link on its own line, the meaning under it. The link's font drops and the box's
-     side padding pulls in so the whole clip URL fits on one line instead of breaking mid-number. */
-  .empty { padding-inline: 0.8rem; }
+     side padding pulls in so the whole clip URL fits on one line instead of breaking mid-number.
+
+     The panel itself also steps back from the queue card's edges. It used to sit 17px in, which on a
+     phone is barely more than the card's own padding and made the dashed box read as part of the card
+     rather than a panel inside it; half a rem of side margin takes that to 25px. The example font drops
+     a hair further to pay for it — the clip URL is 275px and the box is 293px once the margin is on, so
+     at 0.7rem it would break mid-number again, which is the exact thing this block exists to stop. */
+  .empty { margin-inline: 0.5rem; padding-inline: 0.8rem; }
   .empty-examples { align-self: stretch; gap: 0.7rem; }
   .empty-examples li { flex-direction: column; align-items: flex-start; gap: 0.15rem; }
-  .empty-examples code { font-size: 0.7rem; }
+  .empty-examples code { font-size: 0.66rem; }
 
   /* The file-name line. On a wide panel the sentence, the dot and the "Change in Settings" link
      share one line. On a phone the file name alone is wider than the panel, so it wraps and the dot is
