@@ -143,7 +143,6 @@ public/                  what the browser loads
                          clicked before there's a job id to name
       save-flow.js       everything "Download" starts: the batch, its progress bar, and the idle
                          watch for another tab's batch
-      profile.js         reads a profile by following its server job (POST/GET /profile)
       download.js        asks the server to save the batch into its output folder, and follows the job
       queue.js           reads the server's two lists and sends the operations that change them,
                          and decides when they go out (a tick at once, sizes batched, both retried)
@@ -152,9 +151,6 @@ public/                  what the browser loads
       filename-settings.js the filename template, kept on the server: the debounce, the one-time
                          migration off localStorage, and putting the drawer back when a write fails
       save-progress.js   the save progress bar's counts (the drawing is handed in, so it's testable)
-      links.js           follows the server's url walk and paints each answer on its row
-      lookup.js          follows the server's clip lookup and adopts the cards it stores
-      sizes.js           follows the server's size pass and paints each size on its row
 
     ui/                  everything that touches the DOM
       render.js          createRenderer(): finds the controls, draws the rows (queue and done list,
@@ -171,7 +167,6 @@ public/                  what the browser loads
       http.js            one JSON request, and the three ways it can fail
       job-poll.js        the loop that asks a server-side job how it's going, and the three ways it stops
       job-watch.js       the idle page's slower ask: did another tab start a save?
-      job-claim.js       which tab may cancel a server job, and the claim it reuses on reload
       tab-bridge.js      tells sibling tabs the queue, the draft or the filename template changed, so
                          they re-read it
 
