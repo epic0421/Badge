@@ -44,8 +44,10 @@ check can say: that a dead selector, a removed element id, or a second breakpoin
 somewhere.
 
 The driver uses Node 26's built-in `fetch` and `WebSocket`, so nothing is installed for it, and the
-browser is found on the machine rather than downloaded. A machine with no Chrome binary skips those
-tests instead of failing them, so the suite still runs anywhere.
+browser is found on the machine rather than downloaded — GitHub's `ubuntu-latest` runner ships one, so
+CI does run these. A machine with no Chrome binary skips them instead of failing them, so the suite
+still runs anywhere; the skip is reported as a skip, so a run that quietly stopped checking the layout
+is visible in the totals.
 
 ### Type checking
 
