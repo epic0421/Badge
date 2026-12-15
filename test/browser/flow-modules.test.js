@@ -17,32 +17,25 @@ import { createStore } from "../../public/js/lib/store.js";
 // them to the shared store it's handed. So a fresh flow must leave every flag it owns false, and the
 // store is the only channel through which the page learns what's running.
 
-const freshStore = () => createStore({ fetching: false, saving: false });
+const freshStore = () => createStore({ fetching: false, saving: false, addRunning: false });
 
 test("the fetch flow loads with no DOM and exposes the page's controls", () => {
   const store = freshStore();
-  const fetch = createFetchFlow({ store, grid: {} });
+  const fetch = createFetchFlow({ store });
   // The handlers and lifecycle hooks main.js wires to buttons and the boot sequence.
   for (const fn of [
     "onFetchClicked",
-    "resumeScrape",
-    "resumeLookup",
-    "releaseScrape",
-    "resumeLinks",
-    "probeClipSizes",
-    "probeAllSizes",
-    "resolveMissingLinks",
-    "missingLinks",
+    "stopFetch",
+    "resumeAdd",
+    "sweep",
     "askAgainLink",
     "abortInFlight",
     "onQueueCleared",
-    "stopEverything",
   ]) {
     assert.equal(typeof fetch[fn], "function", `${fn} must be callable`);
   }
-  // With nothing running, nothing is busy and no links are missing.
-  assert.deepEqual(store.all(), { fetching: false, saving: false });
-  assert.deepEqual(fetch.missingLinks(), []);
+  // With nothing running, nothing is busy.
+  assert.deepEqual(store.all(), { fetching: false, saving: false, addRunning: false });
 });
 
 test("the save flow loads with no DOM and exposes the page's controls", () => {
@@ -103,12 +96,16 @@ test("the two flows share one store and no longer reach each other", () => {
   const store = freshStore();
   // Built in either order, with no lazy arrow between them: the only thing they share is the store.
   const save = createSaveFlow({ store, grid: {}, selectedClips: () => [] });
-  const fetch = createFetchFlow({ store, grid: {} });
+  const fetch = createFetchFlow({ store });
 
   // A flag one flow owns is not disturbed by the other being built or torn down.
-  store.set({ fetching: true });
+  store.set({ fetching: true, addRunning: true });
   save.stopJobWatch();
-  fetch.stopEverything();
-  assert.equal(store.get("fetching"), false, "stopEverything publishes the fetch side's flags back to idle");
+  assert.equal(store.get("fetching"), true, "the save's teardown leaves the fetch's flags alone");
+  assert.equal(store.get("addRunning"), true);
   assert.equal(store.get("saving"), false);
+
+  // And a cleared queue takes the fetch's own flags back to idle without the save being involved.
+  fetch.onQueueCleared();
+  assert.deepEqual(store.all(), { fetching: false, saving: false, addRunning: false });
 });

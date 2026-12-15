@@ -42,14 +42,12 @@ const {
   setProgress,
   setBusy,
   setFetching,
-  setLinkWalking,
   setClipSize,
   setClipUrl,
-  setLinksWaiting,
   setCapNotice,
   setSaveButtonMode,
   setSaveState,
-  setLookupButtonMode,
+  setFetchButtonMode,
   setFilenameTemplate,
   setAllSelected,
   reportProblem,
@@ -65,7 +63,7 @@ const {
   clearDoneSettled,
 } = renderer;
 
-const { linksBox, addButton, downloadButton, clearTextButton, cancelLookupButton, selectAll, templateEditButton } = elements;
+const { linksBox, addButton, downloadButton, clearTextButton, cancelFetchButton, selectAll, templateEditButton } = elements;
 
 // The drawer's own elements. They're not the renderer's: nothing in ui/render.js draws inside the
 // dialog, and a renderer that held handles to both was a renderer with two jobs.
@@ -91,7 +89,7 @@ const failedClips = () => state.clips.filter((clip) => clip.failed === true);
 
 // ---- The page's flags ----
 //
-// Two booleans decide almost everything the controls do. They live here, in one observable, because
+// Three booleans decide almost everything the controls do. They live here, in one observable, because
 // each has exactly one writer (a flow) and several readers (the sync helpers below, the write
 // scheduler, the leave prompt) — and the alternative was a getter and a re-sync callback threaded
 // through both factories, which is how the two flows ended up needing each other at construction.
@@ -99,13 +97,15 @@ const failedClips = () => state.clips.filter((clip) => clip.failed === true);
 // `busy` is deliberately *not* stored. It's the same question as "is a save holding the list frozen",
 // and a flag that's always derivable from another is a flag that eventually disagrees with it.
 //
-// There's no flag for the size pass. Nothing decides anything on it: the list stays live under it and
-// the size pump reads the flow's own count rather than a flag. The link walk *does* get one
-// (`linkWalking`) — unlike the size pass, it locks the add side of the page while it runs.
+// `fetching` and `addRunning` are the two halves of "is a fetch going", and they're kept apart because
+// the controls want different answers. `fetching` means clips are still arriving, which is the only
+// thing that makes a Download press or a new paste unsafe. `addRunning` means there's a fetch to stop,
+// which is what the bar's Cancel is for — and a fetch that's only measuring files is still a fetch the
+// user can stop, even though nothing about it makes a Download press unsafe.
 const store = createStore({
   fetching: false,
   saving: false,
-  linkWalking: false,
+  addRunning: false,
 });
 
 // ---- The queue and the draft, as the server holds them ----
@@ -234,11 +234,6 @@ onQueueChange((kind, changed) => {
  * Skipped while this tab is mid-fetch or mid-save: those own the queue, and replacing it underneath
  * them would throw away work in progress. The check is repeated after the request for the same
  * reason — a fetch can start while we're waiting for the answer.
- *
- * Sizes and links are filled in behind the queue exactly as after a fetch this page started, because
- * they're the same situation: cards that may still be missing a size or a disguised clip's link. Only
- * the queue is asked about — a saved clip's size is already final, and re-probing one would be paying
- * a CDN round trip for a number the done list is already showing.
  */
 async function adoptStoredQueue() {
   if (store.get("saving") || store.get("fetching")) return;
@@ -253,9 +248,9 @@ async function adoptStoredQueue() {
   render();
 
   // Everything the queue still owes, not the clips this page happens to be holding: the server knows
-  // which cards have no size, and a page that has just read the queue back is in no position to say.
-  fetchFlow.probeAllSizes();
-  fetchFlow.resolveMissingLinks();
+  // which cards have no size and which are still missing a disguised clip's link, and a page that has
+  // just read the queue back is in no position to say.
+  fetchFlow.sweep();
 }
 
 /**
@@ -272,14 +267,14 @@ function adoptStoredLists(lists) {
 
 // ---- The two flows ----
 //
-// Everything "Add to queue" starts (the metadata pass, the size pump, and following a profile scrape
-// and a link walk) is in app/fetch-flow.js; everything "Download" starts (a batch, its progress bar,
-// and the idle watch that notices another tab's batch) is in app/save-flow.js.
+// Everything "Fetch clips" starts is in app/fetch-flow.js; everything "Download" starts (a batch, its
+// progress bar, and the idle watch that notices another tab's batch) is in app/save-flow.js.
 //
-// They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`,
-// and because each was built from the other's name they had to be wired with lazy arrows that were
-// only safe to call later. Now each publishes its own flag and reads the other's from the store, so
-// they're built in either order and nothing is deferred.
+// They no longer need each other. A fetch used to be handed `saveOwnsGrid` and a save `isFetching`, and
+// because each was built from the other's name they had to be wired with lazy arrows that were only safe
+// to call later. Now each publishes its own flag and reads the other's from the store, so they're built
+// in either order and nothing is deferred. A save no longer asks the fetch for anything at all: the grid
+// it hands back is swept by `adoptStoredQueue`, which is the page's business rather than either flow's.
 //
 // The render controls go across as one `ui` object rather than a dozen loose arguments: they're all
 // exports of ../ui/render.js, they always travel together, and bundling them is what keeps each
@@ -289,7 +284,6 @@ const ui = {
   setProgress,
   setClipSize,
   setClipUrl,
-  setLinksWaiting,
   setSaveButtonMode,
   setSaveState,
   render,
@@ -297,16 +291,10 @@ const ui = {
   revealGrid,
 };
 
-const fetchFlow = createFetchFlow({
-  store,
-  grid,
-  ui,
-  linksBox,
-  storage: sessionStorage,
-});
+const fetchFlow = createFetchFlow({ store, ui, linksBox });
 
 // A refused clip is left alone for a day, so the row's "ask again" is the only way to say "now".
-// Registered after the flow exists because the renderer owns the button and the flow owns the walk.
+// Registered after the flow exists because the renderer owns the button and the flow owns the fetch.
 onLinkAskAgain((clip) => fetchFlow.askAgainLink(clip));
 
 const save = createSaveFlow({
@@ -315,8 +303,6 @@ const save = createSaveFlow({
   ui,
   selectedClips,
   adoptStoredQueue,
-  missingLinks: fetchFlow.missingLinks,
-  probeAllSizes: fetchFlow.probeAllSizes,
 });
 
 // A failed clip stays in the queue, so the row's "try again" is a batch that takes just that clip —
@@ -332,43 +318,42 @@ onRetryDownload((clip) => void save.startSave([clip]));
  * free, in one place, in the same order. `setBusy` is derived rather than stored: only a save freezes
  * the rows, because only a save is writing into clips the user is looking at.
  */
-store.subscribe(({ fetching, saving, linkWalking }) => {
+store.subscribe(({ fetching, saving, addRunning }) => {
   setBusy(saving);
-  // A lookup locks nothing in the rows — the cards it brings in are the point — but it does lock the
+  // A fetch locks nothing in the rows — the cards it brings in are the point — but it does lock the
   // bar: starting a batch over a queue that's still being written is a batch over the wrong clips.
   setFetching(fetching);
-  // A link walk is the other job that locks the bar, and it's the one that locks the add side too:
-  // typing, clearing or queueing links while clips' links are still landing aims the next fetch at a
-  // grid that isn't finished being written.
-  setLinkWalking(linkWalking);
   // Only a save locks the file-name section, because only a save reads the name while it runs: a batch
   // builds every file name up front, so changing it mid-download would leave the files on disk with
-  // names the drawer no longer shows. A link walk doesn't read the name at all.
+  // names the drawer no longer shows. A fetch doesn't read the name at all.
   setFilenameLock(saving);
-  syncFetchButton();
+  syncFetchButton(addRunning);
 });
 
 /**
- * The add button, and the bar's "Cancel lookup".
+ * The add button, and the bar's "Cancel".
  *
- * The add button is never the cancel control any more: the bar owns cancelling, because the bar is
- * where the count the job is changing is shown, and the box it used to sit beside is collapsed while a
- * job runs. So the button is simply disabled while anything is in flight or there's nothing typed.
+ * The add button is never the cancel control: the bar owns cancelling, because the bar is where the
+ * count the fetch is changing is shown. So the button is simply disabled while clips are arriving or
+ * there's nothing typed.
+ *
+ * `addRunning` is passed in rather than read from the store because the subscriber already holds the
+ * snapshot — and because the two flags answer different questions: the add side freezes while cards are
+ * still landing, but the bar's Cancel is live for as long as there's a fetch to stop.
  */
-function syncFetchButton() {
-  const running = store.get("fetching") || store.get("saving");
-  // A link walk gets the whole add side frozen, which a lookup deliberately doesn't: a lookup is
-  // *adding* clips and the box is where the next paste goes, but a walk is filling in links on clips
-  // already there, and a paste or a clear aimed at that half-written grid is the one thing it can't
-  // use. The box is frozen rather than merely greyed so a caret can't land in it mid-walk.
-  const walking = store.get("linkWalking");
-  addButton.disabled = running || walking || linksBox.value.trim() === "";
-  clearTextButton.disabled = running || walking;
-  linksBox.disabled = walking;
-  // A disabled control is a mystery when the screen never states the reason, and the walk's lock is
-  // the one the user didn't ask for — they clicked nothing, the page just reopened onto a job. So the
-  // add side says what's holding it, in the same words the bar's own buttons use.
-  const why = walking ? "Clip links are still being looked up" : "";
+function syncFetchButton(addRunning = store.get("addRunning")) {
+  const fetching = store.get("fetching");
+  const running = fetching || store.get("saving");
+  // The whole add side freezes while clips are arriving, and the box is frozen rather than merely
+  // greyed so a caret can't land in it mid-fetch: a paste aimed at a grid that's still being written is
+  // the one thing a fetch can't use.
+  addButton.disabled = running || linksBox.value.trim() === "";
+  clearTextButton.disabled = running;
+  linksBox.disabled = fetching;
+  // A disabled control is a mystery when the screen never states the reason, and this lock is the one
+  // the user didn't ask for — they clicked nothing, the page just reopened onto a job. So the add side
+  // says what's holding it, in the same words the bar's own button uses.
+  const why = fetching ? "Clips are still being fetched" : "";
   for (const control of [linksBox, clearTextButton, addButton]) {
     if (why && control.disabled) {
       control.setAttribute("title", why);
@@ -378,9 +363,9 @@ function syncFetchButton() {
       control.removeAttribute("aria-description");
     }
   }
-  // The bar's cancel control covers a walk as well as a lookup, and it's the bar's only control while
-  // either runs — Download is taken out of the bar by the renderer for exactly that reason.
-  setLookupButtonMode(store.get("fetching") || walking ? "cancel" : "idle");
+  // The bar's cancel control is its only control while a fetch runs — Download is taken out of the bar
+  // by the renderer for exactly that reason.
+  setFetchButtonMode(addRunning ? "cancel" : "idle");
 }
 
 /**
@@ -448,13 +433,13 @@ function emptyQueueInView() {
 }
 
 async function doClearQueue() {
-  // Stop anything in flight first: a running probe would otherwise keep writing sizes into
-  // clip objects that are no longer displayed. A scrape this page only joined is left running —
-  // it belongs to the tab that asked for it. Publishing the flags is what hands the page back.
+  // Stop following anything in flight first, and stop drawing what it sends next: a snapshot that
+  // lands a moment later would put back the clips this clear is deleting. Publishing the flags is what
+  // hands the page back. The server cancels the fetch itself, because the grid it's writing into is the
+  // thing that has gone away — and that's a fact about every tab at once, not this one.
   //
-  // `onQueueCleared` rather than `stopEverything`: the queue is going, so a snapshot that lands a
-  // moment later must not be drawn. It's the same call a sibling tab makes when it hears about the
-  // clear, which is what keeps the two tabs' behaviour identical.
+  // `onQueueCleared` rather than `abortInFlight`: it's the same call a sibling tab makes when it hears
+  // about the clear, which is what keeps the two tabs' behaviour identical.
   fetchFlow.onQueueCleared();
   emptyQueueInView();
   // The queue is the browser's, not this tab's, so clearing it clears it for every tab — which
@@ -462,10 +447,10 @@ async function doClearQueue() {
   // immediately rather than on their next load.
   //
   // "queue-cleared" rather than the ordinary "queue" announcement, because a sibling can't answer a
-  // clear by re-reading: a tab following a profile read deliberately declines to adopt a queue while
-  // the read is going, so it would ignore the message and then draw the clips its own next snapshot
-  // hands it. A clear is the one queue change a tab has to *act* on, and this is the only way a tab
-  // that didn't press the button learns that the grid its read was writing into is gone.
+  // clear by re-reading: a tab mid-fetch deliberately declines to adopt a queue while the fetch is
+  // going, so it would ignore the message and then draw the clips its own next snapshot hands it. A
+  // clear is the one queue change a tab has to *act* on, and this is the only way a tab that didn't
+  // press the button learns that the grid its fetch was writing into is gone.
   //
   // Wait for the server to confirm the grid is empty before telling the other tabs. Announcing first
   // would have a sibling empty a queue the server hasn't cleared yet, and if the clear fails outright
@@ -571,7 +556,7 @@ async function removeFailed() {
 
 addButton.onclick = fetchFlow.onFetchClicked;
 downloadButton.onclick = save.onSaveClicked;
-cancelLookupButton.onclick = () => fetchFlow.stopFetch();
+cancelFetchButton.onclick = () => fetchFlow.stopFetch();
 clearTextButton.onclick = onClearTextClicked;
 elements.clearQueueButton.onclick = () => void onClearQueueClicked();
 elements.bulkRetry.onclick = () => retryFailed();
@@ -757,15 +742,10 @@ async function resumeRunningJobs() {
   // would attach mid-adoption and have the two overwrite each other's list.
   save.startJobWatch();
   save.resumeSave();
-  fetchFlow.resumeScrape();
-  // A paste that was being scraped when this tab went away is a paste whose clips are already on the
-  // server's list; this is how the page learns the lookup finished, and what it found while it was
-  // away. Before the walk, because a lookup's cards are ones the walk may then need links for.
-  fetchFlow.resumeLookup();
-  // Last, and only after the adoption above has settled: a walk paints urls onto the cards the
+  // Last, and only after the adoption above has settled: a fetch paints cards onto the grid the
   // adoption just drew, so following it first would have it answering about clips that aren't on the
-  // page yet.
-  fetchFlow.resumeLinks();
+  // page yet — and the adoption's own sweep would have asked the server for work the fetch is doing.
+  fetchFlow.resumeAdd();
 }
 
 // A tab that has been in the background has been throttled, so its bar is showing whatever it read

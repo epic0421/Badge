@@ -45,7 +45,7 @@ test("the queue's controls live in one bar at the top of the section", () => {
   assert.match(INDEX, /<div id="action-bar" class="action-bar">/);
   // Everything the bar is meant to hold is inside it, not scattered back through the panel.
   const bar = INDEX.slice(INDEX.indexOf('<div id="action-bar"'), INDEX.indexOf('<div id="filters"'));
-  for (const id of ["queue-heading", "summary", "status", "clear-queue-button", "download-button", "cancel-lookup-button", "progress", "progress-caption", "template-line"]) {
+  for (const id of ["queue-heading", "summary", "status", "clear-queue-button", "download-button", "cancel-fetch-button", "progress", "progress-caption", "template-line"]) {
     assert.ok(bar.includes(`id="${id}"`), `#${id} belongs in the action bar`);
   }
   // "Select all" is the list header's, not the bar's: it labels a column.
@@ -112,14 +112,13 @@ test("the progress bar says what it's measuring", () => {
   // Hiding the bar clears the caption with it, or the next job inherits the last one's sentence.
   const hide = RENDER.slice(RENDER.indexOf("function setProgress("), RENDER.indexOf("// ---- small DOM helpers ----"));
   assert.match(hide, /elements\.progressBar\.hidden = true;\s*elements\.progressCaption\.textContent = "";/);
-  // The link walk is the phase that needs it most: it can't use the status line, because a scrape
-  // running behind it is already reporting its own count there.
-  assert.match(FETCH_FLOW, /linkProgress\(total \? done \/ total : 0, `Looking up clip links \$\{done\} of \$\{total\} · running on the server, safe to close this tab`\)/);
-  // The scrape's caption doesn't restate the count on the line above it — it explains why a sliding
-  // bar over a visibly filling queue isn't a stall.
-  const scrape = FETCH_FLOW.slice(FETCH_FLOW.indexOf('function reportScrapeProgress('));
-  assert.match(scrape, /setProgress\("indeterminate", "Medal's pages are still arriving[^"]*"\)/);
-  assert.doesNotMatch(scrape, /setProgress\("indeterminate"\);/, "…so the bar is never left with a bare sliding track");
+  // The link phases are the ones that need it most: they can't use the status line, because a fetch
+  // running behind them is already reporting its own count there.
+  assert.match(FETCH_FLOW, /linkProgress\(total \? done \/ total : 0, `\$\{label\} \$\{done\} of \$\{total\} · running on the server, safe to close this tab`\)/);
+  // The reading phase's caption doesn't restate the count on the line above it — it explains why a
+  // sliding bar over a visibly filling queue isn't a stall.
+  assert.match(FETCH_FLOW, /linkProgress\(0, "Medal's pages are still arriving[^"]*"\)/);
+  assert.doesNotMatch(FETCH_FLOW, /linkProgress\(0\);|setProgress\("indeterminate"\);/, "…so the bar is never left with a bare sliding track");
 });
 
 test("the bar's buttons are the actions for the state the page is in", () => {
@@ -148,20 +147,24 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
   assert.match(sync, /if \(saveMode === "cancel"\) return;[\s\S]*elements\.downloadLabel\.textContent =/);
   assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderChips(")), /downloadLabel/);
-  // A lookup gets its own control, in the bar rather than beside the box, because the bar is where the
+  // A fetch gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
-  assert.match(RENDER, /function setLookupButtonMode\(mode\) \{\n\s*elements\.cancelLookupButton\.hidden = mode !== "cancel";/);
+  assert.match(RENDER, /function setFetchButtonMode\(mode\) \{\n\s*elements\.cancelFetchButton\.hidden = mode !== "cancel";/);
   // …and while it runs, Download leaves the bar rather than sitting there greyed. A disabled primary
-  // button still reads as the bar's action and still can't be pressed, so a lookup left a dead button
-  // beside a live "Cancel lookup". A link walk gets the same treatment, so the two flags feed one
-  // helper rather than each poking the button — otherwise a walk ending could leave Download hidden
-  // behind a lookup that had already handed the bar back.
-  assert.match(RENDER, /function setFetching\(value\) \{[^}]*syncDownloadVisibility\(\);/);
-  assert.match(RENDER, /function setLinkWalking\(value\) \{[^}]*syncDownloadVisibility\(\);/);
+  // button still reads as the bar's action and still can't be pressed, so a fetch left a dead button
+  // beside a live "Cancel fetch". One flag drives it now — the fetch is one job — so there's no pair of
+  // flags to keep in step, but the rule that Cancel download is never hidden still has to hold, because
+  // it's the only way to stop a batch.
   assert.match(
     RENDER,
-    /function syncDownloadVisibility\(\) \{[\s\S]*?elements\.downloadButton\.hidden = busyBar && saveMode !== "cancel";/,
+    /function setFetching\(value\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching && saveMode !== "cancel";/,
     "…and Cancel download is never hidden, because it's the only way to stop a batch",
+  );
+  // Handing the bar back after a batch goes through the same rule rather than `syncSelection` alone: a
+  // batch can end while a fetch is still running, and the Cancel branch above un-hid the button.
+  assert.match(
+    RENDER,
+    /function setSaveButtonMode\(mode\) \{[\s\S]*?elements\.downloadButton\.hidden = fetching;\n\s*syncSelection\(\);/,
   );
   // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
   // still writing into it.
@@ -697,12 +700,16 @@ test("the page keeps a strip of background down both sides at every width", () =
 // ---- bringing the list into view ----
 
 test("a fetch brings the list back into view; a boot-time pickup does not", () => {
-  // You pressed Add, so the page should show you what arrived. Reopening onto a walk another tab
+  // You pressed Add, so the page should show you what arrived. Reopening onto a fetch another tab
   // started is the opposite: nothing was asked for, and stealing the scroll is hostile.
-  assert.match(FETCH_FLOW, /if \(added\) revealGrid\(\);/);
-  const resume = FETCH_FLOW.slice(FETCH_FLOW.indexOf("function resumeLookup("));
-  assert.match(resume, /No `revealGrid\(\)` here/);
-  assert.doesNotMatch(resume.slice(0, resume.indexOf("\n\n  /**")), /^\s*revealGrid\(\);/m);
+  //
+  // Only the closing sentence reveals, and it's reached from `reportEnd`, which a resume with
+  // `report: false` never runs — so a sweep (a boot-time pickup) can't reveal anything.
+  assert.match(FETCH_FLOW, /if \(added && reveal\) revealGrid\(\);/);
+  // A sweep is the boot-time pickup, and it's the only caller that opts out of the reveal.
+  assert.match(FETCH_FLOW, /return follow\(startAdd\(\[\], \{ sweep: true, onSnapshot \}\), \{ report: "if-joined", reveal: false \}\);/);
+  // The one place `revealGrid` is called is the end-of-fetch report, so nothing else can steal the scroll.
+  assert.equal(FETCH_FLOW.match(/revealGrid\(\);/g).length, 1, "one reveal, in one place");
 });
 
 test("revealGrid leaves the page alone when there's nothing to reveal or nowhere to go", () => {

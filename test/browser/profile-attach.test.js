@@ -1,10 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 
 import { startProfileFetch, watchRunningProfile } from "../../public/js/app/profile.js";
-import { PUBLIC_DIR } from "../../src/config.js";
 
 /** The single JSON answer both profile endpoints give. */
 const json = (value, status = 200) =>
@@ -148,40 +145,4 @@ test("cancel leaves the watch running so the page learns the scrape stopped", as
   } finally {
     restore();
   }
-});
-
-// ---- releaseScrape: don't cancel a scrape this page only joined ----
-//
-// The wiring is checked against the source, as ./tab-bridge.test.js does. The bug: a Cancel pressed
-// before the start request answered ran `releaseScrape` while `profileOwned` was still `false` — and a
-// scrape this page *did* start is indistinguishable from one it merely joined until `ready` answers.
-// Cancelling on that guess would stop a read the other tab is waiting on.
-
-const FETCH = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
-
-test("releaseScrape decides ownership from the settled answer, not the pre-ready flag", () => {
-  const start = FETCH.indexOf("function releaseScrape(");
-  assert.notEqual(start, -1);
-  const body = FETCH.slice(start, FETCH.indexOf("\n}", start) + 2);
-  // It must not cancel synchronously on the possibly-stale `profileOwned` flag.
-  assert.doesNotMatch(body, /if\s*\(\s*owned\s*\)\s*handle\.cancel\(\);/);
-  // It must wait for `ready` and use ownsJob (the same rule watchScrape uses) before cancelling.
-  assert.match(body, /handle\.ready[\s\S]*ownsJob\(/, "ownership is read from the settled answer");
-  assert.match(body, /if\s*\(\s*mine\s*\)\s*handle\.cancel\(\);[\s\S]*else\s+handle\.abandon\(\);/);
-});
-
-test("releaseLinkWatch decides ownership the same way, and cleans the clips it strands", () => {
-  const start = FETCH.indexOf("function releaseLinkWatch(");
-  assert.notEqual(start, -1);
-  const body = FETCH.slice(start, FETCH.indexOf("\n}", start) + 2);
-  assert.doesNotMatch(body, /if\s*\(\s*linkOwned\s*\)\s*handle\.cancel\(\);/);
-  assert.match(body, /handle\.ready[\s\S]*ownsJob\(/, "ownership is read from the settled answer");
-  assert.match(body, /if\s*\(\s*mine\s*\)\s*handle\.cancel\(\);[\s\S]*else\s+handle\.abandon\(\);/);
-  // Clips left without a link must stop saying "getting link…" — no walk this page is following is
-  // going to answer them — and their sizes close out so the summary stops promising a total that
-  // isn't coming. They are *not* marked failed: the next load chases them again, which is the whole
-  // point of the three-valued answer.
-  assert.match(body, /setLinksWaiting\(stranded, false\)/);
-  // ...and the closed-out sizes go to the server, which is what keeps them closed out across a reload.
-  assert.match(body, /grid\.reportSizes\(stranded\)/);
 });
