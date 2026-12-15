@@ -8,9 +8,7 @@
 // Neither is a limit on the queue. A page that still has clips missing a link simply asks again,
 // and gets a fresh walk for the rest — which is the same thing the user can do by pressing Fetch.
 //
-// It lives in shared/ for the same reason the queue cap does: the server enforces the number and
-// the page has to say it out loud, and two copies of a limit is how a status line starts lying about
-// how many clips were looked at.
+// It lives in shared/ because the server enforces the number and the page has to say it out loud.
 
 /** How many clip pages one walk will pay for before it stops and says so. */
 export const MAX_LINKS_PER_JOB = 2_000;

@@ -1,11 +1,10 @@
 // @ts-check
 // Everything the server and the browser both need to know about Medal's link shapes.
 //
-// This file is plain ESM with no runtime imports, so the same module is loaded by Node
-// (`import from "../shared/medal-links.js"`) and by the page (`/shared/medal-links.js`).
-// Keeping the parsing in one place matters because the two ends have to agree: the browser
-// decides which links are profiles, and the server re-parses the link it is handed to find
-// the profile name. Any drift between them shows up as a profile being fetched as a clip.
+// Plain ESM with no runtime imports, so the same module is loaded by Node and by the page. Keeping
+// the parsing in one place matters because the two ends have to agree: the browser decides which
+// links are profiles, and the server re-parses the link it is handed to find the profile name. Any
+// drift between them shows up as a profile being fetched as a clip.
 
 const MEDAL_PAGE_HOST = "medal.tv";
 export const MEDAL_CDN_HOST = "cdn.medal.tv";
@@ -71,9 +70,8 @@ export function clipKey(link) {
 }
 
 /**
- * Drop tracking noise (a query string like ?utm_source=… and #fragments) from a link. The
- * path is kept exactly as-is — only the parts after the path are removed, since the clip is
- * identified by its path and the rest is share cruft.
+ * Drop tracking noise (a query string like ?utm_source=… and #fragments) from a link. The path is
+ * kept exactly as-is, since the clip is identified by its path and the rest is share cruft.
  */
 /** @param {unknown} link @returns {string} */
 export function stripTracking(link) {
@@ -104,8 +102,8 @@ export function profileNameFrom(link) {
 
 /**
  * The canonical clip page for a pasted link: everything up to and including the clip id, so
- * "…/clips/abc/whatever?x=1" becomes "https://medal.tv/…/clips/abc". Links with no clip id
- * keep their path (minus tracking noise), which is all we can do with them.
+ * "…/clips/abc/whatever?x=1" becomes "https://medal.tv/…/clips/abc". Links with no clip id keep
+ * their path (minus tracking noise).
  */
 /** @param {unknown} link @returns {string} */
 export function canonicalClipUrl(link) {

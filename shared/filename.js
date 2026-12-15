@@ -1,17 +1,12 @@
 // @ts-check
 // How a saved clip is named — one copy of the rule, loaded by the page *and* the server.
 //
-// Both ends need it, and neither can own it. The panel has to show a preview of the name a clip
-// would get, and the batch has to write that name — and the batch runs on the server's clock, so it
-// can finish with every tab closed. When the page built the name and handed it over, the preview was
-// the only thing the server was told about the user's settings, and a save that outlived the tab was
-// named by a page that no longer existed. So the page sends clips and the server builds each name
-// from the settings it stores, and both call this one function.
+// Both ends need it, and neither can own it: the panel previews the name a clip would get, while the
+// batch writes it on the server's clock and can finish with every tab closed. So the page sends clips
+// and the server builds each name from the settings it stores, and both call this one function.
 //
 // It is deliberately pure: `buildFilename(clip, settings, timeZone)` takes everything it uses and
-// keeps nothing. The settings used to be module state backed by `localStorage`, which is what made
-// the same clip name differently in two browsers on one machine, and made the server's answer
-// unknowable from the request.
+// keeps nothing, so the server's answer is knowable from the request alone.
 //
 // Plain ESM with no runtime imports beyond this folder, like the rest of `shared/`, so Node and the
 // page load the same file (see docs/development.md).
@@ -40,13 +35,13 @@ export const clean = (text) =>
 /**
  * "league of legends" -> "League Of Legends" (also used for the on-screen game chip).
  *
- * `\b\w` is the obvious pattern and it is wrong: `\w` is ASCII-only while `\b` counts every
- * non-ASCII letter as a boundary, so "pokémon" came out "PokéMon" and "joão" came out "JoãO".
+ * `\b\w` is wrong here: `\w` is ASCII-only while `\b` counts every non-ASCII letter as a boundary, so
+ * "pokémon" becomes "PokéMon" and "joão" becomes "JoãO".
  *
- * Capitalising every letter that follows a non-letter fixes that but is still wrong: an apostrophe
- * is a non-letter, so "assassin's creed" became "Assassin'S Creed" and "don't" became "Don'T".
- * The lookbehind says a letter is word-initial unless it follows a letter/number/mark, *or* unless
- * it follows a letter and an apostrophe — so a contraction keeps its lowercase tail.
+ * Capitalising every letter that follows a non-letter fixes that but is still wrong: an apostrophe is
+ * a non-letter, so "assassin's creed" gives "Assassin'S Creed". The lookbehind says a letter is
+ * word-initial unless it follows a letter/number/mark, *or* unless it follows a letter and an
+ * apostrophe — so a contraction keeps its lowercase tail.
  *
  * That rule reads an elision as a contraction too: "l'epic" becomes "L'epic", not "L'Epic". There's
  * no way to tell "don" + "'t" from "l" + "'epic" without a dictionary, and game names are full of
@@ -150,9 +145,8 @@ export const isFormat = (format) => typeof format === "string" && Object.hasOwn(
  * `raw` as settings this module will accept, or null.
  *
  * This is the one validity rule, and both ends run it: the store before it writes, and the page
- * before it uploads something it read out of `localStorage` during the migration. A rule stated
- * twice is a rule that eventually disagrees with itself, and the disagreement shows up as a panel
- * that shows one name and files another.
+ * before it uploads something it read out of `localStorage` during the migration. A rule stated twice
+ * is a rule that eventually disagrees with itself.
  *
  * The rules are the ones the panel's UI already enforces, stated as facts about the object:
  *   - `order` is every part, each exactly once — a missing part could never come back, and a
@@ -267,10 +261,9 @@ export function withDateFormat(settings, format) {
 /**
  * Join the enabled parts (in tile order, skipping any that come out empty) into a filename stem.
  *
- * The stem is bounded in *bytes*, because that's what the filesystem counts: 255 bytes is the hard
- * limit on a single path component, and a name over it fails the final rename with ENAMETOOLONG —
- * which, since the clip is written to a temp file first, means losing a clip that had already
- * finished downloading.
+ * The stem is bounded in *bytes*, because that's what the filesystem counts: a name over the 255-byte
+ * path-component limit fails the final rename with ENAMETOOLONG, losing a clip that had already
+ * finished downloading into the temp file.
  *
  * When the parts don't fit, the long text gives way and the date and time don't. Slicing the joined
  * name instead would cut the timestamp off the end, so a long title would cost the user the part of

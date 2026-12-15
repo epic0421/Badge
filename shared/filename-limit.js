@@ -6,14 +6,11 @@
 // file exists — 120 Japanese characters is 360 bytes, so a name trimmed by character count can still
 // fail the final rename with ENAMETOOLONG, after the clip has already been downloaded.
 //
-// Both ends need it. The name is built by shared/filename.js — in the browser, for the panel's
+// Both ends need it: the name is built by shared/filename.js — in the browser, for the panel's
 // preview, and on the server, for the file itself — and the writer sanitises the stem it was handed
-// (see src/jobs/download-jobs.js), so a stem from anywhere is bounded too. Keeping the number in one
-// place is what stops the two drifting apart — and the builder's budget has to be the smaller of the
-// two, because the writer appends ".mp4" and a "_2" dedup suffix *after* the stem was finished.
-//
-// Plain ESM with no runtime imports, like the rest of this folder, so Node and the page load the
-// same module.
+// (see src/jobs/download-jobs.js), so a stem from anywhere is bounded too. The builder's budget has
+// to be the smaller of the two, because the writer appends ".mp4" and a "_2" dedup suffix *after* the
+// stem was finished.
 
 // NAME_MAX on Linux and macOS.
 export const MAX_NAME_BYTES = 255;

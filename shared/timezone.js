@@ -3,9 +3,9 @@
 //
 // A zone is named, never measured. A UTC *offset* is a fact about one moment, not about a place:
 // America/Los_Angeles is −8 in January and −7 in July, so a clip recorded in July and named in
-// December (or vice versa) came out an hour out whenever the page sent `getTimezoneOffset()`. An
-// IANA name is the only thing that carries the whole rule, including the daylight-saving switch, so
-// it's what travels between the page and the server and what `Intl` is asked to apply.
+// December comes out an hour out. An IANA name is the only thing that carries the whole rule,
+// including the daylight-saving switch, so it's what travels between the page and the server and what
+// `Intl` is asked to apply.
 //
 // Plain ESM with no runtime imports, like the rest of this folder, so Node and the page load the
 // same module (see docs/development.md).
@@ -65,10 +65,8 @@ export function resolveTimeZone(name, fallback = UTC) {
 
 /**
  * The zone this runtime is in, by name — what a page sends in `x-badge-tz` and what a server uses
- * when nobody told it otherwise.
- *
- * `resolvedOptions()` is the only portable way to ask; `Date`'s own offset would be the minute figure
- * this replaced, and it's the thing that couldn't describe a zone that changes its clocks.
+ * when nobody told it otherwise. `resolvedOptions()` is the only portable way to ask; a UTC offset
+ * can't describe a zone that changes its clocks.
  *
  * @returns {string}
  */
