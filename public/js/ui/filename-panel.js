@@ -108,7 +108,7 @@ function renderList() {
 
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
-      checkbox.className = "part-check";
+      checkbox.className = "check";
       checkbox.checked = included;
       checkbox.disabled = locked;
       checkbox.id = `filename-part-${part}`;

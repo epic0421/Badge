@@ -123,29 +123,8 @@
 }
 .part-move:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
 .part-move:disabled { opacity: 0.4; cursor: not-allowed; }
-.part-check {
-  appearance: none;
-  -webkit-appearance: none;
-  position: relative;
-  width: 20px;
-  height: 20px;
-  margin: 0 0 0 0.35rem;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--bg);
-  cursor: pointer;
-}
-.part-check::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: no-repeat center / 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23161617' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-  opacity: 0;
-}
-.part-check:checked { background: var(--accent); border-color: var(--accent); }
-.part-check:checked::after { opacity: 1; }
-.part-check:hover:not(:disabled) { border-color: var(--text-dim); }
-.part-check:disabled { cursor: not-allowed; opacity: 0.5; }
+/* The shared `.check` box, with just the air between it and the part's name. */
+.part-row .check { margin-left: 0.35rem; }
 
 .preview {
   margin: 0;
