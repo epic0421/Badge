@@ -95,7 +95,7 @@
 .chip[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--text); }
 .chip-failed:not([aria-pressed="true"]) { border-color: rgba(255, 107, 107, 0.55); color: var(--danger-strong); }
 .chip-waiting:not([aria-pressed="true"]) { border-color: rgba(240, 180, 41, 0.55); color: var(--warn); }
-.chip-count { font-variant-numeric: tabular-nums; color: inherit; opacity: 0.85; }
+.chip-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
 
 /* ---- the rows ----
 
@@ -293,7 +293,7 @@
   border: 1px solid rgba(255, 107, 107, 0.4);
   border-radius: var(--radius-sm);
 }
-.bulk-text { margin: 0; flex: 1; min-width: 12rem; font-size: 0.88rem; color: var(--text); }
+.bulk-text { margin: 0; flex: 1; min-width: 12rem; font-size: 0.88rem; }
 .bulk-actions { display: flex; gap: 0.5rem; }
 .bulk-bar .btn { min-height: 38px; padding: 0.35rem 0.75rem; }
 
@@ -376,7 +376,7 @@
 }
 .finished-body { flex: 1; min-width: 0; }
 .finished-title { margin: 0; font-size: 0.95rem; font-weight: 650; }
-.finished-summary { margin: 0.15rem 0 0; font-size: 0.88rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.finished-summary { margin: 0.15rem 0 0; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .finished-dir { margin: 0.15rem 0 0; font-size: 0.8rem; color: var(--text-dim); overflow-wrap: anywhere; }
 .finished-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .finished-actions .btn { min-height: 38px; }
