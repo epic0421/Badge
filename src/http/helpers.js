@@ -73,22 +73,6 @@ export function sendError(response, status, message) {
 }
 
 /**
- * Opens a newline-delimited JSON response: the shape every streaming endpoint here answers with,
- * one JSON object per line flushed as soon as it's ready so the browser can paint progress rather
- * than wait for the slowest item.
- *
- * `no-store` because progress is never a cacheable thing; `x-accel-buffering: no` defeats any
- * reverse proxy that would otherwise hold the early lines back until the response finished.
- */
-export function openNdjsonStream(response) {
-  response.writeHead(200, {
-    "content-type": "application/x-ndjson",
-    "cache-control": "no-store",
-    "x-accel-buffering": "no",
-  });
-}
-
-/**
  * Picks the job a `GET /<endpoint>` or `DELETE /<endpoint>` is asking about, from its `?job=`
  * parameter, and answers the request itself when there's nothing to attach to (returning null).
  *
