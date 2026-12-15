@@ -3,10 +3,9 @@
 // job starters and the two writers that have to survive a page going away.
 //
 // The point isn't to wrap `fetch`; it's that the three cases a page has to tell apart are easy to
-// confuse when each call site spells them out again. A server that answered with an error message,
-// a server that said "I've never heard of that job", and a request that never got an answer at all
-// need three different things drawn on screen, and reading them off `response.ok` at each call site
-// is how one of them ends up reported as another.
+// confuse when each call site spells them out again. A server that answered with an error message, a
+// server that said "I've never heard of that job", and a request that never got an answer at all need
+// three different things drawn on screen.
 
 /**
  * The largest body the browser will still finish after the page is gone.

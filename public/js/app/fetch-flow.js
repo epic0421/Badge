@@ -7,9 +7,7 @@
 //
 // So this module is a viewer, and a thin one. It sends the links, applies the job's own answers to its
 // own copy of the grid, keeps one status line and one progress bar honest, and hands the controls back
-// when the job ends. It never sends clips back to the server: the job has already stored them, which is
-// the difference from the old page, where a scrape's clips only reached the grid because a tab put them
-// there — and where closing the tab threw away everything the fetch had got to.
+// when the job ends. It never sends clips back to the server: the job has already stored them.
 //
 // What is still genuinely the page's:
 //   * placement. The job echoes the cards it inserted, in the order it inserted them, and the page lays
@@ -57,8 +55,7 @@ const SIZING = "Checking file sizes";
  * so a flow that can't publish them isn't wired up, not running quietly.
  */
 export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
-  // The render controls, pulled out of `ui` so the body reads the same as when each was its own
-  // argument. Defaults keep a flow built with no page (a test) callable.
+  // Defaults keep a flow built with no page (a test) callable.
   const {
     setStatus = () => {},
     setProgress = () => {},
@@ -79,20 +76,16 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
     store.set({
       // Cards are still arriving. This is the flag that locks the bar and the add side, and it waits on
       // `addLive` rather than the handle alone because a boot-time resume installs a handle in order to
-      // *ask* whether a fetch is running, and the ordinary answer is "no". A lock on the handle alone
-      // took the Download button out of the bar on every reload and put it back a frame later, which
-      // moved everything beside it.
+      // *ask* whether a fetch is running, and the ordinary answer is "no".
       fetching: fetchInFlight || (!!addHandle && addLive && WRITING.has(phase)),
       // There is a fetch this page can stop. Deliberately wider than `fetching`: the bar's Cancel has to
       // stay live through the sizing tail too, or the one control the user has for a job that runs on
       // the server's clock disappears while the job is still going.
       //
-      // `fetchInFlight` is in here for the other end of the same argument. Between the click and the
-      // server's answer there is genuinely a fetch to stop — ./add.js remembers a cancel pressed in that
-      // gap and sends it the moment there's an id to name — but a Cancel the page hasn't drawn yet is a
-      // Cancel that can't be pressed, so that mechanism would be unreachable from the UI. A *resume*
-      // doesn't set `fetchInFlight`, which is what keeps this from showing a Cancel for a job that turns
-      // out not to exist.
+      // `fetchInFlight` covers the other end: between the click and the server's answer there is
+      // genuinely a fetch to stop (./add.js remembers a cancel pressed in that gap), but a Cancel the
+      // page hasn't drawn yet is a Cancel that can't be pressed. A *resume* doesn't set it, which is
+      // what keeps this from showing a Cancel for a job that turns out not to exist.
       addRunning: fetchInFlight || (!!addHandle && addLive),
     });
   }
@@ -194,15 +187,13 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
       if (event.clip) {
         const key = clipKey(event.link);
         // Every card in the event log is one the job actually inserted — a clip it already held is
-        // reported as a `duplicate` instead — so each of these moves the job's cursor, including one this
-        // page is already drawing. A card with no clip id gives an empty cursor, which is the same "no
-        // anchor, use `at`" answer the server's own insert makes of it.
+        // reported as a `duplicate` instead — so each of these moves the cursor, even one this page is
+        // already drawing. A card with no clip id gives an empty cursor: "no anchor, use `at`".
         if (!pending.length) anchor = cursor;
         cursor = key;
         if (!key || known.has(key)) continue;
         known.add(key);
         const clip = clipFromCard(event.clip);
-        // Fresh clips are ticked by default; the user can untick any of them to leave it out of a save.
         clip.selected = clip.selected !== false;
         pending.push(clip);
         continue;
@@ -223,8 +214,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
         continue;
       }
 
-      // A profile read finishing, or failing. Nothing to draw — it's a sentence for the end of the fetch,
-      // and the clips it describes have been landing on the grid page by page all along.
+      // A profile read finishing, or failing. Nothing to draw — it's a sentence for the end of the fetch.
       if (typeof event.count === "number" || typeof event.error === "string") {
         const name = event.name || "that profile";
         if (typeof event.error === "string") profileNotes.push({ kind: "error", name, error: event.error });
@@ -261,13 +251,12 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
     }
 
     flush();
-    // The queue is growing in front of the user, so the grid has to follow it.
     if (painted) render();
   }
 
   /**
-   * The bar, with the one rule the old page learned the hard way: a 0% determinate bar is an empty track
-   * that reads as "gone", so the sliding style stays until the first answer actually lands.
+   * The bar, with the one rule that matters: a 0% determinate bar is an empty track that reads as
+   * "gone", so the sliding style stays until the first answer actually lands.
    */
   const linkProgress = (fraction, text) => setProgress(fraction === 0 ? "indeterminate" : fraction, text);
 
@@ -393,9 +382,8 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
         ? ""
         : "Nothing new to add — those clips are already in your queue.";
     setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
-    // The clips a fetch produces land below the fold, and the page used to leave the view sitting at the
-    // links box — so the first thing the button did was nothing you could see. A sweep opts out: nothing
-    // was asked for, and stealing the scroll of a page that's just loaded is hostile.
+    // The clips a fetch produces land below the fold. A sweep opts out: nothing was asked for, and
+    // stealing the scroll of a page that's just loaded is hostile.
     if (added && reveal) revealGrid();
   }
 
@@ -413,10 +401,9 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    *
    * `report` decides whether the fetch's end is said out loud: `"always"` for one the user asked for,
    * `"never"` for housekeeping, and `"if-joined"` for a sweep — silent when the sweep started the job
-   * (nobody asked for a fetch, so a closing sentence would invent a request the user never made), but
-   * reported when it joined a fetch that was already running. That one *was* asked for, and after a
-   * reload this page may be the only tab left watching it: a fetch that finished while the page was
-   * away would otherwise end without ever saying what it added.
+   * (a closing sentence would invent a request the user never made), but reported when it joined a fetch
+   * that was already running: that one *was* asked for, and after a reload this page may be the only tab
+   * left watching it.
    *
    * `reveal` is only ever off for a sweep. The clips a fetch produces are worth scrolling to when the
    * user pressed Fetch; stealing their scroll when they didn't is hostile.
@@ -488,9 +475,8 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * go back for them. The page can't say which cards: it has only the copy it's drawing, while the
    * server can read its own grid for free.
    *
-   * It reports only when it *joins* a fetch, and never scrolls the page. A sweep that starts a job is
-   * housekeeping nobody asked for by name, so it says nothing; a sweep that joins one is a fetch the
-   * user did press Fetch for, and after a reload this may be the only tab left to say how it ended.
+   * It reports only when it *joins* a fetch, and never scrolls the page — see the `report` and `reveal`
+   * options on `follow`.
    */
   function sweep() {
     if (addHandle) return addHandle.sweep();
@@ -593,13 +579,9 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
 
   return {
     onFetchClicked,
-    /** The bar's Cancel. Stops the fetch on the server, not merely this page's view of it. */
     stopFetch,
-    /** Picks up a fetch this tab started before it reloaded, or one another tab is running. */
     resumeAdd,
-    /** Asks the server to finish what its own grid still owes. Silent when it owes nothing. */
     sweep,
-    /** Clears one clip's refusal and asks Medal for its link again (see `askAgainLink`). */
     askAgainLink,
     /**
      * Stops this page's poll as it goes away, leaving its state alone.
@@ -612,12 +594,8 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
       addHandle?.abandon();
     },
     /**
-     * The stored queue has been emptied — by this tab's "Clear queue" or by a sibling's.
-     *
-     * Two things follow, and neither can be left to the handle. The page stops drawing whatever the fetch
-     * sends next, because the snapshot that was already on its way still arrives and carries the clips the
-     * user just deleted — and the tab that pressed the button is often not the tab that started the fetch.
-     * And the page stops following it, so it isn't left polling a job whose output it's throwing away.
+     * The stored queue has been emptied — by this tab's "Clear queue" or by a sibling's. Stop drawing
+     * what the fetch sends next (see `queueDropped`) and stop following it.
      */
     onQueueCleared: () => {
       queueDropped = true;

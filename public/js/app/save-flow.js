@@ -16,10 +16,9 @@
 // why a second tab's request is refused rather than queued, and why the page's Save button is the
 // only way to stop a batch another tab started.
 //
-// The page's controls come in as collaborators, exactly as `createQueueSync` takes its own, so
-// the whole flow can be driven from a test with no page. The one thing it doesn't take is a callback
-// per control: the flow publishes `saving` to `store` and the page's subscriber re-syncs everything
-// that depends on it, including the freeze the grid goes behind while a batch runs.
+// The page's controls come in as collaborators so the whole flow can be driven from a test with no
+// page. There's no callback per control: the flow publishes `saving` to `store` and the page's
+// subscriber re-syncs everything that depends on it, including the freeze the grid goes behind.
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard } from "./download.js";
@@ -52,8 +51,7 @@ export function createSaveFlow({
   adoptStoredQueue = async () => {},
 } = {}) {
 
-// The render controls, pulled out of `ui` so the body reads the same as when each was its own
-// argument. Defaults keep a flow built with no page (a test) callable.
+// Defaults keep a flow built with no page (a test) callable.
 const {
   setStatus = () => {},
   setProgress = () => {},
@@ -75,10 +73,9 @@ const {
 /**
  * The last `done` count this page has pulled the saved cards for.
  *
- * A running snapshot deliberately doesn't carry them: the page told the server it already holds the
- * batch's work list, so the server stops re-sending it (see `seen` in
- * ../../../src/jobs/download-jobs.js). The saved cards only arrive in the *final* snapshot, which is
- * why "Done this session" used to fill in all at once when a batch ended.
+ * A running snapshot deliberately doesn't carry the saved cards: the page told the server it already
+ * holds the batch's work list, so the server stops re-sending it (see `seen` in
+ * ../../../src/jobs/download-jobs.js). They only arrive in the *final* snapshot.
  *
  * So the count is the only evidence available mid-batch that a card has changed hands, and this holds
  * the count we last reconciled against — so one read per saved clip, rather than one per poll.
@@ -154,11 +151,10 @@ let saveController = null;
 // idle watch can stand down while a faster one is already running.
 let saveHandle = null;
 
-// True while a resume probe is in flight. The probe runs at load *and* every time the idle watch
-// finds a save, and until the first one comes back the page genuinely looks idle to `isIdle` — so
-// without this a page that reloaded into a running batch would start watching it twice and drive
-// one progress bar from two polls. Declared up here rather than beside `resumeSave` because the boot
-// sequence in ../main.js reaches the probe before this file's own definitions are all read.
+// True while a resume probe is in flight. Until a probe comes back the page genuinely looks idle to
+// `isIdle`, so without this a page that reloaded into a running batch would watch it twice and drive
+// one bar from two polls. Declared up here because the boot sequence in ../main.js reaches the probe
+// before this file's own definitions are all read.
 let saveResumeInFlight = false;
 
 /**
@@ -168,8 +164,6 @@ let saveResumeInFlight = false;
 function enterSavingState(cancel) {
   saveController = { cancel };
   publishSaving();
-  // A save is running, so its own poll is asking about it every second and a half; the idle watch
-  // would only be asking the same question slower, on top.
   stopJobWatch();
   setSaveButtonMode("cancel");
 }
@@ -179,8 +173,6 @@ function leaveSavingState() {
   saveController = null;
   saveHandle = null;
   publishSaving();
-  // The save's own poll was the only thing asking about this batch; now that it's over, the slow
-  // idle watch is what notices the next one.
   startJobWatch();
   setSaveButtonMode("save");
   setProgress(null);
@@ -291,12 +283,9 @@ async function startSave(clips = selectedClips()) {
   await grid.flushPending();
 
   // Stamp each clip with its position in the batch, which is the key the snapshot's `active` list
-  // uses. `clipState` can only call a clip "downloading" when its `index` matches an in-flight task,
-  // and the clips a Download press takes are the ones the user fetched — which carry no index. So
-  // without this the "Downloading" chip stayed at 0 (and no row wore its byte count) for a batch this
-  // page started itself, even though the resume path — which rebuilds the grid from the server's
-  // cards, and those *do* carry an index — got it right. The order is the batch's own: the server
-  // numbers the clips it's sent in the order it's sent them, and `clips` is that same array.
+  // uses: a clip can only be called "downloading" when its `index` matches an in-flight task, and the
+  // clips a Download press takes carry no index. The order is the batch's own — the server numbers the
+  // clips in the order it receives them, and `clips` is that same array.
   clips.forEach((clip, index) => {
     clip.index = index;
   });
@@ -337,15 +326,13 @@ async function onSaveClicked() {
   startSave();
 }
 
-// The resume above runs once, at load, so a tab that was already open when another tab started a
-// save would never hear about it. This closes that gap: an idle tab asks whether a save is running,
-// and goes and looks when the answer says it is. See lib/job-watch.js for why that's a poll rather
-// than a doorbell the server rings, and why a page already running something of its own stays out
-// of it.
+// The idle watch: an idle tab asks whether a save is running, and goes and looks when the answer says
+// it is, so a tab that was already open when another tab started a save hears about it. See
+// lib/job-watch.js for why that's a poll rather than a doorbell the server rings, and why a page
+// already running something of its own stays out of it.
 //
 // It's stopped while a save is being watched, because at that point the save's own poll (which runs
-// far faster) is already asking the same question — and it's restarted when that watch ends, so a
-// tab that was following a batch is ready for the next one.
+// far faster) is already asking the same question — and it's restarted when that watch ends.
 let jobWatch = null;
 
 function startJobWatch() {
@@ -377,10 +364,8 @@ function refreshJobWatches() {
  * the page can't offer another save while one is running, and the button is the only way to stop the
  * one that is.
  *
- * Called at load, and again every time the doorbell rings. Only one probe is in flight at a time:
- * the boot probe and the connection's opening frame both fire immediately, and until the probe
- * comes back the page genuinely looks idle to `isIdle`, so without the `saveResumeInFlight` guard
- * above a page that reloaded into a running batch would attach to it twice.
+ * Called at load, and again every time the idle watch looks. Only one probe is in flight at a time —
+ * see `saveResumeInFlight`.
  */
 async function resumeSave() {
   if (saveResumeInFlight) return;
@@ -439,9 +424,7 @@ async function lookForRunningSave() {
  *
  * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so this
  * is the same grid the progress bar is counting, whether this page started the save, reloaded into it,
- * or opened a fresh tab halfway through. That's why nothing is stored any more: the server already had
- * to remember what it's saving, and a second copy of that list in web storage was a thing to keep in
- * step rather than a feature.
+ * or opened a fresh tab halfway through.
  *
  * A card with no url is closed out as "no size", which is what stops the summary hinting at a total
  * that isn't coming: there's no file to measure until there's a link.
@@ -473,7 +456,6 @@ function restoreQueue(cards) {
     resumeSave,
     startJobWatch,
     stopJobWatch,
-    /** Asks the idle watch and a live save watch now, rather than on their next tick. */
     refreshJobWatches,
   };
 }

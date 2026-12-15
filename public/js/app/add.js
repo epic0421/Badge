@@ -1,20 +1,17 @@
 // @ts-check
 // Starting and watching the server's fetch, from the page.
 //
-// "Fetch clips" used to be four requests the page stitched together — a profile scrape, a paste
-// lookup, a link walk and a size pass — with each stage's output handed to the next through the tab.
-// That stitching is what a reload threw away, so it moved onto the server (see
-// ../../../src/jobs/add-jobs.js) and this module is only the asking and the viewing of it: the same
-// arrangement the save already has.
+// The page used to stitch "Fetch clips" together from four requests — a profile scrape, a paste
+// lookup, a link walk and a size pass — passing each stage's output through the tab, which is what a
+// reload threw away. It moved onto the server (see ../../../src/jobs/add-jobs.js); this module is only
+// the asking and the viewing of it, the same arrangement the save already has.
 //
-// One thing follows from that which is worth stating, because it changes what the page may assume:
-// the job writes its answers into the *server's* grid as it learns them, so the page's copy of the
-// grid is a repaint of what the job echoes, never the thing the job reads. A page that closes
-// mid-fetch loses nothing but the drawing.
+// One thing follows, because it changes what the page may assume: the job writes its answers into the
+// *server's* grid as it learns them, so the page's copy is a repaint of what the job echoes, never the
+// thing the job reads. A page that closes mid-fetch loses nothing but the drawing.
 //
 // There is no ownership here. A fetch is one shared job and any tab may stop it, so the page never
-// has to work out whether a job it can see is a job it is allowed to cancel. That question used to
-// have a module of its own; the answer "any tab" is what made the module unnecessary.
+// has to work out whether a job it can see is a job it is allowed to cancel.
 //
 // Everything is injectable (`fetchImpl`, `timer`) because the interesting failures are timing
 // failures — a cancel clicked before the job id exists, a poll that answers after the tab has moved
@@ -195,9 +192,8 @@ function createAddView({
      * Asks the server to stop the fetch.
      *
      * Clicked before the start request has come back, there's no id to name yet — so the click is
-     * remembered and sent as soon as there is. Dropping it instead leaves the fetch running, the
-     * button stuck on "Stopping…", and a page that looks like it's still working when the user has
-     * asked it not to.
+     * remembered and sent as soon as there is. Dropping it would leave the fetch running and the
+     * button stuck on "Stopping…".
      */
     cancel() {
       cancelRequested = true;
@@ -333,10 +329,9 @@ export function watchRunningAdd({ onSnapshot, fetchImpl, timer, intervalMs, maxF
     if (answer.message) return view.over("error", { message: answer.message });
     const snapshot = answer.value;
     if (!snapshot || snapshot.idle) return view.over("attached");
-    // A fetch that finished between this tab closing and coming back goes through `follow` like any
-    // other, rather than being reported as "nothing running": `follow` says so just as plainly, and it
-    // carries the counts, which is the only way this page can still tell the user what it found while
-    // it was away.
+    // A fetch that finished while this tab was closed goes through `follow` like any other rather than
+    // being reported as "nothing running": `follow` carries the counts, which is the only way this page
+    // can still tell the user what happened while it was away.
     view.follow({ status: "attached" }, snapshot);
   })();
 

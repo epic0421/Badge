@@ -2,12 +2,9 @@
 // The one piece of shared state: the clips on the page.
 
 /**
- * A clip as the page holds it.
- *
- * `link` is the clip's page on Medal (what the user pasted, or what a scrape returned) and is what
- * identifies a clip everywhere; `url` is the video file behind it, which costs a CDN or a clip-page
- * lookup to obtain and so may still be missing. The `sizeProbed`/`linkFailed` flags record lookups
- * already paid for, so a reload doesn't buy them again.
+ * A clip as the page holds it. `url` costs a CDN or a clip-page lookup to obtain and so may still be
+ * missing; the `sizeProbed`/`linkFailed` flags record lookups already paid for, so a reload doesn't
+ * buy them again.
  *
  * @typedef {object} Clip
  * @property {string} [link] Medal's page for the clip — its identity.

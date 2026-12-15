@@ -1,17 +1,12 @@
-// The settings drawer: what it takes to open a dialog and hand the page back afterwards.
+// The settings drawer: what it takes to open a dialog and hand the page back afterwards. The drawer's
+// *contents* are the file-name panel's business (see ./filename-panel.js); this file is the dialog
+// around them, kept apart so the panel stays about filenames. A floating panel has to:
 //
-// The drawer's *contents* are the file-name panel's business (see ./filename-panel.js). This file is
-// only about the dialog around them — the handful of things a floating panel has to do to behave like
-// a dialog rather than like a div that happens to be fixed to the side of the screen:
-//
-//   - it takes the focus, and gives it back where it came from;
-//   - Tab can't walk out of it into a page that's behind a backdrop;
-//   - Escape closes it, and clicking the backdrop closes it;
-//   - the page underneath can't scroll, so a wheel over the backdrop doesn't move a list the user
+//   - take the focus, and give it back where it came from;
+//   - keep Tab from walking out into a page that's behind a backdrop;
+//   - close on Escape and on a backdrop click;
+//   - stop the page underneath scrolling, so a wheel over the backdrop doesn't move a list the user
 //     can't see.
-//
-// None of that is exotic, but all of it is invisible when it works and each one is a bug report when
-// it doesn't. It lives apart from the panel so the panel stays about filenames.
 
 /** What can receive focus, in the order the browser would visit it. */
 const FOCUSABLE =
@@ -58,7 +53,6 @@ export function createSettingsDrawer({ drawer, backdrop, closeButton, openers = 
     drawer.hidden = true;
     backdrop.hidden = true;
     document.documentElement.classList.remove("drawer-open");
-    // Back to the button that opened it, if it's still there and still usable.
     if (lastFocus?.isConnected) lastFocus.focus();
     lastFocus = null;
   }

@@ -35,7 +35,6 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
   /** @type {BroadcastChannel | null} */
   let bus = null;
 
-  /** The one thing both announcements do. */
   function announce(/** @type {string} */ type) {
     try {
       bus?.postMessage({ type });
