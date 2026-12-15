@@ -439,7 +439,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const actionCell = makeElement("span", "cell cell-action");
     const actions = makeElement("span", "row-actions");
     if (mode === "done") {
-      const again = makeElement("button", "row-again", "Download again");
+      const again = makeElement("button", "btn-plain row-again", "Download again");
       again.type = "button";
       again.disabled = busy;
       again.title = "Put this clip back in the queue, so the next Download press takes it";
@@ -449,7 +449,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     }
     // A clip Medal refused a link for is left alone for a day, so this is the only way to say "ask
     // now". It's painted only for a queue row that's still linkless — see `paintRow`.
-    const retryLink = makeElement("button", "row-again", "Ask again");
+    const retryLink = makeElement("button", "btn-plain row-again", "Ask again");
     retryLink.type = "button";
     retryLink.disabled = busy;
     retryLink.hidden = true;
@@ -461,7 +461,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // A lone failure in an "All" view has no way to be retried on its own ("Retry N failed" only
     // appears under the Failed chip), so this is the row's copy of that button. Painted only for a
     // queue row whose last batch failed — see `paintRow`.
-    const retryDownloadBtn = makeElement("button", "row-again", "Try again");
+    const retryDownloadBtn = makeElement("button", "btn-plain row-again", "Try again");
     retryDownloadBtn.type = "button";
     retryDownloadBtn.disabled = busy;
     retryDownloadBtn.hidden = true;
@@ -471,7 +471,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     actions.append(retryDownloadBtn);
 
     const remove = makeIconButton("Remove", ["M18 6 6 18", "m6 6 12 12"]);
-    remove.classList.add("row-action");
+    remove.classList.add("btn-plain", "row-action");
     remove.disabled = busy;
     remove.setAttribute(
       "aria-label",
@@ -727,7 +727,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (elements.chips.childElementCount !== CHIPS.length) {
       elements.chips.replaceChildren(
         ...CHIPS.map(({ key, label }) => {
-          const button = makeElement("button", `chip chip-${key}`, label);
+          const button = makeElement("button", `btn-plain chip chip-${key}`, label);
           button.type = "button";
           button.dataset.chip = key;
           const count = makeElement("span", "chip-count");
@@ -1200,7 +1200,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
           gap.setAttribute("aria-hidden", "true");
           return gap;
         }
-        const button = makeElement("button", "pager-page");
+        const button = makeElement("button", "btn-plain pager-page");
         button.type = "button";
         button.textContent = String(index + 1);
         button.setAttribute("aria-label", `Go to page ${index + 1}`);

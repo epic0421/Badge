@@ -33,11 +33,10 @@
   height: 40px;
   display: grid;
   place-items: center;
+  /* No edge at all, rather than the base's invisible one: this sits inside the search box, which
+     already has the edge. */
   border: 0;
   border-radius: 999px;
   padding: 0;
-  background: transparent;
-  color: var(--text-dim);
-  cursor: pointer;
 }
 .filter-clear:hover { background: var(--surface-hover); color: var(--text); }

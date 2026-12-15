@@ -138,7 +138,7 @@ function renderList() {
 function moveButton(direction, part, disabled) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "part-move";
+  button.className = "btn-plain part-move";
   button.dataset.part = part;
   button.dataset.direction = direction;
   button.disabled = locked || disabled;

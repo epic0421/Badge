@@ -1,5 +1,5 @@
-/* Panels and the shared form controls that live inside them: the links box, the buttons, the checkbox
-   every list and the drawer share, and the error banner. */
+/* Panels and the shared form controls that live inside them: the links box, the buttons, the menu,
+   the checkbox every list and the drawer share, and the error banner. */
 
 /* Panels */
 .panel {
@@ -96,6 +96,23 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
 /* Icon-only below 640px (see responsive.css); the label is always in the accessible name. */
 .btn.icon-label .button-label { white-space: nowrap; }
 
+/* The base every small control in the page starts from: the square icon buttons, the row's remove and
+   word buttons, the chips, the pager's buttons, the drawer's move buttons and the filter's clear. Each
+   is a `<button>` the page has to pull out of the browser's own chrome before it can dress it, and the
+   same four resets were written out eight times. What each one *does* look like — its size, its radius,
+   whether it has a visible edge — stays in its own rule, which loads after this one.
+
+   `font: inherit` is deliberately *not* here: only the buttons that hold a word need it (a `<button>`
+   otherwise takes the UA's font, so a label inside one came out in a different face from the same words
+   in the row beside it), and the icon-only ones never had it. */
+.btn-plain {
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
 /* A square icon button — the drawer's close and the banner's dismiss. */
 .icon-button {
   display: inline-flex;
@@ -105,11 +122,6 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
   height: var(--tap);
   flex: none;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-dim);
-  cursor: pointer;
 }
 .icon-button:hover { color: var(--text); background: var(--surface-hover); border-color: var(--border-strong); }
 

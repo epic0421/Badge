@@ -232,7 +232,7 @@ test("problems are keyed, so two independent ones can't clear each other", () =>
   // The banner is `role="alert"` and dismissible, and dismissing it doesn't forget the problem — it
   // just stops showing it until the next one arrives.
   assert.match(INDEX, /<div id="error-banner" class="banner" role="alert" hidden>/);
-  assert.match(INDEX, /id="error-banner-dismiss" class="icon-button" type="button" aria-label="Dismiss"/);
+  assert.match(INDEX, /id="error-banner-dismiss" class="btn-plain icon-button" type="button" aria-label="Dismiss"/);
   assert.match(RENDER, /elements\.errorBannerDismiss\.onclick = \(\) => \{\n\s*dismissed = true;/);
 });
 
@@ -313,7 +313,7 @@ test("every element the renderer asks for exists in the markup", () => {
 test("a saved clip's only actions are to take it again or forget it", () => {
   // No tick box: the done list shares the queue's row builder, and the difference between the two is
   // exactly two cells. "Download again" is spelled out because the internal name means nothing to a user.
-  assert.match(RENDER, /const again = makeElement\("button", "row-again", "Download again"\);/);
+  assert.match(RENDER, /const again = makeElement\("button", "btn-plain row-again", "Download again"\);/);
   assert.match(RENDER, /again\.onclick = \(\) => doneAction\("download-again", clip\);/);
   assert.match(RENDER, /mode === "done" \? `Remove \$\{clip\.title \|\| "this clip"\} from the done list` : `Remove \$\{clip\.title \|\| "this clip"\} from the queue`/);
   // The second dim line is the name the file actually got, not the game/uploader line.
@@ -340,7 +340,7 @@ test("a failed clip's row can be retried on its own", () => {
   // "Retry N failed" only shows under the Failed chip, so a lone failure in an "All" view had no way
   // to be retried without taking the whole queue. The row carries its own "Try again", built like
   // "Ask again" and painted only for a queue row whose last batch failed.
-  assert.match(RENDER, /const retryDownloadBtn = makeElement\("button", "row-again", "Try again"\);/);
+  assert.match(RENDER, /const retryDownloadBtn = makeElement\("button", "btn-plain row-again", "Try again"\);/);
   assert.match(RENDER, /retryDownloadBtn\.onclick = \(\) => retryDownload\(clip\);/);
   // Painted from the failure flag, and it wins over "Ask again" so the fixed action column never holds
   // two word buttons at once.
