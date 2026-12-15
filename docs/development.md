@@ -59,10 +59,14 @@ shared/
   filename-limit.js      the 255-byte path-component limit — same reason
   queue-limit.js         the 5,000-clip cap over queue + done list — same reason
   link-walk-limits.js    how far one link walk or lookup may go — same reason
+  link-retry.js          whether a clip Medal refused a link for is worth asking about again
   grid-insert.js         where new clips land in the queue — same reason
+  boot-state.js          the first-paint strings (summary line, Download label, sample clip) the
+                         server writes into index.html and the page redraws — same reason
 
 src/                     the server
   config.js              shared constants and environment configuration
+  log.js                 the one logging path: levels, timestamps, and signed urls redacted
   router.js              the route table (method checks, error shapes)
 
   routes/                one file per endpoint — start here to follow a request
@@ -111,14 +115,17 @@ src/                     the server
 
   http/                  the HTTP plumbing under the routes
     access.js            the cross-site gate: Origin, Sec-Fetch-Site and JSON-only bodies
-    helpers.js           request-body / JSON-response helpers, plus the ndjson stream and the
-                         job-id lookup both job endpoints share
+    boot-state.js        serves index.html with the server's draft, settings and queue swapped in,
+                         so the first paint is the settled page (the swaps are tested)
+    helpers.js           request-body / JSON-response helpers and the job-id lookup both job
+                         endpoints share
     security-headers.js  the CSP and the rest of the response headers
     static.js            serves public/ and shared/ (path-traversal defence, and the page's
                          per-response CSP nonce)
 
   utils/
     concurrency.js       the worker-pool the POST endpoints share
+    response.js          releases an unread response body so its socket returns to the pool
 
 public/                  what the browser loads
   index.html             page markup
@@ -132,8 +139,8 @@ public/                  what the browser loads
     filename.css         the settings drawer: the dialog, its backdrop, the file-name controls
     responsive.css       narrow-screen overrides
   js/
-    main.js              the page: the controls both flows share, and who owns the queue right now
-                         (start reading here)
+    main.js              the page's wiring: the controls both flows share, and the one observable
+                         whose flags become buttons (start reading here)
 
     app/                 long-running jobs and the state they share
       state.js           the two lists the page is showing: the queue and the done list
