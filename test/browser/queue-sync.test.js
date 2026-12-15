@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createQueueSync, cardForClip, mergeStoredLists, mergeSavedLists } from "../../public/js/app/queue.js";
+import { createQueueSync, cardForClip, mergeStoredLists, mergeSavedLists, KEEPALIVE_BODY_BUDGET_BYTES } from "../../public/js/app/queue.js";
 import { state } from "../../public/js/app/state.js";
 
 // The write scheduler is the part of the queue code that can actually be wrong in a way you'd
@@ -11,10 +11,9 @@ import { state } from "../../public/js/app/state.js";
 // It's also the first piece that's importable without a page — it takes its collaborators (the tab
 // bridge, the status line, whether a save owns the grid) as arguments, so a test can be the page.
 //
-// Mock timers stand in for the clock: the size debounce and its max-wait floor are both about *time*,
-// and waiting four hundred milliseconds at a time would make the suite slow for no reason. `Date` is
-// mocked alongside `setTimeout` because the max-wait compares `Date.now()` readings, and a real clock
-// advancing past a fake one would make the floor never trip.
+// Mock timers stand in for the clock: the write-retry backoff is about *time*, and waiting four
+// hundred milliseconds at a time would make the suite slow for no reason. `Date` is mocked alongside
+// `setTimeout` so a test that arms a retry and then ticks sees a single consistent clock.
 
 const clip = (over = {}) => ({
   link: "https://medal.tv/clip/1",
@@ -34,7 +33,13 @@ function stubFetch({ respond = () => ({ ok: true, json: async () => ({ clips: []
   const calls = [];
   const previous = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
-    const call = { url, method: options.method ?? "GET", keepalive: options.keepalive === true, body: options.body ? JSON.parse(options.body) : null };
+    const call = {
+      url,
+      method: options.method ?? "GET",
+      keepalive: options.keepalive === true,
+      bodyBytes: typeof options.body === "string" ? options.body.length : 0,
+      body: options.body ? JSON.parse(options.body) : null,
+    };
     calls.push(call);
     return respond(call, calls.length);
   };
@@ -327,118 +332,24 @@ test("a tick of a clip the server doesn't have is simply not applied", async (t)
   assert.equal(http.calls.length, 1, "no second write chasing a grid the server never had");
 });
 
-// ---- sizes ----
-
-test("a run of sizes is one report, not one per size", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const clips = Array.from({ length: 12 }, (_, i) => clip({ link: `https://medal.tv/clips/${i}` }));
-  const { sync } = harness(clips);
-
-  // A size pump drains a batch at a time; this is a dozen of them inside one quiet gap.
-  for (const one of clips) sync.reportSizes([one]);
-  t.mock.timers.tick(399);
-  assert.equal(http.calls.length, 0, "nothing goes out before the debounce has run out");
-
-  t.mock.timers.tick(1);
-  await settle();
-  assert.equal(http.calls.length, 1, "one report per quiet gap");
-  assert.equal(http.calls[0].body.op, "sizes");
-  assert.equal(http.calls[0].body.updates.length, 12);
-});
-
-test("a size that keeps arriving still gets written, rather than waiting for a gap", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  // A link walk resolves a link every 300ms for a minute. A debounce alone would be reset every time
-  // and persist nothing until the pass ended — so a reload would re-pay for every size so far.
-  for (let step = 0; step < 20; step++) {
-    t.mock.timers.tick(300);
-    sync.reportSizes([clip({ link: `https://medal.tv/clips/${step}` })]);
-    await settle();
-  }
-  assert.ok(
-    http.calls.length >= 1,
-    `a stream of sizes must be written as it goes, not only at the end (wrote ${http.calls.length})`,
-  );
-});
-
-test("a clip with no size and no answer isn't reported at all", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  sync.reportSizes([clip({ link: "https://medal.tv/clips/unknown", sizeBytes: 0, sizeProbed: false })]);
-  t.mock.timers.tick(10_000);
-  await settle();
-  assert.deepEqual(http.calls, [], "an unknown size isn't a fact worth a round trip");
-});
-
-test("a probed size of zero is reported, because it is an answer", async (t) => {
-  // "Asked the CDN, got nothing" is what stops the summary's "still counting" sign coming back on
-  // every reload, so it's worth the byte it costs to store.
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
-  t.after(http.restore);
-  const { sync } = harness([clip()]);
-
-  sync.reportSizes([clip({ sizeBytes: 0, sizeProbed: true })]);
-  t.mock.timers.tick(400);
-  await settle();
-  assert.deepEqual(http.calls[0].body.updates, [{ link: "https://medal.tv/clip/1", size: 0, probed: true }]);
-});
-
-test("a size that lands during a report is still sent afterwards", async (t) => {
-  // The report is a snapshot: the request carries the sizes as they were when it left, and the reply
-  // lands a round trip later. Clearing the pending set when the request is *built* and then having a
-  // size arrive mid-flight means that size was never in the request — so it has to be owed again.
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch({
-    respond: (_call, nth) =>
-      nth === 1
-        ? new Promise((resolve) => {
-            http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) });
-          })
-        : { ok: true, json: async () => ({ clips: [] }) },
-  });
-  t.after(http.restore);
-  const a = clip({ link: "https://medal.tv/clip/a", sizeBytes: 0 });
-  const b = clip({ link: "https://medal.tv/clip/b", sizeBytes: 100 });
-  const { sync } = harness([a, b]);
-
-  sync.reportSizes([b]);
-  t.mock.timers.tick(400); // fires the report; it's now in flight
-  await settle();
-  assert.equal(http.calls.length, 1, "the report is in flight");
-  // A size lands for `a` while the report is still open — it was NOT in the request in flight.
-  a.sizeBytes = 9_000_000;
-  sync.reportSizes([a]);
-  http.hold();
-  await settle();
-
-  const before = http.calls.length;
-  await sync.flushOnLeave();
-  const owed = http.calls.slice(before);
-  assert.equal(owed.length, 1, "the mid-write size must still be owed to the server");
-  assert.equal(owed[0].body.updates[0].size, 9_000_000, "and it goes up with the new value");
-});
-
 // ---- flush and stop ----
 
 test("a pending write is forced out just before a save locks the grid", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
+  let down = true;
+  const http = stubFetch({
+    respond: () => (down ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, json: async () => ({ clips: [] }) }),
+  });
   t.after(http.restore);
   const { sync, lock } = harness([clip()]);
 
-  sync.reportSizes([clip()]);
+  sync.removeClip(clip({ link: "https://medal.tv/clips/gone" }));
+  await settle();
+  assert.equal(http.calls.length, 1, "the first try is refused, and its retry is armed for later, not now");
+
+  down = false;
   await sync.flushPending();
-  assert.equal(http.calls.length, 1, "a tick made seconds before Download would otherwise never arrive");
+  assert.ok(http.calls.length >= 2, "the flush sends the owed change now, rather than waiting out the backoff");
 
   // And with nothing waiting, it stays out of the way.
   http.calls.length = 0;
@@ -480,17 +391,24 @@ test("a flush waits for a write already on the wire", async (t) => {
   assert.deepEqual(http.calls.map((call) => call.body.op), ["add", "remove"], "and it went out in order");
 });
 
-test("stopping the queue cancels a write that hasn't gone out", async (t) => {
+test("stopping the queue cancels a write that's waiting out a retry", async (t) => {
+  // The other stop test covers an operation still sitting in the queue. This one covers the harder
+  // case: a write that already went out and was refused, so the scheduler has armed a timer to try
+  // it again. "Clear queue" has to cancel that timer as well as empty the queue, or a clip the user
+  // just cleared comes back 400ms later on a clock nobody can see.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
+  const http = stubFetch({ respond: () => ({ ok: false, status: 503, json: async () => ({}) }) });
   t.after(http.restore);
   const { sync } = harness([clip()]);
 
-  sync.reportSizes([clip()]);
+  sync.addClips([clip()], "end");
+  await settle();
+  assert.equal(http.calls.length, 1, "the write went out and was refused, so a retry is armed");
+
   sync.stopPending();
   t.mock.timers.tick(10_000);
   await settle();
-  assert.deepEqual(http.calls, [], "a clear must not be undone by a write that was still waiting");
+  assert.equal(http.calls.length, 1, "a clear must not be undone by a retry that was still armed");
 });
 
 test("stopping the queue also drops a queued membership operation", async (t) => {
@@ -513,16 +431,24 @@ test("stopping the queue also drops a queued membership operation", async (t) =>
 
 // ---- leaving the page ----
 
-test("the write a page makes as it goes away is asked to outlive it", async (t) => {
+test("a write waiting out a retry still goes out on the way away", async (t) => {
+  // Backoff is a timer, and a page that's going away never gets to it. The owed write has to leave
+  // with the page rather than with the clock — otherwise a reload lands on a server that never heard
+  // about the last thing the user did, which is exactly what the backoff was only meant to delay.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
+  const http = stubFetch({ respond: () => ({ ok: false, status: 503, json: async () => ({}) }) });
   t.after(http.restore);
-  const { sync } = harness([clip()]);
+  const target = clip({ link: "https://medal.tv/clips/ticked", selected: false });
+  const { sync } = harness([target]);
 
-  sync.reportSizes([clip()]);
+  sync.addClips([target], "end");
+  await settle();
+  assert.equal(http.calls.length, 1, "refused, so the tick below joins a queue that's in backoff");
+
+  sync.persistSelection([target]);
   await sync.flushOnLeave();
-  assert.equal(http.calls.length, 1);
-  assert.equal(http.calls[0].keepalive, true, "without the flag the browser is free to drop the write outright");
+  const ops = http.calls.slice(1).map((call) => [call.body.op, call.keepalive]);
+  assert.deepEqual(ops, [["add", true], ["select", true]], "both owed writes go out asked to outlive the page");
 });
 
 test("a queued membership operation still goes out in order on the way away", async (t) => {
@@ -603,16 +529,19 @@ test("a leave-time write over the keepalive budget is sent without the flag", as
   // The browser *fails* a keepalive request over its 64 KiB budget rather than downgrading it, so
   // asking unconditionally would turn a write that had a chance into one that had none.
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const http = stubFetch();
+  const http = stubFetch({ respond: () => ({ ok: false, status: 503, json: async () => ({}) }) });
   t.after(http.restore);
-  const { sync } = harness([clip()]);
+  const many = Array.from({ length: 4000 }, (_, i) => clip({ link: `https://medal.tv/clips/${i}` }));
+  const { sync } = harness(many);
 
-  const huge = Array.from({ length: 4000 }, (_, i) => clip({ link: `https://medal.tv/clips/${i}`, sizeBytes: 1000 }));
-  sync.reportSizes(huge);
+  sync.persistSelection(many);
+  await settle();
+  assert.equal(http.calls.length, 1, "the write went out and was refused, so it's still owed");
+  assert.ok(http.calls[0].bodyBytes > KEEPALIVE_BODY_BUDGET_BYTES, "the body really is over the budget");
+
   await sync.flushOnLeave();
-
-  assert.equal(http.calls.length, 1);
-  assert.equal(http.calls[0].keepalive, false, "a request that can't fit is a request that's guaranteed to be dropped");
+  assert.equal(http.calls.length, 2);
+  assert.equal(http.calls[1].keepalive, false, "a request that can't fit is a request that's guaranteed to be dropped");
 });
 
 // ---- what a card does *not* carry ----

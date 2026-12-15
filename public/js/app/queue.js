@@ -352,13 +352,6 @@ export async function clearStoredQueue({ signal } = {}) {
 
 // ---- When the writes happen ----
 
-// How long a size report waits. A profile's sizes land a hundred at a time, and one report per quiet
-// gap says the same thing as one report per clip.
-const SIZE_DEBOUNCE_MS = 400;
-// …but never longer than this. A link walk on a big profile feeds the size pump for minutes, and a
-// debounce alone would sit out the whole thing and persist nothing until it ended — so a reload
-// mid-pass would re-pay for every size so far. This puts a floor under how much work a reload costs.
-const SIZE_MAX_WAIT_MS = 5_000;
 // A write the server hasn't accepted is tried again a few times, then given up on and reported. A
 // server that's refusing the body will keep refusing it, and hammering it doesn't help anybody.
 const WRITE_MAX_ATTEMPTS = 3;
@@ -366,15 +359,12 @@ const WRITE_RETRY_MS = 400;
 /** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
 export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
-/** One size record for a clip. `probed` with size 0 means "asked, and there's no answer", which is worth storing. */
-export const sizeUpdate = (clip) => ({ link: clip.link ?? "", size: clip.sizeBytes || 0, probed: clip.sizeProbed === true });
-
 /**
  * The write scheduler for the grid the page is showing.
  *
- * It owns three things the page can't do without: the queue of membership changes the server hasn't
+ * It owns two things the page can't do without: the queue of membership changes the server hasn't
  * accepted yet (retried in order, so a later remove can't overtake an earlier add and bring the clip
- * back), the batched size report, and the retry-and-report behaviour when a write is refused.
+ * back), and the retry-and-report behaviour when a write is refused.
  *
  * Collaborators come in as arguments so this can be driven from a test with no page:
  *   `announce`     — tell sibling tabs the grid changed (the tab bridge's `announceQueue`)
@@ -406,12 +396,6 @@ export function createQueueSync({
   let draining = null;
   /** Failed drains in a row, so a refusing server isn't hammered. */
   let attempts = 0;
-
-  /** Sizes this page has learned that the server doesn't have, as `link -> update`. */
-  const sizes = new Map();
-  let sizeTimer = null;
-  /** When the current run of sizes started waiting. 0 means nothing is. */
-  let sizesSince = 0;
 
   const describe = (reason) =>
     reason === "unreachable"
@@ -603,57 +587,6 @@ export function createQueueSync({
     return !owed.some((op) => op.op === "clearDone");
   }
 
-  function armSizes() {
-    if (sizeTimer !== null || !sizes.size) return;
-    const now = Date.now();
-    sizesSince ||= now;
-    // A size that arrives while an old report is still waiting normally just resets the clock. Once the
-    // wait has outlived SIZE_MAX_WAIT_MS it doesn't: it goes now, so a long stream of sizes is written
-    // as a stream of reports rather than one at the very end.
-    const overdue = now - sizesSince >= SIZE_MAX_WAIT_MS;
-    sizeTimer = setTimeout(() => {
-      sizeTimer = null;
-      sizesSince = 0;
-      void flushSizes();
-    }, overdue ? 0 : SIZE_DEBOUNCE_MS);
-  }
-
-  /**
-   * Queues the sizes of these clips for the next report.
-   *
-   * Unlike a membership change, a size is worth batching: a thousand clips sized over a minute is a
-   * handful of reports rather than a thousand, and a report that hasn't landed yet costs nothing to
-   * repeat — the server ignores a size for a clip it doesn't have, and re-writing one it does is a
-   * no-op.
-   */
-  function reportSizes(clips) {
-    for (const clip of clips) {
-      const update = sizeUpdate(clip);
-      if (!update.link || (!update.probed && !update.size)) continue;
-      sizes.set(update.link, update);
-    }
-    armSizes();
-  }
-
-  async function flushSizes() {
-    if (!sizes.size) return;
-    const updates = [...sizes.values()];
-    sizes.clear();
-    const answer = await sendOp({ op: "sizes", updates });
-    if (!answer.ok) {
-      // Put them back so the next report carries them, but bound the retries like everything else:
-      // a size the server never got is the cheapest thing to lose, since re-probing costs a round trip
-      // rather than a clip page.
-      for (const update of updates) if (!sizes.has(update.link)) sizes.set(update.link, update);
-      if (++attempts < WRITE_MAX_ATTEMPTS) armSizes();
-      else {
-        sizes.clear();
-        attempts = 0;
-        setStatus(describe(answer.reason));
-      }
-    }
-  }
-
   /**
    * Writes now whatever is waiting, otherwise does nothing.
    *
@@ -661,13 +594,7 @@ export function createQueueSync({
    * made seconds before pressing Download would otherwise never reach the server.
    */
   async function flushPending() {
-    if (sizeTimer !== null) {
-      clearTimeout(sizeTimer);
-      sizeTimer = null;
-      sizesSince = 0;
-    }
     await drainNow();
-    await flushSizes();
   }
 
   /** Forgets everything waiting. Called by "Clear queue", so a queued add can't resurrect it. */
@@ -676,13 +603,7 @@ export function createQueueSync({
       clearTimeout(owedTimer);
       owedTimer = null;
     }
-    if (sizeTimer !== null) {
-      clearTimeout(sizeTimer);
-      sizeTimer = null;
-    }
     owed = [];
-    sizes.clear();
-    sizesSince = 0;
     attempts = 0;
   }
 
@@ -694,32 +615,21 @@ export function createQueueSync({
    * the reason the page never had a big write to worry about here: an operation is a handful of clips,
    * so the last half-second of work is cheap enough to survive on its own.
    *
-   * Everything still owed goes out in order, then the sizes. `keepalive: "auto"` asks for the flag on
-   * any body that fits and leaves it off on one that doesn't, because a request that can't fit is a
-   * request that's guaranteed to be dropped.
+   * `keepalive: "auto"` asks for the flag on any body that fits and leaves it off on one that doesn't,
+   * because a request that can't fit is a request that's guaranteed to be dropped.
    */
   async function flushOnLeave() {
     if (owedTimer !== null) {
       clearTimeout(owedTimer);
       owedTimer = null;
     }
-    if (sizeTimer !== null) {
-      clearTimeout(sizeTimer);
-      sizeTimer = null;
-      sizesSince = 0;
-    }
     // Everything owed goes out again, including the operation a drain may have on the wire right
     // now: that one was sent without `keepalive`, so the browser is free to drop it mid-unload, and
-    // every operation here is idempotent — an add dedupes, a remove of a gone clip is a no-op, a
-    // tick or a size written twice is the same grid.
+    // every operation here is idempotent — an add dedupes, a remove of a gone clip is a no-op, and a
+    // tick written twice is the same grid.
     const leaving = [...owed];
     owed = [];
     for (const op of leaving) await sendOp(op, { keepalive: "auto" });
-
-    if (!sizes.size) return;
-    const updates = [...sizes.values()];
-    sizes.clear();
-    await sendOp({ op: "sizes", updates }, { keepalive: "auto" });
   }
 
   return {
@@ -729,7 +639,6 @@ export function createQueueSync({
     downloadAgain,
     clearDone,
     persistSelection,
-    reportSizes,
     flushPending,
     flushOnLeave,
     stopPending,
