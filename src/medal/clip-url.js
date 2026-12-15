@@ -170,7 +170,7 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  * those cards unavailable and stop asking.
  *
  * Like `realVideoUrl`, a page already being fetched for this clip is joined rather than bought
- * again: the link job and `POST /resolve` walk the same rate-limited page, so a shared page is
+ * again: the link job and a download retry walk the same rate-limited page, so a shared page is
  * one fewer 429 for everyone. The joined answer carries *why* it failed rather than a rejection,
  * so a "Medal refused" is never turned into a "nobody answered" — or the other way round — by
  * whichever caller happened to start the request.

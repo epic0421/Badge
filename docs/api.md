@@ -1,7 +1,7 @@
 # API reference
 
 The server exposes a small HTTP API. The browser page is its only client today, but every endpoint is
-plain JSON — or, for the one-off `/resolve`, ndjson — and easy to drive with `curl`.
+plain JSON and easy to drive with `curl`.
 
 All endpoints are same-origin. Errors are **plain text**, not JSON — the page reads the body of
 any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
@@ -12,7 +12,6 @@ as `{"error":"…"}`.
 | `POST` | `/add` | Any mix of Medal links → starts or joins the fetch (job), answers its snapshot |
 | `GET` | `/add` | One JSON snapshot of the fetch, plus only the events the caller hasn't seen |
 | `DELETE` | `/add` | Stop the fetch by id |
-| `POST` | `/resolve` | Many clip links → video urls (streamed, one-off) |
 | `POST` | `/download` | Selected clips → starts a save (job), answers its snapshot |
 | `GET` | `/download` | One JSON snapshot of a running or finished save job |
 | `DELETE` | `/download` | Stop a save job by id |
@@ -286,45 +285,6 @@ report the outcome keeps polling until a snapshot arrives with `running: false`.
 Stopping a fetch keeps everything already on the grid — the user pressed Cancel, not Delete. "Clear
 queue" is `DELETE /queue`, which stops the fetch *and* drops the clips it had collected, including any
 whose read had finished but hadn't been polled yet.
-
----
-
-## `POST /resolve`
-
-One-off version of the same lookup: it answers a single clip in one request, which is the right shape
-for a retry and the wrong shape for a thousand. The app's own fetch is a job rather than this, because
-a fetch that outlives its tab is the whole point.
-
-```bash
-curl -N -X POST http://localhost:21475/resolve \
-     -H 'content-type: application/json' \
-     -d '{"links": ["https://medal.tv/clips/abc"]}'
-```
-
-Responds `application/x-ndjson`:
-
-```json
-{"link":"https://medal.tv/clips/abc","url":"https://cdn.medal.tv/mediac/…"}
-{"link":"https://medal.tv/clips/def","url":""}
-```
-
-`url` is empty when Medal won't hand the clip over. Lines carry the link they belong to rather
-than an index, because resolution finishes out of order and the caller may be asking for a mix of
-clips it already has and clips it doesn't.
-
-Links are deduped server-side, so the same clip pasted as a share url and an invite url only costs
-one page. Nothing in the app calls this any more — the fetch is a job, and a failed download buys its
-own fresh url on the server rather than asking over HTTP — but it stays as the one-request shape of the
-same lookup, for a script that wants a url for a handful of clips and no job to poll.
-
-| Limit | Value |
-| --- | --- |
-| Links per request | 2,000 (over the limit is a `400`, not a partial answer) |
-| Parallel lookups | 12 |
-
-The parallelism is deliberately lower than the list walks use: every disguised clip costs a full
-clip page against a hard rate limit, and past ~12 the extra workers mostly earn 429s and sit out
-the 10-second window they were told to wait for.
 
 ---
 

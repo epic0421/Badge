@@ -38,7 +38,6 @@ async function startServer() {
     handleAdd: notReached,
     handleAddStatus: notReached,
     handleAddCancel: notReached,
-    handleResolve: notReached,
     handleDownload: notReached,
     handleDownloadStatus: notReached,
     handleDownloadCancel: notReached,

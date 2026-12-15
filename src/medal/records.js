@@ -4,11 +4,9 @@
 // record shape, so the field rename into our clip shape lives here — a clip looks the same
 // whichever way it arrived. The awkward case is a clip Medal is pretending is private: its real
 // file costs a whole page to obtain (see ./clip-url.js for why), so it's marked `needsUrl` and
-// left for `resolveLinks` below, or for the link job, rather than paid for during the read.
+// left for the link job rather than paid for during the read.
 
-import { clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
-import { realVideoUrl } from "./clip-url.js";
-import { runPool } from "../utils/concurrency.js";
+import { isStandInUrl } from "../../shared/medal-links.js";
 
 // How many disguised clips to chase at once. Every one of them costs a full clip page (~285 KB),
 // and Medal rate-limits that page hard, so this is deliberately lower than the parallelism the
@@ -49,32 +47,4 @@ export function toClip(item) {
     link: item.contentShareUrl || `https://medal.tv/clips/${encodeURIComponent(item.contentId ?? "")}`,
     ...(disguised ? { needsUrl: true } : {}),
   };
-}
-
-/**
- * Fresh video urls for a list of clip links, calling `onUrl(link, url)` as each one lands
- * (`url` is "" when Medal won't hand it over).
- *
- * This is deliberately not part of a profile fetch. Every one of these costs a full clip page
- * (~285 KB) against a rate limit that allows ~7 a second, so a big profile would spend minutes
- * resolving clips the user may never touch. Asked for on demand instead, a profile read is
- * instant and only the clips that are actually needed pay the cost.
- *
- * It also answers for an ordinary clip whose signed url has gone stale, which is why the browser
- * routes a failed download back through here.
- *
- * `signal` abandons the links nobody is waiting for any more. A clip already in flight is
- * allowed to finish — its page is paid for either way, and the answer is still useful.
- */
-export async function resolveLinks(links, onUrl, { signal = null } = {}) {
-  let nextIndex = 0;
-
-  await runPool(links.length, MAX_PARALLEL_URL_LOOKUPS, async () => {
-    while (!signal?.aborted && nextIndex < links.length) {
-      const link = links[nextIndex++];
-      const url = await realVideoUrl(clipIdFrom(link), { preferRedirect: false });
-      if (signal?.aborted) return;
-      onUrl(link, url);
-    }
-  });
 }

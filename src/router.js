@@ -44,7 +44,6 @@ export function createRoutes({
   handleAdd,
   handleAddStatus,
   handleAddCancel,
-  handleResolve,
   handleDownload,
   handleDownloadStatus,
   handleDownloadCancel,
@@ -71,9 +70,6 @@ export function createRoutes({
   add("POST", "/add", { handler: handleAdd });
   add("GET", "/add", { handler: handleAddStatus });
   add("DELETE", "/add", { handler: handleAddCancel });
-  // One clip link, answered on the spot. Not a job: it's what a failed download asks for to get a
-  // url that hasn't expired, and there's nothing to resume if the tab goes away.
-  add("POST", "/resolve", { handler: handleResolve });
   // A download is a job the server owns, so it's addressed three ways: start it, watch it, stop it.
   add("POST", "/download", { handler: handleDownload });
   add("GET", "/download", { handler: handleDownloadStatus });

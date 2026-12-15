@@ -12,9 +12,8 @@
 //   the dedupe  — a clip being resolved *right now* by two callers is paid for once.
 //
 // The cache can't help the second case: it's only written when a page comes back, so two passes
-// that overlap in time each buy the same page. That overlap is routine — `POST /resolve` and the
-// fetch job ask for the same rate-limited page by design (see ../jobs/add-jobs.js), and a download
-// retry can land on a clip the job is already holding.
+// that overlap in time each buy the same page. That overlap is routine — the fetch job's link walk
+// and a download retry can land on the same rate-limited clip at once (see ../jobs/add-jobs.js).
 //
 // The expiry is not guessed. Every signed url Medal gives carries its own deadline, nested inside
 // an `auth` parameter:
@@ -101,9 +100,8 @@ const videoUrls = createUrlCache();
  *
  * `produce` runs for the first caller and everyone who arrives while it's still running awaits
  * the same promise. It matters because the cache is only written when a page *comes back*: two
- * passes that overlap each pay the full ~285 KB for the same clip, and the overlap is normal —
- * `POST /resolve` and the link job walk the same rate-limited page, and a download retry can
- * land on a clip a walk is mid-way through.
+ * passes that overlap each pay the full ~285 KB for the same clip, and the overlap is normal — a
+ * download retry can land on a clip the link job's walk is mid-way through.
  *
  * The entry is dropped the moment the resolution settles, so a later caller gets a fresh attempt
  * rather than a stale answer: a failure must not be remembered, and a success is already in the
