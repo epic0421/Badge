@@ -93,14 +93,19 @@
   /* Rows: checkbox, thumbnail, text, remove. Only the Size and State columns fold into the text
      block — the thumbnail and the game/uploader/date line stay, because a phone that shows nothing
      but a wall of titles gives you nothing to tell two clips apart. The thumb shrinks to 56px so the
-     title still gets ~200px of the 342px row. */
+     title still gets room in a 342px row.
+
+     The thumbnail column is 4rem for a 56px thumb, not 56px: the extra 8px is the air between the
+     thumb and the title, the same air the desktop's 84px column gives its 76px thumb. Cut the column
+     to the thumb's own width and the thumb overflows into the cell's right padding, so the phone's
+     thumb-to-title gap collapses to the title cell's padding alone — visibly tighter than desktop. */
   .list-head,
-  .row { --columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
+  .row { --columns: 2.5rem 4rem minmax(0, 1fr) auto; }
   /* The wide action column is a desktop idea: on a phone the last column is `auto` and the Size and
      State cells are hidden, so the class has to be neutralised rather than merely left alone — it
      carries more selectors than the rule above and would win the grid otherwise. */
   .list-head.actions-wide,
-  .rows.actions-wide .row { --columns: 2.5rem 3.5rem minmax(0, 1fr) auto; }
+  .rows.actions-wide .row { --columns: 2.5rem 4rem minmax(0, 1fr) auto; }
   .list-head .cell-size,
   .list-head .cell-state,
   .row > .cell-size,
