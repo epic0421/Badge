@@ -20,6 +20,7 @@ import { createRenderer } from "./ui/render.js";
 import { createSettingsDrawer } from "./ui/settings-drawer.js";
 import { initFilenamePanel, setFilenameLock, markFilenameSaved, templateExample } from "./ui/filename-panel.js";
 import { linkRows } from "../../shared/boot-state.js";
+import { normalizeLinks } from "./lib/links.js";
 import { createBootLocks } from "./app/boot-locks.js";
 
 // `createRenderer` owns the element handles, the row map, the two page counters and the filter. It's
@@ -409,17 +410,21 @@ function syncFetchButton(addRunning = bootLocks.effective(store.all()).addRunnin
 }
 
 /**
- * Trims the whitespace around the paste, and the server's copy of it with it.
+ * Tidies the paste, and the server's copy of it with it: the whitespace around it, and the share cruft
+ * off each Medal link.
  *
- * Only the outside: the lines themselves keep the order they were typed in, and nothing inside the
- * paste is touched. A paste pulled out of a chat log or a spreadsheet usually arrives with a blank
- * line or two at each end, and those blank lines are what the box then shows as empty rows.
+ * Runs only when "Add to queue" is pressed, never as the user types — a caret must not move or a
+ * character vanish mid-edit. The lines keep the order they were typed in and nothing is dropped; each
+ * Medal link just loses its `?query`/`#fragment`, so the box ends up showing the same link the queue
+ * card holds (the server canonicalizes before it fetches, so the card never carried the cruft anyway).
+ * A paste pulled out of a chat log also arrives with blank lines at each end, and those are what the
+ * box then shows as empty rows, so the outside is trimmed too.
  *
  * The write goes through the draft so the server's copy matches the box. Setting `value` on its own
- * would leave the two disagreeing, and the next reload would put the blank lines back.
+ * would leave the two disagreeing, and the next reload would put the cruft back.
  */
-function trimLinksBox() {
-  const text = linksBox.value.trim();
+function tidyLinksBox() {
+  const text = normalizeLinks(linksBox.value);
   if (text === linksBox.value) return;
   void draft.setText(text);
   autoGrowLinks();
@@ -604,8 +609,8 @@ async function removeFailed() {
 // ---- Page setup ----
 
 addButton.onclick = () => {
-  // Trimmed before the links are read, so the box, the draft and the job all see the same paste.
-  trimLinksBox();
+  // Tidied before the links are read, so the box, the draft and the job all see the same paste.
+  tidyLinksBox();
   fetchFlow.onFetchClicked();
 };
 downloadButton.onclick = save.onSaveClicked;

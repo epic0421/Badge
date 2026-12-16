@@ -1,24 +1,52 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 
+import { normalizeLinks } from "../../public/js/lib/links.js";
 import { findChrome, openBrowser } from "../helpers/browser.mjs";
 import { startServer } from "../helpers/server.mjs";
 
 // What "Add to queue" does to the box itself.
 //
-// A paste pulled out of a chat log or a spreadsheet usually arrives with blank lines at each end, and
-// those are what the box then shows as empty rows. Pressing Add trims the outside of the paste — the
-// lines themselves keep the order they were typed in, and nothing inside the paste is touched.
+// Pressing Add tidies the paste: it trims the blank lines a paste pulled out of a chat log arrives
+// with, and it takes the share cruft (`?invite=…`, `?utm_source=…`, a `#t=`) off each Medal link. The
+// lines keep the order they were typed in and nothing is dropped — a link is tidied, never removed.
+// Tidying the links matters because the queue card is stored without them (the server canonicalizes
+// before it fetches), so a box that kept the cruft showed a different link than the queue did.
 //
-// The trim has to reach the server's copy too, or the two disagree and the next reload puts the blank
-// lines back. That's the part a unit test of the box can't see, so this drives the real page against
-// the real server with a fake Medal.
+// None of it happens as the user types — only on the button — so a caret never moves mid-edit. And it
+// has to reach the server's copy too, or the two disagree and the next reload puts the cruft back.
+// That round trip is what a unit test of the pure helper can't see, so the browser cases below drive
+// the real page against the real server with a fake Medal.
 //
-// A machine with no browser skips the file rather than failing it.
+// A machine with no browser skips the browser cases rather than failing them; the helper's own rules
+// are checked in bare Node regardless.
 
 const NO_BROWSER = findChrome() ? false : "no Chrome binary on this machine";
 
 const clipLink = (i) => `https://medal.tv/clips/1aaaaaaaaaaaaa${i}`;
+
+test("normalizeLinks takes the query and fragment off each Medal link", () => {
+  assert.equal(normalizeLinks("https://medal.tv/clips/abc?invite=cr-MSxpN2ks"), "https://medal.tv/clips/abc");
+  assert.equal(normalizeLinks("https://medal.tv/games/rl/clips/abc?utm_source=share#t=10"), "https://medal.tv/games/rl/clips/abc");
+  assert.equal(normalizeLinks("https://medal.tv/u/exampleuser?x=1"), "https://medal.tv/u/exampleuser");
+});
+
+test("normalizeLinks keeps the path, the order and the blank lines inside the paste", () => {
+  // The path is the clip's identity, so it survives exactly as typed; only the query and fragment go.
+  assert.equal(normalizeLinks("  https://medal.tv/clips/a\n\nhttps://medal.tv/clips/b?x=1  "), "https://medal.tv/clips/a\n\nhttps://medal.tv/clips/b");
+});
+
+test("normalizeLinks leaves a line that isn't a Medal link alone", () => {
+  // A half-typed or mistyped line must survive a Fetch press untouched, cruft and all.
+  assert.equal(normalizeLinks("medal\nhttps://notmedal.tv/clips/x?y=1"), "medal\nhttps://notmedal.tv/clips/x?y=1");
+  // The bare form is tidied but not rewritten into a scheme it didn't have.
+  assert.equal(normalizeLinks("medal.tv/clips/x?invite=y"), "medal.tv/clips/x");
+});
+
+test("normalizeLinks is a no-op on a paste that's already tidy", () => {
+  const tidy = `${clipLink(0)}\n${clipLink(1)}`;
+  assert.equal(normalizeLinks(tidy), tidy);
+});
 
 let server;
 let browser;
@@ -98,4 +126,26 @@ test("a box that's already trimmed is left exactly as it is", { skip: NO_BROWSER
 
   assert.equal(await page.prop("#links", "value"), pasted, "nothing to trim, nothing changed");
   await waitForDraft(pasted);
+});
+
+test("Add to queue takes the ?invite cruft off the link, in the box, on the server and in the queue", { skip: NO_BROWSER }, async () => {
+  await fetch(`${origin}/queue`, { method: "DELETE" });
+  // The shape Medal's own share button produces: a /games/<game>/clips/<id> path with an invite query.
+  const pasted = "https://medal.tv/games/fakegame/clips/1aaaaaaaaaaaaa6?invite=cr-MSxpN2ksMTEyMDM2NDE3MA";
+  await typeLinks(pasted);
+  await page.click("#add-button");
+
+  // Only the query comes off; the path is the clip's identity and stays exactly as typed.
+  const stripped = "https://medal.tv/games/fakegame/clips/1aaaaaaaaaaaaa6";
+  assert.equal(await page.prop("#links", "value"), stripped, "the box loses the invite");
+  await waitForDraft(stripped);
+
+  for (let i = 0; i < 100; i += 1) {
+    const { clips } = await (await fetch(`${origin}/queue`)).json();
+    if (clips.length === 1) {
+      assert.equal(clips[0].link, stripped, "and the queue card carries the same stripped link");
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 });
