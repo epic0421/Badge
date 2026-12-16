@@ -64,7 +64,8 @@ const bootLocks = createBootLocks({ elements, filenameLock: setFilenameLock });
 bootLocks.apply();
 
 // The drawer's own elements, not the renderer's: nothing in ui/render.js draws inside the dialog.
-const settingsDrawer = createSettingsDrawer({
+// Nothing holds the result — the call is the setup, and it wires the drawer's own handlers.
+createSettingsDrawer({
   drawer: document.getElementById("settings-drawer"),
   backdrop: document.getElementById("drawer-backdrop"),
   closeButton: document.getElementById("drawer-close"),
