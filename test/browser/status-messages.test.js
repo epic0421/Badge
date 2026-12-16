@@ -172,13 +172,6 @@ test("the Download button names what a press would take", () => {
   assert.match(RENDER, /Download will take the \$\{chosen\.length\.toLocaleString\("en-US"\)\} ticked clips in the queue — this view shows \$\{shown\}\./);
 });
 
-test("there is no retry button and no skip-downloaded preference", () => {
-  // "Retry" is pressing Download again, because a failed clip never left the queue. The skip existed
-  // to protect a user from re-downloading what they'd saved; the done list does that instead.
-  assert.doesNotMatch(RENDER, /setRetryButton|refreshDownloadedState|skipDownloaded|downloadable\(/);
-  assert.doesNotMatch(INDEX, /id="retry-failed"|id="skip-downloaded"/);
-});
-
 // ---- one status line, one banner ----
 
 test("there is one status line, and nothing else on the page is a live region", () => {

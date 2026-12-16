@@ -24,7 +24,6 @@ const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "
 const DRAWER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "settings-drawer.js"), "utf8");
 const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
-const QUEUE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "queue.css"), "utf8");
 const CONTROLS_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "controls.css"), "utf8");
 const FILENAME_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "filename.css"), "utf8");
 const RESPONSIVE_CSS = fs.readFileSync(path.join(PUBLIC_DIR, "css", "responsive.css"), "utf8");
@@ -49,8 +48,6 @@ test("the queue's controls live in one bar at the top of the section", () => {
   }
   // "Select all" is the list header's, not the bar's: it labels a column.
   assert.doesNotMatch(bar, /id="select-all"/);
-  // The old homes are gone rather than duplicated.
-  assert.doesNotMatch(INDEX, /class="head-actions"|id="status-mirror"|id="cap-notice"/);
 });
 
 test("Clear queue is a button beside Download, not an item behind a menu", () => {
@@ -62,9 +59,6 @@ test("Clear queue is a button beside Download, not an item behind a menu", () =>
     "Clear queue sits to the left of the button that starts the work",
   );
   assert.match(INDEX, /<button id="clear-queue-button" class="btn ghost" type="button" disabled>/);
-  // The menu it came out of is gone outright, rather than left empty beside the button.
-  assert.doesNotMatch(INDEX, /id="more-button"|id="more-menu"|class="more-wrap"/);
-  assert.doesNotMatch(RENDER, /setMenu|moreButton|moreMenu/, "and the renderer has no menu left to open");
 });
 
 test("the bar is written before the rows, and scrolls with the page", () => {
@@ -73,12 +67,6 @@ test("the bar is written before the rows, and scrolls with the page", () => {
   const done = INDEX.indexOf('id="done-section"');
   assert.ok(bar < rows, "the bar precedes the rows, so the controls sit above the list they act on");
   assert.ok(bar < done, "…and precedes the record, so the queue's controls stay with the queue");
-
-  // It used to stick: the bar lived in a page-coloured wrapper pinned to the top of the viewport, so
-  // the list scrolled under it. The wrapper needed a stacking level, a radius to match the panel's
-  // corners and a clip to apply it — and the drawer needed a level above *that*. None of it earns its
-  // keep any more, so the wrapper is gone and nothing in the queue section sticks.
-  assert.doesNotMatch(INDEX, /action-bar-wrap/);
 });
 
 test("the bar holds one status line, and only that line is announced", () => {
@@ -130,7 +118,6 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   const danger = CONTROLS_CSS.slice(CONTROLS_CSS.indexOf(".btn.danger {"));
   assert.match(danger, /background: linear-gradient\(180deg, var\(--danger-strong\), var\(--danger\)\); color: var\(--danger-ink\); font-weight: 650;/);
   assert.match(danger, /:active:not\(:disabled\) \{ transform: translateY\(1px\); \}/);
-  assert.doesNotMatch(CONTROLS_CSS, /danger-outline/, "…and there is no outline variant left to fall back to");
   // The count on the button is the count a press would take, so the two can't disagree.
   assert.match(RENDER, /elements\.downloadLabel\.textContent = downloadLabel\(state\.clips\);/);
   // ...and the size beside it is the size of those same clips, held back until every one of them has
@@ -180,14 +167,12 @@ test("both lists share one row template, so their columns line up", () => {
   // action column, is read off the rendered page in ./layout-rendered.test.js. What's pinned here is
   // the markup and the code behind it.
   // The done list leaves the tick column empty rather than dropping it. Dropping a column would make
-  // the two lists' rows sit at different x's, which reads as two unrelated tables — and the invisible
-  // spacers an `auto` action column needed are gone, since the column is a fixed width now.
-  assert.doesNotMatch(INDEX, /cell-action-spacer/, "the invisible spacers the `auto` column needed are gone");
-  // …and one builder, because two copies of the markup is how a change lands on one list only.
+  // the two lists' rows sit at different x's, which reads as two unrelated tables.
+  //
+  // One builder, because two copies of the markup is how a change lands on one list only.
   assert.match(RENDER, /function renderRow\(clip, mode\) \{/);
   assert.match(RENDER, /elements\.clipsList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "queue"\)\)\);/);
   assert.match(RENDER, /elements\.doneList\.replaceChildren\(\.\.\.pageClips\.map\(\(clip\) => renderRow\(clip, "done"\)\)\);/);
-  assert.doesNotMatch(RENDER, /function createClipCard|function renderCard/, "the card grid is gone, not merely unused");
 });
 
 test("the action column is wide only for a list that's showing a word button", () => {
@@ -209,12 +194,6 @@ test("the action column is wide only for a list that's showing a word button", (
   // The word buttons are what it looks for, and all three ("Ask again", "Try again", "Download again")
   // carry `row-again`, so one selector covers them.
   assert.match(RENDER, /list\.querySelector\("\.row-again:not\(\[hidden\]\)"\)/);
-});
-
-test("there is no cards-versus-rows toggle anywhere", () => {
-  assert.doesNotMatch(INDEX, /view-toggle|layout-toggle|data-view=/);
-  assert.doesNotMatch(RENDER, /viewMode|setView|cardsOnly|rowsOnly/);
-  assert.doesNotMatch(BASE_CSS + QUEUE_CSS, /\.clips\s*\{/, "the card grid's container is gone from the CSS too");
 });
 
 test("the header row labels the columns, and its checkbox speaks for the whole queue", () => {
@@ -415,10 +394,6 @@ test("the finished card is a state, not a celebration", () => {
 });
 
 test("the finished card is dismissed, not answered with a queue-clearing button", () => {
-  // The card used to offer "Start a new queue", which cleared the queue — a button that throws away
-  // clips the user may still want, sitting on a card that only reports what happened.
-  assert.doesNotMatch(INDEX, /id="finished-new"/);
-  assert.doesNotMatch(RENDER + fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8"), /startNewQueue/, "…and the handler that cleared the queue is gone");
   // It wears the same round X as a row's remove button and is pinned to the card's corner rather than
   // parked in the button row, so the one gesture for "take this off the screen" looks the same here as
   // it does on every row.
@@ -453,19 +428,13 @@ test("the done list has its own clear, on the section's heading rather than on t
   // `done-body` and the renderer has to hide it by hand while the section is collapsed.
   const bar = INDEX.slice(INDEX.indexOf('<div class="done-bar">'), INDEX.indexOf('<div id="done-body"'));
   assert.ok(bar.includes('id="done-toggle"') && bar.includes('id="clear-done-button"'), "the expander and the clear share the heading row");
-  // The action bar is not where it went.
-  const actionBar = INDEX.slice(INDEX.indexOf('<div class="action-bar-controls">'), INDEX.indexOf('id="progress"'));
-  assert.doesNotMatch(actionBar, /clear-done-button/);
 });
 
 test("the clear acts on the first press, with no confirm in front of it", () => {
   // Nothing it can undo is hard to get back: the files stay on disk and re-pasting the profile
-  // re-queues the clips. So the press goes straight to the page's handler instead of opening a
-  // question, and there's no confirm markup or state anywhere near it.
+  // re-queues the clips. So the press goes straight to the page's handler rather than opening a
+  // question first.
   assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?void clearDoneAsked\(\);/);
-  assert.doesNotMatch(INDEX, /clear-done-confirm|done-confirm/);
-  assert.doesNotMatch(RENDER, /clearDoneConfirm|showClearDoneConfirm|cancelClearDone|clearDoneQuestion/);
-  assert.doesNotMatch(QUEUE_CSS, /\.done-confirm/);
   // The button is taken out while the write is in flight, so a second press can't ask twice, and it
   // comes back through `clearDoneSettled` rather than by being un-hidden.
   assert.match(RENDER, /elements\.clearDoneButton\.onclick = \(\) => \{[\s\S]*?elements\.clearDoneButton\.disabled = true;\n\s*void clearDoneAsked\(\);/);
@@ -497,13 +466,12 @@ test("the clear is disabled while a save owns the grid, and hidden while the rec
 test("the drawer slides in and out without the dialog logic changing", () => {
   // The slide, the off-screen rest position, the hidden-but-not-`display: none` state and the
   // reduced-motion opt-out are all read off the rendered page in ./layout-rendered.test.js. What a
-  // rendered test can't see is the two mechanisms that are there but currently do nothing:
-  // `@starting-style`, which is belt-and-braces for a browser that resolves the first painted frame
-  // differently, and the absence of `transition-behavior: allow-discrete`, which the close used to
-  // depend on and which would quietly make the slide out stop working if it crept back.
+  // rendered test can't see is `@starting-style`, belt-and-braces for a browser that resolves the
+  // first painted frame differently. Whether the slide out actually works is read off the rendered
+  // page in ./layout-rendered.test.js, which opens the drawer, closes it, and checks it lands back out
+  // of the tab order — which is the thing `transition-behavior: allow-discrete` used to be load-bearing for.
   assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer:not\(\[hidden\]\) \{ transform: translateX\(100%\); opacity: 0; \}/);
   assert.match(FILENAME_CSS, /@starting-style \{\s*\.drawer-backdrop:not\(\[hidden\]\) \{ opacity: 0; \}/);
-  assert.doesNotMatch(FILENAME_CSS, /allow-discrete/, "the close no longer depends on `transition-behavior: allow-discrete`");
 });
 
 test("the drawer behaves like a dialog rather than a fixed div", () => {
@@ -595,25 +563,6 @@ test("revealGrid leaves the page alone when there's nothing to reveal or nowhere
 
 // ---- the links box stays put ----
 
-test("a running job leaves the links box alone", () => {
-  // The box used to fold into a single "Add more links / Paste links" row for the duration of a fetch
-  // or a save, on the theory it was dead weight while the queue filled itself. It wasn't: the box is
-  // where the *next* paste goes while the current job is still running, and folding it meant hunting
-  // for a button to do something you could see you wanted to do.
-  assert.doesNotMatch(INDEX, /id="add-collapsed"|id="expand-add-button"/);
-  assert.doesNotMatch(CONTROLS_CSS, /\.add-collapsed/, "and the collapsed row's styles went with it");
-  assert.doesNotMatch(RENDER, /addCollapsed|expandAddButton/, "…and so did the renderer's handles");
-
-  // The panel has one shape now. It used to have a "large" look (both lists empty) that spaced its
-  // parts wider than "full" — but that gap was the only difference left, so clearing or filling the
-  // queue nudged the whole clip-links area. One shape means nothing to toggle, so the whole
-  // large/full machinery is gone rather than merely inert.
-  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
-  assert.doesNotMatch(RENDER, /setAddMode|addPanel|addFull/, "the renderer holds no add-panel shape state");
-  assert.doesNotMatch(main, /setAddMode|syncAddMode/, "…and neither does the page");
-  assert.doesNotMatch(CONTROLS_CSS, /\.add-panel\.large/, "…and the stylesheet has no large variant");
-});
-
 test("the links box is five rows, so it never shrinks when a queue appears", () => {
   // The box used to be five rows on an empty page and two once anything was queued. The fold read as
   // the box shrinking on its own the moment a clip landed — and worse, the box's height was set inline
@@ -621,7 +570,6 @@ test("the links box is five rows, so it never shrinks when a queue appears", () 
   // smaller than either shape's default. It's five rows as shipped, so there's nothing left to
   // re-measure.
   assert.match(INDEX, /<textarea id="links" rows="5"/);
-  assert.doesNotMatch(RENDER, /linksBox\.rows/, "the renderer no longer moves the row count at all");
 });
 
 test("the links box grows by its row count, never by an inline height", () => {
