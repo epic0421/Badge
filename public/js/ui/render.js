@@ -442,7 +442,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       const again = makeElement("button", "btn-plain row-again", "Download again");
       again.type = "button";
       again.disabled = busy;
-      again.title = "Put this clip back in the queue, so the next Download press takes it";
       again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
       again.onclick = () => doneAction("download-again", clip);
       actions.append(again);
@@ -453,7 +452,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     retryLink.type = "button";
     retryLink.disabled = busy;
     retryLink.hidden = true;
-    retryLink.title = "Ask Medal for this clip's link again, without waiting for the day to pass";
     retryLink.setAttribute("aria-label", `Ask for ${clip.title || "this clip"}'s link again`);
     retryLink.onclick = () => askAgain(clip);
     actions.append(retryLink);
@@ -465,7 +463,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     retryDownloadBtn.type = "button";
     retryDownloadBtn.disabled = busy;
     retryDownloadBtn.hidden = true;
-    retryDownloadBtn.title = "Put this clip back through the downloader, on its own";
     retryDownloadBtn.setAttribute("aria-label", `Try downloading ${clip.title || "this clip"} again`);
     retryDownloadBtn.onclick = () => retryDownload(clip);
     actions.append(retryDownloadBtn);
@@ -477,7 +474,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       "aria-label",
       mode === "done" ? `Remove ${clip.title || "this clip"} from the done list` : `Remove ${clip.title || "this clip"} from the queue`,
     );
-    remove.title = mode === "done" ? "Take this clip off the list. The file stays on disk." : "Take this clip off the queue.";
     remove.onclick = () => {
       if (mode === "queue") {
         state.clips = state.clips.filter((other) => other !== clip);
@@ -753,9 +749,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    *
    * A disabled control is a mystery when the screen never states the reason: "Clear queue" going grey
    * beside a live "Cancel fetch" reads as a broken button, not as a queue that's still being written.
-   * `title` is what a hover or a long-press shows, and `aria-description` is what a screen reader
-   * announces after the label — a disabled button is skipped by tab, so the tooltip alone never reaches
-   * someone using a keyboard. Cleared whenever nothing is running.
+   * The reason goes on `aria-description`, which a screen reader announces after the label — a disabled
+   * button is skipped by tab, so it has to be spoken to be heard at all. Cleared whenever nothing is
+   * running.
    */
   function explainBarLocks() {
     const why = fetching ? "Stop the fetch first" : busy ? "Stop the download first" : "";
@@ -763,10 +759,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // by a fetch, so a blanket sentence would have it claiming it's stuck on a job that isn't.
     for (const button of [elements.clearQueueButton, elements.selectAll, elements.clearDoneButton]) {
       if (why && button.disabled) {
-        button.setAttribute("title", why);
         button.setAttribute("aria-description", why);
       } else {
-        button.removeAttribute("title");
         button.removeAttribute("aria-description");
       }
     }

@@ -144,7 +144,6 @@ function moveButton(direction, part, disabled) {
   button.disabled = locked || disabled;
   button.append(arrow(direction));
   button.setAttribute("aria-label", `Move ${PARTS[part].label} ${direction}`);
-  button.title = `Move ${PARTS[part].label} ${direction}`;
   button.onclick = () => {
     const { order } = settings.get();
     const index = order.indexOf(part);
