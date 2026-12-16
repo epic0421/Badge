@@ -17,11 +17,12 @@ npm-debug.log*
 # otherwise bake it in.
 docker/
 
-# None of these are read at runtime: the app has no build step, so the editor's type-checking config
-# and the project's prose and tests have nothing to do in the image.
+# None of these are read at runtime: the app has no build step, so the editor's type-checking config,
+# the CI-only lockfile, and the project's prose and tests have nothing to do in the image.
 README.md
 docs
 jsconfig.json
+package-lock.json
 test
 *.log
 .DS_Store

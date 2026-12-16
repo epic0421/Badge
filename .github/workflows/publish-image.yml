@@ -48,18 +48,31 @@ jobs:
         with:
           node-version: 26
 
-      # No dependencies to install — package.json has none — so this is just the test script.
+      # The app's own tests run before anything is installed, so a test that reached for a package
+      # would fail here rather than pass against a node_modules the shipped image never has. This is
+      # the proof that the app is dependency-free: nothing is installed yet, and it still runs.
       - run: node --test test/
 
-      # Type checking is opt-in per file (`// @ts-check`) and configured by jsconfig.json. It is not
-      # part of the app — the image ships no dependencies and no build step — so TypeScript lives here
-      # in CI only: `--no-save` keeps package.json clean (no lockfile, no dependency), node_modules is
-      # gitignored, and the versions are pinned so the check is reproducible. @types/node is needed
-      # because the server files opt in and use Node APIs.
+      # The two checks below are CI-only tooling, not part of the app — the image ships no dependencies
+      # and no build step, and docker/Dockerfile.dockerignore keeps node_modules out of it. They are
+      # pinned in package.json devDependencies and installed from the committed lockfile, so each runs
+      # on the exact version it was written against. `npm ci` rather than `npm install` so the lockfile
+      # is the source of truth: a package.json that drifts from it fails the job instead of silently
+      # resolving a new version.
+      - run: npm ci
+
+      # Type checking is opt-in per file (`// @ts-check`) and configured by jsconfig.json. @types/node
+      # is needed because the server files opt in and use Node APIs. `--noUnusedLocals` and
+      # `--noUnusedParameters` fail on dead local variables and parameters — the half of "dead code"
+      # that knip can't see, since knip reports files and exports, not locals.
       - name: Type check
-        run: |
-          npm install --no-save typescript@5.9.3 @types/node@26.6.12
-          npx --no-install tsc --project jsconfig.json
+        run: npx --no-install tsc --project jsconfig.json --noUnusedLocals --noUnusedParameters
+
+      # Fails on files nothing imports, exports nothing uses, and imports of packages that aren't
+      # declared. Configured by knip.jsonc, which is why the intentional test-only hooks and the
+      # runtime-built badge-*/chip-* classes don't trip it.
+      - name: Check for unused code
+        run: npx --no-install knip
 
   build:
     # A pull request has nothing to publish and no business holding a registry token.

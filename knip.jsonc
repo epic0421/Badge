@@ -1,0 +1,23 @@
+// Dead-code guard, run in CI only (`npm ci && knip`). The app itself has no runtime dependencies and
+// no build step; this is dev tooling, kept out of the shipped image by docker/Dockerfile.dockerignore.
+//
+// What it catches: files nothing imports, exports nothing uses, and imports of packages that aren't
+// declared. Unused local variables are the other half of "dead code" and are caught by the type check
+// (`tsc --noUnusedLocals`), not here — knip reports files and exports, not locals.
+//
+// `ignoreExportsUsedInFile` keeps the guard honest: an export that is used only inside its own module
+// (a shared helper exported for the type check, a constant used as a default parameter) is not dead,
+// so it must not be reported. Without this, a dozen live symbols would cry wolf every run.
+//
+// `entry` is the two roots the code is reached from — the page's module and the test files. `server.js`
+// is not listed because knip already treats `scripts.start` ("node server.js") as an entry.
+//
+// The five test-only hooks (resetAddJobs, activeAddJobCount, clearUrlCache, resetDraft, setLevel) are
+// imported by test files, so they read as used and need no exception. The `badge-*` and `chip-*` CSS
+// classes are built at runtime from state names; knip never inspects CSS, so they can't trip it.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["public/js/main.js", "test/**/*.test.js"],
+  "project": ["src/**/*.js", "shared/**/*.js", "public/js/**/*.js", "test/**/*.js", "test/**/*.mjs"],
+  "ignoreExportsUsedInFile": true
+}
