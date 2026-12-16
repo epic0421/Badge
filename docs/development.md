@@ -107,7 +107,6 @@ src/                     the server
 
   jobs/                  work that runs on the server's clock, not the request's
     job-store.js         the registry and finished-job sweep the jobs share
-    job-queue.js         the cursor, limits and worker pool the fetch's four pumps share
     job-lifecycle.js     the one-way shutdown gate every job module installs
     shutdown.js          stops every kind of job, for the server's shutdown
     add-jobs.js          the whole fetch as one resumable job: a profile read, a clip scrape, a url

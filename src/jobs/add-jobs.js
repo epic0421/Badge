@@ -171,8 +171,9 @@ function fail(job, message) {
 
 // ---- The pumps ----
 //
-// `drainQueue` (./job-queue.js) can't be used here: it returns the moment its queue runs dry, which
-// is wrong for a queue fed by a *different* pump. A pump here has to wait.
+// A pump that found nothing to do must *wait* rather than return, because another pump is about to
+// feed it. That rules out a plain worker loop over a queue, which ends the moment its cursor catches
+// up with the queue's length.
 //
 // So the job isn't simply "out of work" — it might be about to receive some. It closes when, and only
 // when, no worker is running and every cursor has caught up with its queue. `settle` is that check,
@@ -195,8 +196,10 @@ function wake(job) {
 /**
  * Ends a job that has run into one of its limits, naming the limit.
  *
- * Only the first worker to notice gets to say why, exactly as in `stopAtLimit`; unlike it, this also
- * has to wake the parked pumps, which would otherwise sit out the rest of the job's life.
+ * Only the first worker to notice gets to say why: the others are already leaving through the
+ * `job.stopped` check, and letting them overwrite the reason would turn "this walk covered 2 000 of
+ * your 3 000 clips" into "this walk ran out of time". It also has to wake the parked pumps, which
+ * would otherwise sit out the rest of the job's life.
  */
 function stopJob(job, reason) {
   if (job.stopped) return;
