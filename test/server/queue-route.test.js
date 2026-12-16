@@ -352,7 +352,9 @@ test("an unknown or missing op is refused, not treated as a no-op", async () => 
   const server = await startServer();
   try {
     await server.call("POST", "/queue", { op: "add", clips: [card("https://medal.tv/c/1")] });
-    for (const body of [{ op: "replace", clips: [] }, { clips: [card("https://medal.tv/c/2")] }, { op: "" }]) {
+    // `requeue` is an op this API used to have ("Download again" is an `add` now). A page still
+    // sending it is refused here like any other unknown op, rather than getting a silent no-op.
+    for (const body of [{ op: "replace", clips: [] }, { op: "requeue", link: "https://medal.tv/clips/abc" }, { clips: [card("https://medal.tv/c/2")] }, { op: "" }]) {
       const response = await server.call("POST", "/queue", body);
       assert.equal(response.status, 400, `${JSON.stringify(body)} must be refused`);
     }
@@ -447,18 +449,6 @@ test("adding a saved clip copies it onto the queue and leaves its row", async ()
     assert.equal(response.json.clips.length, 1);
     assert.equal(response.json.clips[0].savedAs, "", "the fresh queue card carries no save mark");
     assert.deepEqual(response.json.done.map((c) => c.savedAs), ["abc.mp4"], "the row stays in the record");
-  } finally {
-    await server.close();
-  }
-});
-
-test("requeue is no longer an operation, and is refused", async () => {
-  // The op is gone: "Download again" is an `add`. A page still sending it gets a 400 rather than a
-  // silent no-op, so it knows its write didn't land.
-  const server = await startServer();
-  try {
-    const response = await server.call("POST", "/queue", { op: "requeue", link: "https://medal.tv/clips/abc" });
-    assert.equal(response.status, 400);
   } finally {
     await server.close();
   }

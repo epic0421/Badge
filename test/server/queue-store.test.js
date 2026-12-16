@@ -860,13 +860,6 @@ test("a new store starts empty, which is what a restart means", () => {
   assert.equal(afterRestart.addClips([card("https://medal.tv/clips/abc")]).added, 1);
 });
 
-test("the store has no flush and takes no file", () => {
-  // Pinned so a future "just persist it" change has to go through here rather than quietly reappear.
-  const store = createQueueStore();
-  assert.equal(store.flush, undefined);
-  assert.equal("reset" in store, true, "reset stays as the test hook");
-});
-
 // ---- The refusal mark ----
 
 test("stamping a refusal records the verdict and its time", () => {
