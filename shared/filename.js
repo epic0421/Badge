@@ -14,8 +14,6 @@
 import { MAX_STEM_BYTES, truncateToBytes, utf8Bytes } from "./filename-limit.js";
 import { resolveTimeZone, UTC, zonedParts } from "./timezone.js";
 
-const pad2 = (/** @type {number} */ number) => String(number).padStart(2, "0");
-
 /**
  * Turn a raw value into a safe filename fragment: spaces to hyphens, drop odd characters.
  *
