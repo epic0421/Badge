@@ -386,7 +386,10 @@ test("the phone row keeps its thumbnail and its second line, and folds only size
   // stylesheet and do nothing. The mutation test for this needs the child-combinator form too.
   const thumb = await page.styleOf("#clips .row > .cell-thumb", ["display", "width"]);
   assert.notEqual(thumb.display, "none", "the thumbnail survives: a phone row that's only a title gives nothing to tell two clips apart");
-  assert.equal(thumb.width, "56px");
+  // 4rem, not 56px: the 8px over the thumb's own width is the air between it and the title, the same
+  // air the desktop's 84px column gives its 76px thumb. Cut to 56px the thumb overflows the cell and
+  // the phone's thumb-to-title gap collapses to the title cell's padding alone.
+  assert.equal(thumb.width, "64px");
   // The box inside it narrows too, so a phone row is shorter than a desktop one without losing the
   // thing that tells two clips from the same game apart.
   const thumbBox = await page.styleOf("#clips .thumb-box", ["width", "height"]);
@@ -458,6 +461,34 @@ test("the phone row keeps its thumbnail and its second line, and folds only size
   assert.equal(phoneDrawer.border, "0px", "…with no seam down its edge");
   await page.click("#drawer-close");
   await page.setViewport(DESKTOP.width, DESKTOP.height);
+});
+
+test("the thumbnail-to-title gap is the same at desktop and phone widths", { skip: NO_BROWSER }, async () => {
+  // The air between a row's thumbnail and its title is what makes the two read as separate. It comes
+  // from the thumbnail column's slack over the thumb plus the title cell's left padding, and the phone
+  // used to drop the slack (a 56px column for a 56px thumb) so its gap collapsed to the padding alone
+  // — visibly tighter than desktop. Both widths now keep the same 8px of slack, so the gap matches.
+  await queue();
+
+  const gap = () =>
+    page.evaluate(`
+      const row = document.querySelector("#clips .row");
+      const thumb = row.querySelector(".thumb-box").getBoundingClientRect();
+      const title = row.querySelector(".row-title").getBoundingClientRect();
+      return Math.round((title.left - thumb.right) * 10) / 10;
+    `);
+
+  await page.setViewport(DESKTOP.width, DESKTOP.height);
+  await page.waitForSelector("#clips .row");
+  const desktopGap = await gap();
+
+  await page.setViewport(PHONE.width, PHONE.height);
+  await page.waitForSelector("#clips .row");
+  const phoneGap = await gap();
+
+  await page.setViewport(DESKTOP.width, DESKTOP.height);
+  assert.ok(desktopGap > 8, `desktop leaves real air between the thumb and the title (${desktopGap}px)`);
+  assert.ok(Math.abs(desktopGap - phoneGap) <= 0.2, `the phone's gap (${phoneGap}px) matches desktop's (${desktopGap}px)`);
 });
 
 test("the phone bar stacks, and the heading line keeps its width", { skip: NO_BROWSER }, async () => {
