@@ -53,16 +53,17 @@ const clipIdOf = (href) => href.match(/(?:clips|api\/content)\/([^/?#]+)/)?.[1] 
  * mod the total — so "the finished profile is laid out in the order the read reported" is an
  * assertion rather than a tautology.
  */
-function clipRecord(i, { disguised = false } = {}) {
+function clipRecord(i, { disguised = false, owner = "clip" } = {}) {
+  const id = `${owner}-${i}`;
   return {
-    contentId: `clip-${i}`,
+    contentId: id,
     poster: { displayName: "exampleuser" },
     contentTitle: `Clip ${i}`,
     category: { categoryId: 7, categoryName: "Rocket League" },
     created: Date.UTC(2024, 4, 1) - ((i * 37) % 180) * 60_000,
-    contentUrl: disguised ? "https://medal.tv/static/stand-in.mp4" : videoUrl(`clip-${i}`),
-    thumbnailUrl: `https://cdn.medal.tv/thumbs/clip-${i}.jpg`,
-    contentShareUrl: link(`clip-${i}`),
+    contentUrl: disguised ? "https://medal.tv/static/stand-in.mp4" : videoUrl(id),
+    thumbnailUrl: `https://cdn.medal.tv/thumbs/${id}.jpg`,
+    contentShareUrl: link(id),
     requireLogin: disguised,
   };
 }
@@ -86,9 +87,13 @@ function clipRecord(i, { disguised = false } = {}) {
  *   `feedDelay` — makes a *profile feed* page slow. Unlike `holdFrom`, the wait ignores the abort
  *                 signal, so the page still answers after a Cancel. That's the case a Cancel has to
  *                 survive: a response already on the wire, arriving after the user stopped.
+ *   `profiles`  — `{ name: total }` instead of a single `profile`: several profiles in one job, each
+ *                 with its own id and its own feed, and each clip id prefixed with the profile's name
+ *                 so a case can tell whose block a card belongs to.
  */
 function fakeMedal({
   profile = { total: 0, disguised: 0 },
+  profiles = null,
   holdFrom = Infinity,
   clipUrl = (id) => videoUrl(id),
   pageUrl = (id) => videoUrl(id),
@@ -100,6 +105,13 @@ function fakeMedal({
 } = {}) {
   const original = globalThis.fetch;
   const asked = { profile: [], clips: [], pages: [], cdn: [] };
+  // With several profiles in one job, each gets its own id and its own feed length. Medal hands out
+  // the id from the profile page and then queries by it, so the stub has to remember the pairing.
+  const feeds = profiles ?? { clip: profile.total };
+  const disguisedOf = profiles ? 0 : profile.disguised;
+  const userIds = new Map(Object.keys(feeds).map((name, i) => [`10000${i}`, name]));
+  const nameOf = (userId) => userIds.get(userId) ?? "clip";
+  const userIdFor = (name) => [...userIds].find(([, n]) => n === name)?.[0] ?? "100000";
   let releaseGate;
   const gate = new Promise((resolve) => (releaseGate = resolve));
   let released = false;
@@ -133,7 +145,8 @@ function fakeMedal({
       asked.profile.push(href);
       const status = profileStatus();
       if (status !== 200) return new Response("nope", { status });
-      return new Response('<html>{"profileId":"100000"}</html>', { status: 200 });
+      const name = decodeURIComponent(target.pathname.slice(3));
+      return new Response(`<html>{"profileId":"${userIdFor(name)}"}</html>`, { status: 200 });
     }
     if (target.pathname === "/api/users") {
       return jsonResponse({ auth: { userId: "999", key: "guest-key" } });
@@ -147,9 +160,11 @@ function fakeMedal({
       // already on the wire when the user cancelled, which is the thing the job has to refuse.
       const feedWait = feedDelay(offset);
       if (feedWait) await new Promise((resolve) => setTimeout(resolve, feedWait));
+      const owner = nameOf(target.searchParams.get("userId"));
+      const total = feeds[owner] ?? 0;
       const page = [];
-      for (let i = offset; i < Math.min(offset + PAGE_SIZE, profile.total); i++) {
-        page.push(clipRecord(i, { disguised: i >= profile.total - profile.disguised }));
+      for (let i = offset; i < Math.min(offset + PAGE_SIZE, total); i++) {
+        page.push(clipRecord(i, { owner, disguised: i >= total - disguisedOf }));
       }
       return jsonResponse(page);
     }
@@ -359,6 +374,37 @@ test("a paste keeps the order it was pasted in, even when Medal answers out of o
     await settle(job);
 
     assert.deepEqual(storedIds(), ["aaa", "bbb", "ccc"], "the grid reads in paste order, not in answer order");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("two profiles each get one block, in the order they were listed", async () => {
+  reset();
+  // Both feeds are bigger than a page, so both are re-ordered once their read finishes. That's the
+  // case that used to interleave: the reorder lifts a profile's newest clip to the top of its run, and
+  // if the job's cursor stays on that card the next profile anchors *inside* the block above it.
+  const medal = fakeMedal({ profiles: { alice: 70, bob: 70 } });
+  try {
+    const { job } = startAddJob(["https://medal.tv/u/alice", "https://medal.tv/u/bob"]);
+    await settle(job);
+
+    const owners = queueStore.get().map((card) => card.link.match(/clips\/([a-z]+)-/)?.[1] ?? "");
+    assert.equal(owners.length, 140, "both profiles landed in full");
+    const blocks = owners.filter((owner, i) => owner !== owners[i - 1]);
+    assert.deepEqual(blocks, ["alice", "bob"], "one block each, in the order they were listed");
+    assert.equal(owners.filter((owner) => owner === "alice").length, 70);
+    assert.equal(owners.filter((owner) => owner === "bob").length, 70);
+
+    // Each finished read reorders only its own cards, so the two `order` arrays must not overlap — a
+    // page replays them in the same order and would move the other profile's tiles if they did.
+    const orders = snapshotPayload(job)
+      .events.filter((event) => Array.isArray(event.order))
+      .map((event) => new Set(event.order));
+    assert.equal(orders.length, 2, "both reads reported an order");
+    assert.equal(orders[0].size, 70);
+    assert.equal(orders[1].size, 70);
+    assert.equal([...orders[0]].filter((key) => orders[1].has(key)).length, 0, "the two sets are disjoint");
   } finally {
     medal.restore();
   }
