@@ -45,7 +45,7 @@
   /* The empty-queue examples. On a wide panel each example is a row — the link, then its meaning to the
      right — but the clip link is 42 characters, wider than a phone's box, so the row split the URL across
      two lines and left the label ("one clip") a 33px sliver that wrapped to two more. Below 640px each
-     example stacks: the link on its own line, the meaning under it.
+     example stacks and centres: the link on its own line, the meaning under it, both in the middle.
 
      The box keeps the desktop's 1.25rem side padding — pulling it in to 0.8rem made the text sit almost
      on the dashed line. The example font drops instead to pay for it: the clip URL is 244px at 0.62rem
@@ -53,7 +53,7 @@
      breaking mid-number, which is the exact thing this block exists to stop. Below about 360px it wraps
      regardless, and that's the one place it's allowed to. */
   .empty-examples { align-self: stretch; gap: 0.7rem; }
-  .empty-examples li { flex-direction: column; align-items: flex-start; gap: 0.15rem; }
+  .empty-examples li { flex-direction: column; align-items: center; gap: 0.15rem; }
   .empty-examples code { font-size: 0.62rem; }
 
   /* The file-name line. On a wide panel the sentence, the dot and the "Change in Settings" link
