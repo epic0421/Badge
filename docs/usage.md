@@ -53,9 +53,10 @@ in a second tab, so a refresh doesn't cost you a long paste. Profiles *are* re-r
 their clip lists change.
 
 New clips land on **top** of the queue, so the last thing you fetched is the first thing
-you see. Within one Fetch, each profile you listed gets one unbroken block, in the order you
-listed them, and each block is newest-first — a second profile never interleaves into the first
-one's. Pasted clip links keep the order you pasted them in.
+you see. Within one Fetch, each profile you listed gets one unbroken block, and the **last**
+profile in the box is the block on page 1 — the ones above it in the box follow below, each
+newest-first. A second profile never interleaves into another's. Pasted clip links keep the
+order you pasted them in.
 
 A paste of clip links is looked up on the server, one link at a time, and each clip joins the
 queue the moment it's known — so a long paste doesn't have to be sat through:

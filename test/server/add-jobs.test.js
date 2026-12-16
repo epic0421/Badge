@@ -379,7 +379,7 @@ test("a paste keeps the order it was pasted in, even when Medal answers out of o
   }
 });
 
-test("two profiles each get one block, in the order they were listed", async () => {
+test("two profiles each get one block, the last one listed on top", async () => {
   reset();
   // Both feeds are bigger than a page, so both are re-ordered once their read finishes. That's the
   // case that used to interleave: the reorder lifts a profile's newest clip to the top of its run, and
@@ -392,7 +392,8 @@ test("two profiles each get one block, in the order they were listed", async () 
     const owners = queueStore.get().map((card) => card.link.match(/clips\/([a-z]+)-/)?.[1] ?? "");
     assert.equal(owners.length, 140, "both profiles landed in full");
     const blocks = owners.filter((owner, i) => owner !== owners[i - 1]);
-    assert.deepEqual(blocks, ["alice", "bob"], "one block each, in the order they were listed");
+    // `bob` was the lower line of the paste, so he's read first and his block is the one on page 1.
+    assert.deepEqual(blocks, ["bob", "alice"], "one block each, the last one listed at the top");
     assert.equal(owners.filter((owner) => owner === "alice").length, 70);
     assert.equal(owners.filter((owner) => owner === "bob").length, 70);
 
