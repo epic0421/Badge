@@ -216,7 +216,51 @@ async function runBatch(job) {
     log.error("batch ended early", { job: job.id, error });
   }
 
+  await tidyBatchDir(job, dir);
   finish(job, signal.aborted ? "cancelled" : "done");
+}
+
+/**
+ * Takes away the folders a batch left empty.
+ *
+ * The dated folder is made before the first clip is attempted, because making it is also how a batch
+ * claims its name — so a batch whose clips all failed, or that was cancelled before the first write
+ * landed, would otherwise leave a folder with nothing in it sitting in the downloads folder forever.
+ * The per-uploader subfolders are made the same way, one per clip rather than one per folder, so a
+ * clip that failed after its folder was made leaves the same thing one level down.
+ *
+ * `rmdir` is the whole safety: it refuses a folder that holds anything, so this can only ever remove
+ * a folder the batch wrote nothing into. It can't touch a folder shared with an earlier batch (that
+ * one's name was already taken, so this batch used `<stamp>_1`), and it can't touch a folder holding
+ * a file. A folder that's already gone is the same answer as one that was empty, so both are ignored.
+ *
+ * Nothing waits on this: a folder that survives is untidy, not wrong, and the batch is over either
+ * way.
+ */
+async function tidyBatchDir(job, dir) {
+  // Only the subfolders this batch was going to write into, and only the ones it actually made —
+  // `runTask` makes a folder just before its clip, so a clip that never started made nothing.
+  const subDirs = new Set(job.tasks.map((task) => task.subDir).filter(Boolean));
+  for (const sub of subDirs) {
+    await rmdirIfEmpty(path.join(dir, sub));
+  }
+  if (await rmdirIfEmpty(dir)) {
+    log.info("batch output folder removed, nothing was saved", { job: job.id, dir });
+  }
+}
+
+/** Removes `dir` if it's empty. Returns whether it went. */
+async function rmdirIfEmpty(dir) {
+  try {
+    await fs.promises.rmdir(dir);
+    return true;
+  } catch (error) {
+    // ENOTEMPTY: something is in there, which is the case that matters and the case `rmdir` covers.
+    // ENOENT: someone else already took it. Anything else is a permission or an OS oddity, and worth
+    // a line rather than a shrug — but still not worth failing a finished batch over.
+    if (error?.code !== "ENOTEMPTY" && error?.code !== "ENOENT") log.debug("could not remove empty folder", { dir, error: error?.message });
+    return false;
+  }
 }
 
 /**
@@ -232,9 +276,10 @@ async function runTask(job, task, dir) {
   const progress = makeProgressReporter(job, index, fileName);
   const { signal } = job.controller;
 
-  // The folder is made here, just before the write, so a batch that never reaches a clip never leaves
-  // an empty folder behind — and inside the `try`, so a folder that can't be made fails this clip
-  // rather than the whole batch.
+  // The folder is made here, just before the write, so a clip that never started never makes one —
+  // and inside the `try`, so a folder that can't be made fails this clip rather than the whole batch.
+  // A clip that fails *after* the folder is made does leave it, empty; `tidyBatchDir` clears those,
+  // along with a dated folder the whole batch left empty.
   const clipDir = task.subDir ? path.join(dir, task.subDir) : dir;
 
   track(job, { index, name: clip.title, file: fileName, status: "start" });

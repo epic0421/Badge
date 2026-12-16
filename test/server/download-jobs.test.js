@@ -320,7 +320,7 @@ test("DELETE stops the batch and reports the counts", async () => {
     const final = await finish(server, job);
     assert.equal(final.cancelled, true);
     assert.equal(final.failed, 0, "a clip stopped by a cancel is not a failed clip");
-    assert.ok(!fs.existsSync(batchFile("stopped.mp4")), "a cancelled clip must not land on disk");
+    assert.deepEqual(filesInOutput(), [], "a cancelled clip must not land on disk");
   });
 });
 
@@ -641,5 +641,117 @@ test("a cancelled save leaves the queue where it was", async () => {
     assert.equal(queueStore.get()[0].savedAs, "");
     assert.deepEqual(queueStore.getDone(), []);
     queueStore.reset();
+  });
+});
+
+// ---- the folders a batch leaves behind ----
+
+/** Every folder name directly inside the downloads folder. */
+const dirsIn = () => fs.readdirSync(OUT_DIR, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+
+/** Every file name anywhere under the downloads folder, so a test can ask "did anything land at all?". */
+function filesInOutput(dir = OUT_DIR, found = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) filesInOutput(path.join(dir, entry.name), found);
+    else found.push(entry.name);
+  }
+  return found.sort();
+}
+
+/** Mirrors the server's folder stamp: local wall-clock time, dots between the time parts. */
+function localStamp(date) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}.${p(date.getMinutes())}.${p(date.getSeconds())}`;
+}
+
+/** A CDN that saves every clip except the named ids. */
+const partlyBrokenCdn = (failIds) => async (url, options) => {
+  const href = String(url);
+  if (href.includes("socialVideoUrl")) return new Response("", { status: 200 });
+  if (href.includes("medal.tv/clips/")) return new Response("<html></html>", { status: 200 });
+  if (options?.headers?.range) return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+  if (failIds.some((id) => href.includes(`/${id}.mp4`))) throw new Error("CDN responded 403");
+  return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+};
+
+test("a batch whose every clip failed leaves no folder behind", async () => {
+  await withCdn(brokenCdn(), async (server) => {
+    const { job } = await start(server, [clip({ id: "one", title: "one" }), clip({ id: "two", title: "two" })]);
+    const final = await finish(server, job);
+
+    assert.equal(final.done, 0);
+    assert.equal(final.failed, 2);
+    assert.deepEqual(dirsIn(), [], "the dated folder the batch made for itself is gone again");
+  });
+});
+
+test("a batch cancelled before its first write leaves no folder behind", async () => {
+  const gate = gateCdn();
+  await withCdn(gate.handler, async (server) => {
+    const { job } = await start(server, [clip({ id: "held", title: "held" })]);
+    await pollUntil(server, job, (s) => s.active.length === 1, "the clip to be in flight");
+    await server.del(job);
+    gate.release();
+    await finish(server, job);
+
+    assert.deepEqual(dirsIn(), [], "a folder nothing was ever written into isn't left in the downloads folder");
+  });
+});
+
+test("a batch that saved one clip keeps its folder", async () => {
+  await withCdn(partlyBrokenCdn(["bad"]), async (server) => {
+    const { job } = await start(server, [clip({ id: "good", title: "kept" }), clip({ id: "bad", title: "lost" })]);
+    const final = await finish(server, job);
+
+    assert.equal(final.done, 1);
+    assert.equal(final.failed, 1);
+    assert.equal(dirsIn().length, 1, "the folder holds a file, so it stays");
+    assert.deepEqual(fs.readdirSync(batchDir()).sort(), ["kept.mp4"]);
+  });
+});
+
+test("an uploader folder whose only clip failed is removed, its neighbours kept", async () => {
+  // Two uploaders is what makes the batch split into per-uploader folders at all. `alice`'s folder is
+  // made just before her clip is attempted, so a failure after that point is the case that used to
+  // leave an empty folder beside a batch that had otherwise saved things.
+  await withCdn(partlyBrokenCdn(["a1"]), async (server) => {
+    const { job } = await start(server, [clip({ id: "a1", title: "alice one", username: "alice" }), clip({ id: "b1", title: "bob one", username: "bob" })]);
+    const final = await finish(server, job);
+
+    assert.equal(final.done, 1);
+    assert.equal(final.failed, 1);
+    assert.equal(dirsIn().length, 1, "the dated folder stays — it has bob in it");
+    assert.deepEqual(fs.readdirSync(batchDir()).sort(), ["bob"], "and only bob's folder is left inside it");
+    assert.deepEqual(fs.readdirSync(path.join(batchDir(), "bob")).sort(), ["bob-one.mp4"]);
+  });
+});
+
+test("a removed batch folder frees its name for the next batch", async () => {
+  // The `_1`, `_2` stepping is how two batches in the same second avoid sharing a folder — and
+  // avoiding each other's files. A batch that claimed a name and then saved nothing has to give it
+  // back, or the next batch steps to `_2` and the downloads folder fills with gaps.
+  await withCdn(brokenCdn(), async (server) => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      cleanup();
+      const stamp = localStamp(new Date());
+      // An earlier batch's folder, so this one is pushed to `<stamp>_1`.
+      fs.mkdirSync(path.join(OUT_DIR, stamp), { recursive: true });
+
+      const first = await start(server, [clip({ id: "gone", title: "gone" })]);
+      await finish(server, first.job);
+      assert.deepEqual(dirsIn(), [stamp], "the failed batch's `_1` folder is gone, the earlier one untouched");
+
+      globalThis.fetch = videoCdn();
+      const second = await start(server, [clip({ id: "kept", title: "kept" })]);
+      await finish(server, second.job);
+
+      const landed = dirsIn().filter((name) => fs.existsSync(path.join(OUT_DIR, name, "kept.mp4")));
+      assert.equal(landed.length, 1, `the second batch's file should be in exactly one folder, saw ${dirsIn()}`);
+      if (landed[0] === `${stamp}_1`) return;
+
+      // The clock ticked over between the two batches, so the second never needed the freed name.
+      globalThis.fetch = brokenCdn();
+    }
+    assert.fail("never got two batches in the same second — clock moved too fast to tell");
   });
 });
