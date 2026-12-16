@@ -213,7 +213,14 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
           state.clips = moved.list;
           painted = true;
         }
-        continue;
+        // The job moved its own cursor down to the bottom of the run it just laid out, so the page has
+        // to as well — otherwise the next batch anchors inside this profile's block here while the
+        // server puts it below the block, and the tiles jump on the next re-read.
+        const present = new Set(state.clips.map((clip) => clipKey(clip.link)));
+        const tail = event.order.filter((key) => present.has(key)).at(-1);
+        if (tail) cursor = tail;
+        // Not a `continue`: an order only ever rides on a profile's finished event, which is also the
+        // event carrying that profile's count. Stopping here would lay the tiles and lose the sentence.
       }
 
       // A profile read finishing, or failing. Nothing to draw — it's a sentence for the end of the fetch.

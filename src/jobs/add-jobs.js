@@ -353,7 +353,15 @@ async function readProfile(job, link) {
   let order = null;
   if (Array.isArray(result.clips) && result.clips.length > 1 && contributed.size > 1) {
     const readOrder = result.clips.map((clip) => clipKey(clip.link));
-    if (queueStore.reorderSlots(contributed, readOrder)) order = readOrder.filter((key) => contributed.has(key));
+    if (queueStore.reorderSlots(contributed, readOrder)) {
+      order = readOrder.filter((key) => contributed.has(key));
+      // The reorder lifted this read's newest clip to the top of the run, but the job's cursor is the
+      // last card it *inserted* — which is that same card, now sitting at the top. Left there, the next
+      // profile anchors *inside* this one's block and the two interleave, so the cursor has to follow
+      // the card down to the bottom of the run it just laid out.
+      const tail = result.clips.findLast((clip) => contributed.has(clipKey(clip.link)));
+      if (tail) job.lastLink = tail.link;
+    }
   }
 
   if (result.error) {
