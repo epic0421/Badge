@@ -386,6 +386,10 @@ tabs typing at once is last-write-wins: the server holds one string, has no vers
 way to tell one tab from another. Merging two half-typed pastes is how a draft ends up containing both
 of them interleaved.
 
+**Add to queue** writes the draft once itself, to trim the whitespace around the whole paste. It goes
+through the same write path rather than setting `value`, because a box and a server's copy that
+disagree are put back out of step by the next reload.
+
 ---
 
 ## The filename template
