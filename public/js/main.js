@@ -393,16 +393,13 @@ function syncFetchButton(addRunning = bootLocks.effective(store.all()).addRunnin
   linksBox.disabled = fetching;
   // A disabled control is a mystery when the screen never states the reason, and this lock is the one
   // the user didn't ask for — they clicked nothing, the page just reopened onto a job. So the add side
-  // says what's holding it, in the same words the bar's own button uses.
+  // says what's holding it, in the same words the bar's own button uses. The reason goes on
+  // `aria-description` rather than a tooltip: a disabled control is skipped by tab, so it only reaches
+  // someone using a keyboard if it's spoken.
   const why = fetching ? "Clips are still being fetched" : "";
   for (const control of [linksBox, clearTextButton, addButton]) {
-    if (why && control.disabled) {
-      control.setAttribute("title", why);
-      control.setAttribute("aria-description", why);
-    } else {
-      control.removeAttribute("title");
-      control.removeAttribute("aria-description");
-    }
+    if (why && control.disabled) control.setAttribute("aria-description", why);
+    else control.removeAttribute("aria-description");
   }
   // The bar's cancel control is its only control while a fetch runs — Download is taken out of the bar
   // by the renderer for exactly that reason.
