@@ -4,9 +4,9 @@
 
 # Badge
 
-Badge is a simple way to download a lot of [Medal.tv](https://medal.tv) clips at once. Paste in a
-few clip links (or a whole profile), pick what you want, and download them all as plain `.mp4`
-files into a folder — no watermarks, and as fast as Medal's servers will allow.
+Badge downloads a lot of [Medal.tv](https://medal.tv) clips at once. Paste in clip links (or a whole
+profile), pick what you want, and get plain `.mp4` files in a folder — no watermarks, and as fast as
+Medal's servers allow.
 
 It runs in [Docker](https://www.docker.com), and there's nothing to install first.
 
@@ -14,8 +14,7 @@ It runs in [Docker](https://www.docker.com), and there's nothing to install firs
 
 Badge runs from a prebuilt image published to
 [`ghcr.io/epic0421/badge`](https://ghcr.io/epic0421/badge) for every release and every commit to
-`main`. Nothing is compiled and nothing needs installing, so the only thing Docker has to do is pull
-it.
+`main`. Nothing is compiled, so the only thing Docker has to do is pull it.
 
 Everything Docker-related lives in the `docker` folder — the Compose files, the `.env` template, and
 the folder your clips land in. Clone the repository to get them, then start the container:
@@ -27,48 +26,44 @@ cp .env.example .env
 docker compose up
 ```
 
-Nothing is built here — Compose pulls the image above, so the source you just cloned isn't used
-until you ask it to build instead.
+Compose pulls the image above, so the source you just cloned isn't used unless you ask it to build
+instead. Then open <http://localhost:21475> in your browser and start pasting links. The `.env` file
+is required, and every value in it can be left at its default.
 
-Then open <http://localhost:21475> in your browser and start pasting links. The `.env` file is
-required and every value in it can be left at its default.
+That's the whole install. To run exactly the source in front of you rather than a published image,
+`docker compose -f compose.build.yml up --build` — same service, same lockdown.
+[Deployment](docs/deployment.md) covers both, plus tags, ports and hostnames.
 
-That's the whole install. If you'd rather run exactly the source in front of you than a published
-image, `docker compose -f compose.build.yml up --build` builds it instead — same service, same
-lockdown. [Deployment](docs/deployment.md) covers both, plus tags, ports and hostnames.
+## Where things go
 
-Downloaded clips are written to the `downloads` folder inside `docker`. Each download batch lands in
-its own subfolder named for the moment you fetched it, in your own timezone (like
-`2026-12-07_03.08.09`), and inside it each clip is its own `.mp4` file whose modified date is the
-date the clip was recorded. What the files are called is up to you — the **Settings** drawer picks the
-parts, the order and the date format, and the server stores that choice and does the naming, so a
-batch keeps naming files the way you set it even after you close the tab.
+Clips are written to the `downloads` folder inside `docker`. Each batch lands in its own subfolder
+named for the moment you fetched it, in your own timezone (like `2026-12-07_03.08.09`), and each clip
+is its own `.mp4` inside it, with a modified date set to when the clip was recorded. What the files
+are called is up to you: the **Settings** drawer picks the parts, the order and the date format, and
+the server does the naming — so a batch keeps naming files the way you set it, even after you close
+the tab.
 
-What you've queued, what you've saved this session, and what you've typed in the links box are held in
-the server's memory — so a page reload or a second tab keeps them, and a server restart empties them.
-Nothing about those three is written to disk. The filename template is the one thing that is: it
-survives a restart in `docker/state/settings.json`.
+Your queue, your saved list and the links you've typed are held in the server's memory, so a page
+reload or a second tab keeps them, and a server restart empties them. The filename template is the
+one thing written to disk: it survives a restart in `docker/state/settings.json`.
 
-That's it. The container runs locked-down and starts again automatically when your machine reboots.
-If you'd rather not use Docker, Badge also runs on plain [Node.js](https://nodejs.org) (version 26
-or newer) with `node server.js` — no dependencies to install.
+The container runs locked-down and restarts when your machine does. If you'd rather not use Docker,
+Badge also runs on plain [Node.js](https://nodejs.org) 26 or newer with `node server.js` — no
+dependencies to install.
 
 ## What it's good at
 
 - **Whole profiles, not just single clips** — paste one link and grab everything someone's posted.
-- **Handles big queues** — even very long profiles, and batches of a thousand clips, without
-  hogging your memory.
-- **A queue, not a one-shot** — clips you've already saved leave the queue and go on a list, so
-  re-fetching a profile skips what's already queued and a clip that failed is still there waiting.
-  A clip you've saved does come back onto the queue, beside its row on the list, because asking for
-  it again is a thing you're allowed to do.
+- **Big queues** — very long profiles and batches of a thousand clips, without hogging your memory.
+- **A queue, not a one-shot** — saved clips leave the queue and go on a list, so re-fetching a
+  profile skips what's already queued, and a clip that failed is still there waiting. A clip you've
+  saved does come back onto the queue, beside its row on the list, because asking for it again is a
+  thing you're allowed to do.
 - **Fast** — large clips download in parallel, so big saves finish quicker.
-- **Private** — everything runs on your own machine. The only thing that leaves it is the request
-  to Medal.tv itself.
+- **Private** — everything runs on your own machine. The only thing that leaves it is the request to
+  Medal.tv itself.
 
 ## Documentation
-
-The details live in the `docs` folder:
 
 | Doc | What's in it |
 | --- | --- |
@@ -83,10 +78,9 @@ The details live in the `docs` folder:
 ## Disclaimers
 
 AI assistance was used in developing this project. I guided the process, reviewed the generated
-output, and tested everything before it was included. However, I did not personally write most of
-the code, and I believe it is important to be transparent about that with anyone who may read, use,
-or rely on it. That does not change my responsibility for the final result. The tests are real, the
-bugs are real, and I take responsibility for both.
+output, and tested everything before including it, but I did not personally write most of the code —
+and I think that's worth saying to anyone who reads, uses, or relies on this. It doesn't change my
+responsibility for the result: the tests are real, the bugs are real, and both are mine.
 
 This is an independent, unofficial project. It isn't affiliated with, endorsed by, or maintained by
 Medal or Medal.tv, and "Medal" is a trademark of its respective owner. Downloading clips is subject

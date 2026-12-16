@@ -232,11 +232,10 @@ The names are built on the server, from the template it has stored and the timez
 reported when the batch started — so closing the tab mid-save doesn't change what the remaining
 files are called.
 
-The whole batch is saved together in a subfolder named for the moment
-you fetched it, in your own timezone (like `2026-12-07_03.08.09`), so separate downloads stay
-separate on disk. The clips
-stream to disk in pieces, so neither the page nor the server ever holds a whole clip in memory — a
-batch of a thousand clips costs the same as one.
+The whole batch is saved together in a subfolder named for the moment you fetched it, in your own
+timezone (like `2026-12-07_03.08.09`), so separate downloads stay separate on disk. The clips stream
+to disk in pieces, so neither the page nor the server ever holds a whole clip in memory — a batch of
+a thousand clips costs the same as one.
 
 The page shows live progress as the clips land: how many are done, and which one is downloading
 right now. Each file's modified date is set to the date the clip was recorded, in your timezone,
