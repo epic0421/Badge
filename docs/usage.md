@@ -46,8 +46,11 @@ Re-fetching is cheap and safe. Clips already in the queue are skipped, so re-rea
 adds what's new. A clip you've already downloaded is different: fetching it again puts a fresh copy on
 the queue and leaves its row on **Done this session**, so the clip sits in both places at once — a
 paste that overlaps a finished batch does exactly what you asked for rather than quietly dropping the
-clips you already have. Fetch never removes a line from the links box — it only trims the blank
-space around the whole paste, so a paste copied out of a chat log doesn't leave empty rows behind.
+clips you already have. Fetch never removes a line from the links box — it tidies what's there: it
+trims the blank space around the whole paste (so a paste copied out of a chat log doesn't leave empty
+rows behind) and takes the tracking noise off each Medal link, so the box ends up showing the same
+clean link the queue holds. The tidying happens when you press Fetch, never as you type, so a caret
+never moves mid-edit.
 Emptying the box is the **Clear text** button's job. Either way the box comes back after a reload or
 in a second tab, so a refresh doesn't cost you a long paste. Profiles *are* re-read every time, since
 their clip lists change.

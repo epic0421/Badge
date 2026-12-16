@@ -304,23 +304,23 @@ test("the last edit is sent as the page goes away", () => {
   assert.match(pagehide[0], /draft\.flushOnLeave\(\);/, "the debounce hasn't fired yet, and a reload is what a draft exists to survive");
 });
 
-test("Clear text empties the server's draft, and Add only trims it", () => {
+test("Clear text empties the server's draft, and Add tidies it through the draft", () => {
   const clear = /function onClearTextClicked\(\) \{[\s\S]*?\n\}/.exec(MAIN);
   assert.ok(clear, "expected the clear handler");
   assert.match(clear[0], /draft\.setText\(""\);/);
 
-  // Add to queue writes the draft too, but only to trim the whitespace around the paste — it never
-  // removes a line, so a paste can still be re-fetched after a filter or a partial download. The trim
-  // has to go through the draft, or the box and the server's copy disagree and a reload puts the
-  // blank lines back.
-  const trim = /function trimLinksBox\(\) \{[\s\S]*?\n\}/.exec(MAIN);
-  assert.ok(trim, "expected the trim helper");
-  assert.match(trim[0], /linksBox\.value\.trim\(\)/, "only the outside of the paste is touched");
-  assert.match(trim[0], /draft\.setText\(text\)/, "the server's copy is trimmed with the box");
+  // Add to queue tidies the paste and writes the draft with it: the whitespace around it, and the
+  // share cruft off each Medal link. It never removes a line, so a paste can still be re-fetched after
+  // a filter or a partial download. The tidy has to go through the draft, or the box and the server's
+  // copy disagree and a reload puts the cruft back.
+  const tidy = /function tidyLinksBox\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(tidy, "expected the tidy helper");
+  assert.match(tidy[0], /normalizeLinks\(linksBox\.value\)/, "the links are tidied, not just the outside");
+  assert.match(tidy[0], /draft\.setText\(text\)/, "the server's copy is tidied with the box");
 
   const add = /addButton\.onclick = \(\) => \{[\s\S]*?\n\};/.exec(MAIN);
   assert.ok(add, "expected the Add button's handler");
-  assert.match(add[0], /trimLinksBox\(\);[\s\S]*fetchFlow\.onFetchClicked\(\);/, "trimmed before the links are read");
+  assert.match(add[0], /tidyLinksBox\(\);[\s\S]*fetchFlow\.onFetchClicked\(\);/, "tidied before the links are read");
 
   const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
   assert.doesNotMatch(FETCH_FLOW, /\bdraft\b/, "the fetch flow has no business touching the links box's text");
