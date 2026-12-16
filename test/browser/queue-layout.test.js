@@ -539,6 +539,26 @@ test("the page keeps a strip of background down both sides at every width", () =
   assert.match(RESPONSIVE_CSS, /\.app \{ --page-gutter: 1rem; padding-top: 1rem; gap: 0\.75rem; \}/);
 });
 
+test("the masthead's subtext is one line of markup, and the old tagline is gone", () => {
+  // The header used to carry a long grey tagline that ellipsised into meaninglessness and was hidden
+  // outright below 640px. It's now a short subtext that survives every width, so the two things worth
+  // pinning are that the wording exists in exactly one place — the markup, so a re-word is a one-line
+  // edit — and that nothing still reaches for the class that used to carry it.
+  assert.match(INDEX, /<p class="brand-sub">Medal\.tv clip downloader<\/p>/);
+  assert.equal(
+    INDEX.split("Medal.tv clip downloader").length - 1,
+    1,
+    "the subtext's wording lives in the markup alone, not duplicated in a stylesheet or a script",
+  );
+  // The mark is the tile-less copy, not the favicon: on the dark page the favicon's own tile and border
+  // vanish, and the mark reads as a medal with a faint ring around it.
+  assert.match(INDEX, /<img class="brand-mark" src="\/assets\/brand-mark\.svg" width="40" height="40" alt="" \/>/);
+  assert.doesNotMatch(INDEX, /class="brand-mark" src="\/assets\/favicon\.svg"/, "the header no longer uses the tiled favicon");
+  for (const [name, source] of [["index.html", INDEX], ["base.css", BASE_CSS], ["responsive.css", RESPONSIVE_CSS]]) {
+    assert.doesNotMatch(source, /tagline/i, `${name} still mentions the removed tagline`);
+  }
+});
+
 // ---- bringing the list into view ----
 
 test("a fetch brings the list back into view; a boot-time pickup does not", () => {

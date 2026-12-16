@@ -563,6 +563,109 @@ test("the page keeps a strip of background down both sides at every width", { sk
   await page.setViewport(DESKTOP.width, DESKTOP.height);
 });
 
+test("the masthead is one mark, the word, and a subtext that shrinks instead of pushing Settings off", { skip: NO_BROWSER }, async () => {
+  // The header is the same in every state — first run, queue, mid-download — and only scales down on a
+  // phone. What's easy to undo is the shrink: `.brand` needs `flex: 1 1 auto` *and* `min-width: 0`, and
+  // without the latter the block is sized by its longest line, so a long subtext walks the Settings
+  // button off the right edge and the page scrolls sideways. The markup is static, so no queue is needed.
+  await page.setViewport(DESKTOP.width, DESKTOP.height);
+
+  const desktop = {
+    mark: await page.styleOf(".brand-mark", ["width", "height"]),
+    h1: await page.styleOf(".masthead h1", ["fontSize", "fontWeight"]),
+    sub: await page.styleOf(".brand-sub", ["display", "fontSize", "whiteSpace", "textOverflow"]),
+    btn: await page.styleOf("#settings-button", ["height"]),
+  };
+  assert.equal(desktop.mark.box.w, 40, "the mark is 40px at desktop");
+  assert.equal(desktop.mark.box.h, 40, "…and square, so it isn't squashed by the flex row");
+  assert.equal(desktop.h1.fontSize, "22px");
+  assert.equal(desktop.h1.fontWeight, "700");
+  assert.equal(desktop.sub.display, "block", "the subtext is on screen, not hidden behind the wordmark");
+  assert.equal(desktop.sub.fontSize, "13px");
+  assert.equal(desktop.sub.whiteSpace, "nowrap", "it stays on one line…");
+  assert.equal(desktop.sub.textOverflow, "ellipsis", "…by clipping, not by wrapping");
+  assert.equal(desktop.btn.height, "44px", "Settings is a thumb's target at desktop too");
+
+  // The subtext's own text, read from the page: it is the one place the wording lives.
+  assert.equal(await page.evaluate(`return document.querySelector(".brand-sub").textContent`), "Medal.tv clip downloader");
+  assert.equal(await page.evaluate(`return document.querySelectorAll("h1").length`), 1, "the wordmark is still the page's only h1");
+
+  // A phone scales the mark and the word down but keeps the subtext.
+  await page.setViewport(PHONE.width, PHONE.height);
+  const phone = {
+    mark: await page.styleOf(".brand-mark", ["width", "height"]),
+    h1: await page.styleOf(".masthead h1", ["fontSize"]),
+    sub: await page.styleOf(".brand-sub", ["display"]),
+    btn: await page.styleOf("#settings-button", ["width", "height"]),
+  };
+  assert.equal(phone.mark.box.w, 36, "the mark scales to 36px on a phone");
+  assert.equal(phone.mark.box.h, 36, "…still square");
+  assert.equal(phone.h1.fontSize, "20px", "the word scales with it");
+  assert.equal(phone.sub.display, "block", "the subtext survives the phone — it's what says what the page is for");
+  assert.equal(phone.btn.box.w, 44, "Settings folds to a 44px square…");
+  assert.equal(phone.btn.box.h, 44, "…which is still the tap target");
+
+  // The narrowest phone in the design, where the subtext still fits: one line, Settings on screen, and
+  // no sideways scroll.
+  await page.setViewport(320, 800);
+  const narrow = await page.evaluate(`{
+    const sub = document.querySelector(".brand-sub");
+    const btn = document.querySelector("#settings-button").getBoundingClientRect();
+    return {
+      lines: Math.round(sub.getBoundingClientRect().height / parseFloat(getComputedStyle(sub).lineHeight)),
+      clipped: sub.scrollWidth > sub.clientWidth,
+      btnRight: Math.round(btn.right),
+      innerWidth: window.innerWidth,
+      sideways: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  }`);
+  assert.equal(narrow.lines, 1, "the subtext is still one line at 320px");
+  assert.ok(narrow.btnRight <= narrow.innerWidth, `Settings stays on screen (right edge ${narrow.btnRight} of ${narrow.innerWidth})`);
+  assert.equal(narrow.sideways, false, "and nothing drags the page sideways");
+
+  // Narrower than any device the design names, to prove the shrink is real rather than lucky: the
+  // subtext is the thing that takes the clip, and Settings is still inside the window.
+  await page.setViewport(260, 800);
+  const squeezed = await page.evaluate(`{
+    const sub = document.querySelector(".brand-sub");
+    const mark = document.querySelector(".brand-mark").getBoundingClientRect();
+    const btn = document.querySelector("#settings-button").getBoundingClientRect();
+    return {
+      lines: Math.round(sub.getBoundingClientRect().height / parseFloat(getComputedStyle(sub).lineHeight)),
+      clipped: sub.scrollWidth > sub.clientWidth,
+      markSquare: Math.round(mark.width) === Math.round(mark.height),
+      btnRight: Math.round(btn.right),
+      innerWidth: window.innerWidth,
+      sideways: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  }`);
+  assert.equal(squeezed.lines, 1, "the subtext is still one line when there is no room for it");
+  assert.equal(squeezed.clipped, true, "…because it was clipped, not because it happened to fit");
+  assert.equal(squeezed.markSquare, true, "the mark is still square — it isn't the thing that gives way");
+  assert.ok(squeezed.btnRight <= squeezed.innerWidth, `Settings stays on screen (right edge ${squeezed.btnRight} of ${squeezed.innerWidth})`);
+  assert.equal(squeezed.sideways, false, "and nothing drags the page sideways");
+
+  await page.setViewport(DESKTOP.width, DESKTOP.height);
+});
+
+test("the masthead's Settings button keeps its focus ring", { skip: NO_BROWSER }, async () => {
+  // The header was rebuilt around a stacked brand block; the ring comes from the one page-wide rule, so
+  // pinning it here says the new markup didn't take the button out from under it. Forced rather than
+  // tabbed to, for the reason given in the row-action test above.
+  await page.forceState("#settings-button", ["focus-visible"]);
+  const focused = await page.styleOf("#settings-button", ["outlineWidth", "outlineStyle", "outlineColor", "outlineOffset"]);
+  await page.clearState("#settings-button");
+  assert.equal(focused.outlineStyle, "solid");
+  assert.equal(focused.outlineWidth, "2px");
+  assert.equal(focused.outlineOffset, "2px");
+  assert.notEqual(focused.outlineColor, "rgb(0, 0, 0)", "drawn in the accent, so it reads against the dark page");
+
+  // And it still opens the drawer.
+  await page.click("#settings-button");
+  await page.waitForSelector("#settings-drawer:not([hidden])");
+  await page.click("#drawer-close");
+});
+
 test("the page is dark before its stylesheet arrives, and the scrollbar's space is reserved", { skip: NO_BROWSER }, async () => {
   const root = await page.styleOf(":root", ["colorScheme", "scrollbarGutter"]);
   assert.equal(root.colorScheme, "dark", "so a refresh doesn't flash a white canvas");
