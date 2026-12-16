@@ -13,6 +13,18 @@ export const MEDAL_CDN_HOST = "cdn.medal.tv";
 const PAGE_LINK = /^https:\/\/medal\.tv\/./;
 
 /**
+ * The same host, however it was pasted: the scheme may be missing and the host may be any case.
+ *
+ * `PAGE_LINK` is the stricter form, and it stays strict — it gates links that go on the wire and into
+ * an `href`. This one answers a different question, "did the user mean this to be a Medal link?", which
+ * is a question about a paste rather than about a url we're about to fetch.
+ *
+ * The host is anchored and `www.` is the only subdomain accepted, so a host that merely *ends* in
+ * medal.tv (notmedal.tv, sub.medal.tv) isn't mistaken for one, and neither is Medal's own CDN host.
+ */
+const PASTED_PAGE_LINK = /^(?:https?:\/\/)?(?:www\.)?medal\.tv\/./i;
+
+/**
  * A profile link ("…/u/<name>", with or without a Medal locale prefix like /en/ or /zh-Hans/)
  * points at a whole page of clips rather than one clip, so it's handled separately from
  * clip links. The name is captured; anything after it is ignored.
@@ -38,6 +50,20 @@ const UNSAFE_IN_URL = /[^\x21-\x7E]/;
 /** @param {unknown} link */
 export function isMedalLink(link) {
   return typeof link === "string" && PAGE_LINK.test(link);
+}
+
+/**
+ * Whether a pasted line was *meant* to be a Medal link, however it was spelled: the scheme may be
+ * missing and the host may be any case.
+ *
+ * `isMedalLink` is the stricter form and stays strict, because it gates links that go on the wire and
+ * into an `href`. This answers the other question — "is there any point asking about this?" — which is
+ * asked about a paste before anything is fetched. A line that fails it is a typo or someone else's
+ * site, and the answer the user wants is to be told, not to watch a job fail one clip per line.
+ */
+/** @param {unknown} link @returns {boolean} */
+export function looksLikeMedalLink(link) {
+  return typeof link === "string" && PASTED_PAGE_LINK.test(link);
 }
 
 /**

@@ -835,6 +835,57 @@ test("a job asked for nothing at all is refused rather than started", async () =
   }
 });
 
+test("a paste of links that aren't Medal's is refused rather than started", async () => {
+  reset();
+  const medal = fakeMedal();
+  try {
+    // `clipKey` gives every non-empty string a key (that's what lets links with no clip id dedup
+    // against themselves), so it can't be the test for "is this worth asking about". Counting on it
+    // turned someone else's site into a clip and answered 202 for a paste of nothing but typos.
+    for (const links of [["http://169.254.169.254/latest", "https://evil.com/u/x"], ["https://cdn.medal.tv/v.mp4"], ["not a link"]]) {
+      const result = startAddJob(links);
+      assert.equal(result.ok, false, `${links.join(", ")} was accepted`);
+      assert.equal(result.reason, "empty", "and refused as nothing-to-fetch, not as nothing-new");
+    }
+    assert.equal(activeAddJobCount(), 0, "and no job was left running");
+    assert.equal(medal.asked.profile.length + medal.asked.clips.length, 0, "and nothing was asked of Medal");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a paste mixing Medal links with someone else's queues only the Medal ones", async () => {
+  reset();
+  const medal = fakeMedal();
+  try {
+    const { job } = startAddJob([link("aaa"), "https://evil.com/clips/zzz", "https://evil.com/u/x"]);
+    await settle(job);
+
+    assert.deepEqual(storedIds(), ["aaa"], "the evil clip never reached the grid");
+    assert.equal(job.clips.length, 1, "and it was never queued for a lookup");
+    assert.equal(snapshotPayload(findJob(job.id)).failed, 0, "so it isn't counted as a clip Medal refused");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a Medal link pasted without a scheme or with an uppercase host still counts", async () => {
+  reset();
+  const medal = fakeMedal();
+  try {
+    // Both spellings name a real clip, and both are things people paste. They're routed as clips, so
+    // what matters here is that they were counted as Medal links at all.
+    for (const raw of ["medal.tv/clips/abc", "https://MEDAL.TV/clips/abc", "https://MEDAL.TV/u/ExampleUser"]) {
+      reset();
+      const result = startAddJob([raw]);
+      assert.equal(result.ok, true, `${raw} was refused as not a Medal link`);
+      await settle(result.job);
+    }
+  } finally {
+    medal.restore();
+  }
+});
+
 test("a Medal page that isn't a clip is reported as a failure, not swallowed", async () => {
   reset();
   const medal = fakeMedal();

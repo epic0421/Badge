@@ -321,6 +321,41 @@ test("a request with nothing usable in it is refused, not started", async () => 
   });
 });
 
+test("a paste of links that aren't Medal's is refused, not started", async () => {
+  await withAdd(null, async (server) => {
+    // The page filters these out before asking, so this is a scripted client — and the answer it
+    // deserves is "those aren't Medal links", not a job that reports a failure per line.
+    const response = await server.post(["http://169.254.169.254/latest", "https://evil.com/u/x", "https://cdn.medal.tv/v.mp4"]);
+    assert.equal(response.statusCode, 400);
+    assert.match(response.text, /aren't Medal links/);
+    assert.equal(activeAddJobCount(), 0, "and no job was started to fail them one at a time");
+  });
+});
+
+test("a paste mixing Medal links with someone else's keeps only the Medal ones", async () => {
+  await withAdd(null, async (server) => {
+    const started = body((await server.post([link("aaa"), "https://evil.com/clips/zzz", "https://evil.com/u/x"])).text);
+    assert.equal(started.total, 1, "the job was given the Medal link and nothing else");
+
+    const snap = await drain(server, started.job);
+    assert.equal(snap.state, "finished");
+    assert.equal(snap.total, 1);
+    assert.deepEqual(queueStore.get().map((card) => clipIdOf(card.link)), ["aaa"]);
+  });
+});
+
+test("a Medal link with no scheme or an uppercase host still counts", async () => {
+  await withAdd(null, async (server) => {
+    // Both are spellings people actually paste, and both name a real clip. Dropping them would tell
+    // the user "those aren't Medal links" about a link that works everywhere else in the app.
+    for (const raw of ["medal.tv/clips/abc", "https://MEDAL.TV/clips/abc", "https://medal.tv/u/ExampleUser"]) {
+      const response = await server.post([raw]);
+      assert.equal(response.statusCode, 202, `${raw} was refused`);
+      await drain(server, body(response.text).job);
+    }
+  });
+});
+
 test("a profile link and a clip link go to the same endpoint", async () => {
   await withAdd(null, async (server) => {
     // The page doesn't classify what it pasted. It sends the links and the job works out that one is
