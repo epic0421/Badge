@@ -75,19 +75,31 @@ body {
   gap: 1rem;
 }
 
-/* Masthead: one compact row — mark, word, tagline, and Settings at the far right. The old hero spent
-   a fifth of a phone's first screen on a logo mark you'd already seen. */
+/* Masthead: one compact row — the mark, the word with its subtext stacked under it, and Settings at
+   the far right. It looks the same in every state (first run, queue, mid-download); only the phone
+   scales it down. The mark is the tile-less copy of the favicon: on a dark page the favicon's own tile
+   and border vanish, and the mark reads as a medal with a faint ring around it. */
 .masthead { display: flex; align-items: center; gap: 1rem; }
-.brand { display: flex; align-items: center; gap: 0.55rem; min-width: 0; }
-.brand-mark { display: block; flex: none; }
-.masthead h1 { margin: 0; font-size: 1.15rem; font-weight: 650; letter-spacing: -0.02em; }
-.tagline {
+/* `flex: 1 1 auto` with `min-width: 0` is what lets the subtext ellipsize instead of pushing Settings
+   off the screen: without them the brand block is sized by its longest line and can't shrink. */
+.brand { display: flex; align-items: center; gap: 0.75rem; flex: 1 1 auto; min-width: 0; }
+.brand-mark { display: block; flex: none; width: 40px; height: 40px; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; }
+.masthead h1 {
   margin: 0;
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.brand-sub {
+  margin: 2px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.3;
   color: var(--text-dim);
-  font-size: 0.85rem;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .masthead .btn { margin-left: auto; flex: none; }
 
