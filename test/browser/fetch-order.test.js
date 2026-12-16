@@ -1,0 +1,171 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import { state } from "../../public/js/app/state.js";
+import { createFetchFlow } from "../../public/js/app/fetch-flow.js";
+import { createStore } from "../../public/js/lib/store.js";
+
+// How the page lays out a fetch that reads more than one profile.
+//
+// The server writes its own grid and echoes what it did as events; the page paints a copy of that grid
+// by replaying the same events with the same shared insertion rule (see ../../../shared/grid-insert.js).
+// Two things have to survive that replay, and both are about the moment a profile's read *finishes*:
+//
+//   1. A finished read reorders the run of cards it contributed into the order the walk reported, and
+//      the event that says so also carries the profile's count. The page has to do both halves — lay the
+//      tiles and remember the number — or a profile big enough to reorder loses its "N from @name"
+//      sentence from the closing line.
+//   2. The reorder lifts the profile's newest clip to the top of its run, so the page's cursor — the
+//      card the next batch goes behind — has to follow that card down to the bottom of the run. If it
+//      stays at the top, the next profile's clips land *inside* the block above it, and the two
+//      interleave.
+//
+// The fetch flow is driven straight from `node --test` with a stubbed `/add`, the same arrangement as
+// ./link-chase.test.js.
+
+const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+const clip = (id) => ({ link: `https://medal.tv/clips/${id}`, title: `clip ${id}` });
+const key = (id) => `clip:${id}`;
+
+/** A finished fetch that inserted `events` and answered nothing else. */
+const finished = (events, over = {}) => ({
+  job: "a1",
+  state: "done",
+  running: false,
+  phase: "done",
+  total: events.length,
+  read: events.length,
+  added: events.length,
+  failed: 0,
+  seen: events.length,
+  events,
+  ...over,
+});
+
+/** Records every request and answers `/add` from a queue the test fills. */
+function stubFetch(...answers) {
+  const previous = globalThis.fetch;
+  const queue = [...answers];
+  globalThis.fetch = async () => {
+    const next = queue.shift();
+    return next === undefined ? json({ idle: true, running: false }) : next;
+  };
+  return { restore: () => (globalThis.fetch = previous) };
+}
+
+function buildFlow({ linksBox }) {
+  const store = createStore({ fetching: false, saving: false, addRunning: false });
+  const said = [];
+  const flow = createFetchFlow({
+    store,
+    linksBox,
+    ui: {
+      setStatus: (message) => said.push(message),
+      setProgress: () => {},
+      setClipSize: () => {},
+      setClipUrl: () => {},
+      render: () => {},
+      resetPage: () => {},
+      revealGrid: () => {},
+    },
+  });
+  return { flow, said };
+}
+
+/** Lets the microtasks a resolved fetch answer sets off run to exhaustion. */
+const tick = async () => {
+  for (let i = 0; i < 12; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const cleanup = (flow, pages) => () => {
+  flow.abortInFlight();
+  flow.onQueueCleared();
+  pages.restore();
+  state.clips = [];
+  state.done = [];
+};
+
+test("a finished profile that reorders still reports its count", async () => {
+  // The reorder and the count ride on the *same* event. A page that handles the order and stops there
+  // lays the tiles correctly and silently drops the profile from the closing sentence.
+  //
+  // Two profiles, because with one the count is deliberately left out — the headline "Added N" already
+  // says it — and a dropped note would go unnoticed. With two, the sentence is "2 from @alice, 1 from
+  // @bob", and losing one of them loses the whole line.
+  state.clips = [];
+  const pages = stubFetch(
+    json(
+      finished([
+        { link: "https://medal.tv/clips/a1", clip: clip("a1") },
+        { link: "https://medal.tv/clips/a2", clip: clip("a2") },
+        { link: "https://medal.tv/u/alice", name: "alice", count: 2, order: [key("a2"), key("a1")] },
+        { link: "https://medal.tv/clips/b1", clip: clip("b1") },
+        { link: "https://medal.tv/u/bob", name: "bob", count: 1 },
+      ]),
+    ),
+  );
+  const { flow, said } = buildFlow({ linksBox: { value: "https://medal.tv/u/alice\nhttps://medal.tv/u/bob" } });
+
+  try {
+    flow.onFetchClicked();
+    await tick();
+
+    assert.deepEqual(
+      state.clips.map((clipOnPage) => clipOnPage.link),
+      ["https://medal.tv/clips/a2", "https://medal.tv/clips/a1", "https://medal.tv/clips/b1"],
+      "alice's two cards were laid in the order the finished read reported, bob's behind them",
+    );
+    assert.match(
+      said.join(" "),
+      /2 from @alice, 1 from @bob/,
+      "and the count on the reordered event still reached the closing sentence",
+    );
+  } finally {
+    cleanup(flow, pages)();
+  }
+});
+
+test("the second profile's clips land below the first's block, not inside it", async () => {
+  // Both reads reorder, which is what used to interleave them: each reorder lifted its newest clip to
+  // the top of its run, and a cursor left pointing at that card anchored the next profile mid-block.
+  state.clips = [];
+  const pages = stubFetch(
+    json(
+      finished([
+        // Alice's read streams in feed order (a1, a2, a3), then reports the sorted order.
+        { link: "https://medal.tv/clips/a1", clip: clip("a1") },
+        { link: "https://medal.tv/clips/a2", clip: clip("a2") },
+        { link: "https://medal.tv/clips/a3", clip: clip("a3") },
+        {
+          link: "https://medal.tv/u/alice",
+          name: "alice",
+          count: 3,
+          order: [key("a3"), key("a2"), key("a1")],
+        },
+        // Bob's read then streams behind Alice's block.
+        { link: "https://medal.tv/clips/b1", clip: clip("b1") },
+        { link: "https://medal.tv/clips/b2", clip: clip("b2") },
+        {
+          link: "https://medal.tv/u/bob",
+          name: "bob",
+          count: 2,
+          order: [key("b2"), key("b1")],
+        },
+      ]),
+    ),
+  );
+  const { flow } = buildFlow({ linksBox: { value: "https://medal.tv/u/alice\nhttps://medal.tv/u/bob" } });
+
+  try {
+    flow.onFetchClicked();
+    await tick();
+
+    assert.deepEqual(
+      state.clips.map((clipOnPage) => clipOnPage.link.match(/clips\/(\w)/)?.[1]),
+      ["a", "a", "a", "b", "b"],
+      "one unbroken block per profile, in the order they were listed",
+    );
+  } finally {
+    cleanup(flow, pages)();
+  }
+});
