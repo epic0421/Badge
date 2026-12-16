@@ -37,6 +37,7 @@ const { queueStore } = await import("../../src/queue/store.js");
 // Medal's url cache is module-global and keyed by clip id, so a clip resolved by one case would be
 // handed to the next for free and never reach the stub.
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
+const { MAX_LINKS_PER_JOB } = await import("../../shared/link-walk-limits.js");
 
 const PROFILE = "https://medal.tv/u/exampleuser";
 const PAGE_SIZE = 60; // must match src/medal/profile.js
@@ -1008,6 +1009,57 @@ test("a running job is the one a poll finds when it names no id", async () => {
     await settle(job);
     assert.equal(runningJob(), null, "and once it's over, nothing is running");
   } finally {
+    medal.restore();
+  }
+});
+
+// The two ways a pump can end that nothing else in this file reaches, moved here from the shared
+// worker loop that used to own them. Both are about the *pumps*, not about Medal: the grid is seeded
+// directly and the sweep is what hands the pumps their work.
+
+test("a walk stops at its link limit, counting items started rather than the queue's length", async () => {
+  reset();
+  // Past the cap, so the walk has to stop *at* it. Every card is url-less, which is what makes the
+  // url pump the one that runs into the bound.
+  queueStore.addClips(Array.from({ length: MAX_LINKS_PER_JOB + 5 }, (_, i) => ({ link: link(`over${i}`), title: `clip ${i}` })));
+  const medal = fakeMedal({ pageUrl: () => "" });
+  try {
+    const { job } = startAddJob([], { sweep: true });
+    await settle(job);
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.stopped, "count", "the job says which limit ended it, not just that it ended");
+    assert.equal(snap.state, "finished", "a job that stopped at a limit is not a failed job");
+    assert.equal(medal.asked.pages.length, MAX_LINKS_PER_JOB, "it paid for exactly the cap and no further");
+    assert.ok(snap.urlsPending > 0, "the clips past the cap are still owed, and say so");
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a worker that throws ends the job as a failure, not the process", async () => {
+  reset();
+  queueStore.addClips(Array.from({ length: 5 }, (_, i) => ({ link: link(`boom${i}`), title: `clip ${i}` })));
+  const medal = fakeMedal({ pageUrl: () => "" });
+  // The store write every url answer goes through. Throwing once is the cheapest way to have a real
+  // worker throw, and it's the honest case: a bug in the store is exactly what this has to survive.
+  const real = queueStore.stampLinkFailed;
+  let calls = 0;
+  try {
+    queueStore.stampLinkFailed = (link_, at) => {
+      calls += 1;
+      if (calls === 1) throw new Error("store exploded");
+      return real(link_, at);
+    };
+    const { job } = startAddJob([], { sweep: true });
+    await settle(job);
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.state, "failed", "the job is reported as failed");
+    assert.equal(snap.error, "store exploded", "with the reason, so a page can say something true");
+    assert.equal(snap.running, false, "and nothing is left parked on a queue nobody will read");
+  } finally {
+    queueStore.stampLinkFailed = real;
     medal.restore();
   }
 });
