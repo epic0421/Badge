@@ -408,14 +408,32 @@ function syncFetchButton(addRunning = bootLocks.effective(store.all()).addRunnin
 }
 
 /**
+ * Trims the whitespace around the paste, and the server's copy of it with it.
+ *
+ * Only the outside: the lines themselves keep the order they were typed in, and nothing inside the
+ * paste is touched. A paste pulled out of a chat log or a spreadsheet usually arrives with a blank
+ * line or two at each end, and those blank lines are what the box then shows as empty rows.
+ *
+ * The write goes through the draft so the server's copy matches the box. Setting `value` on its own
+ * would leave the two disagreeing, and the next reload would put the blank lines back.
+ */
+function trimLinksBox() {
+  const text = linksBox.value.trim();
+  if (text === linksBox.value) return;
+  void draft.setText(text);
+  autoGrowLinks();
+  syncFetchButton();
+}
+
+/**
  * Empties the links box, and the server's copy of it.
  *
  * The write is immediate rather than debounced: a clear that waited 400 ms would leave a window in
  * which a reload refilled the box, and a box the user has just emptied refilling itself reads as the
  * button having failed. Setting `value` doesn't fire `input`, so nothing else would have noticed.
  *
- * This is the only button that touches the draft. "Add to queue" deliberately leaves the box alone, so
- * a paste can be re-fetched after a filter or a partial download.
+ * "Add to queue" also writes the draft, but only to trim the whitespace around the paste. It never
+ * removes a line, so a paste can still be re-fetched after a filter or a partial download.
  */
 function onClearTextClicked() {
   void draft.setText("");
@@ -584,7 +602,11 @@ async function removeFailed() {
 
 // ---- Page setup ----
 
-addButton.onclick = fetchFlow.onFetchClicked;
+addButton.onclick = () => {
+  // Trimmed before the links are read, so the box, the draft and the job all see the same paste.
+  trimLinksBox();
+  fetchFlow.onFetchClicked();
+};
 downloadButton.onclick = save.onSaveClicked;
 cancelFetchButton.onclick = () => fetchFlow.stopFetch();
 clearTextButton.onclick = onClearTextClicked;

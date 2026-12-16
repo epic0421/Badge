@@ -46,10 +46,11 @@ Re-fetching is cheap and safe. Clips already in the queue are skipped, so re-rea
 adds what's new. A clip you've already downloaded is different: fetching it again puts a fresh copy on
 the queue and leaves its row on **Done this session**, so the clip sits in both places at once — a
 paste that overlaps a finished batch does exactly what you asked for rather than quietly dropping the
-clips you already have. The links box is left exactly as you typed it — clearing it
-is the **Clear text** button's job, not Fetch's — and it comes back after a reload or in a second tab,
-so a refresh doesn't cost you a long paste. Profiles *are* re-read every time, since their clip lists
-change.
+clips you already have. Fetch never removes a line from the links box — it only trims the blank
+space around the whole paste, so a paste copied out of a chat log doesn't leave empty rows behind.
+Emptying the box is the **Clear text** button's job. Either way the box comes back after a reload or
+in a second tab, so a refresh doesn't cost you a long paste. Profiles *are* re-read every time, since
+their clip lists change.
 
 New clips land on **top** of the queue, so the last thing you fetched is the first thing
 you see. Within one Fetch, each profile you listed gets one unbroken block, in the order you
