@@ -8,6 +8,7 @@ import {
   isMedalLink,
   isCdnUrl,
   isStandInUrl,
+  looksLikeMedalLink,
   medalPageUrl,
   profileNameFrom,
   separateMedalLinks,
@@ -84,6 +85,26 @@ test("isMedalLink rejects cdn urls and non-links", () => {
   assert.equal(isMedalLink("https://medal.tv"), false);
   assert.equal(isMedalLink(null), false);
   assert.equal(isMedalLink(undefined), false);
+});
+
+test("looksLikeMedalLink forgives a missing scheme and a shouted host", () => {
+  assert.equal(looksLikeMedalLink("https://medal.tv/clips/abc"), true);
+  assert.equal(looksLikeMedalLink("http://medal.tv/clips/abc"), true);
+  assert.equal(looksLikeMedalLink("medal.tv/clips/abc"), true);
+  assert.equal(looksLikeMedalLink("https://MEDAL.TV/u/ExampleUser"), true);
+  assert.equal(looksLikeMedalLink("www.medal.tv/clips/abc"), true);
+
+  // The things `isMedalLink` refuses for a *reason* stay refused: another host, Medal's CDN, and a
+  // host that merely ends in medal.tv.
+  assert.equal(looksLikeMedalLink("https://evil.com/clips/abc"), false);
+  assert.equal(looksLikeMedalLink("https://cdn.medal.tv/v.mp4"), false);
+  assert.equal(looksLikeMedalLink("https://notmedal.tv/clips/abc"), false);
+  assert.equal(looksLikeMedalLink("https://sub.medal.tv/clips/abc"), false);
+  assert.equal(looksLikeMedalLink("http://169.254.169.254/latest"), false);
+  assert.equal(looksLikeMedalLink("https://medal.tv"), false);
+  assert.equal(looksLikeMedalLink(""), false);
+  assert.equal(looksLikeMedalLink(null), false);
+  assert.equal(looksLikeMedalLink(undefined), false);
 });
 
 test("medalPageUrl refuses anything that could escape an href", () => {

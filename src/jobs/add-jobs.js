@@ -28,7 +28,7 @@ import { clipPageUrl } from "../medal/clip-url.js";
 import { probeSize } from "../cdn/size.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { MAX_PARALLEL_URL_LOOKUPS } from "../medal/records.js";
-import { clipIdFrom, clipKey, profileNameFrom } from "../../shared/medal-links.js";
+import { clipIdFrom, clipKey, looksLikeMedalLink, profileNameFrom } from "../../shared/medal-links.js";
 import { linkIsChasable } from "../../shared/link-retry.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../shared/link-walk-limits.js";
 import { createLogger } from "../log.js";
@@ -773,7 +773,11 @@ function appendLinks(job, links, { force = false } = {}) {
   if (force) queueStore.clearLinkFailed(links);
   for (const [id, state] of queueStore.linkStateById(links)) job.gridState.set(id, state);
   for (const link of links) {
-    if (!profileNameFrom(link) && !clipKey(link)) continue;
+    // `clipKey` can't be the test here: it falls back to the link's own path so that links with no
+    // clip id still dedup against themselves, which means every non-empty string has a key. Counting
+    // on it made someone else's site "a usable link", and a paste of nothing but those started a job
+    // that answered 202 and then failed one clip per line.
+    if (!looksLikeMedalLink(link)) continue;
     usable += 1;
     if (routeLink(job, link, { force })) added += 1;
   }
