@@ -853,6 +853,11 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
 
   const job = newJob();
   const { added: queued, usable } = appendLinks(job, wanted, { force });
+  // Profiles are read one at a time, and each batch lands behind the one before it, so the first
+  // profile listed would end up on top. Reversing the queue puts the *last* line of the paste at the
+  // top of the grid instead, which is where a user looks first: the profile at the bottom of the box
+  // is the one they were most recently reading. Clip links keep their pasted order.
+  job.profiles.reverse();
   const swept = sweep ? enqueueSweep(job) : 0;
   // Two different refusals, and the page has to be able to tell them apart: nothing in the paste was
   // a Medal link at all (a typo the user should hear about), versus links that are all already

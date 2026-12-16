@@ -125,14 +125,26 @@ test("a finished profile that reorders still reports its count", async () => {
   }
 });
 
-test("the second profile's clips land below the first's block, not inside it", async () => {
+test("a profile's clips land below the block above it, not inside it", async () => {
   // Both reads reorder, which is what used to interleave them: each reorder lifted its newest clip to
   // the top of its run, and a cursor left pointing at that card anchored the next profile mid-block.
+  //
+  // The job reads the *last* profile listed first, so its block is the one on top and the other read
+  // streams behind it — which is the order the events arrive in here.
   state.clips = [];
   const pages = stubFetch(
     json(
       finished([
-        // Alice's read streams in feed order (a1, a2, a3), then reports the sorted order.
+        // Bob's read streams in feed order (b1, b2), then reports the sorted order.
+        { link: "https://medal.tv/clips/b1", clip: clip("b1") },
+        { link: "https://medal.tv/clips/b2", clip: clip("b2") },
+        {
+          link: "https://medal.tv/u/bob",
+          name: "bob",
+          count: 2,
+          order: [key("b2"), key("b1")],
+        },
+        // Alice's read then streams behind Bob's block.
         { link: "https://medal.tv/clips/a1", clip: clip("a1") },
         { link: "https://medal.tv/clips/a2", clip: clip("a2") },
         { link: "https://medal.tv/clips/a3", clip: clip("a3") },
@@ -141,15 +153,6 @@ test("the second profile's clips land below the first's block, not inside it", a
           name: "alice",
           count: 3,
           order: [key("a3"), key("a2"), key("a1")],
-        },
-        // Bob's read then streams behind Alice's block.
-        { link: "https://medal.tv/clips/b1", clip: clip("b1") },
-        { link: "https://medal.tv/clips/b2", clip: clip("b2") },
-        {
-          link: "https://medal.tv/u/bob",
-          name: "bob",
-          count: 2,
-          order: [key("b2"), key("b1")],
         },
       ]),
     ),
@@ -162,8 +165,8 @@ test("the second profile's clips land below the first's block, not inside it", a
 
     assert.deepEqual(
       state.clips.map((clipOnPage) => clipOnPage.link.match(/clips\/(\w)/)?.[1]),
-      ["a", "a", "a", "b", "b"],
-      "one unbroken block per profile, in the order they were listed",
+      ["b", "b", "a", "a", "a"],
+      "one unbroken block per profile, the last one listed at the top",
     );
   } finally {
     cleanup(flow, pages)();
