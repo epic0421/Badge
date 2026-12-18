@@ -142,6 +142,27 @@ mangling non-ASCII profile names.
 
 ---
 
+## Requests are rate limited
+
+One token bucket per client address, refilled continuously: a client is allowed
+`RATE_LIMIT_PER_SECOND` requests a second on average, with a burst of `RATE_LIMIT_BURST` up front so a
+normal page load is invisible to it. A client that spends its burst is answered `429` with a
+`Retry-After`.
+
+The realistic case isn't an attacker — it's the page's own poll loop. A tab that never notices its job
+ended, or a few dozen tabs each polling on a timer, can otherwise become the only thing the server does.
+
+The bucket is keyed by the **socket address**, deliberately not by `X-Forwarded-For`: a header here is a
+header a client chooses, so it could send a different value per request and never fill a bucket, or send
+someone else's and throttle them instead. Behind a reverse proxy the ceiling therefore applies per proxy
+rather than per client — the safe direction to be wrong in. See
+[Rate limiting](configuration.md#rate-limiting).
+
+`GET /healthz` is exempt, so a container runtime or an external monitor can't be throttled into
+restarting a healthy container.
+
+---
+
 ## The container runs unprivileged
 
 No capabilities, `no-new-privileges`, a read-only root filesystem, and the image's built-in

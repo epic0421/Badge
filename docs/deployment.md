@@ -202,10 +202,20 @@ that signal, and `init: true` puts a real init at PID 1 to forward it. The 15 s 
 gives Docker a little more than the app's own 12 s, so a draining download is `SIGKILL`ed only as a
 last resort — not on the same tick the app itself gives up.
 
-The healthcheck lives in the image (`HEALTHCHECK` in the `Dockerfile`) rather than in the Compose
-file, so it applies to `docker run` too, and there's only one copy to keep correct. It uses Node's own `fetch` instead of `wget`, so it depends on the runtime and not on
-whatever shell tools the base image ships, and it requests `/` — which proves static serving works,
-not just that the socket is open.
+The healthcheck lives in **both** places, on purpose, and the two ask different questions. The image
+declares one (`HEALTHCHECK` in the `Dockerfile`) so a plain `docker run` gets a healthcheck too; the
+Compose file declares its own, which overrides it.
+
+The image's probe requests `/`, which proves static serving works and not merely that the socket is
+open — the stronger question when nothing else is configured. The Compose probe requests `/healthz`,
+which is the one endpoint answered without the `Host` allow-list or the cross-site gate. That's what
+makes it the right target for a deployment where `ALLOWED_HOSTS` and `PORT` are set from `.env`: a
+probe aimed at `/` only answers once the `Host` check passes, so naming a real hostname there can make
+a *healthy* container report itself unhealthy and get restarted forever. `/healthz` can't be broken by
+either setting, so under Compose the container's health means exactly "the process is serving".
+
+Both use Node's own `fetch` instead of `wget`, so they depend on the runtime and not on whatever shell
+tools the base image ships, and both read `PORT` so they stay correct when it's overridden.
 
 ---
 

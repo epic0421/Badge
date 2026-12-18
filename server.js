@@ -10,10 +10,12 @@ import { handleDownload, handleDownloadStatus, handleDownloadCancel } from "./sr
 import { handleDraft, handleDraftStatus } from "./src/routes/draft.js";
 import { handleFilenameSettings, handleFilenameSettingsStatus } from "./src/routes/filename-settings.js";
 import { handleQueue } from "./src/routes/queue.js";
+import { handleHealth, HEALTH_PATH } from "./src/routes/health.js";
 import { serveStatic } from "./src/http/static.js";
 import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
 import { checkAccess } from "./src/http/access.js";
 import { isIpLiteral, sendError } from "./src/http/helpers.js";
+import { createRateLimiter, clientKey } from "./src/http/rate-limit.js";
 import { shutdownAllJobs } from "./src/jobs/shutdown.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
@@ -27,6 +29,8 @@ import {
   MAX_BUFFERED_BYTES,
   OUTPUT_DIR,
   PORT,
+  RATE_LIMIT_BURST,
+  RATE_LIMIT_PER_SECOND,
   SAVE_CONCURRENCY_CLIPS,
   TIMEZONE,
   USER_AGENT,
@@ -117,10 +121,29 @@ const routes = createRoutes({
   handleFilenameSettings,
   handleFilenameSettingsStatus,
   handleQueue,
+  handleHealth,
   serveStatic,
 });
 
 const API_PATHS = routes.apiPaths();
+
+/**
+ * True when this request is asking for the liveness probe.
+ *
+ * Checked off the raw request line rather than a parsed URL, because it has to answer *before* the
+ * Host gate — and the Host gate is what a probe from a container runtime trips. `request.url` is the
+ * request line verbatim, so the query string has to come off; a trailing slash is not accepted, since
+ * a probe that asks for `/healthz/` is a misconfigured probe and deserves the 404 it gets.
+ *
+ * The method is part of the test so the exemption covers exactly the one route that was registered.
+ * A `POST /healthz` still goes through both gates and comes back `405` from the router, which means
+ * the bypass can never be widened into a way of reaching a write handler without a same-origin page.
+ */
+function isHealthProbe(request) {
+  if (request.method !== "GET") return false;
+  const path = String(request.url).split("?", 1)[0];
+  return path === HEALTH_PATH;
+}
 
 // The job endpoints, which a page asks two different questions of.
 //
@@ -131,6 +154,16 @@ const API_PATHS = routes.apiPaths();
 // debug either way. A `404` naming a job still means that job was finished and forgotten, which is
 // why the level is chosen from the status too rather than from the path alone.
 const JOB_STATUS_PATHS = new Set(["/add", "/download"]);
+
+/**
+ * The per-client request ceiling. See src/http/rate-limit.js for why a token bucket, and
+ * src/config.js for the two numbers and how to turn the whole thing off.
+ */
+const rateLimiter = createRateLimiter({
+  capacity: RATE_LIMIT_BURST,
+  refillPerSecond: RATE_LIMIT_PER_SECOND,
+  disabled: RATE_LIMIT_PER_SECOND === 0,
+});
 
 const server = http.createServer(
   {
@@ -146,8 +179,37 @@ const server = http.createServer(
     // Applied before any handler can write, so even a 404 carries them.
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
 
+    // The liveness probe gets past both gates below, and `GET /healthz` is the only request that
+    // does. See src/routes/health.js for why that's safe: the handler answers one fixed sentence, so
+    // a caller who got here without passing the gates still learns nothing and can't make anything
+    // happen. What it buys is a probe that works whoever runs it — a container runtime or an external
+    // monitor sends whatever Host it likes, and a healthcheck that fails because `ALLOWED_HOSTS`
+    // names a hostname the monitor never heard of just restarts a healthy container forever.
+    const probe = isHealthProbe(request);
+
+    // The probe is exempt from the limiter too, and for the same reason it's exempt from the gates: a
+    // healthcheck that gets a 429 restarts a container that is working perfectly. It's also the one
+    // endpoint a monitor calls on a schedule, so throttling it would punish the operator, not the
+    // runaway. Everything else — including a refused Host — is counted.
+    if (!probe) {
+      const limit = rateLimiter.check(clientKey(request));
+      if (!limit.allowed) {
+        // `Retry-After` in seconds is the header browsers and clients actually read; the millisecond
+        // figure is in the body so the page can back off precisely rather than by a whole second.
+        response.setHeader("retry-after", Math.ceil(limit.retryAfterMs / 1000));
+        response.setHeader("x-ratelimit-remaining", String(limit.remaining));
+        httpLog.warn("throttled", {
+          method: request.method,
+          path: String(request.url).split("?", 1)[0],
+          retry_after_ms: limit.retryAfterMs,
+        });
+        sendError(response, 429, `Too many requests. Try again in ${Math.ceil(limit.retryAfterMs / 1000)} seconds.`);
+        return;
+      }
+    }
+
     const host = requestHost(request.headers.host);
-    if (!hostIsAllowed(host)) {
+    if (!probe && !hostIsAllowed(host)) {
       // Worth a line even though it's a rejection: when a reverse proxy is misconfigured this is
       // the only trace there is, and the browser just shows a blank error. The configured list is
       // included so the fix is obvious without opening a shell in the container.
@@ -160,7 +222,7 @@ const server = http.createServer(
     // The Host check above says *which server* the client thinks it reached; it says nothing about
     // *which website* the request came from, so it can't stop a page on another site from POSTing
     // to http://localhost:21475 with a perfectly legitimate Host. This gate does.
-    const access = checkAccess(request);
+    const access = probe ? { ok: true } : checkAccess(request);
     if (!access.ok) {
       httpLog.warn("refused", {
         method: request.method,
@@ -194,12 +256,17 @@ const server = http.createServer(
  * interesting lines (a batch, a failure, a refused host) would drown. API calls and anything that
  * didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a save progressing.
  *
+ * The liveness probe is held to `debug` for the same reason as a file lookup, only more so: it arrives
+ * every 30 seconds for as long as the container runs, so at `info` it would be the only thing anyone
+ * ever saw. A probe that *fails* still surfaces, because the status rule below outranks this one.
+ *
  * The query string never reaches the line: Medal's CDN links carry a signed `?auth=` that works as a
  * standalone download link, and logs get pasted into issues.
  */
 function logAccess(request, response, url) {
   const isStatic = !API_PATHS.has(url.pathname);
   const isJobPoll = request.method === "GET" && JOB_STATUS_PATHS.has(url.pathname);
+  const isProbe = isHealthProbe(request);
   const started = process.hrtime.bigint();
 
   response.once("finish", () => {
@@ -211,7 +278,7 @@ function logAccess(request, response, url) {
           ? isJobPoll && status === 404 && !url.searchParams.has("job")
             ? "debug"
             : "warn"
-          : isStatic || isJobPoll
+          : isStatic || isJobPoll || isProbe
             ? "debug"
             : "info";
     httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {
@@ -262,6 +329,9 @@ function logStartup() {
     lookahead: LOOKAHEAD_PARTS,
     buffer_bytes: MAX_BUFFERED_BYTES,
     save_concurrency: SAVE_CONCURRENCY_CLIPS,
+    // Reported as `off` rather than `0` because a reader skimming the log should not have to work out
+    // whether zero means "no requests allowed" — which would be a server that answers nothing.
+    rate_limit: rateLimiter.enabled ? `${RATE_LIMIT_PER_SECOND}/s (burst ${RATE_LIMIT_BURST})` : "off",
   });
 
   // A typo'd level silently behaves as `info`, which is exactly the kind of thing that makes

@@ -59,7 +59,33 @@ services:
     mem_limit: 1g
     memswap_limit: 1g
 
-    # No healthcheck: the image declares one, so restating it here risks the two drifting apart.
+    # Liveness, aimed at the probe rather than at the page.
+    #
+    # The image declares a HEALTHCHECK too (see docker/Dockerfile), and this one deliberately differs:
+    # it asks `/healthz`, which is the only endpoint that answers without the Host allow-list or the
+    # cross-site gate. That's what makes it the right target here. `GET /` is answered only once the
+    # Host check passes, so an install that sets `ALLOWED_HOSTS` to a real hostname — or simply moves
+    # `PORT` — can make a *healthy* container report itself unhealthy and get restarted forever. The
+    # probe can't be broken by either, so the container's health means "the process is serving", which
+    # is the only thing a healthcheck is for.
+    #
+    # `wget`/`curl` aren't in the image (it's Alpine plus Node, and the app has no dependencies), so the
+    # probe is asked with Node's own `fetch`. `PORT` is read rather than hardcoded so the check stays
+    # correct when it's overridden in `.env`. `--timeout` is needed because `fetch` has no timeout of
+    # its own: a request that hangs would otherwise hang the check, and Docker counts that as a failure.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:'+(process.env.PORT||21475)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      # The server binds almost immediately, but a first check that races the bind would log a failure
+      # on every `docker compose up`.
+      start_period: 10s
+      retries: 3
+
     # Logging is bounded so a long-lived container can't fill the host disk.
     logging:
       driver: json-file

@@ -39,6 +39,8 @@ because the image already sets it to a value the container needs.
 | `LOOKAHEAD` | `8` | 💬 | How many byte-range pieces of one clip are fetched ahead of the browser. |
 | `OUTPUT_DIR` | `<app>/downloads` | ❌ | Where downloaded clips are written. Each batch is saved in a dated subfolder (named for the fetch time in the browser's timezone), and each clip is its own `.mp4` inside it. The Docker image sets this to `/data/downloads`, bind-mounted from `docker/downloads` on the host, so it needs no configuration there. |
 | `PORT` | `21475` | ✅ | Port to listen on. |
+| `RATE_LIMIT_BURST` | `200` | 💬 | How many requests one client may make at once, before `RATE_LIMIT_PER_SECOND` takes over. A cold page load is roughly 40 requests, so this is several page loads' worth — a number small enough to trip on a first visit throttles every session. |
+| `RATE_LIMIT_PER_SECOND` | `30` | 💬 | Sustained request rate one client is allowed. `0` (or `off`) turns the limiter off entirely rather than raising the ceiling. See [Rate limiting](#rate-limiting). |
 | `SAVE_CONCURRENCY` | `4` | 💬 | How many clips `/download` writes to disk at once (still bounded by `CDN_CONNECTIONS`). |
 | `TZ` | the machine's own zone | ✅ | Timezone the server reports dates in, and the one it uses for file dates and the batch folder stamp when the browser sends no timezone name. Outside Docker the default is whatever the machine already says; the container's own zone is UTC, which is why `.env.example` names one. An unrecognised name is reported and the default used. |
 | `USER_AGENT` | desktop Chrome | 💬 | The `User-Agent` sent to Medal. |
@@ -101,6 +103,37 @@ Not configurable, but worth knowing when debugging a hung request:
 The request timeout is *not* the whole download: Node's `serverTimeout` resets on activity, and a
 multi-gigabyte clip is served by the streaming handlers, which keep the socket busy. So this only
 bites a handler that hangs.
+
+---
+
+## Rate limiting
+
+Badge has no login and no per-user identity, so the only thing between a runaway client and a server
+that can't answer is a ceiling on how fast anyone may ask. The realistic case isn't an attacker — it's
+the page's own poll loop: a tab that never notices its job ended, or a few dozen tabs each polling on a
+timer.
+
+One **token bucket per client address** answers for it. A client holds up to `RATE_LIMIT_BURST` tokens
+and spends one per request; the bucket refills at `RATE_LIMIT_PER_SECOND`. A bucket refills
+continuously rather than on a window, so the allowance is genuinely "N a second, smoothed" — and a page
+that polls once a second never notices it's there. A client that spends its burst is answered `429` with
+a `Retry-After` header.
+
+| | |
+| --- | --- |
+| Default | 30 requests a second, with a burst of 200 |
+| Keyed by | the socket address — **not** `X-Forwarded-For`, which a client could choose per request |
+| Exempt | `GET /healthz`, so a healthcheck can't be throttled into restarting a healthy container |
+| Scope | in memory, per process. A restart refills every bucket |
+| Off | `RATE_LIMIT_PER_SECOND=0` (or `off`) |
+
+Behind a reverse proxy every request shares the proxy's address, so the ceiling becomes a per-proxy one
+rather than a per-client one. That's the honest trade-off, and it's the safe direction to be wrong in:
+trusting a header here would let a client pick its own bucket, or spend someone else's.
+
+Turn it off with `RATE_LIMIT_PER_SECOND=0` when a proxy in front of Badge is already doing this properly,
+or when you're driving the server hard on purpose. The effective setting is reported at startup in the
+`tunings` line.
 
 ---
 

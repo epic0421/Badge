@@ -46,6 +46,7 @@ async function startServer() {
     handleFilenameSettings,
     handleFilenameSettingsStatus,
     handleQueue: notReached,
+    handleHealth: notReached,
     serveStatic: notReached,
   });
 

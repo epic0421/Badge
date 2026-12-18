@@ -141,6 +141,49 @@ export const CDN_CONNECTIONS = numberFromEnv("CDN_CONNECTIONS", 8);
 export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
 
 /**
+ * The sustained request rate one client is allowed, in requests per second.
+ *
+ * Generous on purpose. The thing this exists to catch is a runaway poll loop — a page that never
+ * notices its job has ended, a tab that re-attaches on every reload — and a page load is already a
+ * dozen requests at once, so a ceiling tuned to catch a loop has to sit well clear of a normal load.
+ * Anything that reaches it is looping, not browsing.
+ *
+ * `0` (or `off`) turns the limiter off entirely rather than raising the ceiling to something huge: a
+ * disabled limiter records nothing and allocates nothing, so a test that turns it off is testing the
+ * server rather than racing a number it happens to be above.
+ */
+export const RATE_LIMIT_PER_SECOND = rateLimitFromEnv("RATE_LIMIT_PER_SECOND", 30);
+
+/**
+ * How many requests one client may make at once, before the sustained rate above takes over.
+ *
+ * Sized to a page load, which is a burst by nature. A cold load is roughly 40 requests — the HTML,
+ * seven stylesheets, thirty ES modules, then the page's first reads of the queue, the draft, the
+ * settings and both job endpoints — so the ceiling is set at several page loads' worth, because the
+ * realistic worst case is a few tabs reloading at once rather than one.
+ *
+ * A bucket too small to hold a page load throttles the first visit of every session, which is the
+ * opposite of what a limiter for a local tool should do; and since the sustained rate above is what
+ * actually bounds a runaway loop, being generous here costs almost nothing.
+ */
+export const RATE_LIMIT_BURST = numberFromEnv("RATE_LIMIT_BURST", 200);
+
+/**
+ * Reads a rate that's allowed to mean "off".
+ *
+ * `numberFromEnv` refuses zero (every other number in this file is a timeout or a pool size, where 0
+ * would be a bug), so this is the one place a deliberate zero is a real answer.
+ */
+function rateLimitFromEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = raw.trim().toLowerCase();
+  if (value === "" || value === "off" || value === "disabled" || value === "0") return 0;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
  * The timezone the server reports dates in, and the one it stamps a batch folder with when the
  * browser didn't send its own offset.
  *
