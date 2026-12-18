@@ -15,7 +15,7 @@ process.env.OUTPUT_DIR = OUT_DIR;
 const SETTINGS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-data-"));
 process.env.DATA_DIR = SETTINGS_DIR;
 
-const { handleDownload, handleDownloadStatus } = await import("../../src/routes/download.js");
+const { handleDownload, handleDownloadStatus, MAX_BODY_BYTES } = await import("../../src/routes/download.js");
 const { queueStore } = await import("../../src/queue/store.js");
 const { filenameSettings } = await import("../../src/settings/filename-settings.js");
 const { zonedParts } = await import("../../shared/timezone.js");
@@ -226,6 +226,16 @@ test("a valid batch is refused with 400 when no clips are selected", async () =>
     assert.equal(statusCode, 400, `${JSON.stringify(payload)} should be refused`);
     assert.match(text, /No clips selected/);
   }
+});
+
+test("an oversized body is refused with 413, not 400", async () => {
+  // Every other route answers an over-cap body with 413 — the router maps `BodyTooLargeError` to it,
+  // and the two routes that catch it themselves send it. `/download` caught it and said 400, which
+  // tells a scripted client "fix the request" when the truth is "send less", and it's the one status
+  // a client can act on without parsing the sentence.
+  const { statusCode, text } = await callDownload("x".repeat(MAX_BODY_BYTES + 1));
+  assert.equal(statusCode, 413);
+  assert.match(text, /too large/);
 });
 
 test("a body that isn't JSON is refused as bad JSON, not as an empty selection", async () => {

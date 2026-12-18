@@ -35,8 +35,9 @@ import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jo
 // A save is a subset of the grid, so the largest batch the page can build is the largest grid it
 // can hold. The body is only links, and a link is a url, which is ASCII, so `MAX_URL_CHARS`'s
 // character cap and the byte cap agree. The number is far above what a real batch measures, and a
-// body this big is refused before anything is resolved.
-const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
+// body this big is refused before anything is resolved. Exported so a test can cross the cap by one
+// byte rather than guessing where it is.
+export const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
 // Wording for the shared job-id resolver; the add route uses the same shape.
 const JOB_PARAM = {
   find: findJob,
@@ -63,7 +64,7 @@ export async function handleDownload(request, response) {
   try {
     links = await readLinkPayload(request);
   } catch (error) {
-    if (error instanceof BodyTooLargeError) return sendError(response, 400, "Request body was too large.");
+    if (error instanceof BodyTooLargeError) return sendError(response, 413, "Request body was too large.");
     if (error instanceof LinkPayloadError) return sendError(response, 400, error.message);
     throw error;
   }

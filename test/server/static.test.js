@@ -145,6 +145,22 @@ test("serveStatic serves the file when the validators don't match", async () => 
   assert.ok(stale.size > 0);
 });
 
+test("serveStatic answers 304 to If-None-Match: *", async () => {
+  // `*` means "any current representation" (RFC 9110): a client asking "has this changed since I
+  // last looked, when I don't have a tag to name" gets a bodyless 304 for any file that exists.
+  // The comment on etagMatches always claimed this; the comparison never matched the star.
+  const wildcard = await get("/js/main.js", { "if-none-match": "*" });
+  assert.equal(wildcard.statusCode, 304);
+  assert.equal(wildcard.size, 0, "a 304 must not carry a body");
+
+  // A star inside a list is a list member like any other, and the page is exempt anyway — its
+  // body is rewritten per response, so it is never a 304 whatever the header says.
+  const listed = await get("/js/main.js", { "if-none-match": 'W/"deadbeef-cafe", *' });
+  assert.equal(listed.statusCode, 304);
+  const page = await get("/", { "if-none-match": "*" });
+  assert.equal(page.statusCode, 200, "the nonce'd page is still always re-sent");
+});
+
 // ---- serveStatic: the page's inline scripts are allowed by a per-response nonce ----
 
 /** The nonce named in a CSP header, or null when the policy has none. */
