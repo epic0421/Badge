@@ -3,9 +3,12 @@
 The server exposes a small HTTP API. The browser page is its only client today, but every endpoint is
 plain JSON and easy to drive with `curl`.
 
-All endpoints are same-origin. Errors are **plain text**, not JSON — the page reads the body of
-any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
+Every endpoint the page uses is same-origin. Errors are **plain text**, not JSON — the page reads the
+body of any non-OK reply and puts it straight in the status line, so a JSON envelope would just display
 as `{"error":"…"}`.
+
+`GET /healthz` is the one exception on both counts: it answers JSON, and it isn't gated. See
+[`GET /healthz`](#get-healthz).
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -22,6 +25,7 @@ as `{"error":"…"}`.
 | `PUT` | `/draft` | Replace it |
 | `GET` | `/filename-settings` | The filename template the server builds names from |
 | `PUT` | `/filename-settings` | Replace it |
+| `GET` | `/healthz` | Liveness probe — `200 {"status":"ok"}`, and the one endpoint that needs no headers |
 | `GET` `HEAD` | `/*` | Static files from `public/` and `shared/` |
 
 A known API path called with the wrong method answers `405` with an `Allow` header rather than
@@ -626,6 +630,49 @@ name — so the panel can't offer a template the server would refuse, and the tw
 | Limit | Value |
 | --- | --- |
 | Settings body | 4 096 bytes — the object is a few hundred, so the cap is room to spare, not a real ceiling |
+
+---
+
+## `GET /healthz`
+
+The liveness probe. Docker's `HEALTHCHECK` calls it; nothing in the page does.
+
+```bash
+curl -s http://localhost:21475/healthz
+# {"status":"ok"}
+```
+
+| Status | When |
+| --- | --- |
+| `200` | always, as long as the process is running |
+
+It is the one endpoint that is **not** behind the two gates every other path is: the `Host` allow-list
+and the cross-site check are both skipped for it. That is what makes it usable as a healthcheck at all —
+a container runtime or an external monitor sends whatever `Host` it likes, and a probe that failed
+because `ALLOWED_HOSTS` names a hostname the monitor never heard of would restart a *healthy* container
+forever.
+
+The exemption is safe only because of what the handler reports: a fixed sentence, derived from nothing
+in the request. No queue, no paths, no version, no configuration. It is `GET`-only (a `POST` is a `405`,
+and a `POST` from a refused `Host` is still a `400`, so the exemption can't be widened into a way past
+the gates), and it is exempt from the rate limiter for the same reason it's exempt from the gates.
+
+---
+
+## Rate limiting
+
+Every path except `GET /healthz` is counted against a token bucket per client address:
+`RATE_LIMIT_PER_SECOND` requests a second on average, with `RATE_LIMIT_BURST` allowed up front so a page
+load — roughly 40 requests at once — never notices. A client that spends its burst is answered:
+
+| Status | When |
+| --- | --- |
+| `429` | this client has spent its burst; `Retry-After` says how long |
+
+The body is plain text like any other error, so a page that hits it shows the sentence. The bucket is
+keyed by the socket address rather than `X-Forwarded-For`, which a client could choose for itself;
+behind a reverse proxy the ceiling applies per proxy. See
+[Rate limiting](configuration.md#rate-limiting) for the two settings and how to turn the whole thing off.
 
 ---
 

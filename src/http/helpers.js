@@ -4,12 +4,55 @@ import { isIP } from "node:net";
 
 const DEFAULT_MAX_BODY_BYTES = 1_000_000;
 
+/**
+ * How much of an already-refused body is still worth reading before the connection is dropped.
+ *
+ * Draining exists to keep the connection usable, so it's worth doing for a client that overshot by
+ * a little. A client that keeps streaming is not going to stop, and the refusal is already on the
+ * wire — so past this much discarded, the socket is cut instead. Generous because it's counted in
+ * addition to the endpoint's own limit, and because the bytes are discarded rather than buffered.
+ */
+const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
+
 /** Thrown when a request exceeds its body limit, so the caller can answer 413 rather than 400. */
 export class BodyTooLargeError extends Error {
   constructor() {
     super("body too large");
     this.name = "BodyTooLargeError";
   }
+}
+
+/**
+ * Throws away the rest of a body that has already been refused.
+ *
+ * The problem this solves: a request stream left *paused* is not a finished one. The unread bytes are
+ * still in the socket, the server has stopped reading for backpressure, and Node can only reuse the
+ * connection once the body is consumed — so an oversized POST used to cost the client its keep-alive
+ * connection, and a client still writing when the connection was torn down saw a reset where the 413
+ * should have been.
+ *
+ * So the remainder is read and dropped rather than awaited: the caller answers 413 straight away and
+ * the drain runs behind the response. Nothing accumulates, because nothing is kept.
+ *
+ * The ceiling is what bounds the exposure. Draining exists for a client that overshot by a little; a
+ * client that streams forever would be fed forever, and the refusal is already on the wire — so past
+ * this much discarded the socket is cut instead. Generous because it's counted *in addition to* the
+ * endpoint's own limit, and because by the time it can be reached the 413 has long since been flushed.
+ *
+ * Deliberately not awaited, so it must never throw into the void: every failure here is a client that
+ * has already been refused.
+ */
+function discardRequestBody(request) {
+  let discarded = 0;
+  const onData = (chunk) => {
+    discarded += chunk.length;
+    if (discarded > MAX_DISCARDED_BYTES) request.destroy();
+  };
+  request.on("data", onData);
+  // A client that hangs up mid-drain is the common case, and it's not an error: the 413 is already
+  // written. Drop the listener so a reused stream (a test's fake request) can't double-count.
+  request.once("close", () => request.removeListener("data", onData));
+  request.resume();
 }
 
 /**
@@ -23,10 +66,24 @@ export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES
   const chunks = [];
   let received = 0;
 
-  for await (const chunk of request) {
-    received += chunk.length;
-    if (received > maxBytes) throw new BodyTooLargeError();
-    chunks.push(chunk);
+  // Not `for await`: its iterator destroys the stream when the loop exits early, which is exactly the
+  // case here, and a destroyed stream can no longer be drained. `destroyOnReturn: false` leaves the
+  // body readable so the catch below can consume it.
+  const body = request[Symbol.asyncIterator]({ destroyOnReturn: false });
+
+  try {
+    while (true) {
+      const { value, done } = await body.next();
+      if (done) break;
+      received += value.length;
+      if (received > maxBytes) throw new BodyTooLargeError();
+      chunks.push(value);
+    }
+  } catch (error) {
+    // Only this one is ours to clean up. Any other failure means the stream died by itself, and
+    // there's nothing left to drain.
+    if (error instanceof BodyTooLargeError) discardRequestBody(request);
+    throw error;
   }
 
   return Buffer.concat(chunks).toString("utf8");

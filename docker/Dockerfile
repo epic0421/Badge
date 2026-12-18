@@ -59,6 +59,8 @@ STOPSIGNAL SIGTERM
 # Baked into the image so every run method gets a healthcheck, `docker run` included, not just
 # Compose. Uses Node's own fetch (no wget dependency) and hits "/" so it also proves static serving
 # works; reads PORT so it stays correct if overridden.
+# `docker/compose.yml` overrides this with a probe aimed at /healthz instead, which is the endpoint
+# that answers without the Host allow-list — see the comment there for why that matters there.
 # fetch has no timeout of its own, but --timeout below kills a request that hangs.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||21475)+'/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

@@ -39,6 +39,10 @@ export async function startServer({ clips, pageDelayMs } = {}) {
       HOST: "127.0.0.1",
       // A page load is a dozen requests per poll cycle; at the default level the run log drowns.
       LOG_LEVEL: "error",
+      // The rate limiter is off. A browser test drives the server as hard as it can on purpose, and a
+      // ceiling it happens to trip would fail the test for a reason the test isn't about. The limiter
+      // has its own tests (test/server/rate-limit.test.js); what these test is the page.
+      RATE_LIMIT_PER_SECOND: "0",
       ...(clips === undefined ? {} : { FAKE_MEDAL_CLIPS: String(clips) }),
       ...(pageDelayMs === undefined ? {} : { FAKE_MEDAL_PAGE_DELAY_MS: String(pageDelayMs) }),
     },

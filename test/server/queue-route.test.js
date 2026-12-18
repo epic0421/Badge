@@ -32,6 +32,7 @@ async function startServer(store = createQueueStore()) {
     handleQueue: createQueueHandler({ store }),
     handleDraft: notReached,
     handleDraftStatus: notReached,
+    handleHealth: notReached,
     serveStatic: notReached,
   });
 

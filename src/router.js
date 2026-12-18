@@ -6,6 +6,7 @@
 // (method checks, oversized bodies, error shapes) in one place.
 
 import { sendError, BodyTooLargeError } from "./http/helpers.js";
+import { HEALTH_PATH } from "./routes/health.js";
 import { createLogger } from "./log.js";
 
 const log = createLogger("http");
@@ -52,6 +53,7 @@ export function createRoutes({
   handleFilenameSettings,
   handleFilenameSettingsStatus,
   handleQueue,
+  handleHealth,
   serveStatic,
 }) {
   const routes = new Map();
@@ -86,6 +88,10 @@ export function createRoutes({
   // reason as the draft; the page sends it on a debounce.
   add("GET", "/filename-settings", { handler: handleFilenameSettingsStatus });
   add("PUT", "/filename-settings", { handler: handleFilenameSettings });
+  // The liveness probe. `GET` only, and reached by the container runtime rather than the page — see
+  // src/routes/health.js for why it answers the same fixed sentence to whoever asks, and server.js
+  // for why it gets past the two gates every other path here is behind.
+  add("GET", HEALTH_PATH, { handler: handleHealth });
 
   // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);
