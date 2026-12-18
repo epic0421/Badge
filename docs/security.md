@@ -158,6 +158,10 @@ someone else's and throttle them instead. Behind a reverse proxy the ceiling the
 rather than per client — the safe direction to be wrong in. See
 [Rate limiting](configuration.md#rate-limiting).
 
+Because the key is the socket address, a client that reaches the server over both `127.0.0.1` and `::1`
+gets two independent buckets. Harmless for a localhost tool, but worth knowing if you ever lean on the
+ceiling.
+
 `GET /healthz` is exempt, so a container runtime or an external monitor can't be throttled into
 restarting a healthy container.
 
@@ -196,8 +200,6 @@ Worth stating plainly, so nobody is surprised:
 - **No TLS.** Terminate TLS in front of it if this is ever exposed. The
   `cross-origin-opener-policy` header is only meaningful over `https`, and is set anyway so it's
   correct the moment it sits behind a TLS-terminating proxy.
-- **No rate limiting of its own clients.** The server polices its own concurrency toward Medal, not
-  requests arriving at it.
 - **The queue is unauthenticated.** There is one queue, and anyone who can reach the port can read it,
   change it, or clear it. That's a nuisance on a shared machine, not a leak of anything secret —
   the queue is a working list of clip links, and the clips themselves are public on Medal. It's another

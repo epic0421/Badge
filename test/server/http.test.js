@@ -2,9 +2,18 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
+import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 
-import { BodyTooLargeError, readRequestBody, readJsonBody, sendError, isIpLiteral } from "../../src/http/helpers.js";
+import {
+  BodyTooLargeError,
+  MAX_DISCARDED_BYTES,
+  discardRequestBody,
+  readRequestBody,
+  readJsonBody,
+  sendError,
+  isIpLiteral,
+} from "../../src/http/helpers.js";
 
 /** A request-shaped readable that emits `chunks` with a real pause between them. */
 function fakeRequest(chunks) {
@@ -94,6 +103,88 @@ test("an oversized body drains the request so the connection survives", async ()
     socket.destroy();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+/**
+ * The slice of a request stream `discardRequestBody` actually touches: `on`, `once`, `removeListener`,
+ * `resume` and `destroy`.
+ *
+ * A real `Readable` can't answer the question this asks. It auto-destroys once a body ends normally, so
+ * `stream.destroyed` is true whether the ceiling cut the socket or the drain ran to completion — the two
+ * outcomes the test has to tell apart. Recording the `destroy()` calls is what makes "cut mid-body"
+ * observable, and it lets the ceiling be driven with a kilobyte instead of 32MB.
+ */
+class DrainTarget extends EventEmitter {
+  constructor() {
+    super();
+    this.destroyCalls = 0;
+    this.resumeCalls = 0;
+  }
+
+  resume() {
+    this.resumeCalls += 1;
+  }
+
+  destroy() {
+    this.destroyCalls += 1;
+  }
+
+  /** Feeds one chunk and reports how many times `destroy` has been asked for by then. */
+  feed(size) {
+    this.emit("data", Buffer.alloc(size));
+    return this.destroyCalls;
+  }
+
+  /** The stream finished on its own — the case where the drain must *not* have cut anything. */
+  finish() {
+    this.emit("close");
+  }
+
+  /** How many `data` listeners are attached — the drain's own, and nothing else. */
+  armed() {
+    return this.listenerCount("data");
+  }
+}
+
+test("the discard ceiling cuts the socket the moment it is crossed", async () => {
+  // The 32MB default is far too much to push through a socket in a test, so the ceiling is injectable
+  // and this drives it with 1KB. What's pinned down is *when* the socket goes: a drain that only gave
+  // up once the body finished would hold the connection open for exactly the client that never
+  // finishes, which is the one case the ceiling exists for.
+  const ceiling = 1024;
+  const target = new DrainTarget();
+
+  discardRequestBody(target, { maxDiscardedBytes: ceiling });
+  assert.equal(target.resumeCalls, 1, "the drain has to actually be running, not just armed");
+
+  // 400, then 800 — still under. The third chunk is the one that crosses the line.
+  assert.equal(target.feed(400), 0, "under the ceiling the connection is left alone");
+  assert.equal(target.feed(400), 0, "still under the ceiling");
+  assert.equal(target.feed(400), 1, "destroyed on the chunk that crosses the ceiling, not after the body ends");
+});
+
+test("a body under the discard ceiling is drained to the end and left open", async () => {
+  // The other half: the ceiling must not turn into "always cut". A client that overshot by a little is
+  // answered 413 *and* keeps its connection, which is the whole reason the drain exists.
+  const target = new DrainTarget();
+  discardRequestBody(target, { maxDiscardedBytes: 1024 });
+  assert.equal(target.armed(), 1, "the drain attaches exactly one data listener");
+
+  assert.equal(target.feed(400), 0);
+  assert.equal(target.feed(400), 0);
+  target.finish();
+
+  assert.equal(target.destroyCalls, 0, "under the ceiling the drain finishes without cutting anything");
+
+  // `finish` is also the signal that drops the data listener, so a reused stream can't keep counting.
+  assert.equal(target.armed(), 0, "the listener is removed once the stream is done with");
+});
+
+test("the discard ceiling defaults to 32MB", () => {
+  // Counted *in addition to* each endpoint's own body limit, and the bytes are discarded rather than
+  // buffered, so it's deliberately generous. Lowering it would start resetting keep-alive clients that
+  // merely overshot, which is the bug the drain was added to fix.
+  assert.equal(MAX_DISCARDED_BYTES, 32 * 1024 * 1024);
 });
 
 /** Polls `ready` until it's true, so a test can wait for bytes to arrive without a fixed sleep. */

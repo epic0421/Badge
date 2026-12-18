@@ -11,8 +11,12 @@ const DEFAULT_MAX_BODY_BYTES = 1_000_000;
  * a little. A client that keeps streaming is not going to stop, and the refusal is already on the
  * wire — so past this much discarded, the socket is cut instead. Generous because it's counted in
  * addition to the endpoint's own limit, and because the bytes are discarded rather than buffered.
+ *
+ * Exported so the cutoff is a number a test can reason about rather than one it has to guess; the
+ * ceiling is overridable per call (see `discardRequestBody`) precisely so the behaviour can be
+ * exercised without writing 32MB through a socket.
  */
-const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
+export const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
 
 /** Thrown when a request exceeds its body limit, so the caller can answer 413 rather than 400. */
 export class BodyTooLargeError extends Error {
@@ -42,11 +46,11 @@ export class BodyTooLargeError extends Error {
  * Deliberately not awaited, so it must never throw into the void: every failure here is a client that
  * has already been refused.
  */
-function discardRequestBody(request) {
+export function discardRequestBody(request, { maxDiscardedBytes = MAX_DISCARDED_BYTES } = {}) {
   let discarded = 0;
   const onData = (chunk) => {
     discarded += chunk.length;
-    if (discarded > MAX_DISCARDED_BYTES) request.destroy();
+    if (discarded > maxDiscardedBytes) request.destroy();
   };
   request.on("data", onData);
   // A client that hangs up mid-drain is the common case, and it's not an error: the 413 is already
