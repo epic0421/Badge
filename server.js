@@ -133,7 +133,8 @@ const API_PATHS = routes.apiPaths();
  * Checked off the raw request line rather than a parsed URL, because it has to answer *before* the
  * Host gate — and the Host gate is what a probe from a container runtime trips. `request.url` is the
  * request line verbatim, so the query string has to come off; a trailing slash is not accepted, since
- * a probe that asks for `/healthz/` is a misconfigured probe and deserves the 404 it gets.
+ * a probe that asks for `/healthz/` is a misconfigured probe. It is then treated like any other path:
+ * refused `400` if its Host is not allowed, otherwise a `404` from the router, which has no such route.
  *
  * The method is part of the test so the exemption covers exactly the one route that was registered.
  * A `POST /healthz` still goes through both gates and comes back `405` from the router, which means
@@ -252,7 +253,7 @@ const server = http.createServer(
 /**
  * Emits one line per request when it finishes.
  *
- * Static file serving is held to `debug` — a page load is a dozen requests, and at `info` the
+ * Static file serving is held to `debug` — a page load is roughly 40 requests, and at `info` the
  * interesting lines (a batch, a failure, a refused host) would drown. API calls and anything that
  * didn't end 2xx are logged at `info`, which is what makes `docker logs -f` show a save progressing.
  *
