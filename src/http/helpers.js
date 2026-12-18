@@ -133,6 +133,20 @@ export function sendError(response, status, message) {
   response.end(message);
 }
 
+// Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job. Both job
+// routes mint them the same way, so they test them the same way.
+export const JOB_ID = /^[0-9a-f]{24}$/;
+
+// What "is anything running?" answers when nothing is. A `200` carrying `idle`, not a `404`: a page
+// asks on a timer, and a 404 on every tick is a console error in every open tab.
+export function idleSnapshot() {
+  return { idle: true, running: false };
+}
+
+// The one refusal that isn't the caller's fault and isn't permanent either, so the two job routes
+// word it identically.
+export const STOPPING_MESSAGE = "This server is stopping. Try again once it has restarted.";
+
 /**
  * Picks the job a `GET /<endpoint>` or `DELETE /<endpoint>` is asking about, from its `?job=`
  * parameter, and answers the request itself when there's nothing to attach to (returning null).
@@ -179,6 +193,31 @@ export function resolveJobParam(url, response, { find, running, pattern, noun, i
     return null;
   }
   return job;
+}
+
+/**
+ * The hostname a request arrived for, without its port — the one normalisation both the Host
+ * allow-list and the cross-site gate compare against, so the two agree about what "this server" is
+ * called.
+ *
+ * Bracketed IPv6 is unwrapped (`[::1]:21475` -> `::1`) because a Host header carries the brackets
+ * while a URL's `hostname` does not, so comparing the two raw means an IPv6 install never matches
+ * itself. Trimming is here because a header value with stray spaces is a thing proxies produce.
+ *
+ * An address with more than one colon outside brackets is a bare IPv6, which cannot carry a port at
+ * all — HTTP requires brackets for that — so it is returned whole. Stripping `:digits` from it would
+ * turn `::1` into `:`, which matches nothing; that matters because an allow-list entry is written
+ * through this too, and `ALLOWED_HOSTS=::1` has to mean what `::1` says.
+ *
+ * @param {string} [header] The raw `Host` header, or an allow-list entry.
+ */
+export function hostWithoutPort(header) {
+  if (!header) return "";
+  const host = header.toLowerCase().trim();
+  const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(host);
+  if (bracketed) return bracketed[1];
+  if ((host.match(/:/g) ?? []).length > 1) return host;
+  return host.replace(/:\d+$/, "");
 }
 
 /**
