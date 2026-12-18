@@ -25,7 +25,7 @@
 // what lets a page come back to a save that's still running and pick the progress up where it left
 // off.
 
-import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeError } from "../http/helpers.js";
+import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeError, JOB_ID, idleSnapshot, STOPPING_MESSAGE } from "../http/helpers.js";
 import { MAX_URL_CHARS } from "../queue/cards.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
@@ -37,18 +37,15 @@ import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jo
 // character cap and the byte cap agree. The number is far above what a real batch measures, and a
 // body this big is refused before anything is resolved.
 const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
-// Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
-const JOB_ID = /^[0-9a-f]{24}$/;
-// Wording for the shared job-id resolver; the profile route uses the same shape with its own noun.
+// Wording for the shared job-id resolver; the add route uses the same shape.
 const JOB_PARAM = {
   find: findJob,
   running: runningJob,
   pattern: JOB_ID,
   noun: "download",
-  // "Is anything running?" answered by a page that asks on a timer. It's a `200` carrying `idle`,
-  // not a `404`: a 404 on every tick is a console error in every open tab. A `GET` that *named* a
-  // job still 404s, because that one really has failed.
-  idle: () => ({ idle: true, running: false }),
+  // "Is anything running?" answered by a page that asks on a timer is a `200` carrying `idle`, not a
+  // `404`. A `GET` that *named* a job still 404s, because that one really has failed.
+  idle: idleSnapshot,
 };
 
 /**
@@ -118,7 +115,7 @@ export async function handleDownload(request, response) {
     // that shows "a download is already running" during a shutdown sends the user waiting for a
     // batch that was cancelled a moment ago.
     if (reason === "stopping") {
-      sendError(response, 503, "This server is stopping. Try again once it has restarted.");
+      sendError(response, 503, STOPPING_MESSAGE);
       return;
     }
     sendError(response, 409, "A download is already running. Ask for it with GET /download.");

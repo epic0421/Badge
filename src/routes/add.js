@@ -17,7 +17,7 @@
 // One job at a time, and joining rather than refusing is the normal path: a reload, a second tab and
 // a second paste all arrive while one is going, and each holds links the job hasn't got to.
 
-import { readJsonBody, sendError, sendJson, resolveJobParam } from "../http/helpers.js";
+import { readJsonBody, sendError, sendJson, resolveJobParam, JOB_ID, idleSnapshot, STOPPING_MESSAGE } from "../http/helpers.js";
 import { MAX_CARDS } from "../queue/store.js";
 import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from "../jobs/add-jobs.js";
 
@@ -25,8 +25,6 @@ import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from 
 // store will hold. The default 1 MB body cap already refuses anything much bigger.
 const MAX_LINKS_PER_REQUEST = MAX_CARDS;
 
-// Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job.
-const JOB_ID = /^[0-9a-f]{24}$/;
 // Wording for the shared job-id resolver; the download route uses the same shape.
 const JOB_PARAM = {
   find: findJob,
@@ -34,8 +32,7 @@ const JOB_PARAM = {
   pattern: JOB_ID,
   noun: "add job",
   idNoun: "add",
-  // "Is anything running?" is a question with an ordinary empty answer, not a missing resource.
-  idle: () => ({ idle: true, running: false }),
+  idle: idleSnapshot,
 };
 
 /**
@@ -73,14 +70,14 @@ export async function handleAdd(request, response) {
     // "you asked about nothing", and one is "there's nothing left to do". A page that shows the first
     // when the truth is the third sends the user retrying into a container that's already stopping.
     if (reason === "stopping") {
-      sendError(response, 503, "This server is stopping. Try again once it has restarted.");
+      sendError(response, 503, STOPPING_MESSAGE);
       return;
     }
     // Every link was a real Medal link that's already finished. That's an ordinary answer rather than
     // a failure, so it's a 200 with an idle snapshot — and `nothingNew` is what lets the page say
     // "already in your queue" rather than "paste some links".
     if (reason === "nothing-new") {
-      sendJson(response, { idle: true, running: false, nothingNew: true });
+      sendJson(response, { ...idleSnapshot(), nothingNew: true });
       return;
     }
     // Nothing usable in the box at all is the one case that really is the caller's mistake.

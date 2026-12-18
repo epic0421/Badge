@@ -44,3 +44,14 @@ export const SECURITY_HEADERS_BASE = {
   // TLS-terminating proxy.
   "cross-origin-opener-policy": "same-origin",
 };
+
+/**
+ * The base set plus the strictest CSP the app can state (`script-src 'self'`, no nonce) — every
+ * response that carries no inline script. server.js applies these to every request before any
+ * handler runs, and static.js uses them for everything except the one nonce'd page, so both ends
+ * agree on what "strict" means without either recomputing it.
+ */
+export const STRICT_SECURITY_HEADERS = {
+  "content-security-policy": contentSecurityPolicy(null),
+  ...SECURITY_HEADERS_BASE,
+};

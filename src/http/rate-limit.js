@@ -72,6 +72,17 @@ export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.
   }
 
   /**
+   * Tokens `bucket` holds at `at`, after refilling. The cap is the bucket's own capacity, so a client
+   * that idles gets the burst and no more.
+   *
+   * @param {{ tokens: number, at: number }} bucket
+   * @param {number} at
+   */
+  function refill(bucket, at) {
+    return Math.min(capacity, bucket.tokens + (at - bucket.at) / 1000 * refillPerSecond);
+  }
+
+  /**
    * Takes one token for `key`, or refuses.
    *
    * Never consumes a token when refusing: a client that is turned away has taken nothing, so it can't
@@ -89,7 +100,7 @@ export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.
     // A new client starts full, not empty: the first request of a page load is not evidence of anything.
     const bucket = existing ?? { tokens: capacity, at };
 
-    const tokens = Math.min(capacity, bucket.tokens + (at - bucket.at) / 1000 * refillPerSecond);
+    const tokens = refill(bucket, at);
     if (tokens < cost) {
       // Recorded even on a refusal, so the refill is measured from this moment rather than from the
       // last time the client was allowed — otherwise a client that keeps asking would be credited for
@@ -128,8 +139,7 @@ export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.
   function peek(key) {
     const bucket = buckets.get(key);
     if (!bucket) return capacity;
-    const at = now();
-    return Math.min(capacity, bucket.tokens + (at - bucket.at) / 1000 * refillPerSecond);
+    return refill(bucket, now());
   }
 
   return { take, reset, resetAll, peek };

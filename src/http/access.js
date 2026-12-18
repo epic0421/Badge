@@ -24,6 +24,8 @@
 // or a script. Those are allowed, and the API docs show them — the gate is a browser defence, not
 // an authentication layer (see docs/security.md, "What this does not do").
 
+import { hostWithoutPort } from "./helpers.js";
+
 /** Methods that change server state, and so need a same-origin browser to have sent them. */
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -31,24 +33,12 @@ const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const FORM_CONTENT_TYPES = /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\b/i;
 
 /**
- * `[::1]` -> `::1`. A URL's `hostname` keeps an IPv6 address's brackets, but a Host header's are
- * stripped below, so comparing the two raw means `::1` never equals `[::1]` and every write from an
- * IPv6 page is refused. Both sides go through this.
+ * `[::1]` -> `::1`. A URL's `hostname` keeps an IPv6 address's brackets, while `hostWithoutPort`
+ * strips a Host header's, so comparing the two raw means `::1` never equals `[::1]` and every write
+ * from an IPv6 page is refused.
  */
 function unbracket(host) {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
-}
-
-/**
- * The hostname a request arrived for, without its port — the same normalisation the Host check
- * uses, so the two agree about what "this server" is called.
- */
-function hostWithoutPort(header) {
-  if (!header) return "";
-  const host = header.toLowerCase().trim();
-  const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(host);
-  if (bracketed) return bracketed[1];
-  return host.replace(/:\d+$/, "");
 }
 
 /**

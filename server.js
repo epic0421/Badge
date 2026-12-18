@@ -12,9 +12,9 @@ import { handleFilenameSettings, handleFilenameSettingsStatus } from "./src/rout
 import { handleQueue } from "./src/routes/queue.js";
 import { handleHealth, HEALTH_PATH } from "./src/routes/health.js";
 import { serveStatic } from "./src/http/static.js";
-import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./src/http/security-headers.js";
+import { STRICT_SECURITY_HEADERS } from "./src/http/security-headers.js";
 import { checkAccess } from "./src/http/access.js";
-import { isIpLiteral, sendError } from "./src/http/helpers.js";
+import { hostWithoutPort, isIpLiteral, sendError } from "./src/http/helpers.js";
 import { createRateLimiter, clientKey } from "./src/http/rate-limit.js";
 import { shutdownAllJobs } from "./src/jobs/shutdown.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
@@ -76,17 +76,9 @@ const FORCE_EXIT_MS = 12_000;
  * Set ALLOWED_HOSTS to add the names you actually use, once the server is reachable from
  * a network.
  */
-const ALLOWED_HOST_SET = new Set(
-  ALLOWED_HOSTS.split(",")
-    .map((host) => host.trim().toLowerCase())
-    .filter(Boolean),
-);
-
-/** The host a request arrived for, with any port stripped, or "" when there wasn't one. */
-function requestHost(header) {
-  if (!header) return "";
-  return header.toLowerCase().replace(/:\d+$/, "");
-}
+// Normalised with the same helper that parses the request's Host, so an allow-list entry written
+// `[::1]` matches a request that arrived as `[::1]:21475` — and one written `::1` matches it too.
+const ALLOWED_HOST_SET = new Set(ALLOWED_HOSTS.split(",").map(hostWithoutPort).filter(Boolean));
 
 function hostIsAllowed(host) {
   if (!host) return false;
@@ -95,19 +87,6 @@ function hostIsAllowed(host) {
   // this machine deliberately.
   return host === "localhost" || isIpLiteral(host);
 }
-
-/**
- * Headers that never vary, plus the strict CSP. Defence in depth rather than the main line: the
- * app builds its DOM with textContent and never evals, so there's no injection point to close
- * today — but a fixed CSP means a future mistake gets caught in the console instead of in
- * production, and they cost nothing.
- *
- * serveStatic() overrides `content-security-policy` for the page alone, because index.html holds
- * two inline tags (the import map and the done-fold boot script) whose policy has to name a
- * per-response nonce.
- */
-const CSP_STRICT = contentSecurityPolicy(null);
-const SECURITY_HEADERS = { "content-security-policy": CSP_STRICT, ...SECURITY_HEADERS_BASE };
 
 const routes = createRoutes({
   handleAdd,
@@ -177,8 +156,13 @@ const server = http.createServer(
     serverTimeout: 0,
   },
   async (request, response) => {
-    // Applied before any handler can write, so even a 404 carries them.
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
+    // Applied before any handler can write, so even a 404 carries them. Defence in depth rather
+    // than the main line: the app builds its DOM with textContent and never evals, so there's no
+    // injection point to close today — but a fixed CSP means a future mistake gets caught in the
+    // console instead of in production, and they cost nothing. serveStatic() overrides
+    // `content-security-policy` for the page alone, because index.html holds inline tags (the
+    // import map and the done-fold boot script) whose policy has to name a per-response nonce.
+    for (const [name, value] of Object.entries(STRICT_SECURITY_HEADERS)) response.setHeader(name, value);
 
     // The liveness probe gets past both gates below, and `GET /healthz` is the only request that
     // does. See src/routes/health.js for why that's safe: the handler answers one fixed sentence, so
@@ -209,14 +193,13 @@ const server = http.createServer(
       }
     }
 
-    const host = requestHost(request.headers.host);
+    const host = hostWithoutPort(request.headers.host);
     if (!probe && !hostIsAllowed(host)) {
       // Worth a line even though it's a rejection: when a reverse proxy is misconfigured this is
       // the only trace there is, and the browser just shows a blank error. The configured list is
       // included so the fix is obvious without opening a shell in the container.
       httpLog.warn("refused", { host: host || "(none)", reason: "not in ALLOWED_HOSTS", allowed: ALLOWED_HOSTS });
-      response.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-      response.end("bad host");
+      sendError(response, 400, "bad host");
       return;
     }
 
@@ -240,8 +223,7 @@ const server = http.createServer(
       url = new URL(request.url, "http://localhost");
     } catch {
       httpLog.warn("rejected", { reason: "unparseable request line", url: request.url });
-      response.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-      response.end("bad request");
+      sendError(response, 400, "bad request");
       return;
     }
 

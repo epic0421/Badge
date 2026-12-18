@@ -5,10 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PUBLIC_DIR, SHARED_DIR } from "../config.js";
 import { applyBootState } from "./boot-state.js";
-import { contentSecurityPolicy, SECURITY_HEADERS_BASE } from "./security-headers.js";
-
-/** Files that hold no inline script get the strictest policy the app can state. */
-const CSP_STRICT = contentSecurityPolicy(null);
+import { contentSecurityPolicy, STRICT_SECURITY_HEADERS } from "./security-headers.js";
 
 /**
  * The one file that is edited on its way out, and the marker it carries.
@@ -29,10 +26,12 @@ export const NONCE_MARKER = "%%CSP_NONCE%%";
 // `mount` is the url prefix each root is served under. shared/ is mounted at /shared/ rather
 // than merged into the root, so the import map in index.html ("@shared/" → "/shared/") lines
 // up with the file layout on disk.
+// Sorted longest-mount-first once, here, rather than on every request: the longest matching prefix
+// wins, and the list never changes after load.
 const ROOTS = [
   { mount: "/", dir: PUBLIC_DIR },
   { mount: "/shared/", dir: SHARED_DIR },
-];
+].sort((a, b) => b.mount.length - a.mount.length);
 
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -95,8 +94,7 @@ export function resolveStaticPath(pathname) {
 
 /** The root whose mount prefix matches `pathname`, longest prefix first. */
 function pickRoot(pathname) {
-  const sorted = [...ROOTS].sort((a, b) => b.mount.length - a.mount.length);
-  return sorted.find(({ mount }) => mount === "/" || pathname.startsWith(mount)) ?? null;
+  return ROOTS.find(({ mount }) => mount === "/" || pathname.startsWith(mount)) ?? null;
 }
 
 function isInside(root, target) {
@@ -128,7 +126,7 @@ export function serveStatic(request, response, pathname) {
   const filePath = resolveStaticPath(requested);
 
   if (!filePath) {
-    response.writeHead(404, { ...SECURITY_HEADERS_BASE, "content-security-policy": CSP_STRICT, "content-type": "text/plain; charset=utf-8" });
+    response.writeHead(404, { ...STRICT_SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8" });
     response.end("not found");
     return;
   }
@@ -158,7 +156,7 @@ export function serveStatic(request, response, pathname) {
         : false);
 
   if (notModified) {
-    response.writeHead(304, { ...SECURITY_HEADERS_BASE, "content-security-policy": CSP_STRICT, etag, "last-modified": lastModified, "cache-control": "no-cache" });
+    response.writeHead(304, { ...STRICT_SECURITY_HEADERS, etag, "last-modified": lastModified, "cache-control": "no-cache" });
     response.end();
     return;
   }
@@ -166,15 +164,13 @@ export function serveStatic(request, response, pathname) {
   // Set here rather than left to server.js so a file's policy is right wherever the handler runs.
   // server.js sets the same strict value first for every request; writeHead replaces it by name.
   const headers = {
-    ...SECURITY_HEADERS_BASE,
-    "content-security-policy": CSP_STRICT,
+    ...STRICT_SECURITY_HEADERS,
     "content-type": CONTENT_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream",
     // no-cache: revalidate every load, so a redeploy shows up on the next refresh without
     // the user having to hard-reload. The ETag/Last-Modified above make that revalidation a
     // bodyless 304 for anything the browser already holds.
     "cache-control": "no-cache",
     "last-modified": lastModified,
-    "x-content-type-options": "nosniff",
   };
   if (!rewritten) headers.etag = etag;
 

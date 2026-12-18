@@ -9,6 +9,7 @@ import {
   BodyTooLargeError,
   MAX_DISCARDED_BYTES,
   discardRequestBody,
+  hostWithoutPort,
   readRequestBody,
   readJsonBody,
   sendError,
@@ -195,6 +196,24 @@ async function waitFor(ready, what) {
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+
+test("hostWithoutPort agrees about an IPv6 host however it is written", () => {
+  // The Host allow-list and the cross-site gate now normalise through this one helper, and the
+  // allow-list entries go through it too — so `ALLOWED_HOSTS=::1` and `ALLOWED_HOSTS=[::1]` have to
+  // produce the same key, or an IPv6 install matches itself only if the operator guessed the right
+  // spelling. A bare IPv6 carries no port (HTTP requires brackets for that), so it must survive
+  // whole rather than lose its last group to the port strip.
+  assert.equal(hostWithoutPort("[::1]"), "::1");
+  assert.equal(hostWithoutPort("[::1]:21475"), "::1");
+  assert.equal(hostWithoutPort("::1"), "::1");
+  assert.equal(hostWithoutPort("[fe80::1]:21475"), "fe80::1");
+
+  assert.equal(hostWithoutPort("Example.Test:80"), "example.test");
+  assert.equal(hostWithoutPort("  localhost  "), "localhost");
+  assert.equal(hostWithoutPort("127.0.0.1:21475"), "127.0.0.1");
+  assert.equal(hostWithoutPort(""), "");
+  assert.equal(hostWithoutPort(undefined), "");
+});
 
 test("isIpLiteral accepts addresses and rejects names", () => {
   assert.equal(isIpLiteral("127.0.0.1"), true);
