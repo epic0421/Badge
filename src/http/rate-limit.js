@@ -193,7 +193,6 @@ export function createRateLimiter({ capacity, refillPerSecond, disabled = false,
 }
 
 /**
-/**
  * Only the part of a request `clientKey` reads. Stated structurally rather than as
  * `import("node:http").IncomingMessage` because that's the whole dependency, and because naming the
  * Node type here would make a limiter that works on any request-shaped object need Node's types to
