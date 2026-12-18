@@ -122,8 +122,6 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
    * full list, which is where the saved and failed cards are read from.
    */
   let seenCount = 0;
-  /** True once the caller has walked away, so a stopped watch isn't read as a lost server. */
-  let abandoned = false;
   /**
    * True when the user hit Cancel before the batch had an id to stop.
    *
@@ -254,11 +252,9 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
        * to stop it — and its watch has to settle all the same, because the caller is awaiting it.
        */
       abandon: () => {
-        abandoned = true;
         poll?.stop();
         settle({ status: "detached" });
       },
-      isAbandoned: () => abandoned,
     },
   };
 }
