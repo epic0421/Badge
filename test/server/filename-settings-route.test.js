@@ -263,12 +263,16 @@ test("a GET with no Origin header still works, because it changes nothing", asyn
   }
 });
 
-test("a method the route doesn't offer is not silently accepted", async () => {
+test("a method the route doesn't offer is refused with 405 and an Allow header", async () => {
   reset();
   const server = await startServer();
   try {
+    // `/filename-settings` is a known API path with a defined method set (GET and PUT), so a wrong
+    // method is a 405 with the real options in `Allow`, not a 404. The old `404 || 405` let the
+    // router fall through to the file lookup and still pass, which hid whether the 405 was real.
     const answer = await server.call("DELETE", "/filename-settings");
-    assert.ok(answer.status === 404 || answer.status === 405, `expected 404 or 405, got ${answer.status}`);
+    assert.equal(answer.status, 405);
+    assert.deepEqual(answer.headers.allow?.split(", ").sort(), ["GET", "PUT"]);
   } finally {
     await server.close();
   }
