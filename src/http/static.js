@@ -115,10 +115,17 @@ function etagFor(stat) {
  * True if `ifNoneMatch` (a client's If-None-Match header) matches `etag`. Handles "*" and a
  * comma-separated list, and compares the opaque tags ignoring the strong/weak marker, which is
  * what RFC 9110 requires for If-None-Match.
+ *
+ * `*` matches any current representation, so a client that asks "304 if this exists at all" gets a
+ * 304 rather than the whole body — it has to be tested before the tag comparison, since no tag
+ * equals it.
  */
 function etagMatches(ifNoneMatch, etag) {
   const wanted = etag.replace(/^W\//, "");
-  return ifNoneMatch.split(",").some((candidate) => candidate.trim().replace(/^W\//, "") === wanted);
+  return ifNoneMatch.split(",").some((candidate) => {
+    const tag = candidate.trim().replace(/^W\//, "");
+    return tag === "*" || tag === wanted;
+  });
 }
 
 export function serveStatic(request, response, pathname) {

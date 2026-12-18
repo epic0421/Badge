@@ -93,7 +93,10 @@ export function createRoutes({
   // for why it gets past the two gates every other path here is behind.
   add("GET", HEALTH_PATH, { handler: handleHealth });
 
-  // The catch-all is a file lookup, so a wrong method on it is a 405 rather than a 404.
+  // The catch-all is a file lookup, and only GET and HEAD are ever registered for it. A file has no
+  // method set to be wrong about — `POST /index.html` is not a known resource asked for the wrong
+  // way, it's just a request nothing here answers — so it falls through to the 404 below. Only the
+  // API paths above, which do have a defined method set, can produce a 405.
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);
   add("GET", "*", { handler: serve });
   add("HEAD", "*", { handler: serve });
