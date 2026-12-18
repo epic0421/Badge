@@ -3,12 +3,14 @@
 // A liveness probe: the one endpoint that answers "is this process up and accepting requests?" and
 // nothing else. Docker's HEALTHCHECK calls it; nothing in the page does.
 //
-// It is deliberately unauthenticated — server.js exempts it from the Host allow-list and the
-// cross-site gate that guard every other path. Those two checks exist to stop a *browser* driving the
-// server from somewhere the user didn't aim it, which is not what a container runtime is. Requiring a
-// probe to send a Host that's on the allow-list would mean every install that changes PORT or
-// BIND_ADDRESS also has to edit ALLOWED_HOSTS — and a healthcheck that quietly fails because of a
-// hostname is worse than no healthcheck, because the container gets restarted forever for no reason.
+// It is deliberately unauthenticated — server.js exempts it from all three things that guard every
+// other path: the Host allow-list, the cross-site gate, and the rate limiter. The first two exist to
+// stop a *browser* driving the server from somewhere the user didn't aim it, which is not what a
+// container runtime is. Requiring a probe to send a Host that's on the allow-list would mean every
+// install that changes PORT or BIND_ADDRESS also has to edit ALLOWED_HOSTS — and a healthcheck that
+// quietly fails because of a hostname is worse than no healthcheck, because the container gets
+// restarted forever for no reason. The rate-limiter exemption is the same argument one step on: a
+// monitor polling on a timer must not be throttled into making a healthy container look sick.
 //
 // That exemption is safe only because of what this handler reports. It answers a fixed sentence and
 // nothing derived from the request: no queue, no paths, no version, no configuration. So reaching it

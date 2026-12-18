@@ -1,6 +1,6 @@
 # Configuration
 
-All fourteen settings are optional — the app has a default for each. But `.env` itself is **required**
+All sixteen settings are optional — the app has a default for each. But `.env` itself is **required**
 for Docker: `docker/compose.yml` declares it with `required: true`, so Compose stops with
 `env file … not found` until you create it. It lives in the `docker` folder, beside the Compose files
 that read it.
@@ -133,7 +133,7 @@ trusting a header here would let a client pick its own bucket, or spend someone 
 
 Turn it off with `RATE_LIMIT_PER_SECOND=0` when a proxy in front of Badge is already doing this properly,
 or when you're driving the server hard on purpose. The effective setting is reported at startup in the
-`tunings` line.
+`tunings` line, which is logged at `debug` — so raise `LOG_LEVEL` to see it.
 
 ---
 

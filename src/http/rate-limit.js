@@ -11,7 +11,7 @@
 // first second and then again the moment it rolls over, so the worst burst is twice the limit. A bucket
 // refills continuously, so the allowance is genuinely "N a minute, smoothed", and a page that polls
 // once a second never notices it's there. The bucket also permits a burst up to its capacity, which is
-// what lets a normal page load (a dozen requests at once) through untouched.
+// what lets a normal page load (roughly 40 requests at once) through untouched.
 //
 // In memory and per process, which is the right scope here: one container, one process, and the thing
 // being bounded is that process's own sockets. It is deliberately not shared or persisted — a restart

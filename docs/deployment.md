@@ -129,7 +129,7 @@ three the app reads must keep one: it refuses to start on a line that's present 
 a default instead, delete the line. `BIND_ADDRESS` is read by Compose rather than the app, so the
 app's rule doesn't apply to it — see its own section below.
 Everything else, including where clips are written, already has a sensible default baked into the
-image. See [Configuration](configuration.md) for what each of the fourteen settings does and how to
+image. See [Configuration](configuration.md) for what each of the sixteen settings does and how to
 change one.
 
 The `-f` is needed because Compose only auto-loads `compose.yml`, and that one pulls. Everything
