@@ -144,8 +144,8 @@ export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
  * The sustained request rate one client is allowed, in requests per second.
  *
  * Generous on purpose. The thing this exists to catch is a runaway poll loop — a page that never
- * notices its job has ended, a tab that re-attaches on every reload — and a page load is already a
- * dozen requests at once, so a ceiling tuned to catch a loop has to sit well clear of a normal load.
+ * notices its job has ended, a tab that re-attaches on every reload — and a cold page load is
+ * roughly 40 requests, so a ceiling tuned to catch a loop has to sit well clear of a normal load.
  * Anything that reaches it is looping, not browsing.
  *
  * `0` (or `off`) turns the limiter off entirely rather than raising the ceiling to something huge: a

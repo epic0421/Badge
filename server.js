@@ -115,9 +115,15 @@ const API_PATHS = routes.apiPaths();
  * a probe that asks for `/healthz/` is a misconfigured probe. It is then treated like any other path:
  * refused `400` if its Host is not allowed, otherwise a `404` from the router, which has no such route.
  *
- * The method is part of the test so the exemption covers exactly the one route that was registered.
- * A `POST /healthz` still goes through both gates and comes back `405` from the router, which means
- * the bypass can never be widened into a way of reaching a write handler without a same-origin page.
+ * The method is part of the test so the exemption covers exactly the one route that was registered,
+ * which means `HEAD` is not exempt either: a monitor probing with `HEAD /healthz` gets `400` from
+ * the Host gate when its Host is refused, and `405` from the router when it's allowed, because only
+ * `GET` is registered for the probe.
+ *
+ * A `POST /healthz` is likewise not exempt, so it meets every gate in turn: `400` from the Host gate,
+ * `403` from the cross-site gate for a foreign Origin, `415` from that same gate for a body that
+ * isn't JSON, and only past all of them `405` from the router. So the bypass can never be widened
+ * into a way of reaching a write handler without a same-origin page.
  */
 function isHealthProbe(request) {
   if (request.method !== "GET") return false;

@@ -109,6 +109,9 @@ export function checkAccess(request) {
   // A JSON-only body is required for anything that carries one: a cross-origin form post can never
   // claim to be JSON, so this check survives even if a future browser changes what it sends where.
   // `PUT` is here for the same reason as `POST` — a form post can look like any method but a JSON one.
+  // `PATCH` is deliberately absent: no route answers it today, so a PATCH is refused `405` by the
+  // router before its body is ever read, and a check here would be unreachable. A future PATCH route
+  // has to be added to this list at the same time — the gap only bites then.
   if (request.method === "POST" || request.method === "PUT") {
     const type = request.headers["content-type"];
     if (!contentIsJson(type)) {
