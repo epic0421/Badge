@@ -14,19 +14,27 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
+ * The four controls the dialog owns, plus the buttons that open it. Named so a caller can hand the
+ * whole thing over in one cast rather than four — `./queue-layout.test.js` pins the `openers` array in
+ * ./main.js as a literal, so the ids inside it can't each carry their own element type.
+ *
+ * @typedef {{
+ *   drawer: HTMLElement,
+ *   backdrop: HTMLElement,
+ *   closeButton: HTMLElement,
+ *   openers: HTMLElement[],
+ *   onOpen?: () => void,
+ * }} DrawerOptions
+ */
+
+/**
  * Wires one dialog.
  *
  * `openers` are the buttons that open it — the masthead's Settings and the queue's "Change this in
  * Settings". Whichever one was pressed is where the focus goes on the way out, because a control that
  * has just been used is the one a keyboard user is standing on.
  *
- * @param {{
- *   drawer: HTMLElement,
- *   backdrop: HTMLElement,
- *   closeButton: HTMLElement,
- *   openers: HTMLElement[],
- *   onOpen?: () => void,
- * }} options
+ * @param {DrawerOptions} options
  */
 export function createSettingsDrawer({ drawer, backdrop, closeButton, openers = [], onOpen = () => {} }) {
   /** The control to hand focus back to on the way out, if it's still in the document. */
