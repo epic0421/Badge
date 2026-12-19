@@ -162,9 +162,8 @@ const server = http.createServer(
     requestTimeout: REQUEST_TIMEOUT_MS,
     keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
     maxHeaderSize: MAX_HEADER_BYTES,
-    // No `serverTimeout`: `server.timeout` already defaults to 0 (no timeout) since Node 13, and
-    // `serverTimeout` isn't an option of `http.createServer` at all — passing it was ignored. Long
-    // clip responses are safe by default here, and the streaming handlers police their own stalls.
+    // No request timeout on purpose: a long clip response is the normal case, and the streaming
+    // handlers police their own stalls.
   },
   async (request, response) => {
     // Applied before any handler can write, so even a 404 carries them. Defence in depth rather

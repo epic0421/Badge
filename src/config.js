@@ -47,9 +47,6 @@ function readSetting(name, fallback) {
   if (raw === undefined) return fallback;
   const value = raw.trim();
   if (value === "" && REQUIRED_WHEN_SET.has(name)) {
-    // Thrown rather than logged-and-continued: a server that starts with a blank PORT looks healthy
-    // from outside and fails every request, which is much slower to diagnose from `docker logs` than
-    // a process that exits immediately and says why.
     throw new ConfigError(
       `${name} is set but empty. Remove the line to use the default, or give it a value.`,
     );
