@@ -1,3 +1,4 @@
+// @ts-check
 // The headers every response carries, and the one that can't be a constant.
 
 /**
@@ -24,6 +25,9 @@ const CSP_BASE = [
  *
  * With no nonce, `script-src` is `'self'` alone: a CSS or JSON file served out of public/ gets a
  * policy that forbids every inline script, which is strictly better than the page's.
+ *
+ * @param {string | null} [nonce]
+ * @returns {string}
  */
 export function contentSecurityPolicy(nonce) {
   const scriptSrc = nonce ? `script-src 'self' 'nonce-${nonce}'` : "script-src 'self'";

@@ -1,3 +1,4 @@
+// @ts-check
 // One logging path for the whole server, shaped for `docker logs`.
 //
 // It exists because bare `console` calls have three problems under Docker: no timestamps of the
@@ -19,9 +20,30 @@
 // Everything is one line per record, including stacks — a multi-line record breaks `docker logs
 // | grep`, so newlines inside a value are escaped rather than emitted.
 
+/**
+ * Extra facts for one record. Values are anything at all — `formatField` is what makes each one safe
+ * to put on a single line, which is why the logger needs no type here.
+ *
+ * @typedef {Record<string, unknown>} Fields
+ */
+
 const LEVELS = ["quiet", "error", "warn", "info", "debug"];
 const RANK = new Map(LEVELS.map((name, index) => [name, index]));
 const DEFAULT_LEVEL = "info";
+
+/**
+ * A level's position in the ordering.
+ *
+ * Every name passed here came from `LEVELS` or was resolved against it, so the fallback is a
+ * formality — but it keeps the comparisons below total instead of letting a missing entry turn into
+ * `x <= undefined`, which is silently false and would drop lines.
+ *
+ * @param {string} name
+ * @returns {number}
+ */
+function rankOf(name) {
+  return RANK.get(name) ?? 0;
+}
 
 /**
  * Resolves `LOG_LEVEL`, falling back to the default when it's unset or unrecognised.
@@ -30,6 +52,9 @@ const DEFAULT_LEVEL = "info";
  * becomes `quiet`. The request and job logging fires on plenty of error paths that tests
  * exercise deliberately, and a wall of expected warnings makes real test output unreadable.
  * Setting `LOG_LEVEL` explicitly still wins, so a case can opt in.
+ *
+ * @param {unknown} raw
+ * @returns {string}
  */
 function resolveLevel(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
@@ -53,6 +78,9 @@ export function logLevel() {
 /**
  * Changes the level for the whole process. Returns false if the name isn't a level. Useful for
  * tests, and for raising a live server to `debug` from a REPL.
+ *
+ * @param {unknown} name
+ * @returns {boolean}
  */
 export function setLevel(name) {
   const value = String(name ?? "").trim().toLowerCase();
@@ -61,8 +89,9 @@ export function setLevel(name) {
   return true;
 }
 
+/** @param {string} level @returns {boolean} */
 export function isEnabled(level) {
-  return (RANK.get(level) ?? 0) <= RANK.get(current);
+  return rankOf(level) <= rankOf(current);
 }
 
 /**
@@ -73,6 +102,7 @@ export function isEnabled(level) {
  * Shifting the instant by the offset first lets `toISOString()` do all the formatting; the `Z` it
  * appends is replaced by the real offset.
  */
+/** @param {Date} [date] @returns {string} */
 function localTimestamp(date = new Date()) {
   // getTimezoneOffset() is minutes *behind* UTC (Los Angeles in winter: +480), so flip the sign.
   const minutes = -date.getTimezoneOffset();
@@ -81,11 +111,17 @@ function localTimestamp(date = new Date()) {
   return `${new Date(date.getTime() + minutes * 60_000).toISOString().replace("Z", "")}${offset}`;
 }
 
+/** @param {unknown} text @returns {string} */
 function oneLine(text) {
   return String(text).replace(/\s*\n\s*/g, " ");
 }
 
-/** Quotes only when the text would otherwise be ambiguous inside a space-separated line. */
+/**
+ * Quotes only when the text would otherwise be ambiguous inside a space-separated line.
+ *
+ * @param {unknown} text
+ * @returns {string}
+ */
 function quote(text) {
   const value = String(text);
   if (value !== "" && !/[\s"=]/.test(value)) return value;
@@ -99,6 +135,10 @@ function quote(text) {
  * `port=21475` stays clean while `file="My clip.mp4"` can still be split on spaces. An Error is
  * flattened to its message — and to a one-line stack as well, but only at `debug`, where the
  * extra width is what the level is asking for.
+ *
+ * @param {string} key
+ * @param {unknown} value
+ * @returns {string}
  */
 function formatField(key, value) {
   if (value instanceof Error) {
@@ -119,6 +159,9 @@ function formatField(key, value) {
  * Medal's CDN links carry a signature (`?auth=exp=…~hmac=…`) that authorises the download on its
  * own, so a log full of them is a log full of working links to other people's clips — and logs
  * get pasted into issues. The path still identifies the clip, which is all a log line needs.
+ *
+ * @param {unknown} raw
+ * @returns {string}
  */
 export function redactUrl(raw) {
   if (typeof raw !== "string" || raw === "") return String(raw ?? "");
@@ -137,10 +180,13 @@ export function redactUrl(raw) {
 /**
  * A logger for one subsystem. The scope is a fixed-width column so a container's log reads as a
  * table and `grep ' http '` isolates one source.
+ *
+ * @param {string} [scope]
  */
 export function createLogger(scope) {
   const tag = String(scope || "app").padEnd(6);
 
+  /** @param {string} level @param {string} message @param {Fields} [fields] */
   const write = (level, message, fields) => {
     if (!isEnabled(level)) return;
     const parts = [localTimestamp(), level.padEnd(5), tag, message];
@@ -152,16 +198,24 @@ export function createLogger(scope) {
     }
     // Errors and warnings go to stderr so they can be separated from the access log by redirect
     // alone, and stand out when a container's output is interleaved.
-    if (RANK.get(level) <= RANK.get("warn")) console.error(parts.join("  "));
+    if (rankOf(level) <= rankOf("warn")) console.error(parts.join("  "));
     else console.log(parts.join("  "));
   };
 
   return {
+    /** @param {string} message @param {Fields} [fields] */
     error: (message, fields) => write("error", message, fields),
+    /** @param {string} message @param {Fields} [fields] */
     warn: (message, fields) => write("warn", message, fields),
+    /** @param {string} message @param {Fields} [fields] */
     info: (message, fields) => write("info", message, fields),
+    /** @param {string} message @param {Fields} [fields] */
     debug: (message, fields) => write("debug", message, fields),
-    /** Picks the level at the call site, for the access log's status-dependent severity. */
+    /**
+     * Picks the level at the call site, for the access log's status-dependent severity.
+     *
+     * @param {string} level @param {string} message @param {Fields} [fields]
+     */
     at: (level, message, fields) => write(level, message, fields),
   };
 }

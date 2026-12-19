@@ -1,3 +1,4 @@
+// @ts-check
 // The handful of things the page cannot wait for the first API response to learn.
 //
 // `index.html` is served before any JavaScript runs, so whatever it says about the links box, the
@@ -16,6 +17,25 @@
 // the server, and by `node --test`, and only the relative form works in all three.
 import { buildFilename } from "./filename.js";
 
+/** @typedef {import("./filename.js").FilenameSettings} FilenameSettings */
+
+/**
+ * A queue card, in either spelling.
+ *
+ * The server's cards name the size fields `size`/`probed`; the browser renames them
+ * `sizeBytes`/`sizeProbed` when it adopts the list (see `serverToBrowserCard`). Both are accepted
+ * throughout this file, which is what lets `render.js` build these sentences with this file rather
+ * than keeping a second copy of the rules.
+ *
+ * @typedef {object} BootCard
+ * @property {number} [sizeBytes]
+ * @property {number} [size]
+ * @property {boolean} [sizeProbed]
+ * @property {boolean} [probed]
+ * @property {boolean} [failed]
+ * @property {boolean} [selected]
+ */
+
 /**
  * The clip the template line and the drawer's preview describe.
  *
@@ -29,6 +49,8 @@ import { buildFilename } from "./filename.js";
  * The instant is always spelled with an explicit zone (`toISOString` ends in `Z`). A zone-less string
  * like `2026-01-17T14:05:33` is read as the machine's local time, so the same instant would name
  * differently on a Los Angeles box and a UTC container.
+ *
+ * @param {Date} [date]
  */
 export function sampleClip(date = new Date()) {
   return {
@@ -55,7 +77,13 @@ export const MIN_LINK_ROWS = 5;
  */
 export const ADD_WRITING_PHASES = Object.freeze(["reading", "resolving"]);
 
-/** Whether an add job in `phase` can still add clips. An unknown phase counts as writing. */
+/**
+ * Whether an add job in `phase` can still add clips. A phase that hasn't been reported yet counts as
+ * writing, so a page that renders before its first status read leaves the box locked.
+ *
+ * @param {string | undefined} phase
+ * @returns {boolean}
+ */
 export function isWritingPhase(phase) {
   return phase === undefined || ADD_WRITING_PHASES.includes(phase);
 }
@@ -67,6 +95,9 @@ export function isWritingPhase(phase) {
  * wraps (`white-space: nowrap`), so its height is exactly `rows` lines of text. That is what makes
  * it usable from the server, which can count the newlines in the saved draft without measuring
  * anything.
+ *
+ * @param {string | null | undefined} text
+ * @returns {number}
  */
 export function linkRows(text) {
   const lines = String(text ?? "").split("\n").length;
@@ -85,6 +116,11 @@ export function linkRows(text) {
  * (see `src/http/boot-state.js`), and the browser reads that same instant back out of the page, so
  * the sentence the server paints and the one the renderer replaces it with name the same minute and
  * second. Left to their own clocks they would drift by however long the load took.
+ *
+ * @param {FilenameSettings | null | undefined} settings
+ * @param {string} [timeZone]
+ * @param {Date} [date]
+ * @returns {string}
  */
 export function templateExample(settings, timeZone, date) {
   if (!settings) return "";
@@ -100,6 +136,7 @@ export function templateExample(settings, timeZone, date) {
  * what lets `render.js` build these sentences with this file rather than keeping a second copy of the
  * rules — and a second copy is how the two would drift.
  */
+/** @param {BootCard | null | undefined} clip @returns {number} */
 function finalSize(clip) {
   const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
   // A size is final when it was settled as probed, or when there's a number to show. The second half
@@ -109,7 +146,12 @@ function finalSize(clip) {
   return settled ? bytes : 0;
 }
 
-/** True while `clip`'s size is still owed. */
+/**
+ * True while `clip`'s size is still owed.
+ *
+ * @param {BootCard | null | undefined} clip
+ * @returns {boolean}
+ */
 function stillCounting(clip) {
   const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
   return !(clip?.sizeProbed === true || clip?.probed === true || bytes > 0);
@@ -120,6 +162,10 @@ function stillCounting(clip) {
  *
  * `cards` are queue cards in either spelling (see `finalSize`). The byte clause is left off while any
  * clip is still unprobed, because a total that is about to grow is worse than no total.
+ *
+ * @param {BootCard[] | null | undefined} cards
+ * @param {number} [doneCount]
+ * @returns {string}
  */
 export function summaryLine(cards, doneCount = 0) {
   const list = Array.isArray(cards) ? cards : [];
@@ -141,6 +187,9 @@ export function summaryLine(cards, doneCount = 0) {
  * The size clause rides on the button rather than the summary line because it is the thing the click
  * is about — and because the summary line is already taken by the whole queue, which is a different
  * number the moment anything is deselected.
+ *
+ * @param {BootCard[] | null | undefined} cards
+ * @returns {string}
  */
 export function downloadLabel(cards) {
   const list = Array.isArray(cards) ? cards : [];

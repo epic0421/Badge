@@ -1,3 +1,4 @@
+// @ts-check
 // Where new clips go in the grid, in one place, because both ends of the app have to agree on it.
 //
 // The server owns the grid, so it decides this for real. But the page holds its own copy of the grid
@@ -67,6 +68,7 @@ export function reorderSlots(list, keyOf, keys, orderedKeys) {
     if (!rank.has(key)) rank.set(key, index);
   });
 
+  /** @type {number[]} */
   const slots = [];
   list.forEach((item, index) => {
     if (wanted.has(keyOf(item))) slots.push(index);

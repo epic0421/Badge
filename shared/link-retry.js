@@ -1,3 +1,4 @@
+// @ts-check
 // The rule for whether a clip whose link Medal refused is worth asking about again.
 //
 // A disguised clip's link costs a whole clip page (~285 KB) to obtain, so "Medal wouldn't give me
@@ -15,6 +16,16 @@
 export const LINK_RETRY_AFTER_MS = 24 * 60 * 60_000;
 
 /**
+ * The three fields this decision reads. Deliberately not the full clip shape: both ends of the app
+ * pass their own version of a clip here, and naming only what's read is what lets either do it.
+ *
+ * @typedef {object} LinkRetryClip
+ * @property {string} [url] The video file, once obtained.
+ * @property {boolean} [linkFailed] True when the link was looked for and isn't there.
+ * @property {string} [linkFailedAt] When it was refused, as a UTC ISO string.
+ */
+
+/**
  * True when this clip's link is still owed a lookup.
  *
  * A clip with a url needs nothing. A clip Medal refused needs nothing *until* the wait has passed.
@@ -26,6 +37,10 @@ export const LINK_RETRY_AFTER_MS = 24 * 60 * 60_000;
  * clip is refused forever and nothing the user can do says otherwise.
  *
  * `now` is a parameter so a test can say "eight hours later" without waiting eight hours.
+ *
+ * @param {LinkRetryClip | null | undefined} clip
+ * @param {number} [now]
+ * @returns {boolean}
  */
 export function linkIsChasable(clip, now = Date.now()) {
   if (!clip || clip.url) return false;

@@ -1,3 +1,4 @@
+// @ts-check
 // The clip-grid card cap, shared so the server that enforces it and the page that explains it can't
 // drift apart. Lives here rather than in the store because the store pulls in `node:fs` and the page
 // can't load that.
