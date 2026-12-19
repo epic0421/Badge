@@ -198,6 +198,12 @@ let saveController = null;
 /** @type {SaveHandle | null} */
 let saveHandle = null;
 
+// True from the moment a Download press commits until the batch is actually in flight. `saveController`
+// — what the button and `onSaveClicked` read to tell "start" from "cancel" — isn't set until
+// `enterSavingState`, which runs after `startSave` has awaited the grid's pending writes. Without this,
+// a second press in that await window sees no controller and starts a second batch.
+let saveStarting = false;
+
 // True while a resume probe is in flight. Until a probe comes back the page genuinely looks idle to
 // `isIdle`, so without this a page that reloaded into a running batch would watch it twice and drive
 // one bar from two polls. Declared up here because the boot sequence in ../main.js reaches the probe
@@ -335,13 +341,26 @@ async function startSave(clips = selectedClips()) {
     setStatus("Tick at least one clip to download.");
     return;
   }
+  // A second press must not start a second batch. `saveController` — what the button and
+  // `onSaveClicked` read to tell "start" from "cancel" — isn't set until `enterSavingState`, which is
+  // after the flush below, so a fast double click lands in a window where nothing looks busy. This
+  // flag closes it; `enterSavingState` takes the guard over the moment the controller exists.
+  if (saveStarting) return;
+  saveStarting = true;
 
   // Whatever was waiting to be written goes now, and *before* the batch starts: the save owns the
   // grid from here on, so a tick made seconds before pressing Download would otherwise never reach
   // the server — and a clip the server never heard of can't come back marked Downloaded after a
   // reload. Awaited, because a batch that finishes while an add is still in flight would have the
   // server stamp a mark onto a card that isn't there yet.
-  await grid.flushPending();
+  try {
+    await grid.flushPending();
+  } finally {
+    // Everything from here to `enterSavingState` is synchronous, so the controller is set in this
+    // same turn and the guard can hand over. If the flush threw, the button comes back rather than
+    // stranding on a flag nothing will clear.
+    saveStarting = false;
+  }
 
   // Stamp each clip with its position in the batch, which is the key the snapshot's `active` list
   // uses: a clip can only be called "downloading" when its `index` matches an in-flight task, and the

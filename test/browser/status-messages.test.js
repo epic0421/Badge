@@ -117,6 +117,48 @@ test("a clip the user asked for again is not held back", async (t) => {
   assert.deepEqual(statuses, ["A download is already running. Wait for it to finish, then save again."], "the press got past the guard");
 });
 
+test("a fast double Download press starts one batch, not two", async (t) => {
+  // The button reads `saveController` to tell "start" from "cancel", but that isn't set until the
+  // grid's pending writes have flushed. A second press inside that await used to see nothing busy and
+  // start a second batch — which the server refused as busy, and whose handling reset the button to
+  // "save" while the first batch kept running.
+  const clips = [clip()];
+  state.clips = clips;
+  const previous = globalThis.fetch;
+  let posts = 0;
+  // The flush is held open so the second press lands squarely in the window before the controller exists.
+  let releaseFlush;
+  const gate = new Promise((resolve) => (releaseFlush = resolve));
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 409,
+    text: async () => "",
+    json: async () => ({ status: "busy" }),
+  });
+  const save = createSaveFlow({
+    store: createStore({ fetching: false, saving: false }),
+    grid: { flushPending: async () => { posts += 1; await gate; } },
+    ui: { setStatus: () => {} },
+    selectedClips: () => clips,
+  });
+  t.after(() => {
+    releaseFlush?.();
+    save.stopJobWatch();
+    globalThis.fetch = previous;
+    state.clips = [];
+    state.done = [];
+  });
+
+  const first = save.onSaveClicked();
+  await settle(); // let the first press reach the flush and park on the gate
+  await save.onSaveClicked(); // the double click, still inside the window
+  releaseFlush();
+  await first;
+  await settle();
+
+  assert.equal(posts, 1, "the flush ran once, so only one batch was started");
+});
+
 // ---- What the summary line and the button say ----
 
 test("the summary line counts the failed clips still in the queue", () => {
