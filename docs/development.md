@@ -55,14 +55,23 @@ is visible in the totals.
 checked once it opts in with `// @ts-check` at the top. The `@shared/*` path mapping mirrors the
 import map in `index.html`, which is the one thing TypeScript can't see on its own.
 
-Opting a file in is a deliberate act: the annotation is a second place to keep a thing true, so it
-pays for itself in the DOM-free modules with real logic (`lib/`, `shared/`, `app/state.js`) and not
-in the ones that are mostly DOM. The opted-in files are kept error-free and gated in CI: the test job
-installs the CI-only tools from the committed lockfile (`npm ci`) and runs
+Every non-test file is opted in now, the DOM-heavy ones (`main.js`, `ui/render.js`) included, so
+`checkJs: false` in `jsconfig.json` is a historical setting rather than a live choice — it stays off
+only because turning it on would also pull in anything a future file forgets to mark. Opting in was
+rolled out a batch at a time, `src/` and `shared/` first, and each batch was pushed to zero errors
+before the next started; that is why the annotation is still worth keeping per-file rather than
+dropping it.
+
+The checked files are kept error-free and gated in CI: the test job installs the CI-only tools from
+the committed lockfile (`npm ci`) and runs
 `tsc --project jsconfig.json --noUnusedLocals --noUnusedParameters`, which also fails on dead local
 variables. TypeScript and `@types/node` are `devDependencies`, never part of the app or the image.
 Checking happens in the editor as you type, and CI makes sure what the editor saw is still true at
 merge time.
+
+Worth knowing what this does *not* catch: none of the bugs found in the first two review passes were
+type errors. They were wrong assumptions about what a filesystem call throws, or about what happens
+when a server answers late — the kind of thing only a fault-injection test finds.
 
 ---
 

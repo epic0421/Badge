@@ -8,8 +8,9 @@
   // are `devDependencies`, never part of the image) and runs `tsc --project jsconfig.json` with
   // `--noUnusedLocals`, keeping the opted-in files error-free and free of dead locals at merge time.
   //
-  // `checkJs: false` is what makes it opt-in rather than a mass migration. Turning it on globally
-  // would surface a few hundred errors at once, none of which anyone would read.
+  // `checkJs: false` is what makes it opt-in rather than a mass migration. Every non-test file is
+  // opted in and clean now, so what turning it on globally would still do is pull in the test files,
+  // almost none of which are marked — a large batch of errors in code that is deliberately loose.
   //
   // `strict: true` applies to the files that do opt in, so an opted-in file is checked as hard as
   // the language allows — a half-strict setting would let exactly the bugs worth catching through.
