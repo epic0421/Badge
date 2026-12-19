@@ -24,7 +24,7 @@ import { isAllowedVideoUrl } from "../cdn/client.js";
 import { writeClipToDisk } from "../cdn/stream.js";
 import { realVideoUrl } from "../medal/clip-url.js";
 import { clean } from "../../shared/filename.js";
-import { MAX_STEM_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
+import { MAX_NAME_BYTES, MAX_STEM_BYTES, MAX_FOLDER_SUFFIX_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
 
@@ -59,6 +59,9 @@ export function uniqueFileName(name, used) {
   return candidate;
 }
 
+/** How many `_n` suffixes one fetch stamp may need before the batch is refused rather than retried. */
+const MAX_DIR_SUFFIX = 100;
+
 /**
  * The folder one batch writes into: `OUTPUT_DIR` plus a subfolder stamped with the moment the batch
  * was fetched, in the same shape as the default filename's date and time (`2026-12-07_02.55.13`).
@@ -74,18 +77,27 @@ export function uniqueFileName(name, used) {
  */
 export async function batchOutputDir(timeZone) {
   const stamp = fetchStamp(new Date(), timeZone);
-  for (let n = 0; ; n += 1) {
+  // The suffix is a tie-breaker for one second, not a way of routing around a broken OUTPUT_DIR, so
+  // it's bounded. Without a ceiling, any `EEXIST` that isn't a claimed name — see the parent `mkdir`
+  // below, which throws one when OUTPUT_DIR is a regular file — retries forever: the job never ends,
+  // the batch stays "running", and shutdown waits out its whole deadline for it.
+  for (let n = 0; n <= MAX_DIR_SUFFIX; n += 1) {
     const name = n === 0 ? stamp : `${stamp}_${n}`;
     const dir = path.join(OUTPUT_DIR, name);
     try {
-      // Not `recursive: true`: that resolves happily when `dir` already exists, which would let a
-      // second batch in the same second share the first one's folder and rename straight over its
-      // files. Creating the parent separately keeps this call strict about the last component.
-      await fs.promises.mkdir(path.dirname(dir), { recursive: true });
+      // The parent is made *outside* the retry below, because its `EEXIST` means something entirely
+      // different from the child's. `recursive: true` reports `EEXIST` when a path component is a
+      // regular file, so a `OUTPUT_DIR` that isn't a folder would look like "this name is taken",
+      // and every suffix would fail the same way.
+      await ensureOutputRoot();
+      // Not `recursive: true` on the folder itself: that resolves happily when `dir` already exists,
+      // which would let a second batch in the same second share the first one's folder and rename
+      // straight over its files. Keeping this call strict about the last component is what makes
+      // `EEXIST` here mean exactly one thing — a batch already claimed this second.
       await fs.promises.mkdir(dir);
       return dir;
     } catch (error) {
-      if (error.code === "EEXIST") continue; // a batch already claimed this second
+      if (error.code === "EEXIST") continue;
       // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
       // There is deliberately no fallback that saves into OUTPUT_DIR itself: the same permissions
       // that blocked the `mkdir` block the flat write too, so all it would do is trade a clear
@@ -94,6 +106,36 @@ export async function batchOutputDir(timeZone) {
       throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
     }
   }
+  throw new Error(`Could not create the output folder: ${MAX_DIR_SUFFIX} folders named "${stamp}_…" already exist in ${OUTPUT_DIR}`);
+}
+
+/**
+ * Makes sure `OUTPUT_DIR` itself exists and is a folder, once per process.
+ *
+ * Once, because a batch that runs after this has passed can only be blocked by something that
+ * appeared since — and re-`stat`ing a directory on every batch buys nothing against that. A missing
+ * folder is still created (that's the plain `node server.js` case, where nobody made it first); a
+ * path that exists but isn't a folder is refused here rather than surfacing as a retryable
+ * `EEXIST` from inside the loop above.
+ */
+let outputRoot;
+function ensureOutputRoot() {
+  outputRoot ??= (async () => {
+    try {
+      await fs.promises.mkdir(OUTPUT_DIR, { recursive: true });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const stats = await fs.promises.stat(OUTPUT_DIR);
+    if (!stats.isDirectory()) {
+      throw Object.assign(new Error(`${OUTPUT_DIR} exists but is not a folder`), { code: "ENOTDIR" });
+    }
+  })().catch((error) => {
+    // Don't cache a failure: a folder someone fixes while Badge runs should work without a restart.
+    outputRoot = undefined;
+    throw error;
+  });
+  return outputRoot;
 }
 
 /**
@@ -123,6 +165,10 @@ function fetchStamp(date, timeZone) {
  * one never files over another's. A clip with no uploader in a multi-profile batch isn't attributable
  * to any profile, so it stays in the dated folder itself rather than in a folder of guesses.
  *
+ * Bounded in bytes like a filename: a folder is a path component too, and a 100-character CJK
+ * username is 300 bytes, which `mkdir` refuses with ENAMETOOLONG — taking down every clip that
+ * uploader posted. The dedup suffix gets room of its own, so `_1` can't be the thing that tips it over.
+ *
  * Returns an empty Map when the batch shouldn't be split, which is what lets the caller treat "no
  * subfolder" and "one flat folder" as the same case.
  */
@@ -138,7 +184,9 @@ export function profileDirs(clips) {
   const used = new Set();
   const nameFor = new Map();
   for (const uploader of uploaders) {
-    const base = clean(uploader) || "unknown";
+    // Room for the `_n` suffix below, so a name that only just fits can't be pushed over the limit by
+    // the dedup that's meant to rescue it.
+    const base = truncateToBytes(clean(uploader) || "unknown", MAX_NAME_BYTES - MAX_FOLDER_SUFFIX_BYTES) || "unknown";
     let name = base;
     for (let n = 1; used.has(name.toLowerCase()); n += 1) name = `${base}_${n}`;
     used.add(name.toLowerCase());

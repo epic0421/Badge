@@ -19,6 +19,12 @@ export const MAX_NAME_BYTES = 255;
 // number, so a scripted client that skips the browser is bounded too.
 export const MAX_STEM_BYTES = 240;
 
+// How much of a batch folder's `MAX_NAME_BYTES` budget the `_9999` dedup suffix may need. A folder
+// gets the same ceiling as a filename — it's a path component too, and a 100-character CJK username
+// is 300 bytes, which `mkdir` refuses with ENAMETOOLONG — and the suffix has to be budgeted for up
+// front, or the dedup that's meant to rescue a collision is the thing that tips a just-fits name over.
+export const MAX_FOLDER_SUFFIX_BYTES = 5;
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 

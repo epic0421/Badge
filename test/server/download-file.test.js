@@ -274,3 +274,28 @@ test("a hostile uploader name can't escape the dated folder", () => {
   assert.ok(!name.includes("/"), "no path separators survive");
   assert.ok(!name.includes(".."), "no traversal");
 });
+
+test("a long non-Latin uploader name gives a folder name the filesystem will accept", () => {
+  // A folder is a path component like a filename is, so it's bounded in *bytes*, not characters: a
+  // 100-character CJK username is 300 bytes of UTF-8, and `mkdir` refuses that with ENAMETOOLONG —
+  // which would fail every clip that uploader posted. The limit is 255 bytes, with room left for the
+  // `_n` suffix a collision needs.
+  const long = "あ".repeat(100); // 300 bytes
+  const dirs = profileDirs([{ username: long }, { username: "bob" }]);
+  const name = dirs.get(0);
+  assert.ok(Buffer.byteLength(name, "utf8") <= 255, `folder is ${Buffer.byteLength(name, "utf8")} bytes`);
+  assert.ok(name.length > 0, "the name isn't truncated away to nothing");
+});
+
+test("two long uploader names that truncate to the same folder still get distinct names", () => {
+  // The byte budget is applied *before* the dedup suffix, so the suffix can't be the thing that tips a
+  // just-fits name back over 255 bytes.
+  const a = "あ".repeat(100);
+  const b = "あ".repeat(120); // cleans and truncates to the same prefix as `a`
+  const dirs = profileDirs([{ username: a }, { username: b }]);
+  const names = [dirs.get(0), dirs.get(1)];
+  assert.notEqual(names[0], names[1], "the two uploaders still get different folders");
+  for (const name of names) {
+    assert.ok(Buffer.byteLength(name, "utf8") <= 255, `folder is ${Buffer.byteLength(name, "utf8")} bytes`);
+  }
+});
