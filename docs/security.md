@@ -6,21 +6,27 @@ website drive it. Each control below is enforced in code, not by convention.
 
 ---
 
-## Outbound requests are confined to one host
+## Outbound requests are confined to Medal
 
-The server only ever fetches `https://cdn.medal.tv/…` on the default port, and follows redirects
-only while they stay on that host. The explicit port check matters: `https://cdn.medal.tv:4443/`
-has the right hostname but is a different service, and `http://cdn.medal.tv/` is plain-text and
-spoofable.
+Badge talks to exactly two hosts, and never to anything else: `medal.tv` for its API and clip pages,
+and `cdn.medal.tv` for the video files themselves. Both must be https on the default port. The
+explicit port check matters: `https://cdn.medal.tv:4443/` has the right hostname but is a different
+service, and `http://cdn.medal.tv/` is plain-text and spoofable.
 
-Redirects are followed with `redirect: "manual"` so every hop is checked. A hop off-host is an
-error, not a "keep going": a clip url comes from Medal's API and is then written to disk, so
-following a bounce to an arbitrary host would mean saving bytes from somewhere else into the
-user's downloads folder.
+Redirects are followed with `redirect: "manual"` so every hop is checked. A hop off those hosts is an
+error, not a "keep going": a clip url comes from Medal's API or from a Medal page's markup and is then
+written to disk, so following a bounce to an arbitrary host would mean fetching from — and possibly
+saving bytes from — somewhere else entirely.
+
+That last point is why the per-hop rule is not just "the final host is the CDN". `og:video` on a clip
+page is a url Badge *reads* rather than one it was given, so it is treated as untrusted input: the
+walk from it is refused at the first hop that names a host outside Medal, before anything is fetched
+from it.
 
 The allow-list lives in `src/cdn/client.js`, deliberately next to the fetch that uses it, which is
 what makes it hard to bypass. Every path into that fetch goes through it — the save job checks the
-clip's url before writing it, and re-checks any url it recovers from Medal afterwards.
+clip's url before writing it, and re-checks any url it recovers from Medal afterwards. The page-side
+walk is gated by `isMedalFetchUrl` in `shared/medal-links.js`.
 
 ---
 
@@ -55,9 +61,15 @@ addressed* — and it needs its own gate.
 ## Cross-site writes are refused
 
 Every `POST`, `PUT`, `PATCH` and `DELETE` passes a gate in `src/http/access.js` before any handler
-sees it. It rejects a request whose `Origin` doesn't name the host it arrived for, or whose
-`Sec-Fetch-Site` says `cross-site`/`cross-origin`, and requires `content-type: application/json` on
-every `POST`.
+sees it. It rejects a request whose `Origin` doesn't name this server, or whose `Sec-Fetch-Site` says
+`cross-site`/`cross-origin`, and requires `content-type: application/json` on every `POST`.
+
+"Names this server" means the same hostname, and — when the request's `Host` header carried a port —
+the same port. The port half is what stops a second web app the user also runs on the same machine:
+a page at `http://localhost:3000` shares Badge's hostname, so a hostname-only comparison would let
+that page drive Badge. A `Host` with no port (which is what a TLS-terminating reverse proxy forwards)
+means the port isn't this server's to check, so a proxied install still works. The scheme is never
+compared, for the same reason.
 
 The content-type rule is the one that can't be worked around. A cross-origin form post can only ever
 be `x-www-form-urlencoded`, `multipart/form-data` or `text/plain` — those are the only three a form
@@ -103,12 +115,14 @@ This is defence in depth rather than the main line: the app builds its DOM with 
 never evals, so there's no injection point to close today. But a fixed CSP means a future mistake
 gets caught in the console instead of in production, and it costs nothing.
 
-`script-src` is `'self'` plus a per-response nonce. The nonce exists because `index.html` carries one
-inline tag — the import map that lets the module files use `@shared/` and `@app/` specifiers. Each
-response mints a fresh nonce, stamps it on that tag and names it in the header, so no *other* inline
-script is ever allowed. Every other file (CSS, JS, JSON, even a 404) gets `script-src 'self'` with no
-nonce at all, because none of them legitimately contain inline script. Everything else is locked to
-this origin; thumbnails are allowed from `https://*.medal.tv` because that's where they live.
+`script-src` is `'self'` plus a per-response nonce. The nonce exists because `index.html` carries
+three inline tags: the import map that lets the module files use `@shared/` and `@app/` specifiers,
+and two short scripts that paint the queue's first frame from what the server already knows (so a
+reload doesn't shift the layout while the page asks). Each response mints a fresh nonce, stamps it on
+all three and names it in the header, so no *other* inline script is ever allowed. Every other file
+(CSS, JS, JSON, even a 404) gets `script-src 'self'` with no nonce at all, because none of them
+legitimately contain inline script. Everything else is locked to this origin; thumbnails are allowed
+from `https://*.medal.tv` because that's where they live.
 
 ---
 

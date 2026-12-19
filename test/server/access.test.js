@@ -30,14 +30,40 @@ test("a write from another website is refused", () => {
   }
 });
 
-test("the Origin is compared by host, ignoring scheme and port", () => {
+test("a Host with no port accepts the host's origin at any port", () => {
   // Behind a TLS-terminating proxy the browser's Origin is https://badge.example.lan while the
-  // forwarded Host has no port. Requiring both to match would reject a working remote install.
-  const result = checkAccess(request("POST", { host: "badge.example.lan", origin: "https://badge.example.lan", ...JSON_BODY }));
-  assert.equal(result.ok, true);
+  // forwarded Host has no port. Requiring a port there would reject a working remote install, so a
+  // Host that didn't name one means the port isn't this server's to check.
+  for (const origin of ["https://badge.example.lan", "https://badge.example.lan:8443", "http://badge.example.lan:3000"]) {
+    const result = checkAccess(request("POST", { host: "badge.example.lan", origin, ...JSON_BODY }));
+    assert.equal(result.ok, true, origin);
+  }
+});
 
-  // A different port on the same host is still this server.
-  assert.equal(checkAccess(request("POST", { origin: "http://localhost:8080", ...JSON_BODY })).ok, true);
+test("a Host that names a port refuses another app on the same host", () => {
+  // The hole this closes: a second web app the user also runs, at http://localhost:3000, has the
+  // same hostname as Badge, so a hostname-only comparison let that page POST to Badge. The Origin
+  // has to name this server's port, not merely its host.
+  // The scheme is still not compared — that's what lets a TLS-terminating proxy work — so only the
+  // port is a new requirement here.
+  for (const origin of ["http://localhost:3000", "http://localhost:8080", "http://localhost", "http://localhost:21476"]) {
+    const result = checkAccess(request("POST", { origin, ...JSON_BODY }));
+    assert.equal(result.ok, false, origin);
+    assert.equal(result.status, 403, origin);
+  }
+  assert.equal(checkAccess(request("POST", { origin: "http://localhost:21475", ...JSON_BODY })).ok, true);
+});
+
+test("a port spelled as the scheme's default is the same origin", () => {
+  // `http://localhost` and `http://localhost:80` are one origin, and a proxy that rewrites the Host
+  // as `$host:$server_port` produces the spelled-out form.
+  for (const [host, origin] of [
+    ["localhost:80", "http://localhost"],
+    ["localhost", "http://localhost:80"],
+    ["localhost:443", "https://localhost"],
+  ]) {
+    assert.equal(checkAccess(request("POST", { host, origin, ...JSON_BODY })).ok, true, `${origin} against ${host}`);
+  }
 });
 
 test("an IPv6 host matches its own origin", () => {
@@ -47,8 +73,8 @@ test("an IPv6 host matches its own origin", () => {
   const cases = [
     ["[::1]:21475", "http://[::1]:21475"],
     ["[::1]", "http://[::1]"],
-    ["[::1]:21475", "http://[::1]"], // port-insensitive, like every other case here
-    ["[::1]:21475", "https://[::1]"], // and scheme-insensitive, for a TLS-terminating proxy
+    ["[::1]", "http://[::1]:21475"], // a Host with no port doesn't check the port
+    ["[::1]", "https://[::1]"], // and scheme-insensitive, for a TLS-terminating proxy
     ["[fe80::1]:21475", "http://[fe80::1]:21475"],
   ];
   for (const [host, origin] of cases) {

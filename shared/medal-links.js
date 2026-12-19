@@ -170,6 +170,27 @@ export function isCdnUrl(raw) {
 }
 
 /**
+ * True for an https url on one of the two Medal hosts this server is willing to *fetch* from:
+ * `medal.tv` (its pages and redirect endpoints) or `cdn.medal.tv` (the video files).
+ *
+ * Stricter than `isCdnUrl`, and deliberately so. `isCdnUrl` answers a question the browser asks about
+ * a url it has already been shown; this one gates an outbound request the server makes on behalf of a
+ * url it read out of page markup, where the stakes are a request to somebody else's host. So the
+ * scheme is checked (plain http is spoofable on the way to the real host) and the port is too, for
+ * the same reason `isAllowedVideoUrl` in src/cdn/client.js checks it: `cdn.medal.tv:4443` is a
+ * different service wearing a familiar name.
+ */
+/** @param {unknown} raw @returns {boolean} */
+export function isMedalFetchUrl(raw) {
+  try {
+    const url = new URL(String(raw));
+    return url.protocol === "https:" && url.port === "" && (url.hostname === MEDAL_PAGE_HOST || url.hostname === MEDAL_CDN_HOST);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * True for Medal's stand-in file rather than a real clip.
  *
  * When the content API decides a clip should look private — the ones that make Medal's own

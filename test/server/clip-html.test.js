@@ -57,3 +57,104 @@ test("a rendition list that only holds Medal's stand-in is no answer", async () 
   );
   assert.equal(clip, null);
 });
+
+test("a meta-tag title decodes the entities a framework writes", async () => {
+  // React escapes an apostrophe as `&#x27;`, so a title like "Player's clutch" arrived at the queue
+  // with the entity showing. The named forms are what a hand-written tag uses, so both are needed.
+  const html = `<html><head>
+    <meta property="og:video:secure_url" content="${REAL}">
+    <meta property="og:title" content="Player&#39;s clutch &amp; 200&#x27;s &quot;wow&quot;">
+  </head><body></body></html>`;
+  const clip = await extractClip(html);
+  assert.equal(clip.title, "Player's clutch & 200's \"wow\"");
+});
+
+test("an escaped ampersand doesn't re-escape the text after it", async () => {
+  // `&amp;#39;` is an escaped ampersand followed by literal characters, and has to stay that way.
+  // Decoding `&amp;` last — which is what the old chain did — turned it into a bare apostrophe.
+  const html = `<html><head>
+    <meta property="og:video:secure_url" content="${REAL}">
+    <meta property="og:title" content="literal &amp;#39; stays">
+  </head><body></body></html>`;
+  const clip = await extractClip(html);
+  assert.equal(clip.title, "literal &#39; stays");
+});
+
+test("an og:video that redirects off the Medal hosts is never fetched", async () => {
+  // `og:video` is text from a page, so it isn't trusted: without a per-hop check, a hostile or
+  // compromised clip page could name any host and Badge would fetch from it and follow its redirects
+  // anywhere. docs/security.md promises that never happens.
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(null, { status: 302, headers: { location: "https://evil.example/clip.mp4" } });
+  };
+  try {
+    const clip = await extractClip(metaPage("https://medal.tv/redirect/abc"));
+    assert.equal(clip, null, "a walk that never lands on the CDN is no answer");
+    // The medal.tv hop is allowed and is made; what must never happen is the walk continuing onto
+    // the host the page named.
+    assert.ok(
+      !asked.some((url) => url.includes("evil.example")),
+      `the off-host hop was fetched: ${asked.join(" ")}`,
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a plain-http or odd-port og:video is not fetched", async () => {
+  // `cdn.medal.tv:4443` and `http://cdn.medal.tv` both have a familiar hostname and are neither the
+  // CDN nor fetchable safely — plain http is spoofable on the way there.
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(null, { status: 200 });
+  };
+  try {
+    for (const raw of ["http://cdn.medal.tv/a.mp4", "https://cdn.medal.tv:4443/a.mp4", "https://medal.tv.evil.test/a"]) {
+      const clip = await extractClip(metaPage(raw));
+      assert.equal(clip, null, `${raw} was accepted`);
+    }
+    assert.deepEqual(asked, [], `something off-host was fetched: ${asked.join(" ")}`);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("an og:video that walks through medal.tv to the CDN is followed", async () => {
+  // The normal case, which the check above must not break: Medal's own redirect endpoint is a
+  // medal.tv url, and only the file at the end of it is on the CDN.
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    if (String(url) === "https://medal.tv/redirect/abc") {
+      return new Response(null, { status: 302, headers: { location: REAL } });
+    }
+    return new Response("bytes", { status: 200 });
+  };
+  try {
+    const clip = await extractClip(metaPage("https://medal.tv/redirect/abc"));
+    assert.equal(clip.url, REAL);
+    assert.equal(asked.length, 2, "the page hop and the CDN hop, no more");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+const metaPage = (video) =>
+  `<html><head><meta property="og:video:secure_url" content="${video}"><meta property="og:title" content="t"></head><body></body></html>`;
+
+test("a broken numeric entity is left as written rather than losing the clip", async () => {
+  // A lone surrogate or an out-of-range code point would throw inside `String.fromCodePoint`, and
+  // `extractClip` swallows the throw — so the whole page strategy would fail over a bad title.
+  const html = `<html><head>
+    <meta property="og:video:secure_url" content="${REAL}">
+    <meta property="og:title" content="bad &#xD800; and &#x110000; here">
+  </head><body></body></html>`;
+  const clip = await extractClip(html);
+  assert.equal(clip.title, "bad &#xD800; and &#x110000; here");
+});

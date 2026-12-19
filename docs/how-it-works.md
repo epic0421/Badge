@@ -97,8 +97,11 @@ pages in flight, so one overrun collects four refusals. The count is an estimate
 that 429s anyway is still thrown away. Guests are the scarce resource (sign-up is rate limited
 too, but recovers in seconds, so *that* endpoint does wait), so they're created one at a time
 and spares sit in a pool of four, drawn cheapest-first and recycled only while they still have
-budget left. Tokens never expire, so the pool is cached in the temp dir and reloaded after a
-restart.
+budget left. Tokens never expire, so the pool is cached as `badge-guest.json` in the state folder
+alongside `settings.json` and reloaded after a restart. The state folder rather than the temp dir
+because the temp dir is wiped when the container stops — which is the one restart the cache exists to
+survive — and because on Linux `/tmp` is world-readable while that file holds live API keys; the cache
+is written `0600` either way.
 
 ---
 
