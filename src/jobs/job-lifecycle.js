@@ -30,10 +30,14 @@
  * `cancel` stops one job (and is the job's own cancellation, whatever that costs), and `log`/`noun`
  * only shape the one line it writes.
  *
+ * Generic over the payload type the registry holds, so a job module hands over its own job type and
+ * `cancel` receives that rather than the base `Job` it would have to cast back.
+ *
+ * @template {Job} J
  * @param {{
- *   store: { all: () => Iterable<Job> },
- *   isRunning: (job: Job) => boolean,
- *   cancel: (job: Job) => void,
+ *   store: { all: () => Iterable<J> },
+ *   isRunning: (job: J) => boolean,
+ *   cancel: (job: J) => void,
  *   log: { info: (message: string, fields?: Record<string, unknown>) => void },
  *   noun: string,
  * }} options

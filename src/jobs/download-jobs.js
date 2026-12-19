@@ -1,3 +1,4 @@
+// @ts-check
 // The download job store: a save runs on the server's own clock, not on the page's connection.
 //
 // A save tied to the HTTP request that started it dies with it — `response.on("close")` aborts the
@@ -39,6 +40,41 @@ const PROGRESS_INTERVAL_MS = 300; // cap how often one clip's byte count is reco
 // of them slow, since they share the one CDN socket pool anyway.
 const MAX_ACTIVE_JOBS = 1;
 
+/**
+ * One clip's entry in a batch's work list, fixed when the batch is created. `savedAs`/`savedAt` and
+ * `failedAt`/`failedMessage` are written as the clip finishes, and are what let a page that reloaded
+ * mid-batch show which clips landed and which didn't.
+ *
+ * @typedef {object} SaveTask
+ * @property {any} clip
+ * @property {number} index
+ * @property {string} subDir
+ * @property {string} fileName
+ * @property {string} [savedAs]
+ * @property {string} [savedAt]
+ * @property {string} [failedAt]
+ * @property {string} [failedMessage]
+ */
+
+/**
+ * A batch as this module holds it: the registry's base job (./job-store.js) plus everything a save
+ * owns. Declared here rather than there because the payload is this job's business alone.
+ *
+ * @typedef {import("./job-store.js").Job & {
+ *   status: "running" | "done" | "cancelled",
+ *   timeZone: string,
+ *   tasks: SaveTask[],
+ *   total: number,
+ *   done: number,
+ *   failed: number,
+ *   active: Map<number, object>,
+ *   controller: AbortController,
+ *   startedAt?: number,
+ *   error?: string,
+ * }} SaveJob
+ */
+
+/** @param {SaveJob} job */
 const isRunning = (job) => job.status === "running";
 const store = createJobStore({ isRunning });
 
@@ -61,6 +97,11 @@ const lifecycle = createJobLifecycle({
  * folder's stamp, so a user in another zone from the container gets names and a folder in the time
  * they'd read on their own clock.
  */
+/**
+ * @param {any[]} clips
+ * @param {string | null} timeZone
+ * @returns {SaveJob}
+ */
 function createJob(clips, timeZone) {
   // Names are assigned serially up front so two clips sharing a title never race for the same
   // file, and each is a bare basename so a hostile clip field can't escape the output folder.
@@ -77,7 +118,7 @@ function createJob(clips, timeZone) {
   // collision suffixes (`_1`, `_2`) are assigned serially, the same way the filenames are. Empty
   // when there's nothing to split.
   const subDirs = profileDirs(clips);
-  job.tasks = clips.map((clip, index) => ({
+  job.tasks = clips.map((/** @type {any} */ clip, /** @type {number} */ index) => ({
     clip,
     index,
     subDir: subDirs.get(index) ?? "",
@@ -93,10 +134,12 @@ function createJob(clips, timeZone) {
 }
 
 /** The one job that's still fetching, if any. */
+/** @returns {SaveJob | null} */
 export function runningJob() {
   return store.running();
 }
 
+/** @param {string} id */
 export function findJob(id) {
   return store.find(id);
 }
@@ -109,6 +152,11 @@ export function findJob(id) {
  * The batch's first await is a `mkdir`, so nothing happens before the caller has had its chance to
  * answer the request that started the job: a caller that starts a job and replies in the same tick
  * can't be polled before the job exists.
+ */
+/**
+ * @param {any[]} clips
+ * @param {string | null} timeZone
+ * @returns {{ ok: true, job: SaveJob } | { ok: false, job?: SaveJob | null, reason?: "stopping" }}
  */
 export function startJob(clips, timeZone) {
   store.sweep();
@@ -143,6 +191,10 @@ export function startJob(clips, timeZone) {
  * page reads which clips were saved (`savedAs`) and which failed, and it can only do that from the
  * complete set.
  */
+/**
+ * @param {SaveJob} job
+ * @param {number} [seen]
+ */
 export function snapshotPayload(job, seen = 0) {
   const running = job.status === "running";
   // `seen` past the end just means "I have everything" — an empty tail.
@@ -167,6 +219,7 @@ export function snapshotPayload(job, seen = 0) {
 }
 
 /** Asks a running job to stop. Clips already on disk stay; the ones mid-write are discarded. */
+/** @param {SaveJob} job */
 export function cancelJob(job) {
   if (job.status !== "running") return false;
   log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total });
@@ -187,12 +240,14 @@ export const shutdownJobs = lifecycle.shutdownJobs;
  * at a time. Never rejects — a clip that fails is counted and skipped, and an aborted job simply
  * stops pulling work — because nothing awaits it; it was deliberately left floating.
  */
+/** @param {SaveJob} job */
 async function runBatch(job) {
   const { signal } = job.controller;
+  /** @type {string} */
   let dir;
   try {
     dir = await batchOutputDir(job.timeZone);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     failBatch(job, error?.message || String(error));
     return;
   }
@@ -237,6 +292,10 @@ async function runBatch(job) {
  * Nothing waits on this: a folder that survives is untidy, not wrong, and the batch is over either
  * way.
  */
+/**
+ * @param {SaveJob} job
+ * @param {string} dir
+ */
 async function tidyBatchDir(job, dir) {
   // Only the subfolders this batch was going to write into, and only the ones it actually made —
   // `runTask` makes a folder just before its clip, so a clip that never started made nothing.
@@ -250,11 +309,12 @@ async function tidyBatchDir(job, dir) {
 }
 
 /** Removes `dir` if it's empty. Returns whether it went. */
+/** @param {string} dir */
 async function rmdirIfEmpty(dir) {
   try {
     await fs.promises.rmdir(dir);
     return true;
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // ENOTEMPTY: something is in there, which is the case that matters and the case `rmdir` covers.
     // ENOENT: someone else already took it. Anything else is a permission or an OS oddity, and worth
     // a line rather than a shrug — but still not worth failing a finished batch over.
@@ -270,6 +330,11 @@ async function rmdirIfEmpty(dir) {
  * counters, the in-flight entry the progress caption is built from, the `savedAs`/`failed` marks the
  * snapshot echoes, and the same facts stamped onto the stored card so a tab that wasn't here still
  * knows.
+ */
+/**
+ * @param {SaveJob} job
+ * @param {SaveTask} task
+ * @param {string} dir
  */
 async function runTask(job, task, dir) {
   const { clip, index, fileName } = task;
@@ -302,7 +367,7 @@ async function runTask(job, task, dir) {
     // long batch, which is otherwise invisible from outside a container.
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // Aborting a job throws for every clip it had in flight; those aren't failures, they're clips
     // the user asked to stop, and counting them would report a cancelled batch as a broken one.
     if (!signal.aborted) {
@@ -344,6 +409,7 @@ const MAX_FAILURE_CHARS = 200;
  * out to the page on every poll, and shouldn't be echoed in unlimited quantity or under names the
  * page never asked for.
  */
+/** @param {SaveTask} task */
 function cardFor(task) {
   const clip = task.clip;
   return {
@@ -372,6 +438,10 @@ function cardFor(task) {
   };
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} max
+ */
 function text(value, max) {
   if (typeof value !== "string") return "";
   return value.length > max ? value.slice(0, max) : value;
@@ -384,6 +454,10 @@ function text(value, max) {
  * snapshot so the page can name it. Without that, a misconfigured `OUTPUT_DIR` looked like a batch
  * of clips that each failed for their own reasons.
  */
+/**
+ * @param {SaveJob} job
+ * @param {string} message
+ */
 function failBatch(job, message) {
   job.failed = job.tasks.length;
   finish(job, "done", message);
@@ -395,6 +469,11 @@ function failBatch(job, message) {
  *
  * `error` is only for a batch that never ran (see `failBatch`). The counts alone would read as "N
  * clips failed", which hides the one thing the user can act on — that the output folder is wrong.
+ */
+/**
+ * @param {SaveJob} job
+ * @param {"done" | "cancelled"} status
+ * @param {string} [error]
  */
 function finish(job, status, error) {
   if (job.status !== "running") return;
@@ -422,6 +501,10 @@ function finish(job, status, error) {
  * The job keeps the in-flight set because the progress caption is built from it — "Downloading 4/23 —
  * My clip.mp4" needs the clip's name and byte count, not just the totals.
  */
+/**
+ * @param {SaveJob} job
+ * @param {{ index: number, status: string, [key: string]: any }} event
+ */
 function track(job, event) {
   if (job.status !== "running") return;
   // A clip that has started is in flight whether or not it has reported bytes yet, so both events
@@ -435,9 +518,14 @@ function track(job, event) {
  * interval — the byte counts only ever leave the job inside a snapshot, so recomputing them faster
  * than a page can ask for them is work nobody uses.
  */
+/**
+ * @param {SaveJob} job
+ * @param {number} index
+ * @param {string} fileName
+ */
 function makeProgressReporter(job, index, fileName) {
   let last = 0;
-  return (bytes, total) => {
+  return (/** @type {number} */ bytes, /** @type {number | null} */ total) => {
     const now = Date.now();
     if (now - last < PROGRESS_INTERVAL_MS) return;
     last = now;

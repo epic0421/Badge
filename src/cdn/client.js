@@ -1,3 +1,4 @@
+// @ts-check
 // Everything that talks to Medal's video CDN: what we're allowed to ask for, how redirects
 // are policed, how many sockets we spend at once, and how one byte range is read.
 //
@@ -20,6 +21,7 @@ const CHUNK_IDLE_TIMEOUT_MS = 30_000;
  * sites. The explicit port check matters: "https://cdn.medal.tv:4443/" has the right hostname
  * but is a different service, and "http://cdn.medal.tv/" is plain-text and spoofable.
  */
+/** @param {unknown} raw */
 export function isAllowedVideoUrl(raw) {
   if (typeof raw !== "string") return false;
   try {
@@ -32,6 +34,7 @@ export function isAllowedVideoUrl(raw) {
 
 /** Raised when the CDN sends us somewhere we aren't allowed to follow. */
 export class DisallowedRedirectError extends Error {
+  /** @param {string} where */
   constructor(where) {
     super(`Medal's CDN redirected off-host to ${where}`);
     this.name = "DisallowedRedirectError";
@@ -56,6 +59,7 @@ class TooManyRedirectsError extends Error {
  * up silently downgrading every download to a single stream.
  */
 export class RangeMismatchError extends Error {
+  /** @param {string} why */
   constructor(why) {
     super(`Medal's CDN answered the byte range wrongly: ${why}`);
     this.name = "RangeMismatchError";
@@ -81,6 +85,10 @@ const CONTENT_RANGE = /^bytes (\d{1,15})-(\d{1,15})\/(\d{1,15})$/;
  *
  * `total` is the size the parts were planned from, or null when the caller has no expectation to
  * check against (the probe, which is the one call that exists to *learn* the size).
+ */
+/**
+ * @param {string | null} header
+ * @param {{ start: number, end: number, total?: number | null }} expected
  */
 export function checkContentRange(header, { start, end, total = null }) {
   const raw = typeof header === "string" ? header.trim() : "";
@@ -127,20 +135,30 @@ export function checkContentRange(header, { start, end, total = null }) {
  * read. A queued waiter that is cancelled leaves the queue instead, and one that has already been
  * handed a slot keeps it, so the holder can give it back normally.
  */
+/** A queued caller, and the flag that says its slot has already been handed over. */
+/** @typedef {{ handed: boolean, resolve: () => void }} Waiter */
+
 class Semaphore {
+  /** @param {number} limit */
   constructor(limit) {
     this.limit = limit;
     this.active = 0;
+    /** @type {Waiter[]} */
     this.waiters = [];
   }
 
+  /**
+   * @param {AbortSignal | null} [signal]
+   * @returns {Promise<void>}
+   */
   acquire(signal) {
     if (signal?.aborted) return Promise.reject(new Error("aborted"));
     if (this.active < this.limit) {
       this.active += 1;
       return Promise.resolve();
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((/** @type {(value: void) => void } */ resolve, /** @type {(reason: unknown) => void} */ reject) => {
+      /** @type {Waiter} */
       const waiter = {
         handed: false,
         resolve: () => {
@@ -183,6 +201,12 @@ const cdnSlots = new Semaphore(CDN_CONNECTIONS);
  * Runs `fn` with one CDN socket reserved, always giving the slot back. Rejects without taking a
  * slot if `signal` is or becomes aborted while waiting for one.
  */
+/**
+ * @template T
+ * @param {() => Promise<T>} fn
+ * @param {AbortSignal | null} [signal]
+ * @returns {Promise<T>}
+ */
 export async function withCdnSlot(fn, signal) {
   await cdnSlots.acquire(signal);
   try {
@@ -208,11 +232,18 @@ export async function withCdnSlot(fn, signal) {
  * not a "keep going" — returning the 3xx response instead would hand the browser a redirect
  * with no Location to follow, which reads as a corrupt download.
  */
+/**
+ * @param {string} url
+ * @param {string} [range]
+ * @param {AbortSignal | null} [signal]
+ * @returns {Promise<Response>}
+ */
 export async function fetchVideo(url, range, signal) {
   let current = url;
   if (!isAllowedVideoUrl(current)) throw new DisallowedRedirectError(current);
   if (signal?.aborted) throw new Error("aborted");
 
+  /** @type {Record<string, string>} */
   const headers = { "user-agent": USER_AGENT, "accept-encoding": "identity" };
   if (range) headers.range = range;
 
@@ -263,6 +294,14 @@ export async function fetchVideo(url, range, signal) {
  * `total`, when given, is the file size the pieces were planned from. It's checked against the
  * `content-range` the CDN sends back, because a file that changed length mid-download can't be
  * stitched back together — the piece boundaries no longer line up with the file's.
+ */
+/**
+ * @param {string} target
+ * @param {number} start
+ * @param {number} end
+ * @param {AbortSignal} signal
+ * @param {{ total?: number | null }} [options]
+ * @returns {Promise<Uint8Array | null>}
  */
 export async function fetchRange(target, start, end, signal, { total = null } = {}) {
   return withCdnSlot(async () => {

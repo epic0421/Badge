@@ -1,3 +1,4 @@
+// @ts-check
 // The Badge server: the socket, the gates in front of every request, the route wiring, and shutdown.
 //
 // Not the entry point — the root `server.js` launcher imports this file, and it has to, because the
@@ -85,6 +86,7 @@ const FORCE_EXIT_MS = 12_000;
 // `[::1]` matches a request that arrived as `[::1]:21475` — and one written `::1` matches it too.
 const ALLOWED_HOST_SET = new Set(ALLOWED_HOSTS.split(",").map(hostWithoutPort).filter(Boolean));
 
+/** @param {string | undefined} host */
 function hostIsAllowed(host) {
   if (!host) return false;
   if (ALLOWED_HOST_SET.has(host)) return true;
@@ -130,6 +132,7 @@ const API_PATHS = routes.apiPaths();
  * isn't JSON, and only past all of them `405` from the router. So the bypass can never be widened
  * into a way of reaching a write handler without a same-origin page.
  */
+/** @param {import("node:http").IncomingMessage} request */
 function isHealthProbe(request) {
   if (request.method !== "GET") return false;
   const path = String(request.url).split("?", 1)[0];
@@ -216,6 +219,7 @@ const server = http.createServer(
     // The Host check above says *which server* the client thinks it reached; it says nothing about
     // *which website* the request came from, so it can't stop a page on another site from POSTing
     // to http://localhost:21475 with a perfectly legitimate Host. This gate does.
+    /** @type {import("./http/access.js").AccessVerdict} */
     const access = probe ? { ok: true } : checkAccess(request);
     if (!access.ok) {
       httpLog.warn("refused", {
@@ -230,7 +234,7 @@ const server = http.createServer(
     let url;
     try {
       // The host is only used to resolve a relative path; the request line is always absolute.
-      url = new URL(request.url, "http://localhost");
+      url = new URL(request.url ?? "", "http://localhost");
     } catch {
       httpLog.warn("rejected", { reason: "unparseable request line", url: request.url });
       sendError(response, 400, "bad request");
@@ -255,6 +259,11 @@ const server = http.createServer(
  *
  * The query string never reaches the line: Medal's CDN links carry a signed `?auth=` that works as a
  * standalone download link, and logs get pasted into issues.
+ */
+/**
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
+ * @param {URL} url
  */
 function logAccess(request, response, url) {
   const isStatic = !API_PATHS.has(url.pathname);
@@ -283,7 +292,7 @@ function logAccess(request, response, url) {
 
 // A socket that has stopped mid-request (a browser tab closed during a download) is the
 // common case, not an error, so it's ignored rather than logged.
-server.on("clientError", (error, socket) => {
+server.on("clientError", (/** @type {Error} */ _error, /** @type {import("node:stream").Duplex} */ socket) => {
   if (socket.writable) socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
 });
 
@@ -339,12 +348,15 @@ function logStartup() {
 
   // The address the log names is the address that was bound, so a loopback-only server can't be
   // mistaken for one the LAN can reach — and vice versa, which is the case that matters.
-  const bound = server.address();
+  // `address()` is a string for a unix socket or a named pipe; this server only ever listens on a
+  // port, so the object form is the only one that can arrive — but the type says otherwise.
+  const bound = /** @type {import("node:net").AddressInfo | null} */ (server.address());
+  const allInterfaces = bound?.address === "0.0.0.0" || bound?.address === "::";
   log.info("listening", {
-    url: `http://${bound?.address === "0.0.0.0" || bound?.address === "::" ? "localhost" : bound?.address}:${PORT}`,
+    url: `http://${allInterfaces ? "localhost" : bound?.address}:${PORT}`,
     bind: bound?.address,
     // Worth saying out loud: the app has no login, so anything that can reach this address can use it.
-    ...(bound?.address === "0.0.0.0" || bound?.address === "::"
+    ...(allInterfaces
       ? { warning: "listening on every interface — anyone who can reach this machine can use Badge" }
       : {}),
   });
@@ -357,7 +369,7 @@ function logStartup() {
 // reports failures on a later tick and a crash can arrive as soon as the socket is being opened. A
 // `uncaughtException` that lands before its handler exists is printed by Node itself — a raw,
 // undated stack dump, which is the one thing this file's handler exists to avoid.
-server.on("error", (error) => {
+server.on("error", (/** @type {NodeJS.ErrnoException} */ error) => {
   // `listen` reports failures asynchronously, so without this a hostname that doesn't resolve or an
   // address this machine doesn't have leaves the process sitting there with no server and no explanation.
   if (error.code === "EADDRINUSE") {
@@ -378,7 +390,7 @@ process.on("uncaughtException", (error) => {
   process.exit(1);
 });
 
-process.on("unhandledRejection", (reason) => {
+process.on("unhandledRejection", (/** @type {{ stack?: string } | undefined} */ reason) => {
   // A rejected promise nobody is awaiting would otherwise kill the process mid-download.
   // Log it loudly — it's a bug — but keep serving.
   log.error("unhandled rejection", { error: reason?.stack || reason });
@@ -401,6 +413,7 @@ server.listen(PORT, HOST, logStartup);
  * Cancelling rather than finishing is deliberate: a clip mid-write can't be completed inside the stop
  * grace period anyway, and a half-written file renamed into place is worse than one never started.
  */
+/** @param {string} signal */
 async function shutdown(signal) {
   log.info("shutdown", { signal });
   if (shuttingDown) return;

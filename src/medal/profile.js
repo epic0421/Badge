@@ -1,3 +1,4 @@
+// @ts-check
 // Reads the clip list from a medal.tv profile page (https://medal.tv/u/<name>).
 //
 // The API side of this — guest tokens, throttling, retries — lives in ./guest-session.js.
@@ -42,11 +43,13 @@ const PREFETCH_DEPTH = 4;
  * page's payload, so its quotes are backslash-escaped (`\"profileId\":\"100000\"`); the
  * backslashes are optional in the pattern so it survives Medal dropping the escaping.
  */
+/** @param {string} html */
 function userIdFrom(html) {
   return html.match(/profileId\\*":\\*"(\d+)/)?.[1] ?? "";
 }
 
 /** The numeric id Medal has for this profile, or "" if there's no such page. */
+/** @param {string} name */
 async function resolveUserId(name) {
   // 429 is in the retry set on purpose: this one request gates the entire profile, and Medal
   // rate limits the page endpoint readily. Its default set covers only 5xx, so a single
@@ -86,9 +89,21 @@ const STOP_REASONS = {
  * "throttled" (rate limits we couldn't rotate away). Only these three values come back, so
  * callers can rank them against each other.
  */
+/**
+ * @typedef {{ filter?: string, onPage?: ((page: any[]) => boolean) | undefined, signal?: AbortSignal | null }} WalkOptions
+ */
+
+/**
+ * @param {import("./guest-session.js").GuestSession} session
+ * @param {string} userId
+ * @param {"ASC" | "DESC"} sortDirection
+ * @param {WalkOptions} [options]
+ */
 async function walkQuery(session, userId, sortDirection, { filter = "", onPage = () => false, signal } = {}) {
+  /** @type {any[]} */
   const pages = [];
 
+  /** @param {number} offset */
   const fetchPage = async (offset) => {
     // Never rejects *for a reason the walk can recover from*: a page that fails is reported as a
     // failure, so a speculative fetch the walk ends up not needing can't surface as an unhandled
@@ -116,6 +131,7 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   // reading strictly one-at-a-time. Offsets are still consumed in order and `onPage` still
   // decides when the walk stops; the pages speculation fetched past that point are dropped,
   // which is what the small overshoot costs.
+  /** @type {Promise<{ response: any, page: any[] | null }>[]} */
   const inflight = [];
   let nextOffset = 0;
 
@@ -123,6 +139,11 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
   // it, which would be an unhandled rejection and take the process with it — so every one carries
   // its own sink. The walk still sees the rejection it's waiting for, because this is the *second*
   // handler on the promise, not a replacement for the first.
+  /**
+   * @template T
+   * @param {Promise<T>} promise
+   * @returns {Promise<T>}
+   */
   const swallow = (promise) => {
     promise.catch(() => {});
     return promise;
@@ -170,6 +191,12 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
 /**
  * Runs a walk to completion and recycles its guest either way.
  */
+/**
+ * @param {import("./guest-session.js").GuestSession} session
+ * @param {string} userId
+ * @param {"ASC" | "DESC"} sortDirection
+ * @param {WalkOptions} options
+ */
 async function walkAndRelease(session, userId, sortDirection, options) {
   const result = await walkQuery(session, userId, sortDirection, options);
   // A throttled walk's guest is the one that just got 429'd — handing it back would only pass
@@ -179,6 +206,10 @@ async function walkAndRelease(session, userId, sortDirection, options) {
   return result;
 }
 /** The games a profile has clips in, from its follow list plus whatever the feed showed. */
+/**
+ * @param {any[][]} pages
+ * @param {any[]} followed
+ */
 function categoriesFrom(pages, followed) {
   const ids = new Set(followed);
   for (const page of pages) {
@@ -190,7 +221,9 @@ function categoriesFrom(pages, followed) {
 // Rank the stop reasons so the worst one wins when several walks disagree: "throttled"
 // outranks "ceiling" because both mean the list came up short, but a throttle is the more
 // likely cause and the one worth retrying.
+/** @type {Record<string, number>} */
 const REASON_SEVERITY = { "": 0, ceiling: 1, throttled: 2 };
+/** @param {string} a @param {string} b */
 const worse = (a, b) => (REASON_SEVERITY[a] >= REASON_SEVERITY[b] ? a : b);
 
 /**
@@ -219,15 +252,22 @@ const worse = (a, b) => (REASON_SEVERITY[a] >= REASON_SEVERITY[b] ? a : b);
  * If Medal throttles us harder than guest rotation can absorb, we keep what we have rather than
  * failing the whole profile.
  */
+/**
+ * @param {string} userId
+ * @param {{ signal?: AbortSignal | null, onProgress?: ((clips: any[]) => void) | null }} [options]
+ */
 async function fetchClips(userId, { signal, onProgress } = {}) {
   const seen = new Set(); // contentIds already folded into the results
   const descIds = new Set(); // read by the newest-first walk
   const ascIds = new Set(); // read by the oldest-first walk
+  /** @type {any[]} */
   const clips = [];
 
   // Folds a page into the results and hands the caller only what was genuinely new, so a caller
   // streaming the scrape live can show the pile growing without being sent the same clip twice.
+  /** @param {any[]} page */
   const count = (page) => {
+    /** @type {any[]} */
     const added = [];
     for (const item of page) {
       if (seen.has(item.contentId)) continue;
@@ -242,6 +282,11 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
   // Records a page for its walk and reports whether the walk should stop. Both walks share
   // `covered`, so whichever one proves the profile is fully read — by meeting the other, or by
   // running off its own end — stops the other at its next page.
+  /**
+   * @param {Set<unknown>} own
+   * @param {Set<unknown>} other
+   * @param {any[]} page
+   */
   const crossed = (own, other, page) => {
     const met = page.some((item) => other.has(item.contentId));
     for (const item of page) own.add(item.contentId);
@@ -251,6 +296,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
 
   // Set as soon as coverage is proven, so a walk still in flight can give up at its next page.
   let covered = false;
+  /** @type {Promise<any> | null} */
   let oldestWalk = null;
   let fullPages = 0;
 
@@ -322,6 +368,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
 }
 
 /** Newest first, so the queue reads the way Medal's own grid does. */
+/** @param {any[]} clips */
 function sortNewest(clips) {
   return clips.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
@@ -331,6 +378,7 @@ function sortNewest(clips) {
  * misses games the user posted in once without following, which is why the feed's own
  * categories are unioned in as well. Best-effort — an empty list only costs us a walk.
  */
+/** @param {string} userId */
 async function followedCategories(userId) {
   const session = createSession();
   try {
@@ -355,6 +403,10 @@ async function followedCategories(userId) {
  *
  * `note` is a ready-made explanation when we couldn't read the whole profile, else "".
  */
+/**
+ * @param {string} link
+ * @param {{ signal?: AbortSignal | null, onProgress?: ((clips: any[]) => void) | null }} [options]
+ */
 export async function scrapeProfile(link, options = {}) {
   const empty = { username: "", clips: [], note: "", error: "" };
   const name = profileNameFrom(link);
@@ -371,8 +423,8 @@ export async function scrapeProfile(link, options = {}) {
     // retrying. Without that split a quiet profile and a broken fetch look identical.
     if (!clips.length) return { ...empty, username: name, note: "no public clips", error: "" };
 
-    return { username: clips[0].username, clips, note: STOP_REASONS[stopReason] ?? "", error: "" };
-  } catch (error) {
+    return { username: clips[0].username, clips, note: STOP_REASONS[/** @type {keyof typeof STOP_REASONS} */ (stopReason)] ?? "", error: "" };
+  } catch (/** @type {any} */ error) {
     log.error("could not read profile", { link, error: error.message });
     return { ...empty, username: name, error: "Couldn't reach Medal — please try again." };
   }

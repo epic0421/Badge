@@ -1,3 +1,4 @@
+// @ts-check
 // Fetching one CDN video and writing it to disk, as fast as Medal allows.
 //
 // Medal's CDN throttles every connection to about 2.5 MB/s, but lets us reach roughly
@@ -38,6 +39,11 @@ const TARGET_PARTS = 16;
  * malformed or shifted `content-range` would plan the whole download from a number the CDN never
  * properly stated, and every piece afterwards would be validated against a lie.
  */
+/**
+ * @param {string} target
+ * @param {AbortSignal | null | undefined} signal
+ * @returns {Promise<number>}
+ */
 export async function probeTotal(target, signal) {
   return withCdnSlot(async () => {
     const upstream = await fetchVideo(target, "bytes=0-0", signal);
@@ -69,10 +75,19 @@ export async function probeTotal(target, signal) {
  * MAX_BUFFERED_BYTES, so a browser that reads slowly slows the CDN down rather than making us
  * hold the whole clip.
  */
+/**
+ * @param {string} target
+ * @param {number} total
+ * @param {AbortSignal | null | undefined} signal
+ * @returns {AsyncGenerator<Uint8Array>}
+ */
 async function* rangeParts(target, total, signal) {
   const partSize = Math.min(MAX_CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, Math.ceil(total / TARGET_PARTS)));
   const partCount = Math.ceil(total / partSize);
-  const settled = new Map(); // index -> { bytes } or { error }
+  /** index -> { bytes } or { error } */
+  /** @type {Map<number, { bytes?: Uint8Array | null, error?: unknown }>} */
+  const settled = new Map();
+  /** @type {(() => void) | null} */
   let wake = null;
   let next = 0;
   let inFlight = 0;
@@ -96,6 +111,7 @@ async function* rangeParts(target, total, signal) {
     if (resolve) resolve();
   };
 
+  /** @param {unknown} error */
   const fail = (error) => {
     failure ??= error;
     abort();
@@ -133,12 +149,13 @@ async function* rangeParts(target, total, signal) {
         // first error rather than the "aborted" the cancellation hands the piece we were blocked on.
         if (failure) throw failure;
         if (settled.has(index)) break;
-        await new Promise((resolve) => {
+        await new Promise((/** @type {(value: void) => void} */ resolve) => {
           wake = resolve;
         });
       }
 
-      const result = settled.get(index);
+      // The loop above only breaks once this index has settled, so it's here.
+      const result = /** @type {{ bytes?: Uint8Array | null, error?: unknown }} */ (settled.get(index));
       settled.delete(index);
       if (result.error) throw result.error;
       if (!result.bytes) {
@@ -166,6 +183,11 @@ const CHUNK_IDLE_TIMEOUT_MS = 30_000;
  * Yields a response body chunk by chunk, giving up if it stalls or `signal` aborts. The
  * per-chunk idle timer resets on every chunk, so a slow-but-alive file is never killed while
  * one that has actually stopped fails fast instead of hanging the caller.
+ */
+/**
+ * @param {Response} response
+ * @param {AbortSignal | null | undefined} signal
+ * @returns {AsyncGenerator<Uint8Array>}
  */
 async function* bodyChunks(response, signal) {
   if (!response.body) return;
@@ -209,6 +231,14 @@ async function* bodyChunks(response, signal) {
  * total once the file is closed. `pipeline` propagates a stall or abort from the source (it
  * destroys the file stream) and rejects if the write itself fails.
  */
+/**
+ * @param {AsyncIterable<Uint8Array>} chunks
+ * @param {string} filePath
+ * @param {AbortSignal | null | undefined} signal
+ * @param {((bytes: number, total: number | null) => void) | undefined} onProgress
+ * @param {number | null} [total]
+ * @returns {Promise<number>}
+ */
 async function writeChunksToFile(chunks, filePath, signal, onProgress, total = null) {
   let written = 0;
   async function* counted() {
@@ -228,13 +258,15 @@ async function writeChunksToFile(chunks, filePath, signal, onProgress, total = n
  * half-written clip that survives is a clip the next attempt would append nothing to and a person
  * browsing the output folder would mistake for a saved one.
  */
+/** @param {string} filePath */
 async function discard(filePath) {
   await fs.promises.rm(filePath, { force: true }).catch(() => {});
 }
 
 /** True when the failure came from the disk rather than the network, so refetching won't help. */
+/** @param {{ code?: string }} error */
 function isDiskFailure(error) {
-  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT"].includes(error?.code);
+  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT"].includes(error?.code ?? "");
 }
 
 /**
@@ -253,8 +285,16 @@ function isDiskFailure(error) {
  * none of that to work. The partial file from the failed attempt is deleted first, so the retry
  * writes from byte zero rather than on top of whatever the pieces had already stitched.
  */
+/**
+ * @param {string} target
+ * @param {number | null} claimedSize
+ * @param {AbortSignal | null | undefined} signal
+ * @param {string} filePath
+ * @param {((bytes: number, total: number | null) => void) | undefined} onProgress
+ * @returns {Promise<number>}
+ */
 export async function writeClipToDisk(target, claimedSize, signal, filePath, onProgress) {
-  const claimed = Number.isFinite(claimedSize) && claimedSize > 0 ? claimedSize : null;
+  const claimed = typeof claimedSize === "number" && Number.isFinite(claimedSize) && claimedSize > 0 ? claimedSize : null;
   // Splitting a file only works if the size it was split at is the real one. The claim comes from
   // a page the browser may have had open for an hour, and one that's too small plans a short
   // file: every part still comes back 206, nothing looks wrong, and a truncated clip is renamed
@@ -269,7 +309,7 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
     if (size >= MULTIPART_MIN_BYTES) {
       try {
         return await writeRanged(target, size, signal, filePath, onProgress);
-      } catch (error) {
+      } catch (/** @type {any} */ error) {
         // A cancelled save doesn't want a second attempt, and a disk that refused the write will
         // refuse it again — both are the caller's problem, not the CDN's.
         if (signal?.aborted || isDiskFailure(error)) throw error;
@@ -308,6 +348,14 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
  * be checked against it — a file that changed length mid-download can't be stitched back together,
  * because the piece boundaries no longer line up with the file's.
  */
+/**
+ * @param {string} target
+ * @param {number} total
+ * @param {AbortSignal | null | undefined} signal
+ * @param {string} filePath
+ * @param {((bytes: number, total: number | null) => void) | undefined} onProgress
+ * @returns {Promise<number>}
+ */
 async function writeRanged(target, total, signal, filePath, onProgress) {
   log.debug("fetch split", { url: redactUrl(target), bytes: total });
   const started = Date.now();
@@ -326,6 +374,15 @@ async function writeRanged(target, total, signal, filePath, onProgress) {
  *
  * Also the fallback for a ranged fetch that went wrong, which is why it re-checks everything the
  * ranged path checked rather than trusting the earlier probe.
+ */
+/**
+ * @param {string} target
+ * @param {number} total
+ * @param {number | null} claimed
+ * @param {AbortSignal | null | undefined} signal
+ * @param {string} filePath
+ * @param {((bytes: number, total: number | null) => void) | undefined} onProgress
+ * @returns {Promise<number>}
  */
 async function writeSingle(target, total, claimed, signal, filePath, onProgress) {
   return withCdnSlot(async () => {
