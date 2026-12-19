@@ -1,3 +1,4 @@
+// @ts-check
 // Small helpers shared by the POST endpoints and the router.
 
 import { isIP } from "node:net";
@@ -46,8 +47,13 @@ export class BodyTooLargeError extends Error {
  * Deliberately not awaited, so it must never throw into the void: every failure here is a client that
  * has already been refused.
  */
+/**
+ * @param {import("node:http").IncomingMessage} request
+ * @param {{ maxDiscardedBytes?: number }} [options]
+ */
 export function discardRequestBody(request, { maxDiscardedBytes = MAX_DISCARDED_BYTES } = {}) {
   let discarded = 0;
+  /** @param {Buffer|string} chunk */
   const onData = (chunk) => {
     discarded += chunk.length;
     if (discarded > maxDiscardedBytes) request.destroy();
@@ -66,14 +72,22 @@ export function discardRequestBody(request, { maxDiscardedBytes = MAX_DISCARDED_
  * corrupts any multi-byte character straddling two chunks. The limit is counted in bytes rather than
  * characters, so the cap means what it says.
  */
+/**
+ * @param {import("node:http").IncomingMessage} request
+ * @param {number} [maxBytes]
+ * @returns {Promise<string>}
+ */
 export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES) {
+  /** @type {Buffer[]} */
   const chunks = [];
   let received = 0;
 
   // Not `for await`: its iterator destroys the stream when the loop exits early, which is exactly the
   // case here, and a destroyed stream can no longer be drained. `destroyOnReturn: false` leaves the
   // body readable so the catch below can consume it.
-  const body = request[Symbol.asyncIterator]({ destroyOnReturn: false });
+  const body = /** @type {AsyncIterableIterator<Buffer>} */ (
+    /** @type {any} */ (request)[Symbol.asyncIterator]({ destroyOnReturn: false })
+  );
 
   try {
     while (true) {
@@ -121,7 +135,11 @@ export async function readJsonBody(
   }
 }
 
-export function sendJson(response, payload, status = 200) {
+export function sendJson(
+  /** @type {import("node:http").ServerResponse} */ response,
+  /** @type {any} */ payload,
+  /** @type {number} */ status = 200,
+) {
   const body = JSON.stringify(payload);
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -132,7 +150,11 @@ export function sendJson(response, payload, status = 200) {
 }
 
 /** A plain-text failure. Handlers use this for anything the browser should show as-is. */
-export function sendError(response, status, message) {
+export function sendError(
+  /** @type {import("node:http").ServerResponse} */ response,
+  /** @type {number} */ status,
+  /** @type {string} */ message,
+) {
   response.writeHead(status, {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
@@ -171,6 +193,20 @@ export const STOPPING_MESSAGE = "This server is stopping. Try again once it has 
  * "Is anything running?" and "where's the job I asked about?" are different questions, and only the
  * second has failed when the answer is nothing: a page asks the first on a timer, and a `404` on
  * every tick shows up as a console error in every open tab.
+ *
+ * @template {object} J The job type the route's store holds.
+ * @param {URL | null | undefined} url
+ * @param {import("node:http").ServerResponse} response
+ * @param {{
+ *   find: (id: string) => J | null,
+ *   running: () => J | null,
+ *   pattern: RegExp,
+ *   noun: string,
+ *   idNoun?: string,
+ *   requireId?: boolean,
+ *   idle?: () => object,
+ * }} options
+ * @returns {J | null}
  */
 export function resolveJobParam(url, response, { find, running, pattern, noun, idNoun = noun, requireId = false, idle }) {
   const requested = url?.searchParams?.get("job") ?? "";
@@ -231,6 +267,8 @@ export function hostWithoutPort(header) {
  * True when `host` is a literal IP address rather than a DNS name. Used to decide whether a
  * request reached us by address (a bare `http://127.0.0.1:21475/`) or through a name that can
  * be checked against the allow-list.
+ *
+ * @param {string} host
  */
 export function isIpLiteral(host) {
   if (!host) return false;

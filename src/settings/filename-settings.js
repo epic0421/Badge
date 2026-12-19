@@ -1,3 +1,4 @@
+// @ts-check
 // The filename settings: one small object, held by the server, written to disk.
 //
 // They live here rather than in `localStorage` because a save can finish with every tab closed, so
@@ -20,6 +21,8 @@ import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
 import { DEFAULT_SETTINGS, validateSettings } from "../../shared/filename.js";
 
+/** @typedef {import("../../shared/filename.js").FilenameSettings} FilenameSettings */
+
 const log = createLogger("settings");
 
 /** Where the singleton persists. The Compose files bind-mount this folder read-write. */
@@ -28,7 +31,12 @@ export const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
 /** How many unreadable settings files to keep. See `preserveUnreadable`. */
 const MAX_CORRUPT_BACKUPS = 3;
 
-/** The settings as they sit on disk, so a caller can't be handed the stored object to write into. */
+/**
+ * The settings as they sit on disk, so a caller can't be handed the stored object to write into.
+ *
+ * @param {FilenameSettings} settings
+ * @returns {FilenameSettings}
+ */
 const copy = (settings) => ({
   order: [...settings.order],
   enabled: [...settings.enabled],
@@ -44,19 +52,21 @@ const copy = (settings) => ({
  */
 export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
   /** The settings this instance serves. Always valid — nothing reaches here that didn't validate. */
+  /** @type {FilenameSettings} */
   let current = copy(DEFAULT_SETTINGS);
 
-  if (file) load();
+  load();
 
   /**
    * Reads the file once, at boot. Every outcome except an unparseable file keeps the defaults and
    * carries on; only that one is data worth rescuing.
    */
   function load() {
+    if (!file) return;
     let raw;
     try {
       raw = fs.readFileSync(file, "utf8");
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error?.code !== "ENOENT") log.warn("could not read the settings file, using the defaults", { file, error });
       return;
     }
@@ -91,15 +101,18 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
    * Only the newest few rescues are kept. A file that goes unreadable once and then keeps starting
    * with defaults produces one sibling per restart forever, in the folder the user bind-mounted for
    * their clips. The newest is the one worth looking at, so older ones go.
+   *
+   * @param {string} reason
    */
   function preserveUnreadable(reason) {
+    if (!file) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const aside = `${file}.corrupt-${process.pid}-${stamp}`;
     try {
       fs.renameSync(file, aside);
       log.warn("settings file was unreadable, moved aside", { file, aside, reason });
       pruneUnreadable();
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       log.warn("could not move the unreadable settings file aside", { file, reason, error });
     }
   }
@@ -110,8 +123,10 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
    * Sorted by name rather than by mtime: the name carries the timestamp the rename used, so the sort
    * is the order the rescues happened in and doesn't depend on the filesystem keeping a modification
    * time we could trust.
+   *
    */
   function pruneUnreadable() {
+    if (!file) return;
     try {
       const siblings = fs
         .readdirSync(path.dirname(file))
@@ -122,7 +137,7 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
       if (stale.length) {
         log.info("pruned old settings backups", { file, pruned: stale.length, kept: siblings.length - stale.length });
       }
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       // Housekeeping only. A folder we can't list is not a reason to lose the rescue we just made.
       log.warn("could not prune the unreadable settings backups", { file, error });
     }
@@ -151,7 +166,7 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
       fs.writeFileSync(tmp, body, { mode: 0o600 });
       fs.renameSync(tmp, file);
       return true;
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       // The settings are a convenience, not a database: a failed write costs the user their
       // preference on the next restart, not the clips they've already saved. Surface it, and keep
       // serving from memory so this session still names files the way they asked.
@@ -172,6 +187,9 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
      * Returns `{ ok, settings, message }`: `settings` is what the server now holds, and `message` is
      * the sentence a `400` should carry. The write happens only after the check, so a refused body
      * leaves the stored settings untouched — that's what lets the page put its panel back.
+     *
+     * @param {unknown} raw
+     * @returns {{ ok: true, settings: FilenameSettings } | { ok: false, message: string, settings: FilenameSettings }}
      */
     set(raw) {
       const checked = validateSettings(raw);

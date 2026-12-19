@@ -26,10 +26,14 @@ import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from 
 // store will hold. The default 1 MB body cap already refuses anything much bigger.
 const MAX_LINKS_PER_REQUEST = MAX_CARDS;
 
+// The registry only knows the base job shape (../jobs/job-store.js); `newJob` hangs the rest off it
+// field by field. These are the two counters the cancel reply reports.
+/** @typedef {import("../jobs/job-store.js").Job & { read: number, added: number }} AddJob */
+
 // Wording for the shared job-id resolver; the download route uses the same shape.
 const JOB_PARAM = {
-  find: findJob,
-  running: runningJob,
+  find: /** @type {(id: string) => AddJob | null} */ (findJob),
+  running: /** @type {() => AddJob | null} */ (runningJob),
   pattern: JOB_ID,
   noun: "add job",
   idNoun: "add",

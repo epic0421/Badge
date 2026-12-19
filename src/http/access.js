@@ -1,3 +1,4 @@
+// @ts-check
 // The cross-site gate: decides whether a *browser on another site* is allowed to make this
 // request, which is a different question from "is this a Host we recognise".
 //
@@ -37,6 +38,7 @@ const FORM_CONTENT_TYPES = /^(application\/x-www-form-urlencoded|multipart\/form
  * strips a Host header's, so comparing the two raw means `::1` never equals `[::1]` and every write
  * from an IPv6 page is refused.
  */
+/** @param {string} host */
 function unbracket(host) {
   return host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 }
@@ -57,6 +59,11 @@ function unbracket(host) {
  *
  * The Host has already been allow-listed by the time this runs, so this is a same-*origin* check
  * layered on top of a same-*host* one, not a second line of the same defence.
+ */
+/**
+ * @param {string} origin
+ * @param {string} requestHost
+ * @param {string} requestPort
  */
 function originIsThisServer(origin, requestHost, requestPort) {
   if (!origin || !requestHost) return false;
@@ -83,6 +90,7 @@ function originIsThisServer(origin, requestHost, requestPort) {
  * Read off the raw header rather than from the parsed URL, because the URL here is always built with
  * `http://localhost` as its base, so its port is the base's — not the request's.
  */
+/** @param {string | undefined} header */
 function hostPort(header) {
   const host = String(header ?? "").toLowerCase().trim();
   const bracketed = /^\[[^\]]*\]:(\d+)$/.exec(host);
@@ -93,6 +101,7 @@ function hostPort(header) {
 }
 
 /** True when `header` claims a JSON body. Absent is not JSON. */
+/** @param {string | undefined} header */
 function contentIsJson(header) {
   if (!header) return false;
   return /^\s*application\/json\b/i.test(header);
@@ -106,8 +115,9 @@ function contentIsJson(header) {
  * `request.headers.host` is expected to have passed the Host allow-list already; this function
  * only ever compares against it, never decides whether it is acceptable.
  */
+/** @param {import("node:http").IncomingMessage} request */
 export function checkAccess(request) {
-  if (!UNSAFE_METHODS.has(request.method)) return { ok: true };
+  if (!UNSAFE_METHODS.has(request.method ?? "")) return { ok: true };
 
   const host = hostWithoutPort(request.headers.host);
   const port = hostPort(request.headers.host);
