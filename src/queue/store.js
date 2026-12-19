@@ -216,7 +216,7 @@ export function createQueueStore() {
    * Returns how many cards actually moved, so a caller can tell a real reorder from a no-op.
    */
   /**
-   * @param {string[]} keys
+   * @param {Set<string> | string[]} keys
    * @param {string[]} orderedKeys
    */
   function reorderSlots(keys, orderedKeys) {
