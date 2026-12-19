@@ -22,9 +22,12 @@ import {
   withDateFormat,
   withMovedPart,
   withToggledPart,
-} from "@shared/filename.js";
-import { localTimeZone } from "@shared/timezone.js";
-import { sampleClip } from "@shared/boot-state.js";
+} from "../../../shared/filename.js";
+import { localTimeZone } from "../../../shared/timezone.js";
+import { sampleClip } from "../../../shared/boot-state.js";
+// Relative, not the "@shared/" import-map specifier, for the same reason as ../app/filename-settings.js:
+// this module is loaded directly by `node --test`, which has no import map. Both spellings resolve to
+// /shared/<name>.js in the browser and to shared/<name>.js on disk.
 
 const list = document.getElementById("filename-list");
 const preview = document.getElementById("filename-preview");
@@ -122,6 +125,11 @@ function renderList() {
           return;
         }
         settings.change(next);
+        // `change` repaints from the settings it just took, and the repaint throws every row away, so
+        // the box that was pressed is gone and focus has fallen back to the body. A mouse user doesn't
+        // notice; a keyboard user finds their next Space scrolling the page. Found by id rather than
+        // kept on the node, because the node no longer exists.
+        document.getElementById(`filename-part-${part}`)?.focus();
       };
 
       const label = document.createElement("label");
