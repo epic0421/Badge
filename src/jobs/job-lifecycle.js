@@ -34,7 +34,7 @@ export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
    * Stops every running job and resolves once they have let go of their work.
    *
    * Idempotent, so a second signal is free. A job that ignores the cancel is still bounded by the
-   * caller's shutdown deadline (see `FORCE_EXIT_MS` in ../../server.js).
+   * caller's shutdown deadline (see `FORCE_EXIT_MS` in ../server.js).
    */
   async function shutdownJobs() {
     if (shuttingDown) return;

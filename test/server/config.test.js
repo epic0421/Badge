@@ -77,6 +77,20 @@ test("a declared-but-empty PORT, ALLOWED_HOSTS or TZ refuses to start", async ()
   }
 });
 
+test("every config refusal is a ConfigError, which is how the launcher recognises one", async () => {
+  // The root `server.js` launcher prints a `ConfigError` as one line and exits, but dumps any other
+  // error with its stack. It can't `instanceof` the class — importing config.js is the thing that
+  // throws — so it matches `error.name`, which makes the name a contract rather than a label. A
+  // refactor that renamed it, or a new validation that threw a plain Error, would silently trade a
+  // one-line message for a stack trace.
+  const cases = [["PORT", ""], ["TZ", ""], ["PORT", "70000"], ["CDN_CONNECTIONS", "2.5"]];
+  for (const [name, value] of cases) {
+    const { error } = await loadConfig({ [name]: value });
+    assert.ok(error, `${name}=${value} should have refused to start`);
+    assert.equal(error.name, "ConfigError", `${name}=${value}`);
+  }
+});
+
 test("a declared-but-empty USER_AGENT falls back to the default rather than refusing to start", async () => {
   // Unlike the settings above, a blank UA has a working default, so emptying the line is a
   // deliberate "use the default" and must not abort the server.

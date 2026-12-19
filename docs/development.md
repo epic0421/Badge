@@ -71,7 +71,8 @@ merge time.
 The tree is grouped by *what a file is for*, not by which runtime it runs in.
 
 ```
-server.js                HTTP server: timeouts, security headers, Host allow-list, shutdown
+server.js                entry point: a thin launcher that turns a bad setting into one line, then
+                         imports src/server.js
 jsconfig.json            editor type-checking: strict, and opt-in per file (see below)
 
 shared/
@@ -87,6 +88,7 @@ shared/
                          running-job phases the server writes into index.html and the page redraws
 
 src/                     the server
+  server.js              the socket, the gates in front of every request, the route wiring, shutdown
   config.js              shared constants and environment configuration, each value validated
   log.js                 the one logging path: levels, timestamps, and signed urls redacted
   preflight.js           the clip and state folders, checked once at startup, each in one sentence
