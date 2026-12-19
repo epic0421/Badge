@@ -56,6 +56,11 @@ else's idea of the current version. To hold an exact commit on `main`, pull it b
 `ghcr.io/epic0421/badge:7987cb2` — which is the same thing as pinning the digest
 (`ghcr.io/epic0421/badge@sha256:<digest>`), just readable.
 
+One caveat on the short-SHA and digest pins: the publish workflow keeps only the last ten `main`
+builds and deletes the rest, so a SHA or digest pulled from `main` stops resolving once ten later
+pushes have landed. A `v*` release tag is never deleted, so it's the pin to use for anything you
+want to last.
+
 The image is public, so pulling it needs no `docker login` and no token — an anonymous
 `docker pull` works:
 
