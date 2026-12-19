@@ -4,8 +4,13 @@ name: Publish image
 # ghcr.io.
 #
 # Tags:
-#   push to main   ->  latest, <short-sha>   (e.g. latest and 7987cb2)
+#   push to main   ->  latest, <short-sha>, <short-sha>-amd64, <short-sha>-arm64
+#                      (e.g. latest, 7987cb2, 7987cb2-amd64, 7987cb2-arm64)
 #   push tag v1.2.3 ->  1.2.3, 1.2, 1
+#
+# The bare tags (`latest`, `<short-sha>`, and the semver ones) point at the multi-arch index, which
+# picks the right architecture on pull. The `<short-sha>-<arch>` tags point at one architecture's
+# manifest, for the rare case you need to name it.
 #
 # A pull request runs the tests and nothing else. There's one workflow rather than two because the
 # test job is the whole of what a PR needs checked, and a second file would be a second place for
@@ -124,7 +129,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # Context is the repository root, so the Dockerfile's `COPY . .` sees the app's source.
           # `file` (not `dockerfile` — that's buildx's flag, not an input of this action) points at
@@ -149,6 +155,39 @@ jobs:
           # skipping the base-image pull rather than recompiling anything.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Tags each platform manifest with `<short-sha>-<arch>` (e.g. 921b6b0-amd64 and 921b6b0-arm64).
+      # The multi-arch push above tags only the index — with `latest` and the bare SHA — and the
+      # linux/amd64 and linux/arm64 manifests it points at go up untagged. This step reads those two
+      # digests back out of the index and re-tags each one, so a specific architecture can be pulled
+      # by name (`ghcr.io/epic0421/badge:921b6b0-arm64`) instead of by digest.
+      #
+      # It inspects the index by the digest build-push-action just reported, which is the same for a
+      # branch push and a `v*` tag push, so this step doesn't depend on which tags exist. And because
+      # `imagetools create` re-tags a manifest that is already in the registry by its existing digest,
+      # it uploads nothing new and creates no extra package version — the tag lands on the platform
+      # manifest that push already stored.
+      - name: Tag each platform with <sha>-<arch>
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${{ github.repository }}"
+          index="${image}@${{ steps.build.outputs.digest }}"
+          short="${GITHUB_SHA::7}"
+          for arch in amd64 arm64; do
+            digest=$(
+              docker buildx imagetools inspect --raw "$index" | ARCH="$arch" node -e '
+                let s = "";
+                process.stdin.on("data", d => s += d).on("end", () => {
+                  const idx = JSON.parse(s);
+                  const m = (idx.manifests || []).find(x =>
+                    x.platform && x.platform.os === "linux" && x.platform.architecture === process.env.ARCH);
+                  if (!m) { console.error("no linux/" + process.env.ARCH + " in the pushed index"); process.exit(1); }
+                  process.stdout.write(m.digest);
+                });
+              '
+            )
+            docker buildx imagetools create -t "${image}:${short}-${arch}" "${image}@${digest}"
+          done
 
   # Deletes every image version older than the last KEEP pushes. GitHub's own package retention
   # policy is an org-only feature — the retention API 404s for a user-owned package like this one —
@@ -202,9 +241,9 @@ jobs:
           # Sort newest-first and group into pushes: a gap larger than GAP seconds to the previous
           # (newer) version starts a new push. Each push is buffered as it is read; when the next
           # push begins the buffered one is decided. A push is kept if it carries a release tag (any
-          # tag that is neither `latest` nor a bare 7-hex SHA — i.e. a semver release), or if it is
-          # among the newest KEEP rolling pushes. Only rolling pushes count toward KEEP, so releases
-          # are kept on top of the KEEP window rather than eating into it.
+          # tag that is not a rolling one — i.e. a semver release), or if it is among the newest KEEP
+          # rolling pushes. Only rolling pushes count toward KEEP, so releases are kept on top of the
+          # KEEP window rather than eating into it.
           mapfile -t lines < <(printf '%s\n' "$versions" | sort -r)
           rolling=0; prev=""; cur_ids=(); cur_release=0; declare -a del=()
           flush() {
@@ -227,7 +266,9 @@ jobs:
             IFS=',' read -ra tag_arr <<<"$tags"
             for t in "${tag_arr[@]}"; do
               [ -z "$t" ] && continue
-              if [ "$t" != "latest" ] && ! [[ "$t" =~ ^[0-9a-f]{7}$ ]]; then cur_release=1; fi
+              # Rolling tags: `latest`, a bare 7-hex SHA, or `<7-hex-sha>-<arch>` (the per-platform
+              # tags). Anything else on a push (a semver like 1.2.3) makes it a release.
+              if [ "$t" != "latest" ] && ! [[ "$t" =~ ^[0-9a-f]{7}(-(amd64|arm64))?$ ]]; then cur_release=1; fi
             done
           done
           flush
