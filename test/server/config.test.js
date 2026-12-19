@@ -109,25 +109,22 @@ test("whitespace-only counts as empty, and a padded real value is trimmed", asyn
 });
 
 test("a PORT outside 1-65535, or not a whole number, is a startup error naming the range", async () => {
-  // `server.listen` refuses these itself, but asynchronously and with a raw ERR_SOCKET_BAD_PORT stack
-  // — which, since `listen` reports on a later tick, lands before the process handlers can dress it
-  // up. A fractional port slipped through the old `Number.isFinite` check entirely.
+  // `server.listen` refuses these too, but asynchronously and with a raw ERR_SOCKET_BAD_PORT stack that
+  // names no setting. Checking here means the launcher can name `PORT` instead.
   for (const value of ["70000", "21475.5", "0", "-1", "not-a-port", "65536"]) {
     const { error } = await loadConfig({ PORT: value });
     assert.ok(error, `PORT=${value} should have refused to start`);
     assert.match(error.message, /^PORT must be a whole number between 1 and 65535/, `PORT=${value}`);
   }
 
-  // Clamping would be worse than refusing: `PORT=80800` silently becoming 65535 publishes the app on
-  // a port nobody asked for.
+  // A real value well inside the range still works, so the ceiling is a ceiling and not a surprise.
   const { config, error } = await loadConfig({ PORT: "80" });
   assert.equal(error, null);
   assert.equal(config.PORT, 80);
 });
 
 test("the pool sizes must be whole numbers too, and name themselves when they aren't", async () => {
-  // A fractional `CDN_CONNECTIONS` of 2.5 asks for two and a half sockets; the old check only asked
-  // whether the value was finite and positive.
+  // A fractional `CDN_CONNECTIONS` of 2.5 asks for two and a half sockets.
   const cases = [
     ["CDN_CONNECTIONS", "2.5"],
     ["CDN_CONNECTIONS", "0"],

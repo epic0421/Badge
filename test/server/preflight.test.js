@@ -61,8 +61,8 @@ test("both folders being wrong gives two sentences, one per folder", () => {
 });
 
 test("a folder nested under a file reports the failure rather than throwing", () => {
-  // The shape `OUTPUT_DIR` takes when someone points it inside a regular file — which is exactly how
-  // the batch-folder hang in batchOutputDir was found. The preflight has to say so and move on.
+  // What `OUTPUT_DIR` looks like when someone points it inside a regular file. The preflight has to
+  // say so and move on, not throw on the way to the first log line.
   const blocker = path.join(ROOT, "case4-blocker");
   fs.writeFileSync(blocker, "x");
 
