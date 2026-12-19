@@ -295,13 +295,51 @@ test("a card whose fields are absent still runs, because absent isn't malformed"
   }
 });
 
-test("a clip whose url is not an allowed Medal host is refused before any CDN call", async () => {
+test("a clip whose stored url is off-host is never fetched, but doesn't refuse the batch", async () => {
+  // The batch used to answer 400 for the whole selection, which was both stricter than the fetcher
+  // (which refuses one bad url and recovers a good one per clip) and permanent: the queue kept the
+  // bad url, so the user couldn't save the other clips without clearing and re-adding everything.
+  cleanup();
+  const bytes = new Uint8Array([9, 9, 9]);
+  const cdn = stubCdn((url) => {
+    if (url.includes("socialVideoUrl")) {
+      return new Response(null, { status: 307, headers: { location: clipUrl("recovered") } });
+    }
+    return videoResponse(bytes);
+  });
+  try {
+    const { started, snapshot } = await runBatch([
+      clip({ title: "bad-url", url: "https://evil.example/x.mp4", link: "https://medal.tv/clips/bad1" }),
+      clip({ title: "known", url: clipUrl("known") }),
+    ]);
+    assert.equal(started.total, 2, "one bad url must not cost the user the whole selection");
+    assert.deepEqual(batchFiles(), ["bad-url.mp4", "known.mp4"]);
+    assert.equal(snapshot.done, 2);
+    assert.ok(
+      !cdn.asked.some((url) => url.includes("evil.example")),
+      `the off-host url was fetched anyway: ${cdn.asked.join(" ")}`,
+    );
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
+test("a clip whose stored url is off-host and can't be re-resolved fails that clip alone", async () => {
+  // The other half: dropping the url is only safe because a clip that can't be re-resolved fails on
+  // its own and the batch carries on. Otherwise a bad card would be a silent skip.
+  cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    const { statusCode, text } = await callDownload([clip({ url: "https://evil.example/x.mp4" })]);
-    assert.equal(statusCode, 400);
-    assert.match(text, /allowed/);
-    assert.equal(cdn.asked.length, 0, "must not fetch a disallowed url");
+    const { started, snapshot } = await runBatch([
+      // No `link` the lookup can work from, so `recoverUrl` has nothing to ask Medal about.
+      clip({ title: "unrecoverable", url: "https://evil.example/x.mp4", link: "https://medal.tv/clip" }),
+      clip({ title: "known", url: clipUrl("known") }),
+    ]);
+    assert.equal(started.total, 2);
+    assert.equal(snapshot.done, 1, "the good clip is still saved");
+    assert.equal(snapshot.failed, 1, "the bad one is counted as failed, not skipped silently");
+    assert.deepEqual(batchFiles(), ["known.mp4"]);
   } finally {
     cdn.restore();
     cleanup();
