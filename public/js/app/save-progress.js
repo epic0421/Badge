@@ -1,3 +1,4 @@
+// @ts-check
 // The save progress bar, for one viewer.
 //
 // Lives apart from main.js so the ordering below can be unit-tested: getting it wrong only shows as a
@@ -20,11 +21,17 @@ import { progressLabel } from "./download.js";
  * progress. The counts are still kept either way, so the closing report is accurate — and `paint()`
  * lets a caller draw them once the answer is known.
  */
+/**
+ * @param {number} totalHint
+ * @param {(fraction: number, text: string) => void} draw
+ * @param {() => boolean} [shouldPaint]
+ */
 export function createProgress(totalHint, draw, shouldPaint = () => true) {
   let total = totalHint;
   let done = 0;
   let failed = 0;
   // Clips being fetched right now, so the caption can name one and show its byte count.
+  /** @type {{ file?: string, name?: string, bytes?: number, total?: number }[]} */
   let active = [];
 
   const paint = () => {
@@ -33,6 +40,7 @@ export function createProgress(totalHint, draw, shouldPaint = () => true) {
     draw(total ? finished / total : 1, progressLabel(finished, total, active));
   };
 
+  /** @param {Record<string, unknown>} snapshot */
   const onSnapshot = (snapshot) => {
     total = Number(snapshot.total) || total;
     done = Number(snapshot.done) || 0;

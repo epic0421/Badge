@@ -1,3 +1,4 @@
+// @ts-check
 // The links box's text, as the server holds it.
 //
 // The box is the one thing on the page that holds text nothing on the server can re-derive: the queue
@@ -41,7 +42,7 @@ const TYPING_GRACE_MS = 5_000;
 export const MAX_DRAFT_BYTES = 1_000_000;
 
 /** UTF-8 length, which is what the cap is in: a CJK paste is three bytes a character on the wire. */
-export const utf8Bytes = (text) => new TextEncoder().encode(text).length;
+export const utf8Bytes = (/** @type {string} */ text) => new TextEncoder().encode(text).length;
 
 /**
  * The page's half of the draft: when to write, and when to refuse to read.
@@ -53,8 +54,18 @@ export const utf8Bytes = (text) => new TextEncoder().encode(text).length;
  *                 re-sync the controls whose state depends on the box being empty
  *   `setStatus` — put a sentence in the status line when the server refuses the text
  */
+/**
+ * @param {{
+ *   box?: HTMLTextAreaElement | null,
+ *   announce?: () => void,
+ *   onChanged?: () => void,
+ *   setStatus?: (message: string) => void,
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ * }} [deps]
+ */
 export function createDraftSync({ box, announce = () => {}, onChanged = () => {}, setStatus = () => {}, fetchImpl = (url, init) => fetch(url, init) } = {}) {
   /** The pending debounced write, or null. */
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   /**
    * When this tab last saw the user type, from its own clock.
@@ -62,6 +73,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * `Date.now()` rather than a monotonic reading because the only thing it's compared against is
    * another `Date.now()` taken in this same tab.
    */
+  /** @type {number | null} */
   let lastTypedAt = null;
   /**
    * The text this tab last wrote or read from the server.
@@ -93,6 +105,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * sees it: the server's answer always wins *unless* someone is typing here, in which case this tab's
    * next write wins instead, and the other tab finds out when it next looks.
    */
+  /** @param {string} text @returns {boolean} */
   function applyDraft(text) {
     if (!box) return false;
     if (isEditing()) return false;
@@ -122,6 +135,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * text over the cap is refused here rather than uploaded to be refused there — the byte count is the
    * same number the server would quote, and the sentence is the same one.
    */
+  /** @param {string} text @returns {Promise<boolean>} */
   async function send(text) {
     const bytes = utf8Bytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
@@ -169,7 +183,9 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      if (box.value === known) return;
+      // `box` is optional in the deps, like every other read here; a sync built without one has no
+      // text to send.
+      if (!box || box.value === known) return;
       void send(box.value);
     }, DEBOUNCE_MS);
   }
@@ -181,6 +197,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * which a reload refilled the box, and a box the user has just emptied refilling itself reads as the
    * button having failed.
    */
+  /** @param {string} text @returns {Promise<boolean>} */
   async function setText(text) {
     if (timer !== null) {
       clearTimeout(timer);

@@ -1,3 +1,4 @@
+// @ts-check
 // The queue, as the server holds it.
 //
 // The page asks the server for its clip lists (see ../../../src/queue/store.js), which means a
@@ -36,11 +37,41 @@
 // (the tab bridge, the status line, whether a save owns the grid) as arguments so it can be driven
 // from a test without a page.
 
-import { state } from "./state.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipFromCard } from "./download.js";
 import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
+
+/** @typedef {import("./state.js").Clip} Clip */
+
+/**
+ * One operation on the server's grid, in the form `POST /queue` takes.
+ *
+ * The page sends four: `add` (cards, and where they land), `remove` (queue tiles by link, record rows
+ * by `doneId`), `select` (the ticks) and `clearDone`. An operation names only the fields it changes —
+ * that's what lets a tab that's a minute out of date write without undoing anything it hasn't seen.
+ *
+ * @typedef {object} QueueOp
+ * @property {"add" | "remove" | "select" | "clearDone"} op
+ * @property {"start" | "end"} [at] Where an `add` lands.
+ * @property {Record<string, any>[]} [clips] The cards of an `add`.
+ * @property {string[]} [links] Queue tiles of a `remove`.
+ * @property {string[]} [doneIds] Record rows of a `remove`.
+ * @property {{ link: string, selected: boolean }[]} [updates] The ticks of a `select`.
+ */
+
+/**
+ * What `POST /queue` answered: either the grid it now holds, or why it refused.
+ *
+ * `reason` is the string `"unreachable"` when the fetch itself failed and the HTTP status when the
+ * server answered and didn't accept the body. Both come back because a caller that has to explain
+ * itself treats them differently.
+ *
+ * @typedef {{ ok: false, reason: string | number } |
+ *   { ok: true, clips: Record<string, any>[] | null, done: Record<string, any>[] | null,
+ *     added: number, dropped: number, removed: number }}
+ *   OpAnswer
+ */
 
 /**
  * The card form of a clip: what the server stores, and what `clipFromCard` in ../app/download.js
@@ -59,6 +90,7 @@ import { clipKey } from "../../../shared/medal-links.js";
  * guess about settings that may have changed since, and `savedAs` already carries the one name that's
  * real.
  */
+/** @param {Clip} clip */
 export function cardForClip(clip) {
   return {
     title: clip.title ?? "",
@@ -94,6 +126,11 @@ export { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
  * write made from `pagehide` has a chance of arriving. Only small operations are ever sent that way —
  * the browser gives every keepalive request on an origin a shared 64 KiB budget and *fails* the
  * request outright when it's over, which is another reason the page doesn't send grids.
+ */
+/**
+ * @param {QueueOp} payload
+ * @param {{ signal?: AbortSignal, keepalive?: boolean | "auto" }} [options]
+ * @returns {Promise<OpAnswer>}
  */
 async function sendOp(payload, { signal, keepalive = false } = {}) {
   const body = JSON.stringify(payload);
@@ -149,18 +186,27 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
  * before a sibling's write landed survives without re-paying a whole clip page for it. Everything the
  * save owns — `savedAs`/`savedAt`, `failed`/`failedMessage` — always follows the server.
  */
+/**
+ * @param {Clip[]} queue The page's queue.
+ * @param {Clip[]} done The page's done list.
+ * @param {{ clips?: any[], done?: any[] } | null} cards What the server answered with.
+ * @returns {{ clips: Clip[], done: Clip[] }}
+ */
 export function mergeStoredLists(queue, done, cards) {
   // The page's objects, bucketed by clip key and by which list they're in, so a queue card prefers a
   // queued object and a record card prefers a record object — and a clip that's in both lists keeps
   // both of its objects rather than one being pulled sideways into the other list.
+  /** @type {Map<string, Clip[]>} */
   const queued = new Map();
+  /** @type {Map<string, Clip[]>} */
   const recorded = new Map();
+  /** @type {Map<string, Clip>} */
   const byDoneId = new Map();
-  const bucket = (map, clip) => {
+  const bucket = (/** @type {Map<string, Clip[]>} */ map, /** @type {Clip} */ clip) => {
     const key = clipKey(clip.link);
     if (!key) return;
     if (!map.has(key)) map.set(key, []);
-    map.get(key).push(clip);
+    map.get(key)?.push(clip);
   };
   for (const clip of queue) bucket(queued, clip);
   for (const clip of done) {
@@ -171,7 +217,7 @@ export function mergeStoredLists(queue, done, cards) {
   // Hands out the first not-yet-claimed object in a bucket, marking it claimed so no second card can
   // take it.
   const claimed = new Set();
-  const take = (map, key) => {
+  const take = (/** @type {Map<string, Clip[]>} */ map, /** @type {string} */ key) => {
     const list = map.get(key);
     if (!list) return null;
     for (const clip of list) {
@@ -185,7 +231,7 @@ export function mergeStoredLists(queue, done, cards) {
 
   // Copies the server's card onto a page object. `doneId` follows the card: a queue tile carries none,
   // a record row carries its own.
-  const adopt = (clip, fresh, doneId) => {
+  const adopt = (/** @type {Clip} */ clip, /** @type {Clip} */ fresh, /** @type {string} */ doneId) => {
     if (fresh.url || !clip.url) clip.url = fresh.url;
     clip.title = fresh.title;
     clip.game = fresh.game;
@@ -249,16 +295,25 @@ export function mergeStoredLists(queue, done, cards) {
  * clears. A size is deliberately left as the page has it: the page probed that number, and the
  * batch's card echoes the claim it was given rather than something fresher.
  */
+/**
+ * @param {Clip[]} queue The page's queue.
+ * @param {Clip[]} done The page's done list.
+ * @param {any[]} cards The saved cards from the running job's snapshot.
+ * @returns {{ clips: Clip[], done: Clip[] }}
+ */
 export function mergeSavedLists(queue, done, cards) {
   const saved = Array.isArray(cards) ? cards : [];
+  /** @type {Map<string, Clip[]>} */
   const recorded = new Map();
+  /** @type {Map<string, Clip[]>} */
   const queued = new Map();
+  /** @type {Map<string, Clip>} */
   const byDoneId = new Map();
-  const bucket = (map, clip) => {
+  const bucket = (/** @type {Map<string, Clip[]>} */ map, /** @type {Clip} */ clip) => {
     const key = clipKey(clip.link);
     if (!key) return;
     if (!map.has(key)) map.set(key, []);
-    map.get(key).push(clip);
+    map.get(key)?.push(clip);
   };
   for (const clip of done) {
     bucket(recorded, clip);
@@ -269,7 +324,7 @@ export function mergeSavedLists(queue, done, cards) {
 
   const claimed = new Set();
   const movedFromQueue = new Set();
-  const take = (map, key) => {
+  const take = (/** @type {Map<string, Clip[]>} */ map, /** @type {string} */ key) => {
     const list = map.get(key);
     if (!list) return null;
     for (const clip of list) {
@@ -316,6 +371,7 @@ export function mergeSavedLists(queue, done, cards) {
  * refused to draw a queue it had been handed would be a worse outcome than a done list that looks
  * empty for a reload.
  */
+/** @param {{ signal?: AbortSignal }} [options] @returns {Promise<{ clips: any[], done: any[] } | null>} */
 export async function loadQueue({ signal } = {}) {
   try {
     const response = await fetch("/queue", { signal });
@@ -335,6 +391,7 @@ export async function loadQueue({ signal } = {}) {
  * reports whether the server agreed, because the page already dropped its own queue and has no reason
  * to re-read a done list it isn't changing.
  */
+/** @param {{ signal?: AbortSignal }} [options] @returns {Promise<boolean>} */
 export async function clearStoredQueue({ signal } = {}) {
   try {
     const response = await fetch("/queue", { method: "DELETE", signal });
@@ -351,7 +408,7 @@ export async function clearStoredQueue({ signal } = {}) {
 const WRITE_MAX_ATTEMPTS = 3;
 const WRITE_RETRY_MS = 400;
 /** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
-export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
+export const selectionUpdate = (/** @type {Clip} */ clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
 /**
  * The write scheduler for the grid the page is showing.
@@ -368,6 +425,13 @@ export const selectionUpdate = (clip) => ({ link: clip.link ?? "", selected: cli
  *                    status line is a running commentary, and a lost-clips warning that disappears
  *                    because a size probe happened to finish is a warning nobody read.
  *   `isLocked`     — true while a save owns the grid, which blocks membership writes (see `addClips`)
+ *
+ * @param {{
+ *   announce?: () => void,
+ *   setStatus?: (message: string) => void,
+ *   setCapNotice?: (dropped: number) => void,
+ *   isLocked?: () => boolean,
+ * }} [options]
  */
 export function createQueueSync({
   announce = () => {},
@@ -382,16 +446,19 @@ export function createQueueSync({
    * later remove of the same clip have to reach the server that way round, or the clip comes back. So
    * while anything is owed, a fresh operation joins the back of the queue instead of jumping ahead.
    */
+  /** @type {QueueOp[]} */
   let owed = [];
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let owedTimer = null;
   /** Drains in flight, so two callers can't both start on the front of the queue. */
   let sending = false;
   /** The drain currently running, so `flushPending` can wait for it too. */
+  /** @type {Promise<void> | null} */
   let draining = null;
   /** Failed drains in a row, so a refusing server isn't hammered. */
   let attempts = 0;
 
-  const describe = (reason) =>
+  const describe = (/** @type {string | number} */ reason) =>
     reason === "unreachable"
       ? "Can't reach the server — your queue isn't saved yet."
       : `The server wouldn't store your queue (HTTP ${reason}) — it may be too large.`;
@@ -476,6 +543,7 @@ export function createQueueSync({
    * batch is already durable as a job, so nothing is lost by leaving the stored queue alone until
    * it ends.
    */
+  /** @param {QueueOp} op */
   function send(op) {
     if (isLocked()) return;
     owed.push(op);
@@ -493,6 +561,7 @@ export function createQueueSync({
    * what's showing). The server dedupes by clip, so a page that re-runs a fetch can't produce a
    * second tile.
    */
+  /** @param {Clip[]} clips @param {"start" | "end"} [at] */
   const addClips = (clips, at = "end") => {
     if (!clips.length) return;
     send({ op: "add", at, clips: clips.map(cardForClip) });
@@ -505,6 +574,7 @@ export function createQueueSync({
    * several rows and the X the user pressed is on one of them. The two handles are mutually exclusive
    * on a given object — a queue tile carries no `doneId` — so this picks the right one from the clip.
    */
+  /** @param {Clip | null | undefined} clip */
   const removeClip = (clip) => {
     if (clip?.doneId) {
       send({ op: "remove", links: [], doneIds: [clip.doneId] });
@@ -521,9 +591,10 @@ export function createQueueSync({
    * than a queue of them — and one request is one thing that can fail. Queue tiles go in `links`,
    * record rows in `doneIds`; a set that's all one kind sends the other half empty.
    */
+  /** @param {(Clip | null | undefined)[]} clips */
   const removeClips = (clips) => {
-    const links = [...new Set(clips.filter((clip) => !clip?.doneId).map((clip) => clip?.link ?? "").filter(Boolean))];
-    const doneIds = [...new Set(clips.map((clip) => clip?.doneId).filter(Boolean))];
+    const links = [...new Set(clips.filter((clip) => !clip?.doneId).map((clip) => clip?.link ?? "").filter((link) => link !== ""))];
+    const doneIds = [...new Set(clips.map((clip) => clip?.doneId ?? "").filter((doneId) => doneId !== ""))];
     if (links.length || doneIds.length) send({ op: "remove", links, doneIds });
   };
 
@@ -534,6 +605,7 @@ export function createQueueSync({
    * by the request itself: the write reaches the server, and the server has no way to speak back to
    * the other tabs.
    */
+  /** @param {Clip[]} clips */
   const persistSelection = (clips) => {
     if (clips.length) send({ op: "select", updates: clips.map(selectionUpdate) });
   };
@@ -550,9 +622,10 @@ export function createQueueSync({
    * doesn't for a tick: a "Download again" and a later remove of the same clip have to reach the server
    * that way round, or the clip the user just took off the list comes back.
    */
+  /** @param {Clip | null | undefined} clip */
   const downloadAgain = (clip) => {
     const link = clip?.link ?? "";
-    if (!link) return;
+    if (!clip || !link) return;
     // `at: "start"` so the clip lands with the other newest clips, where a clip the user just asked for
     // belongs — the same place a fresh fetch lands.
     send({ op: "add", at: "start", clips: [cardForClip(clip)] });

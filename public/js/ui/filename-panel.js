@@ -1,3 +1,4 @@
+// @ts-check
 // The drawer's file-name section: which parts a saved file's name is built from, in what order, and
 // what the date looks like.
 //
@@ -29,17 +30,29 @@ import { sampleClip } from "../../../shared/boot-state.js";
 // this module is loaded directly by `node --test`, which has no import map. Both spellings resolve to
 // /shared/<name>.js in the browser and to shared/<name>.js on disk.
 
-const list = document.getElementById("filename-list");
-const preview = document.getElementById("filename-preview");
-const resetButton = document.getElementById("filename-reset");
-const formatSelect = document.getElementById("filename-date-format");
-const savedNote = document.getElementById("drawer-saved");
+// `getElementById` answers `HTMLElement | null` and knows nothing about the markup, so each element is
+// cast to the tag index.html actually uses for that id — `select` needs `value`, `button` needs
+// `disabled`, and neither is on `HTMLElement`. The null is dropped as well, which is the assumption the
+// module already made: these five ids are in index.html, the only page that loads this file, and the
+// `node --test` that imports it mounts the ones its tests drive.
+const list = /** @type {HTMLDivElement} */ (document.getElementById("filename-list"));
+const preview = /** @type {HTMLParagraphElement} */ (document.getElementById("filename-preview"));
+const resetButton = /** @type {HTMLButtonElement} */ (document.getElementById("filename-reset"));
+const formatSelect = /** @type {HTMLSelectElement} */ (document.getElementById("filename-date-format"));
+const savedNote = /** @type {HTMLSpanElement} */ (document.getElementById("drawer-saved"));
+
+/** One of the five name parts, as `PARTS` spells it. */
+/** @typedef {keyof typeof PARTS} PartName */
+
+/** The settings sync this section draws and edits (see ../app/filename-settings.js). */
+/** @typedef {ReturnType<typeof import("../app/filename-settings.js").createFilenameSettingsSync>} FilenameSync */
 
 /**
  * The settings, as the server holds them. Owned by ../app/filename-settings.js; this module only
  * draws them and asks for changes. Wired in by `initFilenamePanel`, because the sync needs the page's
  * status line and tab bridge, which this module has no business reaching for.
  */
+/** @type {FilenameSync | null} */
 let settings = null;
 
 // Locked while a bulk save runs.
@@ -61,6 +74,7 @@ let locked = false;
  * Read once and cached: it is a constant for the life of the tab, and the preview is redrawn on every
  * keystroke in the drawer, so it must not drift between two keystrokes either.
  */
+/** @type {Date | null | undefined} */
 let loadInstant;
 function loadInstantDate() {
   if (loadInstant === undefined) {
@@ -80,6 +94,7 @@ function previewClip() {
 }
 
 /** An arrow for the move buttons. Icons are decoration, so they're hidden from assistive tech. */
+/** @param {"up" | "down"} direction */
 function arrow(direction) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -98,7 +113,11 @@ function arrow(direction) {
 }
 
 function renderList() {
-  const { order, enabled } = settings.get();
+  if (!settings) return;
+  const sync = settings;
+  // `order` is `readonly string[]` in the shared settings type, because the server stores JSON; the
+  // five values in it are the five keys of `PARTS`, and this is where that's pinned.
+  const { order, enabled } = /** @type {{ order: readonly PartName[], enabled: readonly string[] }} */ (sync.get());
   const on = new Set(enabled);
 
   list.replaceChildren(
@@ -117,14 +136,14 @@ function renderList() {
       checkbox.id = `filename-part-${part}`;
       checkbox.setAttribute("aria-label", `Include the ${PARTS[part].label.toLowerCase()} in the file name`);
       checkbox.onchange = () => {
-        const next = withToggledPart(settings.get(), part);
+        const next = withToggledPart(sync.get(), part);
         // Null means "that was the last one on": a name with no parts in it isn't a name, so the box
         // goes back where it was rather than showing a state the server would refuse to store.
         if (!next) {
           checkbox.checked = true;
           return;
         }
-        settings.change(next);
+        sync.change(next);
         // `change` repaints from the settings it just took, and the repaint throws every row away, so
         // the box that was pressed is gone and focus has fallen back to the body. A mouse user doesn't
         // notice; a keyboard user finds their next Space scrolling the page. Found by id rather than
@@ -143,6 +162,11 @@ function renderList() {
   );
 }
 
+/**
+ * @param {"up" | "down"} direction
+ * @param {PartName} part
+ * @param {boolean} disabled
+ */
 function moveButton(direction, part, disabled) {
   const button = document.createElement("button");
   button.type = "button";
@@ -153,19 +177,25 @@ function moveButton(direction, part, disabled) {
   button.append(arrow(direction));
   button.setAttribute("aria-label", `Move ${PARTS[part].label} ${direction}`);
   button.onclick = () => {
+    if (!settings) return;
     const { order } = settings.get();
     const index = order.indexOf(part);
     const to = direction === "up" ? index - 1 : index + 1;
     if (to < 0 || to >= order.length) return;
     settings.change(withMovedPart(settings.get(), part, order[to], direction === "up"));
     // The repaint rebuilds the rows, so focus has to be found again by what the button *is* rather
-    // than left on the node that was just thrown away.
-    list.querySelector(`.part-move[data-part="${part}"][data-direction="${direction}"]`)?.focus();
+    // than left on the node that was just thrown away. A template-literal selector gets no element
+    // type out of `querySelector`, so the tag is named here.
+    const again = /** @type {HTMLButtonElement | null} */ (
+      list.querySelector(`.part-move[data-part="${part}"][data-direction="${direction}"]`)
+    );
+    again?.focus();
   };
   return button;
 }
 
 function renderFormat() {
+  if (!settings) return;
   const { dateFormat, enabled } = settings.get();
   formatSelect.value = dateFormat;
   // The date format only matters while the date part is in the name, so freeze the dropdown
@@ -174,6 +204,7 @@ function renderFormat() {
 }
 
 function renderPreview() {
+  if (!settings) return;
   const current = settings.get();
   // The zone the server will name files in — ours, since the batch carries it in `x-badge-tz`. Same
   // module and same zone as the writer, which is the whole reason the preview can be trusted.
@@ -207,14 +238,17 @@ formatSelect.replaceChildren(
 );
 
 formatSelect.onchange = () => {
+  if (!settings) return;
   const next = withDateFormat(settings.get(), formatSelect.value);
   if (next) settings.change(next);
 };
 resetButton.onclick = () => {
+  if (!settings) return;
   // Immediate rather than debounced — see `set` in ../app/filename-settings.js.
   void settings.set({ ...DEFAULT_SETTINGS, order: [...DEFAULT_ORDER], enabled: [...DEFAULT_ORDER] });
 };
 
+/** @type {ReturnType<typeof setTimeout> | null} */
 let savedTimer = null;
 /**
  * Flashes "Saved" beside the drawer's title.
@@ -248,6 +282,7 @@ export function templateExample() {
  * Called by main.js once the sync exists, and again by it whenever the server's copy changes (boot, a
  * sibling tab, a write the server refused) — the sync calls `onChanged`, which lands here.
  */
+/** @param {FilenameSync} sync */
 export function initFilenamePanel(sync) {
   settings = sync;
   commit();
@@ -257,10 +292,11 @@ export function initFilenamePanel(sync) {
  * Called by main.js to freeze/unfreeze the whole section while a bulk save runs, so
  * filenames can't change mid-download (which would mix formats within one batch).
  */
+/** @param {boolean} value */
 export function setFilenameLock(value) {
   if (locked === value) return;
   locked = value;
-  list.classList.toggle("locked", locked);
+  list?.classList.toggle("locked", locked);
   // Before the sync arrives there's nothing to draw, and the markup is already the defaults.
   if (!settings) return;
   renderList();

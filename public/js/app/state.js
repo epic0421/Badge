@@ -22,10 +22,17 @@
  *   decides whether the clip is owed another lookup (see ../../../shared/link-retry.js).
  * @property {boolean} [linkWaiting] Internal: shown as "getting link…".
  * @property {boolean} [needsUrl] Internal: a disguised clip whose link is still owed.
+ * @property {number} [index] This clip's position in the batch being saved, stamped by the Download
+ *   press (see ./save-flow.js) and read by the renderer to decide which row may say "downloading".
+ *   Page-only: the server numbers its own clips and never sends this back on a card.
  * @property {boolean} [selected] False means the user unticked it; anything else is selected.
  * @property {string} [savedAs] The file a save actually wrote this clip as, once it has. Present only
  *   on a clip in the done list, and unrecoverable afterwards: the name depends on the template that
  *   batch used, and on the `_2` suffixes it needed for collisions.
+ * @property {string} [doneId] This record row's own handle, present only on a clip in the done list.
+ *   The same clip can hold several rows — it saved, was asked for again, and saved again — so "remove
+ *   this row" and "download this row again" are per-row and need the row, not the clip. A queue tile
+ *   has none.
  * @property {string} [savedAt] When that file landed, as a UTC ISO string.
  * @property {boolean} [failed] True when the last batch to try this clip couldn't write it. A failed
  *   clip stays in the queue, so this is the only thing that tells a reload it has already been tried.

@@ -1,3 +1,4 @@
+// @ts-check
 // Getting videos from the server and saving them to disk.
 //
 // The server downloads each selected clip straight into its output folder (see POST /download),
@@ -16,6 +17,31 @@ import { requestJson } from "../lib/http.js";
 import { formatBytes } from "../lib/format.js";
 // Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { localTimeZone } from "../../../shared/timezone.js";
+
+/** @typedef {import("../lib/job-poll.js").Timer} Timer */
+
+/**
+ * One answer from `GET /download` or the `202` that started the batch, as it arrives off the wire.
+ * Typed loosely on purpose: it's the server's JSON, and the only thing this module relies on is that
+ * the counts are numbers-ish and `running` is a boolean-ish.
+ *
+ * @typedef {Record<string, any>} SaveSnapshot
+ */
+
+/**
+ * How a save ended, as seen by the page that started or watched it. `lost` and `gone` mean the
+ * *watching* failed, not the batch — the server may still be saving.
+ *
+ * @typedef {{ status: "done" | "cancelled", ok: number, failed: number, message?: string }
+ *   | { status: "error", message: string }
+ *   | { status: "busy" | "idle" | "lost" | "gone" | "detached" }} SaveOutcome
+ */
+
+/** What the first answer carries, once the page has attached to a batch. */
+/** @typedef {{ status: "attached", job: string, total: number, running: boolean, clips: SaveSnapshot[] }} SaveAttached */
+
+/** The options both entry points pass through to the poller. */
+/** @typedef {{ onSnapshot?: (snapshot: SaveSnapshot) => void, fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>, timer?: Timer, intervalMs?: number, maxFailures?: number }} SaveViewOptions */
 
 /**
  * Asks the server to download the given clips into its output folder, reporting progress as it goes.
@@ -37,6 +63,10 @@ import { localTimeZone } from "../../../shared/timezone.js";
  *     mid-write is discarded rather than left to finish for nobody.
  *
  * `onSnapshot(snapshot)` is called for every answer, so the caller can drive a progress bar.
+ */
+/**
+ * @param {import("./state.js").Clip[]} clips
+ * @param {SaveViewOptions} [options]
  */
 export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fetch(url, init), timer, intervalMs, maxFailures } = {}) {
   const view = createSaveView({ onSnapshot, fetchImpl, timer, intervalMs, maxFailures });
@@ -83,6 +113,7 @@ export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fe
  *   `{ status: "idle" }` — nothing is running, which is the normal case and not an error.
  *   `{ status: "attached", job, total, running, clips }` — there's a batch, and `promise` follows it.
  */
+/** @param {SaveViewOptions} [options] */
 export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fetch(url, init), timer, intervalMs, maxFailures } = {}) {
   const view = createSaveView({ onSnapshot, fetchImpl, timer, intervalMs, maxFailures });
 
@@ -109,8 +140,27 @@ export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fe
  * or from a `GET` that found it, which is the point: the two are the same job and are drawn the same
  * way from here on.
  */
-function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, maxFailures }) {
+/**
+ * @param {{
+ *   onSnapshot?: (snapshot: SaveSnapshot) => void,
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ *   timer?: Timer,
+ *   intervalMs?: number,
+ *   maxFailures?: number,
+ * }} options
+ */
+function createSaveView({
+  onSnapshot = () => {},
+  fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
+  timer,
+  intervalMs,
+  maxFailures,
+}) {
+  /** The watch, once there's a batch to watch; null while the start request is still out. */
+  /** @type {ReturnType<typeof createJobPoll> | null} */
   let poll = null;
+  /** The last snapshot the page drew, which is the tally the outcome is reported from. */
+  /** @type {SaveSnapshot | null} */
   let last = null;
   /**
    * How many of the batch's cards this page already holds, reported back as `?seen=` so a running
@@ -131,33 +181,47 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
    */
   let cancelRequested = false;
 
+  // Both promises are resolved from a callback assigned during construction, so they're declared
+  // first and claimed as resolving the type each one actually carries.
+  /** @type {(outcome: SaveOutcome) => void} */
   let settlePromise;
-  const promise = new Promise((resolve) => (settlePromise = resolve));
+  const promise = new Promise((/** @type {(value: SaveOutcome) => void} */ resolve) => (settlePromise = resolve));
+  /** @type {(info: SaveOutcome | SaveAttached) => void} */
   let settleReady;
-  const ready = new Promise((resolve) => (settleReady = resolve));
+  const ready = new Promise(
+    (/** @type {(value: SaveOutcome | SaveAttached) => void} */ resolve) => (settleReady = resolve),
+  );
 
+  /** @param {SaveOutcome} outcome */
   const settle = (outcome) => {
     settleReady(outcome);
     settlePromise(outcome);
   };
 
+  /** @param {string} message @returns {SaveOutcome} */
   const fail = (message) => {
+    /** @type {{ status: "error", message: string }} */
     const outcome = { status: "error", message };
     settle(outcome);
     return outcome;
   };
+  /** @returns {SaveOutcome} */
   const busy = () => {
+    /** @type {{ status: "busy" }} */
     const outcome = { status: "busy" };
     settle(outcome);
     return outcome;
   };
+  /** @returns {SaveOutcome} */
   const idle = () => {
+    /** @type {{ status: "idle" }} */
     const outcome = { status: "idle" };
     settle(outcome);
     return outcome;
   };
 
   /** Starts the polling watch and resolves the promise with whatever the batch ends up reporting. */
+  /** @param {SaveSnapshot} snapshot @returns {Promise<SaveOutcome>} */
   const follow = (snapshot) =>
     new Promise((resolve) => {
       last = snapshot;
@@ -200,7 +264,11 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
             // The last snapshot the page saw is the server's own tally, so it's the report even for
             // a batch this page only watched the tail of. "lost" has no tally to speak of: the
             // server stopped answering, and the batch may still be running behind it.
-            end.status === "gone" ? { status: "gone" } : end.status === "lost" ? end : counts(last),
+            end.status === "gone"
+              ? { status: "gone" }
+              : end.status === "lost"
+                ? /** @type {SaveOutcome} */ (end)
+                : counts(last),
           ),
       });
       // A Cancel that arrived during the start request is honoured now that there's an id to stop.
@@ -209,6 +277,7 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
     });
 
   /** Sends the stop for the running batch, then nudges the watch so the page learns it stopped. */
+  /** @returns {Promise<void>} */
   const sendCancel = async () => {
     const id = poll?.jobId() ?? "";
     if (!id) return;
@@ -224,8 +293,9 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
     fail,
     busy,
     idle,
+    /** @param {() => Promise<SaveOutcome>} work */
     run: (work) => {
-      work().then(settlePromise, (error) => fail(error?.message || String(error)));
+      work().then(settlePromise, (/** @type {any} */ error) => fail(error?.message || String(error)));
     },
     handle: {
       promise,
@@ -263,6 +333,7 @@ function createSaveView({ onSnapshot = () => {}, fetchImpl, timer, intervalMs, m
  * What a page needs in order to start drawing: the batch's id, its total, whether it's still going,
  * and the cards it's counting.
  */
+/** @param {SaveSnapshot} snapshot */
 function attachInfo(snapshot) {
   return {
     job: snapshot.job ?? "",
@@ -279,17 +350,18 @@ function attachInfo(snapshot) {
  * reloaded and missed most of the batch — reports the whole batch rather than the clips it happened
  * to be watching for.
  */
+/** @param {SaveSnapshot | null} snapshot @returns {SaveOutcome} */
 function counts(snapshot) {
-  const ok = Number(snapshot.done) || 0;
-  const failed = Number(snapshot.failed) || 0;
+  const ok = Number(snapshot?.done) || 0;
+  const failed = Number(snapshot?.failed) || 0;
   return {
-    status: snapshot.cancelled ? "cancelled" : "done",
+    status: /** @type {"cancelled" | "done"} */ (snapshot?.cancelled ? "cancelled" : "done"),
     ok,
     failed,
     // Only a batch that never ran carries this — the output folder couldn't be created. The counts
     // alone would read as "every clip failed for its own reason", which is a much less useful thing
     // to tell someone than the one thing they can go and fix.
-    ...(snapshot.error ? { message: String(snapshot.error) } : {}),
+    ...(snapshot?.error ? { message: String(snapshot.error) } : {}),
   };
 }
 
@@ -309,11 +381,16 @@ function counts(snapshot) {
  * The byte clause is printed only when the CDN has answered with a size. A clip that has just started
  * has no `total` yet, and "0 B of 0 B" is a worse guess than saying nothing.
  */
+/**
+ * @param {number} finished
+ * @param {number} total
+ * @param {{ file?: string, name?: string, bytes?: number, total?: number }[]} active
+ */
 export function progressLabel(finished, total, active) {
   if (!active.length) return `Downloaded ${finished}/${total}`;
   const task = active[0];
   const name = task.file || task.name || "the next clip";
-  const bytes = task.total > 0 ? ` · ${formatBytes(task.bytes || 0)} of ${formatBytes(task.total)}` : "";
+  const bytes = task.total ? ` · ${formatBytes(task.bytes || 0)} of ${formatBytes(task.total)}` : "";
   return `Downloading ${finished}/${total} — ${name}${bytes}`;
 }
 
@@ -330,6 +407,7 @@ export function progressLabel(finished, total, active) {
  * Order is kept, because the batch numbers its clips by position and the page matches a row to its own
  * byte count by that number.
  */
+/** @param {import("./state.js").Clip[]} */
 function buildDownloadEntries(clips) {
   return clips.map((clip) => clip.link || "");
 }
@@ -348,6 +426,7 @@ function buildDownloadEntries(clips) {
  * so a card whose link is still missing says "getting link…" only once the new page has actually
  * started one (see `restoreQueue`).
  */
+/** @param {Record<string, any>} card @returns {import("./state.js").Clip} */
 export function clipFromCard(card) {
   return {
     title: card.title ?? "",
