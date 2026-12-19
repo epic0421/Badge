@@ -33,10 +33,11 @@ services:
       - "${BIND_ADDRESS}:${PORT}:${PORT}"
 
     # The only writable places besides /tmp. Relative to this file, so clips land in `docker/downloads`
-    # and the server's own state in `docker/state`. Create both yourself (`mkdir -p downloads state`)
-    # before the first `up`: Compose makes a missing folder, but as root, and the app runs as uid 1000
-    # (unless you passed PUID/PGID) — a root-owned folder means the server can't write there. The clip
-    # queue is memory only and is *not* in `state`; `settings.json` (the filename template) is.
+    # and the server's own state in `docker/state`. Both folders ship with the repository (each holds a
+    # `.gitkeep` and nothing else), which matters: if one is missing, Compose creates it as root, and the
+    # app runs as uid 1000 (unless you passed PUID/PGID) — a root-owned folder is one the server can't
+    # write into, and the first save fails with EACCES. The clip queue is memory only and is *not* in
+    # `state`; `settings.json` (the filename template) and `badge-guest.json` (Medal's guest tokens) are.
     # See docs/deployment.md.
     volumes:
       - ./state:/data/state

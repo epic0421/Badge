@@ -18,7 +18,10 @@ Badge runs from a prebuilt image published to
 it.
 
 Everything Docker-related lives in the `docker` folder — the Compose files, the `.env` template, and
-the folder your clips land in. Clone the repository to get them, then start the container:
+the two folders the container writes into: `downloads` for your clips and `state` for the server's own
+files. Both ship with the repository (each holds a `.gitkeep` and nothing else), and both have to
+exist before the container starts — if one is missing, Docker creates it as root while the app runs as
+an ordinary user, and the first save fails. Clone the repository to get them, then start the container:
 
 ```bash
 git clone https://github.com/epic0421/Badge.git
@@ -29,6 +32,10 @@ docker compose up
 
 Nothing is built here — Compose pulls the image above, so the source you just cloned isn't used
 until you ask it to build instead.
+
+If the folders end up owned by the wrong user anyway — a `sudo docker compose up` in the past will do
+it — the container says so in one line as it starts, and [Deployment](docs/deployment.md) covers the
+fix.
 
 Then open <http://localhost:21475> in your browser and start pasting links. The `.env` file is
 required and every value in it can be left at its default.
