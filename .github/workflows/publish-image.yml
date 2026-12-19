@@ -15,6 +15,10 @@ name: Publish image
 # backwards. Every main push is also tagged with its short commit SHA, so you can pull the exact
 # commit you deployed (`ghcr.io/epic0421/badge:7987cb2`) instead of reaching for a digest. Pin a
 # version tag if you want a fixed release.
+#
+# Every `uses:` below is pinned to a full commit SHA with its version in a trailing comment, so a
+# tag that gets moved or force-pushed upstream can't change what this workflow runs. Dependabot
+# (`.github/dependabot.yml`) opens the PR that bumps both the SHA and the comment together.
 
 on:
   pull_request:
@@ -41,10 +45,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # engines.node is >=26 and the tests use node:test features from that line.
-      - uses: actions/setup-node@v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
 
@@ -86,16 +90,16 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Cross-building linux/arm64 on an amd64 runner needs a QEMU user-mode emulator. Badge is
       # plain JavaScript with no native compilation, so QEMU only runs the trivial final layers and
       # the cost is a few seconds, not the usual slow arm64 build.
-      - uses: docker/setup-qemu-action@v4.4.0
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
-      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v4.8.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           # The built-in workflow token, not a personal one. `packages: write` above is what grants
@@ -107,7 +111,7 @@ jobs:
       # repository is "Badge" but ghcr.io rejects uppercase in image names, so the published image
       # is ghcr.io/epic0421/badge.
       - id: meta
-        uses: docker/metadata-action@v6.2.0
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -120,7 +124,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
 
-      - uses: docker/build-push-action@v7.4.0
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           # Context is the repository root, so the Dockerfile's `COPY . .` sees the app's source.
           # `file` (not `dockerfile` — that's buildx's flag, not an input of this action) points at
@@ -137,3 +141,94 @@ jobs:
           # skipping the base-image pull rather than recompiling anything.
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # The built image, started and asked two questions. The test job above proves the source passes its
+  # own suite; this proves the *artifact* runs — that the Dockerfile copied the right files, that the
+  # image's `node` user can write the folders it expects, and that both the probe and the page answer.
+  #
+  # It runs on pull requests too, which is the whole point: a Dockerfile change that leaves a
+  # container that starts and then fails every request should be caught before it merges, not by
+  # someone's `docker compose up`.
+  #
+  # Built for one platform and loaded into the runner's Docker rather than pushed. A multi-platform
+  # build can't be `docker run` locally, and arm64 is exercised by the same layers the amd64 build
+  # shares — Badge is plain JavaScript, so there is nothing platform-specific to test.
+  smoke:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: badge:smoke
+          cache-from: type=gha
+
+      - name: Start the image and ask it the two questions
+        run: |
+          set -euo pipefail
+          # The folders the container writes into. The image's `node` user is uid 1000, and a GitHub
+          # Actions runner is uid 1001, so a plain `mkdir` leaves folders the container can't write —
+          # which is the real misconfiguration the startup preflight exists to report, but not
+          # something this job should fail on. 0777 on a throwaway folder on an ephemeral runner is
+          # the cheap way to make the folders belong to whoever the container turns out to be.
+          mkdir -p smoke-downloads smoke-state
+          chmod 0777 smoke-downloads smoke-state
+          # `-p` on loopback only, so the page is reachable from the runner (which is where the curl
+          # below runs) and from nothing else on the network.
+          docker run -d --name badge-smoke \
+            -e PORT=21475 \
+            -p 127.0.0.1:21475:21475 \
+            -v "$PWD/smoke-downloads:/data/downloads" \
+            -v "$PWD/smoke-state:/data/state" \
+            badge:smoke
+
+          # The probe first, because it's the endpoint the container's own healthcheck asks and the one
+          # that answers without the Host gate. Poll rather than sleep a fixed amount: a container that
+          # takes two seconds to bind shouldn't fail, and one that never binds shouldn't hang the job.
+          for i in $(seq 1 30); do
+            if [ "$(docker exec badge-smoke node -e \
+              "fetch('http://127.0.0.1:21475/healthz').then(r=>console.log(r.status)).catch(()=>console.log(0))" \
+              2>/dev/null)" = "200" ]; then probe=ok; break; fi
+            sleep 1
+          done
+          if [ "${probe:-}" != "ok" ]; then
+            echo "::error::GET /healthz never answered 200"
+            docker logs badge-smoke
+            exit 1
+          fi
+
+          # Then the page, from outside the container this time, so the published port and the Host
+          # gate are both on the path. `127.0.0.1` is an IP literal, which is always accepted.
+          page=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:21475/)
+          if [ "$page" != "200" ]; then
+            echo "::error::GET / answered $page, expected 200"
+            docker logs badge-smoke
+            exit 1
+          fi
+
+          # The startup line the operator actually reads, kept visible in the log so a broken
+          # configuration shows up here rather than only in someone's container.
+          docker logs badge-smoke
+
+          # And the folders it was given: the app should have made neither a complaint nor a mess.
+          if docker logs badge-smoke 2>&1 | grep -q "not writable\|could not be created\|is a file"; then
+            echo "::error::the startup preflight reported a problem with the clip or state folder"
+            exit 1
+          fi
+          test -d smoke-downloads
+          test -d smoke-state
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f badge-smoke || true
