@@ -12,9 +12,10 @@ name: Publish image
 # picks the right architecture on pull. The `<short-sha>-<arch>` tags point at one architecture's
 # manifest, for the rare case you need to name it.
 #
-# A pull request runs the tests and nothing else. There's one workflow rather than two because the
-# test job is the whole of what a PR needs checked, and a second file would be a second place for
-# the Node version and the test command to drift.
+# A pull request runs `test` and `smoke` and nothing else — the two jobs that need no registry
+# access. There's one workflow rather than two because the test job is most of what a PR needs
+# checked, and a second file would be a second place for the Node version and the test command to
+# drift.
 #
 # `latest` always means the tip of main, never an older release, so pulling it can't move you
 # backwards. Every main push is also tagged with its short commit SHA, so you can pull the exact
