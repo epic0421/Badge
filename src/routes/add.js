@@ -26,9 +26,9 @@ import { cancelAddJob, findJob, runningJob, snapshotPayload, startAddJob } from 
 // store will hold. The default 1 MB body cap already refuses anything much bigger.
 const MAX_LINKS_PER_REQUEST = MAX_CARDS;
 
-// The registry only knows the base job shape (../jobs/job-store.js); `newJob` hangs the rest off it
-// field by field. These are the two counters the cancel reply reports.
-/** @typedef {import("../jobs/job-store.js").Job & { read: number, added: number }} AddJob */
+// The add job's own shape is stated by ../jobs/add-jobs.js, which is where it's built; the route only
+// has to name it so `resolveJobParam` hands the same shape back to the snapshot and the cancel reply.
+/** @typedef {import("../jobs/add-jobs.js").AddJob} AddJob */
 
 // Wording for the shared job-id resolver; the download route uses the same shape.
 const JOB_PARAM = {
@@ -73,19 +73,19 @@ export async function handleAdd(request, response) {
     return;
   }
 
-  const { ok, job, reason, joined, added } = startAddJob(links, { force: body.force === true, sweep: body.sweep === true });
-  if (!ok) {
+  const started = startAddJob(links, { force: body.force === true, sweep: body.sweep === true });
+  if (!started.ok) {
     // Three different refusals, worth telling apart: one is "this server is going away", one is
     // "you asked about nothing", and one is "there's nothing left to do". A page that shows the first
     // when the truth is the third sends the user retrying into a container that's already stopping.
-    if (reason === "stopping") {
+    if (started.reason === "stopping") {
       sendError(response, 503, STOPPING_MESSAGE);
       return;
     }
     // Every link was a real Medal link that's already finished. That's an ordinary answer rather than
     // a failure, so it's a 200 with an idle snapshot — and `nothingNew` is what lets the page say
     // "already in your queue" rather than "paste some links".
-    if (reason === "nothing-new") {
+    if (started.reason === "nothing-new") {
       sendJson(response, { ...idleSnapshot(), nothingNew: true });
       return;
     }
@@ -97,7 +97,7 @@ export async function handleAdd(request, response) {
   // 202 rather than 200 because the work is only queued at this point, and the id is the caller's way
   // of asking about it. `joined` is the only thing that lets a page tell "my job" from "someone
   // else's" when deciding whether it may cancel on the way out.
-  sendJson(response, snapshotPayload(job, 0, { joined: Boolean(joined), queued: added }), 202);
+  sendJson(response, snapshotPayload(started.job, 0, { joined: Boolean(started.joined), queued: started.added }), 202);
 }
 
 /**

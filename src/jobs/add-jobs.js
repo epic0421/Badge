@@ -1,3 +1,4 @@
+// @ts-check
 // The add job: one job that turns whatever the user pasted into a queue.
 //
 // It reads profiles, scrapes pasted links, unlocks disguised clips and measures files, and it writes
@@ -45,6 +46,85 @@ const MAX_PARALLEL_PROBES = 32;
 // user can follow.
 const MAX_PARALLEL_PROFILES = 1;
 
+/**
+ * A clip as the scrape pump hands it on: `scrapeClip`'s record, or a bare marker saying the link
+ * couldn't be read. Only `link` and `url` matter past this point — `addClips` sanitises the rest.
+ *
+ * @typedef {{ link: string, url?: string, failed?: boolean }} ReadRecord
+ */
+
+/**
+ * What the grid already knows about a clip, as the job caches it: enough to decide whether the clip
+ * still owes a page or a probe, and nothing else. The three `shared/link-retry.js` fields are what
+ * `linkIsChasable` reads; `size` and `probed` come along from the store's copies because a card that
+ * has a url but was never measured is a clip an earlier job ran out of time on, and telling that
+ * apart is the difference between re-probing it and leaving it alone.
+ *
+ * @typedef {import("../../shared/link-retry.js").LinkRetryClip & { size?: number, probed?: boolean }} ClipMarks
+ */
+
+/** One queued size probe. */
+/** @typedef {{ link: string, url: string }} SizeTarget */
+
+/**
+ * One line of the job's event log — the page's whole view of what the job has done since it last
+ * asked. Nine shapes, and which one it is tells the page what to draw: a new card, a url for a card
+ * it already holds, a size, a refusal, a clip it already had, or a profile's tally.
+ *
+ * @typedef {{ link: string, clip: import("../queue/cards.js").Card }
+ *   | { link: string, url: string }
+ *   | { link: string, url: "", at: string }
+ *   | { link: string, url: null, skipped?: true }
+ *   | { link: string, size: number, probed: boolean }
+ *   | { link: string, failed: true }
+ *   | { link: string, duplicate: true }
+ *   | { link: string, name: string, count: number, note?: string, order?: string[] }
+ *   | { link: string, name: string, error: string }} AddEvent
+ */
+
+/**
+ * A job as this module holds it: the registry's base job (./job-store.js) plus the pipeline — four
+ * queues with a cursor each, the sets that stop one clip being paid for twice, and the counters the
+ * snapshot reports. Declared here rather than there because the pipeline is this job's business
+ * alone; `newJob` is the one place that builds it.
+ *
+ * @typedef {import("./job-store.js").Job & {
+ *   state: "running" | "finished" | "cancelled" | "failed",
+ *   profiles: string[],
+ *   clips: string[],
+ *   urls: string[],
+ *   sizes: SizeTarget[],
+ *   profileCursor: number,
+ *   clipCursor: number,
+ *   urlCursor: number,
+ *   sizeCursor: number,
+ *   active: number,
+ *   _waiters: (() => void)[],
+ *   closed: boolean,
+ *   aborted: boolean,
+ *   stopped: string | null,
+ *   error: string,
+ *   keys: Set<string>,
+ *   profileKeys: Set<string>,
+ *   urlIds: Set<string>,
+ *   sizeKeys: Set<string>,
+ *   gridState: Map<string, ClipMarks>,
+ *   clipBuffer: Map<number, ReadRecord>,
+ *   clipNext: number,
+ *   events: AddEvent[],
+ *   read: number,
+ *   added: number,
+ *   failed: number,
+ *   dropped: number,
+ *   urlsFailed: number,
+ *   lastLink: string,
+ *   controller: AbortController,
+ *   startedAt: number,
+ *   discard?: boolean,
+ * }} AddJob
+ */
+
+/** @param {AddJob} job */
 const isRunning = (job) => job.state === "running";
 const store = createJobStore({ isRunning });
 
@@ -60,7 +140,7 @@ const store = createJobStore({ isRunning });
  * Every write goes through one of the four guarded functions below — `insertCards`, `recordUrl`,
  * `probeOne` and the buffer flush — so this is asked there rather than at each call site.
  */
-const mayWrite = (job) => job.state === "running" && !job.discard;
+const mayWrite = (/** @type {AddJob} */ job) => job.state === "running" && !job.discard;
 
 const lifecycle = createJobLifecycle({
   store,
@@ -84,6 +164,11 @@ export function runningJob() {
  * A job whose clips were thrown away by "Clear queue" answers with an empty log and an added count of
  * zero. Its clips are the ones the user just deleted, and a tab that's still polling — the tab that
  * started the job, or one that only joined it — must not be handed them back to draw.
+ */
+/**
+ * @param {AddJob} job
+ * @param {number} [seen]
+ * @param {Record<string, unknown>} [extra]
  */
 export function snapshotPayload(job, seen = 0, extra = {}) {
   const discarded = Boolean(job.discard);
@@ -134,6 +219,10 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
  * Exported for `src/http/boot-state.js`, which has to answer "can this job still bring in clips?"
  * before any page has asked a question.
  */
+/**
+ * @param {AddJob} job
+ * @returns {"done" | "reading" | "resolving" | "sizing"}
+ */
 export function phaseOf(job) {
   if (job.state !== "running") return "done";
   if (job.profileCursor < job.profiles.length) return "reading";
@@ -143,6 +232,10 @@ export function phaseOf(job) {
   return "reading";
 }
 
+/**
+ * @param {AddJob} job
+ * @param {{ cancelled?: boolean, error?: string }} [result]
+ */
 function finish(job, result = {}) {
   if (job.state !== "running") return;
   job.state = result.cancelled ? "cancelled" : result.error ? "failed" : "finished";
@@ -165,6 +258,7 @@ function finish(job, result = {}) {
   });
 }
 
+/** @param {AddJob} job @param {string} message */
 function fail(job, message) {
   finish(job, { error: message });
 }
@@ -182,11 +276,13 @@ function fail(job, message) {
 // the job closing.
 
 /** Parks the calling pump until something is appended to one of its queues, or the job ends. */
+/** @param {AddJob} job @returns {Promise<void>} */
 function wait(job) {
-  return new Promise((resolve) => job._waiters.push(resolve));
+  return new Promise((/** @type {(value: void) => void} */ resolve) => job._waiters.push(resolve));
 }
 
 /** Lets every parked pump look again. Called by anything that appends, and by every way a job ends. */
+/** @param {AddJob} job */
 function wake(job) {
   const waiters = job._waiters;
   job._waiters = [];
@@ -201,6 +297,7 @@ function wake(job) {
  * your 3 000 clips" into "this walk ran out of time". It also has to wake the parked pumps, which
  * would otherwise sit out the rest of the job's life.
  */
+/** @param {AddJob} job @param {string} reason */
 function stopJob(job, reason) {
   if (job.stopped) return;
   job.stopped = reason;
@@ -215,6 +312,7 @@ function stopJob(job, reason) {
  * changes answer when an item finishes or something is appended — and appending can't be the moment
  * that answers it, since a pump is always about to be handed work it hasn't looked at yet.
  */
+/** @param {AddJob} job */
 function settle(job) {
   if (job.closed || job.state !== "running") return;
   if (job.active > 0) return;
@@ -233,6 +331,14 @@ function settle(job) {
  * Never rejects: one pump throwing takes the whole job down (there's no sensible "and the other
  * three carried on" answer), but it takes it down as a *reported* failure rather than as an
  * unhandled rejection.
+ */
+/**
+ * @template Q
+ * @param {AddJob} job
+ * @param {Q[]} queue
+ * @param {"profileCursor" | "clipCursor" | "urlCursor" | "sizeCursor"} cursorKey
+ * @param {{ limit: number, worker: (index: number, item: Q) => Promise<void>, maxCount?: number }} options
+ * @returns {Promise<void[]>}
  */
 function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) {
   const loop = async () => {
@@ -254,7 +360,7 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
       job.active += 1;
       try {
         await worker(index, queue[index]);
-      } catch (error) {
+      } catch (/** @type {any} */ error) {
         if (!job.error) job.error = error?.message || "Add failed.";
         job.aborted = true;
         wake(job);
@@ -275,6 +381,7 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
  * The pumps are started together rather than one after another: a clip's size is asked about while
  * the profile that yielded it is still being read.
  */
+/** @param {AddJob} job */
 async function runAdd(job) {
   await Promise.all([
     runPump(job, job.profiles, "profileCursor", {
@@ -322,11 +429,13 @@ async function runAdd(job) {
  * game by game, so its pages land out of order; the finished list is the sorted one, so the slots
  * this profile's clips occupy are refilled from it once it's over.
  */
+/** @param {AddJob} job @param {string} link */
 async function readProfile(job, link) {
   const name = profileNameFrom(link) || link;
   // The clips this profile actually put on the grid — as opposed to the ones the walk reported that
   // were already there. Reordering a card this profile didn't add would move a tile the user put
   // somewhere by hand.
+  /** @type {Set<string>} */
   const contributed = new Set();
 
   const result = await scrapeProfile(link, {
@@ -353,6 +462,7 @@ async function readProfile(job, link) {
   // in a way that shows up as a jump on the next re-read. Sending exactly the moved set means both
   // ends call the same `reorderSlots` with the same keys and land on the same grid. Only sent when a
   // reorder actually happened.
+  /** @type {string[] | null} */
   let order = null;
   if (Array.isArray(result.clips) && result.clips.length > 1 && contributed.size > 1) {
     const readOrder = result.clips.map((clip) => clipKey(clip.link));
@@ -393,6 +503,7 @@ async function readProfile(job, link) {
  * beyond counting. A blank record is still an answer: it advances the buffer, which is what stops one
  * unreadable link at the head of a paste from holding up every clip behind it.
  */
+/** @param {AddJob} job @param {string} link @param {number} index */
 async function readClip(job, link, index) {
   const record = await scrapeClip(link);
   // The scrape is already paid for, but the job that asked for it has stopped. A cancelled job was
@@ -426,15 +537,18 @@ async function readClip(job, link, index) {
  * was cancelled or stopped at a limit, where the links ahead in the queue are never going to be
  * answered and the clips behind them are already paid for.
  */
+/** @param {AddJob} job @param {boolean} force */
 function flushClipBuffer(job, force) {
   if (!mayWrite(job)) {
     job.clipBuffer.clear();
     return;
   }
 
+  /** @type {ReadRecord[]} */
   const run = [];
   while (job.clipBuffer.has(job.clipNext)) {
-    run.push(job.clipBuffer.get(job.clipNext));
+    // Guarded by `has` a line above, so the entry is there.
+    run.push(/** @type {ReadRecord} */ (job.clipBuffer.get(job.clipNext)));
     job.clipBuffer.delete(job.clipNext);
     job.clipNext += 1;
   }
@@ -455,6 +569,7 @@ function flushClipBuffer(job, force) {
  *             all along — which is what a server restart mid-profile would do to the tail of a
  *             thousand-clip list.
  */
+/** @param {AddJob} job @param {string} link */
 async function resolveUrl(job, link) {
   // The grid is asked before the page is, because the grid is what an earlier pass left behind: a
   // clip that has a url needs nothing, and one refused inside the wait isn't worth another clip page
@@ -474,6 +589,7 @@ async function resolveUrl(job, link) {
   recordUrl(job, link, url);
 }
 
+/** @param {string} link @returns {Promise<string | null>} */
 async function askForUrl(link) {
   const id = clipIdFrom(link);
   if (!id) return "";
@@ -494,6 +610,12 @@ async function askForUrl(link) {
  * Both grid writes are stamps, not inserts: `stampUrl` and `stampLinkFailed` only touch a card that
  * is already on the grid, so an answer arriving after "Clear queue" is a no-op rather than a deleted
  * clip being put back.
+ */
+/**
+ * @param {AddJob} job
+ * @param {string} link
+ * @param {string | null} url
+ * @param {boolean} [skipped]
  */
 function recordUrl(job, link, url, skipped = false) {
   // Every url answer the job gives comes through here, including the ones taken from the grid without
@@ -536,6 +658,7 @@ function recordUrl(job, link, url, skipped = false) {
  * probe that never got a file is reported with `probed: false` and written nowhere, so the next pass
  * — which may hold a fresher url — asks again.
  */
+/** @param {AddJob} job @param {SizeTarget} target */
 async function probeOne(job, target) {
   const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
   // A probe this job cancelled answers null, and recording that as "asked, and there's no answer"
@@ -568,6 +691,11 @@ async function probeOne(job, target) {
  * `contributed`, when given, collects the clip keys this batch actually put on the grid — the profile
  * pump's cursor for putting its clips back in the finished scrape's order.
  */
+/**
+ * @param {AddJob} job
+ * @param {ReadRecord[]} records
+ * @param {Set<string> | null} [contributed]
+ */
 function insertCards(job, records, contributed = null) {
   if (!mayWrite(job)) return;
 
@@ -580,9 +708,11 @@ function insertCards(job, records, contributed = null) {
   // The first batch of a job goes above everything already on the grid. Every batch after it goes
   // *behind the last clip of the batch before it* — adding each batch at the top would put a long
   // profile in reverse, page by page, because the second page would arrive above the first.
+  // The empty branch spells its zeros out rather than being `{}`: destructuring three names off a
+  // union with an empty member doesn't type, and naming them is no less clear.
   const { added = 0, dropped = 0, inserted = [] } = fresh.length
     ? queueStore.addClips(fresh, job.lastLink ? { at: "start", after: job.lastLink } : { at: "start" })
-    : {};
+    : { added: 0, dropped: 0, inserted: /** @type {import("../queue/cards.js").Card[]} */ ([]) };
   job.added += added;
   // Valid clips the grid's cap refused. Reported the way the queue route reports its own drops,
   // because a queue that quietly stops growing looks like the app losing clips at random.
@@ -616,6 +746,7 @@ function insertCards(job, records, contributed = null) {
  * This is the edge between the pumps, and it's the reason the pipeline doesn't need a page in the
  * middle.
  */
+/** @param {AddJob} job @param {import("../queue/cards.js").Card} card */
 function enqueueWork(job, card) {
   if (card.url) {
     if (!card.probed) enqueueSize(job, card.link, card.url);
@@ -625,6 +756,7 @@ function enqueueWork(job, card) {
 }
 
 /** Queues a clip page for one disguised clip. Returns whether it was new work. */
+/** @param {AddJob} job @param {string} link @param {ClipMarks | null} [state] */
 function enqueueUrl(job, link, state) {
   const id = clipIdFrom(link);
   if (!id || job.urlIds.has(id)) return false;
@@ -638,6 +770,7 @@ function enqueueUrl(job, link, state) {
 }
 
 /** Queues a size probe for one clip whose url is known. */
+/** @param {AddJob} job @param {string} link @param {string} url */
 function enqueueSize(job, link, url) {
   const key = clipKey(link);
   if (!key || job.sizeKeys.has(key)) return false;
@@ -647,12 +780,14 @@ function enqueueSize(job, link, url) {
   return true;
 }
 
+/** @param {AddJob} job @param {AddEvent} event */
 function pushEvent(job, event) {
   job.events.push(event);
 }
 
 // ---- Starting, joining and stopping ----
 
+/** @returns {AddJob} */
 function newJob() {
   const job = store.createJob(randomBytes(12).toString("hex"));
   job.state = "running";
@@ -716,6 +851,7 @@ function newJob() {
  * goes straight to the page walk: re-scraping it from scratch would pay for a clip page the walk is
  * about to pay for anyway, and would lose the metadata the card already has.
  */
+/** @param {AddJob} job @param {string} link @param {{ force?: boolean }} [options] */
 function routeLink(job, link, { force = false } = {}) {
   const name = profileNameFrom(link);
   if (name) {
@@ -765,6 +901,7 @@ function routeLink(job, link, { force = false } = {}) {
  * rather than in the middle of them: the two callers' pastes are different pastes, and interleaving
  * them would be worse than sequencing them.
  */
+/** @param {AddJob} job @param {string[]} links @param {{ force?: boolean }} [options] */
 function appendLinks(job, links, { force = false } = {}) {
   let added = 0;
   // How many of them were Medal links at all. It's what lets a refusal say "those aren't links"
@@ -802,6 +939,7 @@ function appendLinks(job, links, { force = false } = {}) {
  * `job.gridState` is seeded for everything found, so a link pasted a minute after a sweep is routed
  * as a known card rather than scraped from scratch.
  */
+/** @param {AddJob} job */
 function enqueueSweep(job) {
   const { urls, sizes } = queueStore.outstandingTargets();
   let added = 0;
@@ -833,6 +971,12 @@ function enqueueSweep(job) {
  *
  * `sweep` means "and finish whatever the stored grid still owes" — see `enqueueSweep`. It's what a
  * page asks for after drawing a grid it didn't build.
+ */
+/**
+ * @param {unknown} links
+ * @param {{ force?: boolean, sweep?: boolean }} [options]
+ * @returns {{ ok: true, job: AddJob, joined: boolean, added: number }
+ *   | { ok: false, reason: "stopping" | "empty" | "nothing-new" }}
  */
 export function startAddJob(links, { force = false, sweep = false } = {}) {
   const wanted = [...new Set((Array.isArray(links) ? links : []).map((link) => String(link || "").trim()).filter(Boolean))];
@@ -903,6 +1047,11 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
  * what a clear means, and it also throws away what the job had already put there, so that a tab still
  * polling can't draw the deleted clips again. Only `cancelRunningJobs` passes it.
  */
+/**
+ * @param {string} id
+ * @param {{ discard?: boolean }} [options]
+ * @returns {AddJob | null}
+ */
 function cancelJob(id, { discard = false } = {}) {
   const job = store.find(id);
   if (!job || job.state !== "running") return null;
@@ -922,15 +1071,18 @@ function cancelJob(id, { discard = false } = {}) {
  * isn't enough on its own: a tab that's still polling would draw them again. `added` goes with them
  * because "Added 400 clips" over an empty grid is a sentence the user can see is untrue.
  */
+/** @param {AddJob} job */
 function dropCards(job) {
   job.discard = true;
   job.added = 0;
 }
 
+/** @param {string} id */
 export function findJob(id) {
   return store.find(id);
 }
 
+/** @param {string} id */
 export function cancelAddJob(id) {
   return cancelJob(id);
 }
