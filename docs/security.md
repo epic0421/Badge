@@ -8,10 +8,29 @@ website drive it. Each control below is enforced in code, not by convention.
 
 ## Outbound requests are confined to Medal
 
-Badge talks to exactly two hosts, and never to anything else: `medal.tv` for its API and clip pages,
-and `cdn.medal.tv` for the video files themselves. Both must be https on the default port. The
-explicit port check matters: `https://cdn.medal.tv:4443/` has the right hostname but is a different
-service, and `http://cdn.medal.tv/` is plain-text and spoofable.
+Badge talks to exactly two hosts, and never to anything else: `medal.tv` and `cdn.medal.tv`. Both must
+be https on the default port. The explicit port check matters: `https://cdn.medal.tv:4443/` has the
+right hostname but is a different service, and `http://cdn.medal.tv/` is plain-text and spoofable.
+
+The two hosts are not interchangeable, and the split is what makes the confinement worth having:
+`cdn.medal.tv` is the only place video bytes are ever read from, while `medal.tv` is only ever asked
+for JSON and HTML. The calls to `medal.tv` are these, plus whatever redirect endpoint a clip page's own
+`og:video` names (see below):
+
+| Call | Why |
+| --- | --- |
+| `POST /api/users` | signs up a throwaway guest account, to get the token the content API wants |
+| `GET /api/content?userId=…` | a profile's clip list, a page at a time, through the guest token |
+| `GET /api/users/<id>/categories` | the games a profile follows, used to aim that walk |
+| `GET /api/content/<id>` | one clip's title, author, date and video url |
+| `GET /api/content/<id>/socialVideoUrl` | the real file for a clip Medal shows as login-only |
+| `GET /clips/<id>` | a clip page, when the API has nothing — read for its JSON-LD and meta tags |
+| `GET /u/<name>` | a profile page, scraped for its clip list |
+
+`cdn.medal.tv` then gets the video itself, and only ever as a GET: the ranged pieces that are
+reassembled into the file, the single un-ranged GET that replaces them when a range comes back
+mismatched, and the one-byte `bytes=0-0` request that measures a clip's size before anything is
+queued. Nothing else is requested from it, and nothing is ever *sent* to it.
 
 Redirects are followed with `redirect: "manual"` so every hop is checked. A hop off those hosts is an
 error, not a "keep going": a clip url comes from Medal's API or from a Medal page's markup and is then
@@ -25,8 +44,9 @@ from it.
 
 The allow-list lives in `src/cdn/client.js`, deliberately next to the fetch that uses it, which is
 what makes it hard to bypass. Every path into that fetch goes through it — the save job checks the
-clip's url before writing it, and re-checks any url it recovers from Medal afterwards. The page-side
-walk is gated by `isMedalFetchUrl` in `shared/medal-links.js`.
+clip's url before writing it, and re-checks any url it recovers from Medal afterwards. The walk that
+starts from a clip page's own markup is gated separately, by `isMedalFetchUrl` in
+`shared/medal-links.js`.
 
 ---
 
