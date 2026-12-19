@@ -29,13 +29,8 @@ set -euo pipefail
 # Page through the version list into "created_at id tags" lines, where tags is the
 # comma-joined tag list (empty for the untagged platform manifests).
 versions=$(
-  for page in $(seq 1 100); do
-    chunk=$(gh api "users/${OWNER}/packages/container/${PKG}/versions?per_page=100&page=${page}" \
-      --jq '.[] | "\(.created_at) \(.id) \(.metadata.container.tags | join(","))"')
-    [ -z "$chunk" ] && break
-    printf '%s\n' "$chunk"
-    [ "$(printf '%s\n' "$chunk" | grep -c .)" -lt 100 ] && break
-  done
+  gh api --paginate "users/${OWNER}/packages/container/${PKG}/versions?per_page=100" \
+    --jq '.[] | "\(.created_at) \(.id) \(.metadata.container.tags | join(","))"'
 )
 total=$(printf '%s\n' "$versions" | grep -c .)
 # Sort newest-first and group into pushes: a gap larger than GAP seconds to the previous
