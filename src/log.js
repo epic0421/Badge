@@ -150,7 +150,16 @@ function formatField(key, value) {
   // oneLine first: a caller that hands us `error.stack` as a string would otherwise emit a
   // multi-line record, which is the one thing this file's format exists to prevent.
   if (typeof value === "string") return `${key}=${quote(oneLine(value))}`;
-  return `${key}=${quote(oneLine(JSON.stringify(value)))}`;
+  // `JSON.stringify` covers the rest, but it throws on a BigInt and on a circular structure — and a
+  // log line must never be the thing that takes a request down. Fall back to `String`, which answers
+  // for both (a BigInt's digits, `[object Object]` for the cycle) and can't itself throw on them.
+  let json;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    json = String(value);
+  }
+  return `${key}=${quote(oneLine(json))}`;
 }
 
 /**

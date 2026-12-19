@@ -109,6 +109,25 @@ test("a value with spaces or an equals sign is quoted so the line still splits",
   assert.match(line, /  file="My clip\.mp4"  reason="not in ALLOWED_HOSTS"$/);
 });
 
+test("a value JSON can't serialise is logged, not thrown", () => {
+  // `formatField`'s job is to make any value safe for a line, and `JSON.stringify` — the catch-all it
+  // ends with — throws on a BigInt and on a circular object. A field the caller can't stringify must
+  // still produce a line: a log statement is never allowed to be what takes a request down.
+  const cap = capture();
+  const circular = { name: "loop" };
+  circular.self = circular;
+  try {
+    atLevel("info", () => createLogger("app").info("msg", { big: 10n, loop: circular }));
+  } finally {
+    cap.restore();
+  }
+
+  assert.equal(cap.lines.out.length, 1, "both fields logged on one line, nothing thrown");
+  const [line] = cap.lines.out;
+  assert.doesNotMatch(line, /\n/);
+  assert.match(line, /  big=10  loop="\[object Object\]"$/, "a BigInt keeps its digits, a cycle degrades");
+});
+
 test("a stack never becomes a second line", () => {
   const cap = capture();
   try {
