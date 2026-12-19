@@ -273,6 +273,13 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
         // A cancelled save doesn't want a second attempt, and a disk that refused the write will
         // refuse it again — both are the caller's problem, not the CDN's.
         if (signal?.aborted || isDiskFailure(error)) throw error;
+        // Only a CDN that answered the *range* wrongly is a reason to change tactics. Anything else
+        // — a stalled piece, a socket that died, a truncated body — is a network failure, and the
+        // same request is worth making again rather than a second whole-file attempt with a
+        // different shape. Falling back on any error let one bad CDN moment cost four full reads of
+        // the same clip: ranged, single, then both again when `saveClip` retried with a fresh url,
+        // each with its own 30s idle timeout.
+        if (!(error instanceof RangeMismatchError)) throw error;
         // Worth a warn rather than a debug line: it's the visible symptom of a CDN that has started
         // mis-answering ranges, and the reason a save took twice as long as it should have.
         log.warn("ranged fetch failed, retrying as one stream", {
