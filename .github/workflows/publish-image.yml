@@ -150,6 +150,67 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  # Deletes every image version older than the last KEEP pushes. GitHub's own package retention
+  # policy is an org-only feature — the retention API 404s for a user-owned package like this one —
+  # so the only way to stop the version list growing without bound is a step that prunes it here.
+  #
+  # It runs after `build`, on the same non-PR pushes that publish, so the just-published image is
+  # always among the newest and is never a candidate for deletion.
+  #
+  # "Last KEEP pushes" is measured in pushes, not versions, because one push is several versions:
+  # the multi-arch index plus its linux/amd64 and linux/arm64 manifests. Deleting a platform
+  # manifest on its own would leave the index pointing at a missing layer, so whole pushes are kept
+  # or dropped together. Versions are grouped into pushes by their creation time — the versions of
+  # one push are written within a few seconds of each other, while consecutive pushes are minutes
+  # apart — so a GAP-second gap between two versions marks a new push. This is why the count is not
+  # simply "the newest KEEP*3 versions": a partial push would break the images we mean to keep.
+  cleanup:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Delete image versions older than the last ${{ vars.PACKAGE_KEEP_PUSHES || '10' }} pushes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PKG: badge
+          KEEP: ${{ vars.PACKAGE_KEEP_PUSHES || '10' }}
+          GAP: 60
+        run: |
+          set -euo pipefail
+          # Page through the version list (id + created_at only) into "created_at id" lines.
+          versions=$(
+            for page in $(seq 1 100); do
+              chunk=$(gh api "users/${OWNER}/packages/container/${PKG}/versions?per_page=100&page=${page}" \
+                --jq '.[] | "\(.created_at) \(.id)"')
+              [ -z "$chunk" ] && break
+              printf '%s\n' "$chunk"
+              [ "$(printf '%s\n' "$chunk" | grep -c .)" -lt 100 ] && break
+            done
+          )
+          total=$(printf '%s\n' "$versions" | grep -c .)
+          # Sort newest-first, walk the list, and bump the push counter every time the gap to the
+          # previous (newer) version exceeds GAP seconds. Everything from the KEEP-th push onward is
+          # marked for deletion.
+          mapfile -t lines < <(printf '%s\n' "$versions" | sort -r)
+          cluster=0; prev=""; declare -a del=()
+          for line in "${lines[@]}"; do
+            ts=${line%% *}; id=${line##* }
+            epoch=$(date -d "$ts" +%s)
+            if [ -n "$prev" ] && [ $((prev - epoch)) -gt "$GAP" ]; then cluster=$((cluster + 1)); fi
+            prev=$epoch
+            [ "$cluster" -ge "$KEEP" ] && del+=("$id")
+          done
+          echo "versions: $total, pushes: $((cluster + 1)), keeping newest $KEEP, deleting: ${#del[@]}"
+          for id in "${del[@]}"; do
+            gh api -X DELETE "users/${OWNER}/packages/container/${PKG}/versions/${id}" >/dev/null
+          done
+          echo "deleted ${#del[@]} versions"
+
   # The built image, started and asked two questions. The test job above proves the source passes its
   # own suite; this proves the *artifact* runs — that the Dockerfile copied the right files, that the
   # image's `node` user can write the folders it expects, and that both the probe and the page answer.
