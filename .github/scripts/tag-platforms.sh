@@ -26,11 +26,14 @@ repo_path="${repo_path#ghcr.io/}"
 repo_path="${repo_path,,}"
 short="${GITHUB_SHA::7}"
 
+manifest=$(mktemp)
+trap 'rm -f "$manifest"' EXIT
+
 # A pull+push token for this repository. ghcr's token endpoint takes the workflow token as
 # the basic-auth password with any username.
 token=$(curl -s -u "unused:${GHCR_TOKEN}" \
   "https://ghcr.io/token?scope=repository:${repo_path}:pull,push&service=ghcr.io" \
-  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')
+  | jq -r .token)
 
 # The index build-push-action just pushed, as raw JSON, looked up by the digest it reported.
 idx=$(curl -s -H "Authorization: Bearer ${token}" \
@@ -38,27 +41,23 @@ idx=$(curl -s -H "Authorization: Bearer ${token}" \
   "https://ghcr.io/v2/${repo_path}/manifests/${INDEX_DIGEST}")
 
 for arch in amd64 arm64; do
-  digest=$(ARCH="$arch" node -e '
-    let s = "";
-    process.stdin.on("data", d => s += d).on("end", () => {
-      const idx = JSON.parse(s);
-      const m = (idx.manifests || []).find(x =>
-        x.platform && x.platform.os === "linux" && x.platform.architecture === process.env.ARCH);
-      if (!m) { console.error("no linux/" + process.env.ARCH + " in the pushed index"); process.exit(1); }
-      process.stdout.write(m.digest);
-    });
-  ' <<<"$idx")
+  digest=$(printf '%s' "$idx" | jq -r --arg arch "$arch" \
+    '(.manifests[]? | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest) // empty')
+  if [ -z "$digest" ]; then
+    echo "::error::no linux/${arch} in the pushed index"
+    exit 1
+  fi
   # Fetch the platform manifest verbatim plus its media type, then PUT the same bytes back
   # under `<sha>-<arch>`. Same bytes means same digest, so the tag lands on the existing
-  # manifest and no new version is created.
-  curl -s -H "Authorization: Bearer ${token}" \
+  # manifest and no new version is created. `-w '%{content_type}'` reports the media type the
+  # registry answered with, so it can be echoed back on the PUT without dumping the headers.
+  ct=$(curl -s -o "$manifest" -w '%{content_type}' \
+    -H "Authorization: Bearer ${token}" \
     -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
-    -D /tmp/h.txt -o /tmp/m.json \
-    "https://ghcr.io/v2/${repo_path}/manifests/${digest}"
-  ct=$(tr -d '\r' < /tmp/h.txt | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}')
+    "https://ghcr.io/v2/${repo_path}/manifests/${digest}")
   code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
     -H "Authorization: Bearer ${token}" -H "Content-Type: ${ct}" \
-    --data-binary @/tmp/m.json \
+    --data-binary @"$manifest" \
     "https://ghcr.io/v2/${repo_path}/manifests/${short}-${arch}")
   echo "tagged ${short}-${arch} -> ${digest} (HTTP ${code})"
   if [ "$code" != "201" ] && [ "$code" != "200" ]; then
