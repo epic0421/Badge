@@ -227,19 +227,44 @@ function createAddView({
      * refused card — needs those clips in the fetch, but not a second fetch over the work the first is
      * already paying for. The server appends the ones it hasn't queued and answers with the same job,
      * so this is one small request that paints whatever it happened to resolve.
+     *
+     * The answer is reported rather than swallowed because the caller has usually already changed the
+     * page on the strength of it: "ask again" clears the card's refusal before asking, so a caller that
+     * isn't told the ask went nowhere leaves a card that looks queued and is not.
+     *
+     * `status` is one of:
+     *   `"ok"`       — the links joined the fetch this view follows, and its snapshot has been drawn.
+     *   `"new-job"`  — they joined a *different* fetch, because the one this view followed has ended.
+     *                  The links are safe; this view just isn't the one watching them any more, and it
+     *                  can't hand its own snapshot over because its caller has already stopped drawing
+     *                  it. The caller should attach to the running fetch instead.
+     *   `"idle"`     — the server took the links and did nothing with them.
+     *   `"error"`    — the server refused, or never answered.
+     *
+     * @returns {Promise<{ status: "ok" | "new-job" | "idle" | "error", message: string }>}
      */
     async append(/** @type {string[]} */ links, { force = false } = {}) {
-      if (abandoned || !links.length) return;
+      if (abandoned || !links.length) return { status: "error", message: "" };
       const answer = await requestJson(fetchImpl, "/add", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(force ? { links, force: true } : { links }),
       });
-      const snapshot = answer?.value;
-      // A different id means the fetch this view follows has been forgotten and another one started in
-      // its place. That watch is somebody else's to follow; this page's clips are in it all the same.
-      if (!snapshot || snapshot.idle || (jobId && snapshot.job !== jobId)) return;
+      // No answer at all, or an answer that refused: either way the links never reached a job, and the
+      // caller is the only place that knows what it already promised the user about them.
+      if (!answer) return { status: "error", message: "The server didn't answer." };
+      if (answer.message) return { status: "error", message: answer.message };
+
+      const snapshot = answer.value;
+      if (!snapshot || snapshot.idle) {
+        return { status: "idle", message: "The server had nothing to do with those links." };
+      }
+
+      // A different id means the fetch this view followed has finished and another has taken its place.
+      if (jobId && snapshot.job && snapshot.job !== jobId) return { status: "new-job", message: "" };
+
       accept(snapshot);
+      return { status: "ok", message: "" };
     },
     /**
      * Stops watching without touching the fetch.

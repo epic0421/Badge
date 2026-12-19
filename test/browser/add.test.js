@@ -520,3 +520,66 @@ test("a sweep that joins another fetch is not adopted", async () => {
     restore();
   }
 });
+
+// ---- appending to a fetch this page is already following ----
+
+test("an append that joins the watched fetch reports ok and draws the answer", async () => {
+  const seen = [];
+  const { restore } = stubFetch(({ method }) => json(running({ job: "j1" })));
+  try {
+    const handle = watchRunningAdd({ timer: frozenTimer(), onSnapshot: (s) => seen.push(s) });
+    await handle.ready;
+    const polls = seen.length;
+
+    const outcome = await handle.append([CLIP_A], { force: true });
+    assert.equal(outcome.status, "ok");
+    assert.equal(seen.length, polls + 1, "the answer was drawn");
+  } finally {
+    restore();
+  }
+});
+
+test("an append the server refused is reported, because the caller has already changed the page", async () => {
+  // "Ask again" clears the card's refusal before it asks, so a caller that isn't told the ask went
+  // nowhere leaves a card that looks queued and isn't. Swallowing the 503 is the bug.
+  const { restore } = stubFetch(({ method }) =>
+    method === "POST" ? json({ error: "This server is stopping. Try again once it has restarted." }, 503) : json(running()),
+  );
+  try {
+    const handle = watchRunningAdd({ timer: frozenTimer() });
+    await handle.ready;
+    const outcome = await handle.append([CLIP_A], { force: true });
+    assert.equal(outcome.status, "error");
+    assert.match(outcome.message, /stopping/);
+  } finally {
+    restore();
+  }
+});
+
+test("an append that reached no job says so, rather than going quiet", async () => {
+  const { restore } = stubFetch(({ method }) => (method === "POST" ? json({ idle: true, running: false }) : json(running())));
+  try {
+    const handle = watchRunningAdd({ timer: frozenTimer() });
+    await handle.ready;
+    const outcome = await handle.append([CLIP_A], { force: true });
+    assert.equal(outcome.status, "idle");
+    assert.ok(outcome.message, "and it carries a sentence the page can show");
+  } finally {
+    restore();
+  }
+});
+
+test("an append that landed in a different fetch says so, so the page can start watching that one", async () => {
+  // The race the button invites: the watched fetch ends between the click and the answer, and the
+  // server puts the clip in whichever fetch is running now. Reporting `ok` here would leave the page
+  // drawing a job that can never move again.
+  const { restore } = stubFetch(({ method }) => json(running({ job: method === "POST" ? "j2" : "j1" })));
+  try {
+    const handle = watchRunningAdd({ timer: frozenTimer() });
+    await handle.ready;
+    const outcome = await handle.append([CLIP_A], { force: true });
+    assert.equal(outcome.status, "new-job");
+  } finally {
+    restore();
+  }
+});
