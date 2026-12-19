@@ -156,40 +156,69 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Tags each platform manifest with `<short-sha>-<arch>` (e.g. 921b6b0-amd64 and 921b6b0-arm64).
-      # The multi-arch push above tags only the index — with `latest` and the bare SHA — and the
-      # linux/amd64 and linux/arm64 manifests it points at go up untagged. This step reads those two
-      # digests back out of the index and re-tags each one, so a specific architecture can be pulled
-      # by name (`ghcr.io/epic0421/badge:921b6b0-arm64`) instead of by digest.
+      # Tags each platform manifest with `<short-sha>-<arch>` (e.g. 921b6b0-amd64 and 921b6b0-arm64),
+      # so a specific architecture can be pulled by name instead of by digest. The multi-arch push
+      # above tags only the index (with `latest` and the bare SHA); the linux/amd64 and linux/arm64
+      # manifests it points at go up untagged.
       #
-      # It inspects the index by the digest build-push-action just reported, which is the same for a
-      # branch push and a `v*` tag push, so this step doesn't depend on which tags exist. And because
-      # `imagetools create` re-tags a manifest that is already in the registry by its existing digest,
-      # it uploads nothing new and creates no extra package version — the tag lands on the platform
-      # manifest that push already stored.
+      # It re-tags in place by fetching each platform manifest back out of the registry and PUTting
+      # the identical bytes under the new tag. Re-uploading a manifest that is already stored, byte for
+      # byte, re-points the tag at that same content — so it creates no new package version. (The
+      # obvious tool, `buildx imagetools create`, is not used here precisely because it does create a
+      # version: it wraps the manifest in a fresh single-platform index rather than tagging the
+      # original, which would add two versions per push and undo the version-count work above.)
+      #
+      # The tradeoff, accepted: a tag created this way pulls correctly but does not appear in GitHub's
+      # package version list, because that list is built from push events, not from raw tag writes.
+      # The `<sha>-<arch>` tags are therefore a pull-time convenience, not something to browse.
       - name: Tag each platform with <sha>-<arch>
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # github.repository is "epic0421/Badge" with a capital B; ghcr.io rejects uppercase in image
           # names, so lowercase it here (metadata-action does the same for the tags it generates).
-          image="ghcr.io/${{ github.repository }}"
-          image="${image,,}"
-          index="${image}@${{ steps.build.outputs.digest }}"
+          repo_path="ghcr.io/${{ github.repository }}"
+          repo_path="${repo_path#ghcr.io/}"
+          repo_path="${repo_path,,}"
           short="${GITHUB_SHA::7}"
+          # A pull+push token for this repository. ghcr's token endpoint takes the workflow token as
+          # the basic-auth password with any username.
+          token=$(curl -s -u "unused:${GHCR_TOKEN}" \
+            "https://ghcr.io/token?scope=repository:${repo_path}:pull,push&service=ghcr.io" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')
+          # The index build-push-action just pushed, as raw JSON, looked up by the digest it reported.
+          idx=$(curl -s -H "Authorization: Bearer ${token}" \
+            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
+            "https://ghcr.io/v2/${repo_path}/manifests/${{ steps.build.outputs.digest }}")
           for arch in amd64 arm64; do
-            digest=$(
-              docker buildx imagetools inspect --raw "$index" | ARCH="$arch" node -e '
-                let s = "";
-                process.stdin.on("data", d => s += d).on("end", () => {
-                  const idx = JSON.parse(s);
-                  const m = (idx.manifests || []).find(x =>
-                    x.platform && x.platform.os === "linux" && x.platform.architecture === process.env.ARCH);
-                  if (!m) { console.error("no linux/" + process.env.ARCH + " in the pushed index"); process.exit(1); }
-                  process.stdout.write(m.digest);
-                });
-              '
-            )
-            docker buildx imagetools create -t "${image}:${short}-${arch}" "${image}@${digest}"
+            digest=$(ARCH="$arch" node -e '
+              let s = "";
+              process.stdin.on("data", d => s += d).on("end", () => {
+                const idx = JSON.parse(s);
+                const m = (idx.manifests || []).find(x =>
+                  x.platform && x.platform.os === "linux" && x.platform.architecture === process.env.ARCH);
+                if (!m) { console.error("no linux/" + process.env.ARCH + " in the pushed index"); process.exit(1); }
+                process.stdout.write(m.digest);
+              });
+            ' <<<"$idx")
+            # Fetch the platform manifest verbatim plus its media type, then PUT the same bytes back
+            # under `<sha>-<arch>`. Same bytes means same digest, so the tag lands on the existing
+            # manifest and no new version is created.
+            curl -s -H "Authorization: Bearer ${token}" \
+              -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
+              -D /tmp/h.txt -o /tmp/m.json \
+              "https://ghcr.io/v2/${repo_path}/manifests/${digest}"
+            ct=$(tr -d '\r' < /tmp/h.txt | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}')
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
+              -H "Authorization: Bearer ${token}" -H "Content-Type: ${ct}" \
+              --data-binary @/tmp/m.json \
+              "https://ghcr.io/v2/${repo_path}/manifests/${short}-${arch}")
+            echo "tagged ${short}-${arch} -> ${digest} (HTTP ${code})"
+            if [ "$code" != "201" ] && [ "$code" != "200" ]; then
+              echo "::error::failed to tag ${short}-${arch} (HTTP ${code})"
+              exit 1
+            fi
           done
 
   # Deletes every image version older than the last KEEP pushes. GitHub's own package retention
