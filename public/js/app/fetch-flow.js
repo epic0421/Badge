@@ -593,11 +593,12 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     const link = clip.link;
     if (!link) return;
 
-    const restore = (/** @type {string} */ message) => {
+    /** @param {string} [message] Omitted when the caller has already put the sentence on the line. */
+    const restore = (message) => {
       clip.linkFailed = was.linkFailed;
       clip.linkFailedAt = was.linkFailedAt;
       render();
-      setStatus(message);
+      if (message) setStatus(message);
     };
 
     // `force` is what makes this more than a local edit: the job decides whether a clip is worth a page by
@@ -627,6 +628,13 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     return follow(startAdd([link], { force: true, onSnapshot }), {
       report: "never",
       status: "Asking Medal for that clip again…",
+    }).then((outcome) => {
+      // This branch starts its own fetch, so that fetch is the only thing that could carry the clip. If
+      // the server never took it — no answer, or a refusal — the clip is back where it started, and the
+      // mark has to go back with it or the card reads as working on a link nobody is chasing. `follow`
+      // already put the server's sentence on the line, so only the card is put right here.
+      if (outcome && outcome.status === "error") restore();
+      return outcome;
     });
   }
 
