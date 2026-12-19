@@ -1,3 +1,4 @@
+// @ts-check
 // Getting the real file for a clip Medal is pretending is private.
 //
 // The content API doesn't withhold the clips it wants to look private — it swaps the file,
@@ -62,12 +63,14 @@ const PAGE_MAX_RETRY_WAIT_MS = 15_000;
  * stand-in nor its share render. This is the only gate a `location` header passes on its way to
  * being downloaded, so it's what stops a redirect from making the server an open proxy.
  */
+/** @param {string} url */
 export function isUsableVideoUrl(url) {
   if (!isAllowedVideoUrl(url) || isStandInUrl(url)) return false;
   return !url.includes(SHARE_RENDER);
 }
 
 /** The redirect's target if it's a real clip file, else "". */
+/** @param {string} clipId */
 async function fromRedirect(clipId) {
   try {
     const response = await fetchWithRetry(`${API}/content/${encodeURIComponent(clipId)}/socialVideoUrl`, {
@@ -91,6 +94,10 @@ async function fromRedirect(clipId) {
  * at all. Swallowing both is right for a one-off lookup — one clip missing beats a failed request —
  * and wrong for a walk that has to record a verdict per clip. See `clipPageUrl`.
  */
+/**
+ * @param {string} clipId
+ * @param {{ rethrow?: boolean }} [options]
+ */
 async function fromClipPage(clipId, { rethrow = false } = {}) {
   try {
     const response = await fetchWithRetry(`https://medal.tv/clips/${encodeURIComponent(clipId)}`, {
@@ -103,8 +110,8 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
     });
     if (!response.ok) return "";
 
-    const clip = await fromJsonLd(await response.text());
-    return isUsableVideoUrl(clip?.url) ? clip.url : "";
+    const clip = (await fromJsonLd(await response.text()))?.url ?? "";
+    return isUsableVideoUrl(clip) ? clip : "";
   } catch (error) {
     if (rethrow) throw error;
     return "";
@@ -129,6 +136,11 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
  * is swallowed at *this* level instead: the shared answer has to say whether the page failed or
  * Medal refused, because the other caller (`clipPageUrl`) tells those apart.
  */
+/**
+ * @param {string} clipId
+ * @param {{ preferRedirect?: boolean, useCache?: boolean }} [options]
+ * @returns {Promise<string>}
+ */
 export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true } = {}) {
   if (!clipId) return "";
 
@@ -150,10 +162,10 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
     }
   }
 
-  const { url, error } = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
+  const result = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
   // Best-effort: a page nobody answered is one clip missing.
-  if (error) return "";
-  return url;
+  if ("error" in result) return "";
+  return result.url;
 }
 
 /**
@@ -169,10 +181,14 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  * again, and the joined answer carries *why* it failed rather than a rejection, so a "Medal
  * refused" is never turned into a "nobody answered" by whichever caller started the request.
  */
+/**
+ * @param {string} clipId
+ * @returns {Promise<string>}
+ */
 export async function clipPageUrl(clipId) {
   if (!clipId) return "";
 
-  const { url, error } = await resolveVideoUrlOnce(clipId, async () => {
+  const result = await resolveVideoUrlOnce(clipId, async () => {
     const cached = cachedVideoUrl(clipId);
     if (cached) return cached;
 
@@ -182,6 +198,6 @@ export async function clipPageUrl(clipId) {
   });
 
   // A run that never answered rethrows: the walk has to be able to tell that from Medal's "no".
-  if (error) throw error;
-  return url;
+  if ("error" in result) throw result.error;
+  return result.url;
 }

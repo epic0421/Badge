@@ -1,3 +1,4 @@
+// @ts-check
 // index.html, with the answers the server already knows written into it, so the browser's first paint
 // is already the settled page rather than an empty one the module script corrects a frame later —
 // every such correction is a layout shift. The server holds the draft text, the filename settings and
@@ -26,6 +27,7 @@ import {
   templateExample,
 } from "../../shared/boot-state.js";
 
+/** @type {Record<string, string>} */
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 /**
@@ -35,6 +37,8 @@ const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&
  * fixed sample clip and a validated settings shape, and the rest are numbers and unit names — but
  * they are all derived from things a user can edit, and this is the one place they reach the page as
  * HTML rather than as `textContent`.
+ *
+ * @param {unknown} value
  */
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (char) => ESCAPED[char]);
@@ -74,6 +78,7 @@ export function bootState(now = new Date()) {
 }
 
 /** The running add job's phase, or null when nothing is adding. */
+/** @param {ReturnType<typeof runningAddJob>} job */
 function phaseOfOrNull(job) {
   return job ? phaseOf(job) : null;
 }
@@ -87,6 +92,11 @@ function phaseOfOrNull(job) {
  * that `escapeHtml` has already turned `&` into `&amp;` — but a swap that is safe only because of what
  * its callers happen to pass is a trap for the next one.
  */
+/**
+ * @param {string} html
+ * @param {string} from
+ * @param {string} to
+ */
 function swap(html, from, to) {
   return html.includes(from) ? html.replace(from, () => to) : html;
 }
@@ -95,6 +105,9 @@ function swap(html, from, to) {
  * `html` with the boot state in it.
  *
  * `state` defaults to the live one so `static.js` has a one-line call; tests pass their own.
+ *
+ * @param {string} html
+ * @param {ReturnType<typeof bootState>} [state]
  */
 export function applyBootState(html, state = bootState()) {
   let out = html;

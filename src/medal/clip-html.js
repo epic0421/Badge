@@ -1,3 +1,4 @@
+// @ts-check
 // Pulling clip data out of a Medal clip *page*.
 //
 // Medal's markup shifts over time, so the page is read two ways and the first that yields a
@@ -8,14 +9,22 @@ import { isCdnUrl, isMedalFetchUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
 import { USER_AGENT } from "../config.js";
 
+/** @typedef {{ username: string, title: string, game: string, date: string, url: string, thumbnail: string }} PageClip */
+
 const MAX_REDIRECTS = 5;
 const PAGE_TIMEOUT_MS = 15_000;
 
 /** All objects found in the page's ld+json blocks, including ones nested in arrays / @graph. */
+/**
+ * @param {string} html
+ * @returns {any[]}
+ */
 function readJsonLdObjects(html) {
   const blocks = [...html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
+  /** @type {any[]} */
   const objects = [];
 
+  /** @param {any} value */
   const collect = (value) => {
     if (Array.isArray(value)) value.forEach(collect);
     else if (value && typeof value === "object") {
@@ -34,9 +43,15 @@ function readJsonLdObjects(html) {
   return objects;
 }
 
+/** @param {any} value */
 const firstOf = (value) => (Array.isArray(value) ? value[0] : value);
 
-/** Strategy: JSON-LD. Carries the real uploader, title, game and upload date. */
+/**
+ * Strategy: JSON-LD. Carries the real uploader, title, game and upload date.
+ *
+ * @param {string} html
+ * @returns {PageClip | null}
+ */
 export function fromJsonLd(html) {
   const video = readJsonLdObjects(html).find((object) => object.contentUrl);
   if (!video) return null;
@@ -73,10 +88,12 @@ export function fromJsonLd(html) {
 // Keyed by the entity's body, without the leading `&` and the trailing `;`, which is what the
 // decoder below captures. `&#34;` and `&#39;` sit here with the names because Medal writes both forms
 // for the same character.
+/** @type {Record<string, string>} */
 const NAMED_ENTITIES = { quot: '"', "#34": '"', "#39": "'", apos: "'", lt: "<", gt: ">", "#38": "&", amp: "&" };
 
+/** @param {string} text */
 function decodeHtmlEntities(text) {
-  return String(text).replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, body) => {
+  return String(text).replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (/** @type {string} */ match, /** @type {string} */ body) => {
     const lower = body.toLowerCase();
     if (lower[0] !== "#") return NAMED_ENTITIES[lower] ?? match;
     const code = lower[1] === "x" ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
@@ -87,6 +104,10 @@ function decodeHtmlEntities(text) {
 }
 
 /** Value of `<meta property="NAME" content="...">`, with the attributes in either order. */
+/**
+ * @param {string} html
+ * @param {string} name
+ */
 function readMeta(html, name) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const nameFirst = new RegExp(`<meta[^>]*(?:property|name)=["']${escaped}["'][^>]*content=["']([^"']*)["']`, "i");
@@ -112,6 +133,7 @@ function readMeta(html, name) {
  * Every hop that isn't the answer is drained: an unread response holds its socket open until it
  * times out, and a chain of them parks a socket per hop.
  */
+/** @param {string} url */
 async function resolveToCdn(url) {
   let current = url;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
@@ -143,6 +165,10 @@ async function resolveToCdn(url) {
  * Strategy: Open Graph tags. The weakest source — it has no uploader, game or date — but it
  * survives markup changes the JSON-LD doesn't.
  */
+/**
+ * @param {string} html
+ * @returns {Promise<PageClip | null>}
+ */
 async function fromMetaTags(html) {
   const raw = readMeta(html, "og:video:secure_url") || readMeta(html, "og:video:url") || readMeta(html, "og:video");
   if (!raw) return null;
@@ -167,6 +193,10 @@ async function fromMetaTags(html) {
 }
 
 /** Try each page strategy in turn; the first that produces a video url wins. */
+/**
+ * @param {string} html
+ * @returns {Promise<PageClip | null>}
+ */
 export async function extractClip(html) {
   for (const strategy of [fromJsonLd, fromMetaTags]) {
     try {
@@ -180,6 +210,10 @@ export async function extractClip(html) {
 }
 
 /** A short description of what we got, for the error log. */
+/**
+ * @param {Response} response
+ * @param {string} html
+ */
 export function describePage(response, html) {
   const title = html.match(/<title[^>]*>([^<]*)/i)?.[1]?.trim() ?? "(no title)";
   return `HTTP ${response.status}, ${html.length} bytes, title "${title}"`;

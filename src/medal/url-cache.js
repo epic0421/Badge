@@ -1,3 +1,4 @@
+// @ts-check
 // A short-lived cache of the signed media urls Medal hands out.
 //
 // Resolving a disguised clip's real file costs a whole clip page (~285 KB) against a rate limit
@@ -27,6 +28,13 @@
 // Reading the deadline out of the url means neither figure is hardcoded here, and a change on
 // Medal's side can't leave us serving dead links.
 
+/**
+ * What `resolveVideoUrlOnce` settles to: `{ url }` when the run answered (with `""` meaning Medal
+ * refused), or `{ error }` when it threw.
+ *
+ * @typedef {{ url: string } | { error: unknown }} UrlResolution
+ */
+
 // A url is only worth remembering if we can tell when it dies. An unsigned url would be a
 // permanent entry with unknown validity, which is worse than no cache at all.
 const EXPIRY = /[?&]auth=exp=(\d+)/;
@@ -41,6 +49,7 @@ const SAFETY_MARGIN_MS = 60_000;
 const MAX_ENTRIES = 4000;
 
 /** When this url stops working, in ms since the epoch — or 0 if it doesn't say. */
+/** @param {string} url */
 function expiryOf(url) {
   const match = EXPIRY.exec(url);
   // `exp` is in seconds; the cache works in milliseconds like everything else here.
@@ -55,11 +64,15 @@ function expiryOf(url) {
  * matters for a user paging back and forth through a big queue — a plain FIFO would evict
  * exactly the clips they keep coming back to.
  */
+/** @typedef {{ url: string, expiresAt: number }} UrlEntry */
+
 function createUrlCache() {
+  /** @type {Map<string, UrlEntry>} */
   const entries = new Map();
 
   return {
     /** The remembered url for `clipId`, or "" if there's nothing still valid. */
+    /** @param {string} clipId */
     get(clipId) {
       if (!clipId) return "";
       const entry = entries.get(clipId);
@@ -76,6 +89,9 @@ function createUrlCache() {
     /**
      * Remembers `url` for `clipId`. An empty url is not cached: it means "Medal wouldn't give
      * it", which is worth retrying rather than holding for six hours.
+     *
+     * @param {string} clipId
+     * @param {string} url
      */
     set(clipId, url) {
       if (!clipId || typeof url !== "string" || !url) return;
@@ -83,7 +99,11 @@ function createUrlCache() {
       if (!expiresAt) return;
 
       entries.set(clipId, { url, expiresAt });
-      while (entries.size > MAX_ENTRIES) entries.delete(entries.keys().next().value);
+      while (entries.size > MAX_ENTRIES) {
+        const oldest = entries.keys().next().value;
+        if (oldest === undefined) break;
+        entries.delete(oldest);
+      }
     },
 
     /** Test hook: forget everything. */
@@ -105,6 +125,7 @@ const videoUrls = createUrlCache();
  * rather than a stale answer: a failure must not be remembered, and a success is already in the
  * cache by then.
  */
+/** @type {Map<string, Promise<UrlResolution>>} */
 const inFlight = new Map();
 
 /**
@@ -119,6 +140,10 @@ const inFlight = new Map();
  *
  * Resolves to `{ url }` when the run produced a url (`""` meaning Medal refused), `{ error }` when
  * it threw.
+ *
+ * @param {string} clipId
+ * @param {() => Promise<string>} produce
+ * @returns {Promise<UrlResolution>}
  */
 export function resolveVideoUrlOnce(clipId, produce) {
   const running = inFlight.get(clipId);
@@ -133,11 +158,16 @@ export function resolveVideoUrlOnce(clipId, produce) {
 }
 
 /** The still-valid url already remembered for this clip, or "". */
+/** @param {string} clipId */
 export function cachedVideoUrl(clipId) {
   return videoUrls.get(clipId);
 }
 
 /** Remembers a resolved url so the next lookup of the same clip is free. */
+/**
+ * @param {string} clipId
+ * @param {string} url
+ */
 export function rememberVideoUrl(clipId, url) {
   videoUrls.set(clipId, url);
 }

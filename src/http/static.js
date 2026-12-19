@@ -1,3 +1,4 @@
+// @ts-check
 // Serves the files in public/, plus shared/ which the browser imports directly.
 
 import crypto from "node:crypto";
@@ -10,8 +11,8 @@ import { contentSecurityPolicy, STRICT_SECURITY_HEADERS } from "./security-heade
 /**
  * The one file that is edited on its way out, and the marker it carries.
  *
- * index.html has one inline tag (the import map), so its CSP needs a nonce that matches it; the
- * nonce is minted per response, so it can't be in the file on disk.
+ * index.html carries inline scripts, so its CSP needs a nonce that matches them; the nonce is
+ * minted per response, so it can't be in the file on disk.
  * Everything else is streamed untouched.
  *
  * Compared by resolved path, not by suffix or content-type: a file someone drops into public/ must
@@ -33,6 +34,7 @@ const ROOTS = [
   { mount: "/shared/", dir: SHARED_DIR },
 ].sort((a, b) => b.mount.length - a.mount.length);
 
+/** @type {Record<string, string>} */
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -58,6 +60,7 @@ const CONTENT_TYPES = {
  *   - and it is still inside the root *after* following those symlinks, so a link planted in
  *     public/ can't point at /etc/passwd.
  */
+/** @param {string} pathname */
 export function resolveStaticPath(pathname) {
   let decoded;
   try {
@@ -93,10 +96,15 @@ export function resolveStaticPath(pathname) {
 }
 
 /** The root whose mount prefix matches `pathname`, longest prefix first. */
+/** @param {string} pathname */
 function pickRoot(pathname) {
   return ROOTS.find(({ mount }) => mount === "/" || pathname.startsWith(mount)) ?? null;
 }
 
+/**
+ * @param {string} root
+ * @param {string} target
+ */
 function isInside(root, target) {
   const relative = path.relative(root, target);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -107,6 +115,7 @@ function isInside(root, target) {
  * changes whenever the file is rewritten — which is all revalidation needs. Weak (`W/`) because
  * two files with the same size and mtime are interchangeable for caching purposes.
  */
+/** @param {import("node:fs").Stats} stat */
 function etagFor(stat) {
   return `W/"${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
 }
@@ -120,14 +129,23 @@ function etagFor(stat) {
  * 304 rather than the whole body — it has to be tested before the tag comparison, since no tag
  * equals it.
  */
+/**
+ * @param {string} ifNoneMatch
+ * @param {string} etag
+ */
 function etagMatches(ifNoneMatch, etag) {
   const wanted = etag.replace(/^W\//, "");
-  return ifNoneMatch.split(",").some((candidate) => {
+  return ifNoneMatch.split(",").some((/** @type {string} */ candidate) => {
     const tag = candidate.trim().replace(/^W\//, "");
     return tag === "*" || tag === wanted;
   });
 }
 
+/**
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
+ * @param {string} pathname
+ */
 export function serveStatic(request, response, pathname) {
   const requested = pathname === "/" ? "/index.html" : pathname;
   const filePath = resolveStaticPath(requested);
@@ -170,6 +188,7 @@ export function serveStatic(request, response, pathname) {
 
   // Set here rather than left to server.js so a file's policy is right wherever the handler runs.
   // server.js sets the same strict value first for every request; writeHead replaces it by name.
+  /** @type {Record<string, string>} */
   const headers = {
     ...STRICT_SECURITY_HEADERS,
     "content-type": CONTENT_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream",

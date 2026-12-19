@@ -1,3 +1,4 @@
+// @ts-check
 // GET   /queue                 -> the queue and the done list
 // POST  /queue  { op: …, … }   -> change them, and get the result back
 // DELETE /queue                 -> empty the queue, leaving the done list
@@ -30,7 +31,7 @@
 // what it doesn't name, so no tab needs to be current to write safely.
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
-import { queueStore, MAX_CARDS } from "../queue/store.js";
+import { createQueueStore, queueStore, MAX_CARDS } from "../queue/store.js";
 import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { cancelRunningJobs } from "../jobs/add-jobs.js";
 
@@ -43,13 +44,22 @@ const MAX_BODY_BYTES = MAX_CARDS * MAX_CARD_BYTES;
 // than silently half-applied, because a page that got a refusal knows to send less.
 const MAX_UPDATES = MAX_CARDS;
 
+/** @typedef {ReturnType<typeof createQueueStore>} QueueStore */
+
 /** Both lists, in the shape the page draws them in. */
+/** @param {QueueStore} store */
 const payload = (store) => ({ clips: store.get(), done: store.getDone() });
 
 /**
  * Answers one `/queue` request against the single pair of lists.
+ *
+ * @param {{ store?: QueueStore }} [options]
  */
 export function createQueueHandler({ store = queueStore } = {}) {
+  /**
+   * @param {import("node:http").IncomingMessage} request
+   * @param {import("node:http").ServerResponse} response
+   */
   return async function handleQueue(request, response) {
     switch (request.method) {
       case "GET":
@@ -68,11 +78,8 @@ export function createQueueHandler({ store = queueStore } = {}) {
           // rather than its own intent can't drift from it. `dropped` is how many valid clips the card
           // cap refused — the page tells the user, because losing the tail of a big list silently looks
           // like the clips vanished.
-          const { cards, added, dropped } = store.addClips(body.clips, { at: body.at === "start" ? "start" : "end" });
-          const out = payload(store);
-          if (added) out.added = added;
-          if (dropped) out.dropped = dropped;
-          return sendJson(response, out);
+          const { added, dropped } = store.addClips(body.clips, { at: body.at === "start" ? "start" : "end" });
+          return sendJson(response, { ...payload(store), ...(added ? { added } : null), ...(dropped ? { dropped } : null) });
         }
 
         if (op === "remove") {
@@ -93,9 +100,12 @@ export function createQueueHandler({ store = queueStore } = {}) {
           if (body.updates.length > MAX_UPDATES) {
             return sendError(response, 413, "Too many updates at once.");
           }
-          const result = op === "select" ? store.setSelection(body.updates) : store.stampSizes(body.updates);
-          const key = op === "select" ? "changed" : "stamped";
-          return sendJson(response, result[key] ? { ...payload(store), [key]: result[key] } : payload(store));
+          if (op === "select") {
+            const { changed } = store.setSelection(body.updates);
+            return sendJson(response, changed ? { ...payload(store), changed } : payload(store));
+          }
+          const { stamped } = store.stampSizes(body.updates);
+          return sendJson(response, stamped ? { ...payload(store), stamped } : payload(store));
         }
 
         if (op === "clearDone") {

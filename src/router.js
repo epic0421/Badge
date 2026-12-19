@@ -1,3 +1,4 @@
+// @ts-check
 // The request table: one place that says which method+path runs which handler.
 //
 // A chain of `if` statements in the request handler would mean every route had to remember to check
@@ -12,15 +13,33 @@ import { createLogger } from "./log.js";
 const log = createLogger("http");
 
 /**
+ * What every route is called with. One type because the router calls all of them identically, and a
+ * handler that reads none of it (see `handleHealth`) is still written to the same shape.
+ *
+ * @typedef {(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, url: URL) => void | Promise<void>} Handler
+ */
+
+/**
+ * The static handler, which is the one route that doesn't get the whole URL. A file lookup has no
+ * use for a query string, so the router hands it the pathname and the wrapper adapts it.
+ *
+ * @typedef {(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, pathname: string) => void | Promise<void>} StaticHandler
+ */
+
+/**
  * Wraps one route's handler.
  *
  * Failures are answered in plain text, which is what the browser shows: main.js reads the
  * body of any non-OK reply with `response.text()` and puts it straight in the status line, so
  * a JSON envelope would just display as `{"error":"…"}`.
+ *
+ * @param {{ method: string, path: string, handler: Handler }} routeOptions
  */
 function route({ method, path: routePath, handler }) {
-  const fail = (response, status, message) => sendError(response, status, message);
+  const fail = (/** @type {import("node:http").ServerResponse} */ response, /** @type {number} */ status, /** @type {string} */ message) =>
+    sendError(response, status, message);
 
+  /** @type {Handler} */
   return async function handle(request, response, url) {
     if (request.method !== method) {
       response.setHeader("allow", method);
@@ -41,6 +60,26 @@ function route({ method, path: routePath, handler }) {
   };
 }
 
+/**
+ * Builds the request table. Every handler arrives as a function rather than as a module, so the
+ * router can be assembled and tested without the routes' own dependencies.
+ *
+ * @param {{
+ *   handleAdd: Handler,
+ *   handleAddStatus: Handler,
+ *   handleAddCancel: Handler,
+ *   handleDownload: Handler,
+ *   handleDownloadStatus: Handler,
+ *   handleDownloadCancel: Handler,
+ *   handleDraft: Handler,
+ *   handleDraftStatus: Handler,
+ *   handleFilenameSettings: Handler,
+ *   handleFilenameSettingsStatus: Handler,
+ *   handleQueue: Handler,
+ *   handleHealth: Handler,
+ *   serveStatic: StaticHandler,
+ * }} handlers
+ */
 export function createRoutes({
   handleAdd,
   handleAddStatus,
@@ -56,15 +95,19 @@ export function createRoutes({
   handleHealth,
   serveStatic,
 }) {
+  /** @type {Map<string, Handler>} */
   const routes = new Map();
   /** path -> the methods it answers, for the `Allow` header of a wrong-method call. */
+  /** @type {Map<string, string[]>} */
   const apiMethods = new Map();
 
+  /** @param {string} method @param {string} routePath @param {{ handler: Handler }} options */
   const add = (method, routePath, options) => {
     routes.set(`${method} ${routePath}`, route({ method, path: routePath, ...options }));
     if (routePath === "*") return;
-    if (!apiMethods.has(routePath)) apiMethods.set(routePath, []);
-    apiMethods.get(routePath).push(method);
+    const methods = apiMethods.get(routePath) ?? [];
+    methods.push(method);
+    apiMethods.set(routePath, methods);
   };
 
   // "Fetch" is one job the server owns: pasted links go in, a queue comes out, and every stage of
@@ -97,6 +140,7 @@ export function createRoutes({
   // method set to be wrong about — `POST /index.html` is not a known resource asked for the wrong
   // way, it's just a request nothing here answers — so it falls through to the 404 below. Only the
   // API paths above, which do have a defined method set, can produce a 405.
+  /** @type {Handler} */
   const serve = (request, response, url) => serveStatic(request, response, url.pathname);
   add("GET", "*", { handler: serve });
   add("HEAD", "*", { handler: serve });
@@ -106,6 +150,11 @@ export function createRoutes({
     apiPaths: () => new Set(apiMethods.keys()),
 
     /** Runs the handler for this request, or answers 404 / 405. */
+    /**
+     * @param {import("node:http").IncomingMessage} request
+     * @param {import("node:http").ServerResponse} response
+     * @param {URL} url
+     */
     async dispatch(request, response, url) {
       // A known API path with the wrong method should say so rather than fall through to the
       // file lookup and report "not found" — that's what tells a developer they forgot the POST.
