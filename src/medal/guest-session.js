@@ -16,10 +16,9 @@
 // and reloaded after a restart.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { USER_AGENT, FETCH_TIMEOUT_MS } from "../config.js";
+import { DATA_DIR, USER_AGENT, FETCH_TIMEOUT_MS } from "../config.js";
 import { drainBody } from "../utils/response.js";
 
 export const API = "https://medal.tv/api";
@@ -173,7 +172,13 @@ export function apiHeaders(extra = {}) {
 
 // ---- The guest pool ------------------------------------------------------
 
-const GUEST_FILE = join(tmpdir(), "badge-guest.json");
+// The pool lives in DATA_DIR, next to `settings.json`, because that's the one folder the server is
+// guaranteed to be able to write and that survives a restart. It used to sit in `os.tmpdir()`, which
+// fails both tests: under Docker `/tmp` is a 64 MB tmpfs that is wiped when the container stops, so
+// the "survives a restart" cache never actually survived one, and on Linux `/tmp` is 1777 — world
+// readable — while the file holds live Medal API keys. DATA_DIR is the user's own folder, bind-mounted
+// and already owner-only by the file mode below.
+const GUEST_FILE = join(DATA_DIR, "badge-guest.json");
 const GUEST_POOL_SIZE = 4; // enough spares to cover a couple of concurrent scrapes
 
 /**
@@ -185,8 +190,9 @@ const GUEST_POOL_SIZE = 4; // enough spares to cover a couple of concurrent scra
  */
 const GUEST_REQUEST_BUDGET = 12;
 
-// The file holds live API keys, so it's created owner-only. tmpdir() is already 0700 on
-// Linux/macOS, but that isn't guaranteed everywhere.
+// The file holds live API keys, so it's created owner-only. `mode` only applies when the file is
+// created, so an existing file from an older version keeps whatever mode it already had — hence the
+// explicit chmod below on every write.
 const OWNER_ONLY = { mode: 0o600 };
 
 const guestPool = readCachedGuests();
@@ -209,12 +215,15 @@ function readCachedGuests() {
 
 function writeCachedGuests(guests) {
   try {
-    mkdirSync(tmpdir(), { recursive: true });
+    mkdirSync(DATA_DIR, { recursive: true });
     const saved = guests.map(({ token, used }) => {
       const [userId, key] = token.split(",");
       return { userId, key, used };
     });
     writeFileSync(GUEST_FILE, JSON.stringify(saved), OWNER_ONLY);
+    // `mode` above is only honoured when the file is created, and a cache written by an older
+    // version — or by a process with a different umask — is already there. Cheap to insist on.
+    chmodSync(GUEST_FILE, 0o600);
   } catch {
     // A missing cache only costs a fresh sign-up next restart.
   }

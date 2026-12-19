@@ -44,22 +44,52 @@ function unbracket(host) {
 /**
  * True when `origin` names this server.
  *
- * Only the hostname is compared. Behind a TLS-terminating reverse proxy the browser's Origin is
- * `https://badge.example.lan` while the forwarded Host is `badge.example.lan` (nginx passes it
- * without a port), so requiring the scheme and port to match too would reject a correctly
- * configured remote install. The Host has already been allow-listed by the time this runs, so
- * matching its name is enough to establish the request is same-site.
+ * The hostname is always compared. The *port* is compared only when the request's `Host` carried one,
+ * which is what makes both the direct and the proxied install work:
+ *
+ *   - Reached directly at `http://localhost:21475`, the Host is `localhost:21475` and the Origin is
+ *     `http://localhost:21475`, so both have to agree — otherwise a second app the user also runs on
+ *     `localhost:3000` passes this test and can drive Badge from that page.
+ *   - Behind a TLS-terminating proxy, nginx forwards the browser's `Host` *without* a port
+ *     (`badge.example.lan`) while the Origin is `https://badge.example.lan`. Insisting on a port
+ *     there would reject a correctly configured remote install, so a Host with no port means the port
+ *     isn't this server's to check.
+ *
+ * The Host has already been allow-listed by the time this runs, so this is a same-*origin* check
+ * layered on top of a same-*host* one, not a second line of the same defence.
  */
-function originIsThisServer(origin, requestHost) {
+function originIsThisServer(origin, requestHost, requestPort) {
   if (!origin || !requestHost) return false;
   // A browser sends the literal string "null" for an opaque origin (a `file://` page, a sandboxed
   // iframe). Nothing legitimate here ever does, and it is exactly what a hostile embedding produces.
   if (origin === "null") return false;
   try {
-    return unbracket(new URL(origin).hostname.toLowerCase()) === requestHost;
+    const url = new URL(origin);
+    if (unbracket(url.hostname.toLowerCase()) !== requestHost) return false;
+    if (!requestPort) return true;
+    // `URL.port` is "" for a scheme's default port, so `https://badge.example.lan` and
+    // `https://badge.example.lan:443` are the same origin and both read as "". A client that spelled
+    // the default out in the Host (`localhost:80`) has to be treated as the same origin too.
+    if (url.port === requestPort) return true;
+    return url.port === "" && requestPort === (url.protocol === "https:" ? "443" : "80");
   } catch {
     return false;
   }
+}
+
+/**
+ * The port the request's `Host` header named, or "" when it named none.
+ *
+ * Read off the raw header rather than from the parsed URL, because the URL here is always built with
+ * `http://localhost` as its base, so its port is the base's — not the request's.
+ */
+function hostPort(header) {
+  const host = String(header ?? "").toLowerCase().trim();
+  const bracketed = /^\[[^\]]*\]:(\d+)$/.exec(host);
+  if (bracketed) return bracketed[1];
+  if ((host.match(/:/g) ?? []).length > 1) return ""; // a bare IPv6 address, which has no port
+  const match = /:(\d+)$/.exec(host);
+  return match ? match[1] : "";
 }
 
 /** True when `header` claims a JSON body. Absent is not JSON. */
@@ -80,11 +110,12 @@ export function checkAccess(request) {
   if (!UNSAFE_METHODS.has(request.method)) return { ok: true };
 
   const host = hostWithoutPort(request.headers.host);
+  const port = hostPort(request.headers.host);
   const origin = request.headers.origin;
   const secFetchSite = request.headers["sec-fetch-site"];
 
   if (origin !== undefined) {
-    if (!originIsThisServer(origin, host)) {
+    if (!originIsThisServer(origin, host, port)) {
       return {
         ok: false,
         status: 403,
