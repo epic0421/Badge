@@ -189,6 +189,10 @@ jobs:
       packages: write
 
     steps:
+      # The job used to need no files at all — its shell was inline — but the pruning script now
+      # lives in the repository, so the job has to check it out to read it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Delete image versions older than the last ${{ vars.PACKAGE_KEEP_PUSHES || '10' }} pushes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
