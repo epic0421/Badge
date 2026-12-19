@@ -24,6 +24,10 @@ name: Publish image
 # Every `uses:` below is pinned to a full commit SHA with its version in a trailing comment, so a
 # tag that gets moved or force-pushed upstream can't change what this workflow runs. Dependabot
 # (`.github/dependabot.yml`) opens the PR that bumps both the SHA and the comment together.
+#
+# The three steps that do something non-trivial keep their shell in `.github/scripts/` rather than
+# inline here, so this file stays a list of triggers, permissions and actions. Each script documents
+# its own inputs and rationale at the top.
 
 on:
   pull_request:
@@ -159,87 +163,23 @@ jobs:
       # Tags each platform manifest with `<short-sha>-<arch>` (e.g. 921b6b0-amd64 and 921b6b0-arm64),
       # so a specific architecture can be pulled by name instead of by digest. The multi-arch push
       # above tags only the index (with `latest` and the bare SHA); the linux/amd64 and linux/arm64
-      # manifests it points at go up untagged.
-      #
-      # It re-tags in place by fetching each platform manifest back out of the registry and PUTting
-      # the identical bytes under the new tag. Re-uploading a manifest that is already stored, byte for
-      # byte, re-points the tag at that same content — so it creates no new package version. (The
-      # obvious tool, `buildx imagetools create`, is not used here precisely because it does create a
-      # version: it wraps the manifest in a fresh single-platform index rather than tagging the
-      # original, which would add two versions per push and undo the version-count work above.)
-      #
-      # The tradeoff, accepted: a tag created this way pulls correctly but does not appear in GitHub's
-      # package version list, because that list is built from push events, not from raw tag writes.
-      # The `<sha>-<arch>` tags are therefore a pull-time convenience, not something to browse.
+      # manifests it points at go up untagged. Why this re-tags in place with a raw registry PUT
+      # rather than with `buildx imagetools create` (which would add two versions per push) is in
+      # the script.
       - name: Tag each platform with <sha>-<arch>
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # github.repository is "epic0421/Badge" with a capital B; ghcr.io rejects uppercase in image
-          # names, so lowercase it here (metadata-action does the same for the tags it generates).
-          repo_path="ghcr.io/${{ github.repository }}"
-          repo_path="${repo_path#ghcr.io/}"
-          repo_path="${repo_path,,}"
-          short="${GITHUB_SHA::7}"
-          # A pull+push token for this repository. ghcr's token endpoint takes the workflow token as
-          # the basic-auth password with any username.
-          token=$(curl -s -u "unused:${GHCR_TOKEN}" \
-            "https://ghcr.io/token?scope=repository:${repo_path}:pull,push&service=ghcr.io" \
-            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).token))')
-          # The index build-push-action just pushed, as raw JSON, looked up by the digest it reported.
-          idx=$(curl -s -H "Authorization: Bearer ${token}" \
-            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
-            "https://ghcr.io/v2/${repo_path}/manifests/${{ steps.build.outputs.digest }}")
-          for arch in amd64 arm64; do
-            digest=$(ARCH="$arch" node -e '
-              let s = "";
-              process.stdin.on("data", d => s += d).on("end", () => {
-                const idx = JSON.parse(s);
-                const m = (idx.manifests || []).find(x =>
-                  x.platform && x.platform.os === "linux" && x.platform.architecture === process.env.ARCH);
-                if (!m) { console.error("no linux/" + process.env.ARCH + " in the pushed index"); process.exit(1); }
-                process.stdout.write(m.digest);
-              });
-            ' <<<"$idx")
-            # Fetch the platform manifest verbatim plus its media type, then PUT the same bytes back
-            # under `<sha>-<arch>`. Same bytes means same digest, so the tag lands on the existing
-            # manifest and no new version is created.
-            curl -s -H "Authorization: Bearer ${token}" \
-              -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json" \
-              -D /tmp/h.txt -o /tmp/m.json \
-              "https://ghcr.io/v2/${repo_path}/manifests/${digest}"
-            ct=$(tr -d '\r' < /tmp/h.txt | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}')
-            code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT \
-              -H "Authorization: Bearer ${token}" -H "Content-Type: ${ct}" \
-              --data-binary @/tmp/m.json \
-              "https://ghcr.io/v2/${repo_path}/manifests/${short}-${arch}")
-            echo "tagged ${short}-${arch} -> ${digest} (HTTP ${code})"
-            if [ "$code" != "201" ] && [ "$code" != "200" ]; then
-              echo "::error::failed to tag ${short}-${arch} (HTTP ${code})"
-              exit 1
-            fi
-          done
+          REPO: ${{ github.repository }}
+          INDEX_DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash .github/scripts/tag-platforms.sh
 
   # Deletes every image version older than the last KEEP pushes. GitHub's own package retention
   # policy is an org-only feature — the retention API 404s for a user-owned package like this one —
   # so the only way to stop the version list growing without bound is a step that prunes it here.
   #
   # It runs after `build`, on the same non-PR pushes that publish, so the just-published image is
-  # always among the newest and is never a candidate for deletion.
-  #
-  # "Last KEEP pushes" is measured in pushes, not versions, because one push is several versions:
-  # the multi-arch index plus its linux/amd64 and linux/arm64 manifests. Deleting a platform
-  # manifest on its own would leave the index pointing at a missing layer, so whole pushes are kept
-  # or dropped together. Versions are grouped into pushes by their creation time — the versions of
-  # one push are written within a few seconds of each other, while consecutive pushes are minutes
-  # apart — so a GAP-second gap between two versions marks a new push. This is why the count is not
-  # simply "the newest KEEP*3 versions": a partial push would break the images we mean to keep.
-  #
-  # A push tagged as a release (a `v*` semver tag, not just `latest` and the short SHA) is kept
-  # however old it is. docs/deployment.md tells operators to pin a `v*` release tag, so pruning one
-  # after ten later main pushes would break a deployment that followed the docs. Only the rolling
-  # main builds — the ones carrying `latest` and a bare SHA — are subject to the KEEP window.
+  # always among the newest and is never a candidate for deletion. How versions are grouped into
+  # pushes, and which pushes survive, is in .github/scripts/prune-versions.sh.
   cleanup:
     if: github.event_name != 'pull_request'
     needs: build
@@ -256,59 +196,7 @@ jobs:
           PKG: badge
           KEEP: ${{ vars.PACKAGE_KEEP_PUSHES || '10' }}
           GAP: 60
-        run: |
-          set -euo pipefail
-          # Page through the version list into "created_at id tags" lines, where tags is the
-          # comma-joined tag list (empty for the untagged platform manifests).
-          versions=$(
-            for page in $(seq 1 100); do
-              chunk=$(gh api "users/${OWNER}/packages/container/${PKG}/versions?per_page=100&page=${page}" \
-                --jq '.[] | "\(.created_at) \(.id) \(.metadata.container.tags | join(","))"')
-              [ -z "$chunk" ] && break
-              printf '%s\n' "$chunk"
-              [ "$(printf '%s\n' "$chunk" | grep -c .)" -lt 100 ] && break
-            done
-          )
-          total=$(printf '%s\n' "$versions" | grep -c .)
-          # Sort newest-first and group into pushes: a gap larger than GAP seconds to the previous
-          # (newer) version starts a new push. Each push is buffered as it is read; when the next
-          # push begins the buffered one is decided. A push is kept if it carries a release tag (any
-          # tag that is not a rolling one — i.e. a semver release), or if it is among the newest KEEP
-          # rolling pushes. Only rolling pushes count toward KEEP, so releases are kept on top of the
-          # KEEP window rather than eating into it.
-          mapfile -t lines < <(printf '%s\n' "$versions" | sort -r)
-          rolling=0; prev=""; cur_ids=(); cur_release=0; declare -a del=()
-          flush() {
-            if [ "${#cur_ids[@]}" -eq 0 ]; then return; fi
-            if [ "$cur_release" -eq 1 ]; then
-              :  # a release push: always kept
-            else
-              rolling=$((rolling + 1))
-              if [ "$rolling" -gt "$KEEP" ]; then del+=("${cur_ids[@]}"); fi
-            fi
-            cur_ids=(); cur_release=0
-          }
-          for line in "${lines[@]}"; do
-            read -r ts id tags <<<"$line"
-            epoch=$(date -d "$ts" +%s)
-            if [ -n "$prev" ] && [ $((prev - epoch)) -gt "$GAP" ]; then flush; fi
-            prev=$epoch
-            cur_ids+=("$id")
-            # A release tag is anything that isn't `latest` and isn't a bare 7-char hex SHA.
-            IFS=',' read -ra tag_arr <<<"$tags"
-            for t in "${tag_arr[@]}"; do
-              [ -z "$t" ] && continue
-              # Rolling tags: `latest`, a bare 7-hex SHA, or `<7-hex-sha>-<arch>` (the per-platform
-              # tags). Anything else on a push (a semver like 1.2.3) makes it a release.
-              if [ "$t" != "latest" ] && ! [[ "$t" =~ ^[0-9a-f]{7}(-(amd64|arm64))?$ ]]; then cur_release=1; fi
-            done
-          done
-          flush
-          echo "versions: $total, rolling pushes: $rolling, keeping newest $KEEP + all releases, deleting: ${#del[@]}"
-          for id in "${del[@]}"; do
-            gh api -X DELETE "users/${OWNER}/packages/container/${PKG}/versions/${id}" >/dev/null
-          done
-          echo "deleted ${#del[@]} versions"
+        run: bash .github/scripts/prune-versions.sh
 
   # The built image, started and asked two questions. The test job above proves the source passes its
   # own suite; this proves the *artifact* runs — that the Dockerfile copied the right files, that the
@@ -343,59 +231,7 @@ jobs:
           cache-from: type=gha
 
       - name: Start the image and ask it the two questions
-        run: |
-          set -euo pipefail
-          # The folders the container writes into. The image's `node` user is uid 1000, and a GitHub
-          # Actions runner is uid 1001, so a plain `mkdir` leaves folders the container can't write —
-          # which is the real misconfiguration the startup preflight exists to report, but not
-          # something this job should fail on. 0777 on a throwaway folder on an ephemeral runner is
-          # the cheap way to make the folders belong to whoever the container turns out to be.
-          mkdir -p smoke-downloads smoke-state
-          chmod 0777 smoke-downloads smoke-state
-          # `-p` on loopback only, so the page is reachable from the runner (which is where the curl
-          # below runs) and from nothing else on the network.
-          docker run -d --name badge-smoke \
-            -e PORT=21475 \
-            -p 127.0.0.1:21475:21475 \
-            -v "$PWD/smoke-downloads:/data/downloads" \
-            -v "$PWD/smoke-state:/data/state" \
-            badge:smoke
-
-          # The probe first, because it's the endpoint the container's own healthcheck asks and the one
-          # that answers without the Host gate. Poll rather than sleep a fixed amount: a container that
-          # takes two seconds to bind shouldn't fail, and one that never binds shouldn't hang the job.
-          for i in $(seq 1 30); do
-            if [ "$(docker exec badge-smoke node -e \
-              "fetch('http://127.0.0.1:21475/healthz').then(r=>console.log(r.status)).catch(()=>console.log(0))" \
-              2>/dev/null)" = "200" ]; then probe=ok; break; fi
-            sleep 1
-          done
-          if [ "${probe:-}" != "ok" ]; then
-            echo "::error::GET /healthz never answered 200"
-            docker logs badge-smoke
-            exit 1
-          fi
-
-          # Then the page, from outside the container this time, so the published port and the Host
-          # gate are both on the path. `127.0.0.1` is an IP literal, which is always accepted.
-          page=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:21475/)
-          if [ "$page" != "200" ]; then
-            echo "::error::GET / answered $page, expected 200"
-            docker logs badge-smoke
-            exit 1
-          fi
-
-          # The startup line the operator actually reads, kept visible in the log so a broken
-          # configuration shows up here rather than only in someone's container.
-          docker logs badge-smoke
-
-          # And the folders it was given: the app should have made neither a complaint nor a mess.
-          if docker logs badge-smoke 2>&1 | grep -q "not writable\|could not be created\|is a file"; then
-            echo "::error::the startup preflight reported a problem with the clip or state folder"
-            exit 1
-          fi
-          test -d smoke-downloads
-          test -d smoke-state
+        run: bash .github/scripts/smoke-container.sh
 
       - name: Stop the container
         if: always()
