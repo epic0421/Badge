@@ -1,3 +1,4 @@
+// @ts-check
 // The two bounds on how far one link walk is allowed to go, and why they exist.
 //
 // A walk over a big profile is minutes of clip pages, and a job that never ends is a job a page can
