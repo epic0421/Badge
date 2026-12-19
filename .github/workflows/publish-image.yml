@@ -170,7 +170,10 @@ jobs:
       - name: Tag each platform with <sha>-<arch>
         run: |
           set -euo pipefail
+          # github.repository is "epic0421/Badge" with a capital B; ghcr.io rejects uppercase in image
+          # names, so lowercase it here (metadata-action does the same for the tags it generates).
           image="ghcr.io/${{ github.repository }}"
+          image="${image,,}"
           index="${image}@${{ steps.build.outputs.digest }}"
           short="${GITHUB_SHA::7}"
           for arch in amd64 arm64; do
