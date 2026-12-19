@@ -1,3 +1,4 @@
+// @ts-check
 // GET /draft          -> the links box's text
 // PUT /draft {text}   -> replace it
 //
@@ -45,8 +46,13 @@ export function resetDraft() {
   draft = "";
 }
 
-/** Handles `GET /draft`. */
-export async function handleDraftStatus(request, response) {
+/**
+ * Handles `GET /draft`.
+ *
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
+ */
+export async function handleDraftStatus(_request, response) {
   sendJson(response, { text: draft });
 }
 
@@ -55,6 +61,9 @@ export async function handleDraftStatus(request, response) {
  *
  * The body is `{"text":"…"}`. Anything that isn't a string is refused rather than coerced: a page
  * that sent `null` and was told "ok" would believe it had cleared the box when it hadn't.
+ *
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
  */
 export async function handleDraft(request, response) {
   const body = await readJsonBody(request, { maxBytes: MAX_DRAFT_BYTES + 4096 });

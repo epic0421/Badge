@@ -1,3 +1,4 @@
+// @ts-check
 // Turning Medal's clip records into the shape the rest of the app uses.
 //
 // The profile feed, the search endpoint and the single-content endpoint all hand back the same
@@ -18,9 +19,29 @@ import { isStandInUrl } from "../../shared/medal-links.js";
 export const MAX_PARALLEL_URL_LOOKUPS = 12;
 
 /**
+ * The bits of a Medal clip record this module reads. Deliberately loose: the API sends far more, and
+ * naming only what's read means a field Medal drops or renames shows up here rather than at some
+ * distant call site.
+ *
+ * @typedef {object} MedalClipRecord
+ * @property {string} [contentId]
+ * @property {string} [contentTitle]
+ * @property {string} [contentUrl]
+ * @property {string} [contentShareUrl]
+ * @property {string} [thumbnailUrl]
+ * @property {number} [created]
+ * @property {boolean} [requireLogin]
+ * @property {{ displayName?: string }} [poster]
+ * @property {{ categoryName?: string }} [category]
+ */
+
+/**
  * True for a clip Medal is pretending is private: it flags the record `requireLogin` and puts
  * a stand-in of its own branding in `contentUrl` (see `isStandInUrl`). The clip is still
  * public — it just takes an extra request to find the real file, which ./clip-url.js does.
+ *
+ * @param {MedalClipRecord} item
+ * @returns {boolean}
  */
 function isDisguised(item) {
   return item.requireLogin === true || isStandInUrl(item.contentUrl);
@@ -32,6 +53,9 @@ function isDisguised(item) {
  * A disguised clip comes back with an empty `url` and `needsUrl: true`: its real file costs a
  * whole clip page to obtain, so it isn't worth paying for up front — the fetch job asks for it
  * lazily (see ../jobs/add-jobs.js) and only for the clips it's actually going to show or save.
+ *
+ * @param {MedalClipRecord} item
+ * @returns {{ username: string, title: string, game: string, date: string, url: string, thumbnail: string, link: string, needsUrl?: true }}
  */
 export function toClip(item) {
   const disguised = isDisguised(item);

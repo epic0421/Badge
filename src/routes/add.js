@@ -1,3 +1,4 @@
+// @ts-check
 // POST /add    { links: ["https://medal.tv/…", …], force?: true }  ->  202 with the job's id.
 // GET  /add[?job=…][&seen=N]                                       ->  one JSON snapshot of the job.
 // DELETE /add?job=…                                                ->  stop a job the page can't reach.
@@ -47,10 +48,14 @@ const JOB_PARAM = {
  * a previous job never got to. It's what a page sends after drawing a grid it didn't build, so the
  * page never has to send a copy of the grid to ask the server to finish it. With no `links`, it's the
  * whole request: "finish what's there".
+ *
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
  */
 export async function handleAdd(request, response) {
   const body = await readJsonBody(request, {
-    validate: (value) => Array.isArray(value?.links) && value.links.every((link) => typeof link === "string"),
+    validate: (value) =>
+      Array.isArray(value?.links) && value.links.every((/** @type {unknown} */ link) => typeof link === "string"),
   });
 
   if (!body) {
@@ -58,7 +63,7 @@ export async function handleAdd(request, response) {
     return;
   }
 
-  const links = body.links.map((link) => link.trim()).filter(Boolean);
+  const links = body.links.map((/** @type {string} */ link) => link.trim()).filter(Boolean);
   if (links.length > MAX_LINKS_PER_REQUEST) {
     sendError(response, 400, `too many links (${links.length}) — the limit is ${MAX_LINKS_PER_REQUEST} per request`);
     return;
@@ -98,8 +103,12 @@ export async function handleAdd(request, response) {
  *
  * `?seen=N` says how many events the caller already has, and only the rest come back. It's an
  * optimisation and nothing else: leave it off and the reply is the whole log from the beginning.
+ *
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
+ * @param {URL} url
  */
-export function handleAddStatus(request, response, url) {
+export function handleAddStatus(_request, response, url) {
   const job = resolveJobParam(url, response, JOB_PARAM);
   if (!job) return;
 
@@ -111,8 +120,12 @@ export function handleAddStatus(request, response, url) {
  * Handles `DELETE /add?job=…` — stops a job running on the server's clock, which the page's Cancel
  * button can no longer do by dropping its own connection. Replies with the counts reached so a page
  * that isn't attached any more can still report where it stopped.
+ *
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
+ * @param {URL} url
  */
-export async function handleAddCancel(request, response, url) {
+export async function handleAddCancel(_request, response, url) {
   // Unlike `GET /add`, a cancel must name the job: falling back to "whichever is running" would let
   // a stale page stop a job a different tab started a moment ago.
   const job = resolveJobParam(url, response, { ...JOB_PARAM, requireId: true });

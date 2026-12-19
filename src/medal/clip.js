@@ -1,3 +1,4 @@
+// @ts-check
 // Reads clip info from a medal.tv link.
 //
 // Two ways in, tried in order of cost: Medal's public content API (one small JSON call, no
@@ -21,7 +22,7 @@ const NOT_FOUND = { username: "", title: "", game: "", date: "", url: "", thumbn
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
-const fetchPage = (url) =>
+const fetchPage = (/** @type {string} */ url) =>
   fetch(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 
 /**
@@ -32,6 +33,9 @@ const fetchPage = (url) =>
  * swaps `contentUrl` for a stand-in of its own branding. The clip is still public, so the real
  * file is fetched separately; if that comes up empty we return null and let the page fallback
  * read the url out of the page's JSON-LD instead.
+ *
+ * @param {string} clipId
+ * @returns {Promise<{ username: string, title: string, game: string, date: string, url: string, thumbnail: string } | null>}
  */
 async function fromApi(clipId) {
   if (!clipId) return null;
@@ -59,6 +63,9 @@ async function fromApi(clipId) {
  * If every strategy fails we save the page here so you can see what Medal actually sent.
  * Best-effort, and written under DEBUG_DIR (outside the app tree) so a dump of a Medal page
  * can never be served back to a browser or end up baked into the image.
+ *
+ * @param {string} html
+ * @returns {string} the path written, or a description of why it wasn't
  */
 function saveFailedPage(html) {
   const file = path.join(DEBUG_DIR, "last-failed-page.html");
@@ -67,11 +74,16 @@ function saveFailedPage(html) {
     fs.writeFileSync(file, html);
     return file;
   } catch (error) {
-    return `couldn't be saved (${error.message})`;
+    return `couldn't be saved (${error instanceof Error ? error.message : String(error)})`;
   }
 }
 
-/** Look up one clip. Never throws: returns NOT_FOUND on any problem. */
+/**
+ * Look up one clip. Never throws: returns NOT_FOUND on any problem.
+ *
+ * @param {string} link
+ * @returns {Promise<{ username: string, title: string, game: string, date: string, url: string, thumbnail: string, link: string }>}
+ */
 export async function scrapeClip(link) {
   if (!isMedalLink(link)) return NOT_FOUND;
 
@@ -99,7 +111,7 @@ export async function scrapeClip(link) {
     log.error("page was", { describe: describePage(response, html) });
     log.error("saved page dump", { file: saveFailedPage(html) });
   } catch (error) {
-    log.error("could not scrape", { link, error: error.message });
+    log.error("could not scrape", { link, error: error instanceof Error ? error.message : String(error) });
   }
   return NOT_FOUND;
 }

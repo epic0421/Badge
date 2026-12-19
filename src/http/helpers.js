@@ -96,8 +96,15 @@ export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES
 /**
  * The parsed JSON body, or null when it's absent or malformed. `validate` can reject a
  * well-formed but unusable payload (a missing `urls` array, say) the same way.
+ *
+ * @param {import("node:http").IncomingMessage} request
+ * @param {{ maxBytes?: number, validate?: (value: any) => boolean }} [options]
+ * @returns {Promise<any>}
  */
-export async function readJsonBody(request, { maxBytes = DEFAULT_MAX_BODY_BYTES, validate = () => true } = {}) {
+export async function readJsonBody(
+  request,
+  { maxBytes = DEFAULT_MAX_BODY_BYTES, validate = (/** @type {any} */ _value) => true } = {},
+) {
   let text;
   try {
     text = await readRequestBody(request, maxBytes);

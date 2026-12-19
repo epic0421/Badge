@@ -1,3 +1,4 @@
+// @ts-check
 // GET /filename-settings  ->  the stored settings
 // PUT /filename-settings  ->  replace them, and answer with what's now stored
 //
@@ -32,8 +33,11 @@ export const MAX_BODY_BYTES = 4096;
  * Handles `GET /filename-settings`. Always `200`, always a complete object: a page that got nothing
  * back would have to invent defaults of its own, and a default stated in two places is a default that
  * eventually differs.
+ *
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
  */
-export async function handleFilenameSettingsStatus(request, response) {
+export async function handleFilenameSettingsStatus(_request, response) {
   sendJson(response, filenameSettings.get());
 }
 
@@ -44,6 +48,9 @@ export async function handleFilenameSettingsStatus(request, response) {
  * and the stored settings are left exactly as they were — so the page can put its panel back to what
  * the server still holds and say so. On success the reply *is* the stored settings, which is what
  * lets the page adopt the server's answer rather than trusting what it sent.
+ *
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
  */
 export async function handleFilenameSettings(request, response) {
   let body;
