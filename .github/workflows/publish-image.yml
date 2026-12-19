@@ -137,6 +137,14 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Off on purpose. build-push-action attaches a SLSA provenance attestation per platform by
+          # default on the Actions builder, and ghcr.io stores each one as its own package version —
+          # so a multi-arch push lands as five versions (index + two platform manifests + two
+          # attestations) instead of three. The attestations are the only thing here that Badge can't
+          # use: nothing verifies them (the image is pulled by tag, not by a policy that checks
+          # provenance), and they're the bulk of the version count. Re-enable if a consumer ever
+          # starts checking them.
+          provenance: false
           # Reuses layers across runs. The image is Node plus the source, so the win is mostly
           # skipping the base-image pull rather than recompiling anything.
           cache-from: type=gha
