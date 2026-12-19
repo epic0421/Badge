@@ -508,19 +508,51 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    *
    * Only the mark goes. The clip itself is untouched, so its card, its tick and its place in the grid all
    * survive.
+   *
+   * The mark going *first* is what makes the button feel instant, and it's also the thing that has to be
+   * undoable: if the ask never reaches a job, a card left without its mark reads as queued and working
+   * when it is neither, and nothing in the app will ever offer that clip again on its own.
    */
   function askAgainLink(clip) {
     if (!clip || !clip.linkFailed) return;
+    const was = { linkFailed: clip.linkFailed, linkFailedAt: clip.linkFailedAt };
     clip.linkFailed = false;
     clip.linkFailedAt = "";
     render();
     const link = clip.link;
     if (!link) return;
+
+    const restore = (/** @type {string} */ message) => {
+      clip.linkFailed = was.linkFailed;
+      clip.linkFailedAt = was.linkFailedAt;
+      render();
+      setStatus(message);
+    };
+
     // `force` is what makes this more than a local edit: the job decides whether a clip is worth a page by
     // reading the *stored* refusal, so a page that only cleared its own copy would watch the server skip
     // the clip anyway. Joining the fetch that's already running is what stops a re-ask from paying twice
     // for the clips it shares with that fetch.
-    if (addHandle) return addHandle.append([link], { force: true });
+    if (addHandle) {
+      const handle = addHandle;
+      return handle.append([link], { force: true }).then((outcome) => {
+        if (outcome.status === "ok") return outcome;
+        if (outcome.status === "new-job") {
+          // The fetch this page followed ended between the click and the answer, and the server put the
+          // clip in whichever fetch is running now. The clip is safe; the page just has to start watching
+          // the job that actually holds it, or its bar stays dead while the clip resolves out of sight.
+          // The mark stays cleared — the ask worked, only the watching was stale.
+          //
+          // The handle is let go of first, so its poll stops asking about a job that is over. `follow`
+          // replaces the handle but doesn't stop the one it replaces, because everywhere else the old
+          // one has already ended itself; here it may still be polling.
+          if (addHandle === handle) handle.abandon();
+          return follow(watchRunningAdd({ onSnapshot }), { report: "never", reveal: false });
+        }
+        restore(outcome.message || "Couldn't ask Medal for that clip again.");
+        return outcome;
+      });
+    }
     return follow(startAdd([link], { force: true, onSnapshot }), {
       report: "never",
       status: "Asking Medal for that clip again…",

@@ -15,8 +15,8 @@ import { createStore } from "../../public/js/lib/store.js";
 // everything beside it. These pin the rule: a handle says this page asked; only the server's answer
 // says there is something to wait for.
 
-const json = (value) =>
-  new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
 /**
  * A server that answers "nothing is running", and which records the flags as they were published
@@ -117,6 +117,140 @@ test("a resume that finds a real job does lock the page once the server confirms
   } finally {
     release?.();
     globalThis.fetch = previous;
+    emptyPage();
+  }
+});
+
+// ---- "Ask again" on a clip whose link Medal refused ----
+//
+// The button clears the card's refusal before it asks, so that the grid responds at once. That makes
+// it a promise, and a promise the page has to be able to take back: a card left without its mark reads
+// as queued and working when the ask never reached a job, and nothing else in the app will ever offer
+// that clip again on its own.
+
+/** A clip Medal has refused, in the shape the page holds it. */
+const refusedClip = () => ({
+  link: "https://medal.tv/clips/aAAAAAAAAAAAAAAAA",
+  title: "A clip",
+  url: "",
+  linkFailed: true,
+  linkFailedAt: "2026-01-01T00:00:00.000Z",
+});
+
+/**
+ * A flow following a running fetch, so `askAgainLink` takes the join path rather than starting one.
+ *
+ * `post` is what the join request answers with, and `renders` counts the repaints the flow asks for.
+ */
+async function withRunningFetch(post) {
+  const store = createStore({ fetching: false, saving: false, addRunning: false });
+  const previous = globalThis.fetch;
+  const asked = [];
+  const statuses = [];
+  let renders = 0;
+  globalThis.fetch = async (url, options = {}) => {
+    const method = (options.method || "get").toUpperCase();
+    asked.push(method);
+    if (method === "POST") return post();
+    return json({ job: "j1", state: "running", running: true, phase: "reading", events: [], seen: 0 });
+  };
+  const flow = createFetchFlow({
+    store,
+    linksBox: { value: "" },
+    ui: {
+      setStatus: (message) => statuses.push(message),
+      setProgress: () => {},
+      setClipSize: () => {},
+      setClipUrl: () => {},
+      render: () => {
+        renders += 1;
+      },
+      resetPage: () => {},
+    },
+  });
+  emptyPage();
+  // Not awaited: `follow` resolves only when the job ends, and this job never does. The handle is
+  // installed synchronously, so one tick is enough for `askAgainLink` to see a running fetch.
+  void flow.resumeAdd();
+  await new Promise((resolve) => setImmediate(resolve));
+  return {
+    flow,
+    asked,
+    statuses,
+    renderCount: () => renders,
+    restore: () => {
+      // Stop the watch as well as the fetch: the poll runs on real timers, and a
+      // test that leaves one running keeps the process alive after its assertions are done.
+      flow.abortInFlight();
+      globalThis.fetch = previous;
+    },
+  };
+}
+
+test("a refused ask-again puts the card's mark back and says so", async () => {
+  const clip = refusedClip();
+  state.clips = [clip];
+  const h = await withRunningFetch(() => json({ error: "This server is stopping. Try again once it has restarted." }, 503));
+  try {
+    await h.flow.askAgainLink(clip);
+
+    assert.equal(clip.linkFailed, true, "the refusal is back, so the card is honest again");
+    assert.equal(clip.linkFailedAt, "2026-01-01T00:00:00.000Z", "with the time it had, not a fresh one");
+    assert.match(h.statuses.at(-1) ?? "", /stopping/, "and the user is told why nothing happened");
+  } finally {
+    h.restore();
+    emptyPage();
+  }
+});
+
+test("an ask-again that reached no job also puts the mark back", async () => {
+  const clip = refusedClip();
+  state.clips = [clip];
+  const h = await withRunningFetch(() => json({ idle: true, running: false }));
+  try {
+    await h.flow.askAgainLink(clip);
+    assert.equal(clip.linkFailed, true, "an idle answer is not a queued clip");
+    assert.ok(h.statuses.length, "and it is reported rather than silent");
+  } finally {
+    h.restore();
+    emptyPage();
+  }
+});
+
+test("a successful ask-again leaves the mark cleared", async () => {
+  const clip = refusedClip();
+  state.clips = [clip];
+  const h = await withRunningFetch(() =>
+    json({ job: "j1", state: "running", running: true, phase: "reading", events: [], seen: 0 }),
+  );
+  try {
+    const outcome = await h.flow.askAgainLink(clip);
+    assert.equal(outcome?.status, "ok");
+    assert.equal(clip.linkFailed, false, "the clip is genuinely being asked about again");
+    assert.equal(clip.linkFailedAt, "");
+  } finally {
+    h.restore();
+    emptyPage();
+  }
+});
+
+test("an ask-again that landed in a new fetch re-attaches and keeps the mark cleared", async () => {
+  const clip = refusedClip();
+  state.clips = [clip];
+  // The watched job answers the GET, then the join says the clips went into a *different* job — the
+  // watched one finished in the gap. The clip is safe; the page's watch is what's stale.
+  const h = await withRunningFetch(() =>
+    json({ job: "j2", state: "running", running: true, phase: "reading", events: [], seen: 0 }),
+  );
+  try {
+    // Not awaited either, for the same reason: re-attaching follows a job that is still running.
+    void h.flow.askAgainLink(clip);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(clip.linkFailed, false, "the ask worked, so the card must not look refused again");
+    assert.deepEqual(h.asked, ["GET", "POST", "GET"], "and the page asked after the new fetch");
+  } finally {
+    h.restore();
     emptyPage();
   }
 });
