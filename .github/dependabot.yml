@@ -1,0 +1,39 @@
+# Dependabot. Two ecosystems, and neither of them is the app: Badge ships no runtime dependencies at
+# all, so there is nothing here that can change what the image contains.
+#
+#   `github-actions` — the pinned `uses:` SHAs in publish-image.yml. This is the one that matters most:
+#     a pinned action is only as trustworthy as the commit it points at, and Dependabot is what tells
+#     us when upstream has moved. Each PR changes the SHA and the `# v1.2.3` comment beside it together,
+#     which is why the comments carry the version in the first place.
+#
+#   `npm` — the three devDependencies (TypeScript, @types/node and knip). They are installed by CI and
+#     by an editor, never by the image, and `npm ci` reads the committed lockfile, so a bump here is a
+#     review of a tool version rather than of a shipped artefact.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR rather than eight, because a workflow's actions are versioned as a set and reviewed as
+      # one — and a PR that bumps a single action to a newer major is still its own PR, since grouping
+      # never merges major-version bumps.
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # typescript and @types/node are checked against each other, so they should land together.
+      tooling:
+        patterns:
+          - "typescript"
+          - "@types/node"
