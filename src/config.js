@@ -6,6 +6,21 @@ import { fileURLToPath } from "node:url";
 
 const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/**
+ * A setting the operator can fix by editing one line.
+ *
+ * The name is the contract: the launcher in `server.js` prints these as one `config error: …` line and
+ * exits, and it identifies them by `error.name` rather than `instanceof` because it can't import this
+ * module to get the class — importing it is exactly what throws. A plain `Error` here would be treated
+ * as an unexpected failure and dumped with a stack.
+ */
+export class ConfigError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
 /** Directories the static handler may serve from, in lookup order. */
 export const PUBLIC_DIR = path.join(APP_ROOT, "public");
 export const SHARED_DIR = path.join(APP_ROOT, "shared");
@@ -35,7 +50,9 @@ function readSetting(name, fallback) {
     // Thrown rather than logged-and-continued: a server that starts with a blank PORT looks healthy
     // from outside and fails every request, which is much slower to diagnose from `docker logs` than
     // a process that exits immediately and says why.
-    throw new Error(`${name} is set but empty. Remove the line to use the default, or give it a value.`);
+    throw new ConfigError(
+      `${name} is set but empty. Remove the line to use the default, or give it a value.`,
+    );
   }
   return value === "" ? fallback : value;
 }
@@ -51,9 +68,8 @@ function numberFromEnv(name, fallback) {
  *
  * These are the settings where a wrong value can't be quietly defaulted, because the value the
  * operator wrote is the thing they meant: a fractional `CDN_CONNECTIONS` of 2.5 asks for two and a
- * half sockets, and a `PORT` of 70000 is refused by `server.listen` with a raw
- * `ERR_SOCKET_BAD_PORT` stack — which, since `listen` reports asynchronously, lands before the
- * process handlers are installed and so with no timestamp and no explanation.
+ * half sockets, and a `PORT` of 70000 is refused by `server.listen` with a raw `ERR_SOCKET_BAD_PORT`
+ * stack that names no setting and no line to fix.
  *
  * Refusing rather than clamping is deliberate: `PORT=80800` silently becoming 65535 publishes the
  * app on a port nobody asked for, which is worse to diagnose than a process that exits and names the
@@ -63,7 +79,7 @@ function intFromEnv(name, fallback, { min, max }) {
   const raw = readSetting(name, fallback);
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name} must be a whole number between ${min} and ${max} (got "${raw}").`);
+    throw new ConfigError(`${name} must be a whole number between ${min} and ${max} (got "${raw}").`);
   }
   return value;
 }
@@ -97,7 +113,7 @@ export const HOST = readSetting("HOST", "127.0.0.1");
  * Hostnames accepted in the `Host` header, comma-separated.
  *
  * `localhost` is the default rather than nothing: it's already always accepted regardless of this
- * list (see `hostIsAllowed` in server.js), so the default adds no exposure while making the
+ * list (see `hostIsAllowed` in src/server.js), so the default adds no exposure while making the
  * setting's shape obvious in `.env`. Add the real names you use — a reverse proxy forwards the
  * browser's `Host` untouched, so an unlisted name is refused as `bad host`.
  */
