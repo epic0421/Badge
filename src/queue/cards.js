@@ -47,6 +47,36 @@ export function text(value, max) {
 }
 
 /**
+ * What `sanitizeCard` produces, and what the queue holds. Declared as a typedef rather than left to
+ * inference because the store keeps these in two typed lists, and an inferred anonymous shape can't
+ * be named there.
+ *
+ * `doneId` is the one field the sanitiser never writes: the store mints it when a clip moves to the
+ * done list, so a record row is addressable on its own.
+ *
+ * @typedef {{
+ *   title: string,
+ *   game: string,
+ *   username: string,
+ *   thumbnail: string,
+ *   link: string,
+ *   url: string,
+ *   date: string | number | null,
+ *   size: number,
+ *   selected: boolean,
+ *   probed: boolean,
+ *   linkFailed: boolean,
+ *   linkFailedAt: string,
+ *   savedAs: string,
+ *   savedAt: string,
+ *   failed: boolean,
+ *   failedAt: string,
+ *   failedMessage: string,
+ *   doneId?: string,
+ * }} Card
+ */
+
+/**
  * One card, sanitised: the fields a page is allowed to store, each inside its cap, plus the three
  * booleans that describe the clip's *state* rather than its content.
  *
@@ -55,6 +85,7 @@ export function text(value, max) {
  * nothing when clicked.
  *
  * @param {unknown} raw
+ * @returns {Card | null}
  */
 export function sanitizeCard(raw) {
   if (!raw || typeof raw !== "object") return null;

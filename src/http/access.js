@@ -108,14 +108,26 @@ function contentIsJson(header) {
 }
 
 /**
+ * `{ ok: true }`, or the refusal with the status and the sentence to answer with.
+ *
+ * Written as a typedef rather than left to inference: without it both branches read back as
+ * `{ ok: boolean }`, so a caller testing `!access.ok` gets no narrowing and reaches for `status`
+ * on a shape that doesn't have one.
+ *
+ * @typedef {{ ok: true } | { ok: false, status: number, message: string, reason: string }} AccessVerdict
+ */
+
+/**
  * Decides one request. Returns `{ ok: true }`, or `{ ok: false, status, message, reason }` with
  * wording short enough to show the user directly — the page puts a non-OK body straight in its
  * status line.
  *
  * `request.headers.host` is expected to have passed the Host allow-list already; this function
  * only ever compares against it, never decides whether it is acceptable.
+ *
+ * @param {import("node:http").IncomingMessage} request
+ * @returns {AccessVerdict}
  */
-/** @param {import("node:http").IncomingMessage} request */
 export function checkAccess(request) {
   if (!UNSAFE_METHODS.has(request.method ?? "")) return { ok: true };
 

@@ -1,3 +1,4 @@
+// @ts-check
 // Turning one clip into a file in the output folder.
 //
 // This is the half of a save that has nothing to do with jobs: pick a safe name, make the batch's
@@ -16,7 +17,6 @@
 //   path this file returns is a single component with separators and control characters stripped,
 //   bounded in *bytes* rather than characters.
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { OUTPUT_DIR, TIMEZONE } from "../config.js";
@@ -39,11 +39,15 @@ import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
  * rename with ENAMETOOLONG, after the clip has been downloaded in full. `buildFilename` already trims
  * to the same number, so this is the backstop that keeps the promise whatever the stem's provenance.
  */
+/**
+ * @param {unknown} name
+ * @param {Set<string>} used
+ */
 export function uniqueFileName(name, used) {
-  let base = String(name ?? "")
-    .replace(/\\/g, "/")
-    .split("/")
-    .pop()
+  // The `?? ""` is parenthesised, not left in the chain: `??` binds looser than a method call, so
+  // `.pop() ?? "".replace(…)` would put the rest of the chain on the *right* of the `??` and leave a
+  // real name unsanitised. `pop()` on a non-empty array can't be undefined, but the type says it can.
+  let base = (String(name ?? "").replace(/\\/g, "/").split("/").pop() ?? "")
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
     .replace(/^\.+/, "")
     .trim()
@@ -75,6 +79,7 @@ const MAX_DIR_SUFFIX = 100;
  *
  * Rejects when the folder can't be made, which the caller turns into a failed batch.
  */
+/** @param {string | null} timeZone */
 export async function batchOutputDir(timeZone) {
   const stamp = fetchStamp(new Date(), timeZone);
   // The suffix is a tie-breaker for one second, not a way of routing around a broken OUTPUT_DIR, so
@@ -96,7 +101,7 @@ export async function batchOutputDir(timeZone) {
       // `EEXIST` here mean exactly one thing — a batch already claimed this second.
       await fs.promises.mkdir(dir);
       return dir;
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error.code === "EEXIST") continue;
       // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
       // There is deliberately no fallback that saves into OUTPUT_DIR itself: the same permissions
@@ -123,7 +128,7 @@ function ensureOutputRoot() {
   outputRoot ??= (async () => {
     try {
       await fs.promises.mkdir(OUTPUT_DIR, { recursive: true });
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error.code !== "EEXIST") throw error;
     }
     const stats = await fs.promises.stat(OUTPUT_DIR);
@@ -145,6 +150,10 @@ function ensureOutputRoot() {
  * didn't send one (see `readTimeZone` in ../routes/download.js). The fields are read through
  * `Intl` in that zone, so the stamp is that zone's wall clock whatever `process.env.TZ` happens to
  * be.
+ */
+/**
+ * @param {Date} date
+ * @param {string | null} timeZone
  */
 function fetchStamp(date, timeZone) {
   const p = zonedParts(date, resolveTimeZone(timeZone, TIMEZONE));
@@ -172,6 +181,7 @@ function fetchStamp(date, timeZone) {
  * Returns an empty Map when the batch shouldn't be split, which is what lets the caller treat "no
  * subfolder" and "one flat folder" as the same case.
  */
+/** @param {any[]} clips */
 export function profileDirs(clips) {
   const uploaders = new Set();
   for (const clip of clips) {
@@ -182,6 +192,7 @@ export function profileDirs(clips) {
   if (uploaders.size <= 1) return new Map();
 
   const used = new Set();
+  /** @type {Map<string, string>} */
   const nameFor = new Map();
   for (const uploader of uploaders) {
     // Room for the `_n` suffix below, so a name that only just fits can't be pushed over the limit by
@@ -193,10 +204,12 @@ export function profileDirs(clips) {
     nameFor.set(uploader, name);
   }
 
+  /** @type {Map<number, string>} */
   const dirs = new Map();
   for (const [index, clip] of clips.entries()) {
     const uploader = String(clip.username ?? "").trim();
-    if (uploader) dirs.set(index, nameFor.get(uploader));
+    const name = uploader ? nameFor.get(uploader) : undefined;
+    if (name) dirs.set(index, name);
   }
   return dirs;
 }
@@ -218,6 +231,19 @@ export function profileDirs(clips) {
  * left behind by a killed process can be traced to the clip it came from — and `context` is whatever
  * fields the caller wants on the lines this writes.
  */
+/**
+ * @param {any} clip
+ * @param {{
+ *   fileName: string,
+ *   dir: string,
+ *   index: number,
+ *   signal?: AbortSignal,
+ *   onProgress?: (bytes: number, total: number | null) => void,
+ *   log?: { info: (message: string, fields?: Record<string, unknown>) => void },
+ *   context?: Record<string, unknown>,
+ * }} options
+ * @returns {Promise<number>}
+ */
 export async function saveClip(clip, { fileName, dir, index, signal, onProgress, log, context = {} }) {
   const finalPath = path.join(dir, fileName);
   const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
@@ -235,7 +261,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
     let bytes;
     try {
       bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, onProgress);
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (signal?.aborted) throw error;
       // The retry wants a *different* url, which is why `recoverUrl` bypasses the cache: handing
       // back the one that just failed would re-run the same request and get the same answer.
@@ -256,6 +282,11 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
  * Moves the finished download into place and gives it the clip's own date, so the file on disk
  * carries the moment the clip was recorded rather than the moment it was downloaded.
  */
+/**
+ * @param {string} tmpPath
+ * @param {string} finalPath
+ * @param {unknown} dateValue
+ */
 async function finishFile(tmpPath, finalPath, dateValue) {
   await fs.promises.rename(tmpPath, finalPath);
   const date = toValidDate(dateValue);
@@ -263,9 +294,10 @@ async function finishFile(tmpPath, finalPath, dateValue) {
   if (date) await fs.promises.utimes(finalPath, date, date).catch(() => {});
 }
 
+/** @param {unknown} value */
 function toValidDate(value) {
   if (value == null) return null;
-  const date = value instanceof Date ? value : new Date(value);
+  const date = value instanceof Date ? value : new Date(/** @type {string | number} */ (value));
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -274,6 +306,7 @@ function toValidDate(value) {
  * from the one we tried and is still an allowed host. Returns null if the clip id is unknown, the
  * lookup itself fails, or the URL is unchanged — in which case the original error stands.
  */
+/** @param {any} clip */
 async function recoverUrl(clip) {
   const clipId = clip.link ? clipIdFrom(clip.link) : "";
   if (!clipId) return null;

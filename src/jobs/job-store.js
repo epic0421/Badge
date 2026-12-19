@@ -38,11 +38,16 @@ const MAX_FINISHED_JOBS = 20;
  * because the two jobs spell their states differently — a scrape is "running"/"finished"/"cancelled",
  * a batch is "running"/"done"/"cancelled" — and neither is worth renaming to suit this file.
  *
- * @param {{ isRunning: (job: Job) => boolean }} options
+ * The store is generic over the payload each job module hangs off the base shape, so a module that
+ * declares its own job type gets it back out of `running()` and `find()` instead of the base `Job`
+ * and a cast at every read.
+ *
+ * @template {Job} J
+ * @param {{ isRunning: (job: J) => boolean }} options
  */
 export function createJobStore({ isRunning }) {
   /** id -> job, running and finished alike. */
-  /** @type {Map<string, Job>} */
+  /** @type {Map<string, J>} */
   const jobs = new Map();
 
   /** How many jobs are still working. */
@@ -69,7 +74,7 @@ export function createJobStore({ isRunning }) {
   }
 
   /** Registers a job and trims anything that has aged out. */
-  /** @param {Job} job */
+  /** @param {J} job */
   function add(job) {
     jobs.set(job.id, job);
     sweep();
@@ -91,10 +96,16 @@ export function createJobStore({ isRunning }) {
     for (const job of finished.slice(MAX_FINISHED_JOBS)) jobs.delete(job.id);
   }
 
-  /** A job object with the fields this store relies on. Callers add their own alongside. */
-  /** @param {string} id */
+  /**
+   * A job object with the fields this store relies on. Callers add their own alongside, which is
+   * why the result is claimed as `J` here: the payload is filled in by the caller before the job is
+   * ever registered or read, so no caller ever sees the bare three fields.
+   *
+   * @param {string} id
+   * @returns {J}
+   */
   function createJob(id) {
-    return { id, createdAt: Date.now(), finishedAt: null };
+    return /** @type {J} */ ({ id, createdAt: Date.now(), finishedAt: null });
   }
 
   return {

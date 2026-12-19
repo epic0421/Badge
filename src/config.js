@@ -1,3 +1,4 @@
+// @ts-check
 // Shared constants and environment configuration for the server.
 
 import os from "node:os";
@@ -15,6 +16,7 @@ const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
  * as an unexpected failure and dumped with a stack.
  */
 export class ConfigError extends Error {
+  /** @param {string} message */
   constructor(message) {
     super(message);
     this.name = "ConfigError";
@@ -41,7 +43,14 @@ export const SHARED_DIR = path.join(APP_ROOT, "shared");
  */
 const REQUIRED_WHEN_SET = new Set(["PORT", "HOST", "ALLOWED_HOSTS", "TZ"]);
 
-/** Reads an env var, refusing a present-but-blank value for the settings that must carry one. */
+/**
+ * Reads an env var, refusing a present-but-blank value for the settings that must carry one.
+ *
+ * @template T
+ * @param {string} name
+ * @param {T} fallback
+ * @returns {string | T}
+ */
 function readSetting(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
@@ -54,7 +63,12 @@ function readSetting(name, fallback) {
   return value === "" ? fallback : value;
 }
 
-/** Number from an env var, falling back when it's unset, blank or not a usable number. */
+/**
+ * Number from an env var, falling back when it's unset, blank or not a usable number.
+ *
+ * @param {string} name
+ * @param {number} fallback
+ */
 function numberFromEnv(name, fallback) {
   const value = Number(readSetting(name, fallback));
   return Number.isFinite(value) && value > 0 ? value : fallback;
@@ -71,6 +85,10 @@ function numberFromEnv(name, fallback) {
  * Refusing rather than clamping is deliberate: `PORT=80800` silently becoming 65535 publishes the
  * app on a port nobody asked for, which is worse to diagnose than a process that exits and names the
  * line to fix.
+ *
+ * @param {string} name
+ * @param {number} fallback
+ * @param {{ min: number, max: number }} bounds
  */
 function intFromEnv(name, fallback, { min, max }) {
   const raw = readSetting(name, fallback);
@@ -208,6 +226,9 @@ export const RATE_LIMIT_BURST = numberFromEnv("RATE_LIMIT_BURST", 200);
  *
  * `numberFromEnv` refuses zero (every other number in this file is a timeout or a pool size, where 0
  * would be a bug), so this is the one place a deliberate zero is a real answer.
+ *
+ * @param {string} name
+ * @param {number} fallback
  */
 function rateLimitFromEnv(name, fallback) {
   const raw = process.env[name];

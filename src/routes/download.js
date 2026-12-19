@@ -1,3 +1,4 @@
+// @ts-check
 // POST /download  [ "https://medal.tv/clips/…", ... ]  ->  202 with the job's id.
 // GET  /download[?job=…]                                 ->  one JSON snapshot of the batch.
 // DELETE /download?job=…                                  ->  stop a save the page can no longer reach.
@@ -38,6 +39,7 @@ import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jo
 // body this big is refused before anything is resolved. Exported so a test can cross the cap by one
 // byte rather than guessing where it is.
 export const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
+
 // Wording for the shared job-id resolver; the add route uses the same shape.
 const JOB_PARAM = {
   find: findJob,
@@ -58,6 +60,10 @@ const JOB_PARAM = {
  * follows it with `GET /download` — the same reply a page that came back to the batch gets, so the
  * one that started it and one that finds it later are drawn the same way. If a batch is already
  * running, the caller is refused rather than handed a second job.
+ */
+/**
+ * @param {import("node:http").IncomingMessage} request
+ * @param {import("node:http").ServerResponse} response
  */
 export async function handleDownload(request, response) {
   let links;
@@ -113,12 +119,12 @@ export async function handleDownload(request, response) {
     if (card.url && !isAllowedVideoUrl(card.url)) card.url = "";
   }
 
-  const { ok, job, reason } = startJob(cards, readTimeZone(request));
-  if (!ok) {
+  const started = startJob(cards, readTimeZone(request));
+  if (!started.ok) {
     // A batch is already in flight, or this server is on its way out. Both are refusals, but a page
     // that shows "a download is already running" during a shutdown sends the user waiting for a
     // batch that was cancelled a moment ago.
-    if (reason === "stopping") {
+    if (started.reason === "stopping") {
       sendError(response, 503, STOPPING_MESSAGE);
       return;
     }
@@ -129,7 +135,7 @@ export async function handleDownload(request, response) {
   // 202 rather than 200 because the work is only queued at this point — nothing has been fetched. The
   // body is the job's own snapshot, in the shape `GET /download` answers with, so the page doesn't
   // have to make a second request before it can show a progress bar.
-  sendJson(response, snapshotPayload(job), 202);
+  sendJson(response, snapshotPayload(started.job), 202);
 }
 
 /**
@@ -138,7 +144,12 @@ export async function handleDownload(request, response) {
  * without, it's whichever batch is running right now. Either way the reply is the same snapshot
  * `POST /download` gave, so a page can redraw a save it never saw begin.
  */
-export async function handleDownloadStatus(request, response, url) {
+/**
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
+ * @param {URL} url
+ */
+export async function handleDownloadStatus(_request, response, url) {
   const job = resolveJobParam(url, response, JOB_PARAM);
   if (!job) return;
 
@@ -161,7 +172,12 @@ export async function handleDownloadStatus(request, response, url) {
  * stopped with 12 clips saved and 1 failed has to be reported accurately, and the page may not be
  * attached any more to hear it from the stream.
  */
-export async function handleDownloadCancel(request, response, url) {
+/**
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
+ * @param {URL} url
+ */
+export async function handleDownloadCancel(_request, response, url) {
   // Unlike `GET /download`, a cancel must name the batch: falling back to "whichever is running"
   // would let a stale page stop a save that a different tab started a moment ago.
   const job = resolveJobParam(url, response, { ...JOB_PARAM, requireId: true });
@@ -187,6 +203,7 @@ export async function handleDownloadCancel(request, response, url) {
  *   - no header at all — null, meaning "the server's own zone", which is what a scripted client that
  *     has no opinion about zones gets.
  */
+/** @param {import("node:http").IncomingMessage} request */
 function readTimeZone(request) {
   const raw = request.headers?.["x-badge-tz"];
   const value = Array.isArray(raw) ? raw[0] : raw;
@@ -208,6 +225,7 @@ function readTimeZone(request) {
  * gets the sentence about the JSON, and only a body that *is* JSON and holds nothing gets the one
  * about there being nothing selected.
  */
+/** @param {import("node:http").IncomingMessage} request */
 async function readLinkPayload(request) {
   let text;
   try {

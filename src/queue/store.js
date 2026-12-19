@@ -1,3 +1,4 @@
+// @ts-check
 // The queue store: the download queue, held on the server, one per instance.
 //
 // Holding the queue here rather than in the page makes the page a renderer of server state:
@@ -42,6 +43,8 @@ import { insertAt, reorderSlots as reorderIn } from "../../shared/grid-insert.js
 import { MAX_CARDS } from "../../shared/queue-limit.js";
 import { sanitizeCard } from "./cards.js";
 
+/** @typedef {import("./cards.js").Card} Card */
+
 // The cap lives in shared/ so the page that explains a dropped tail can quote the same number the
 // server enforces. Re-exported here for importers that already read it off the store.
 export { MAX_CARDS };
@@ -51,6 +54,7 @@ export { MAX_CARDS };
  */
 export function createQueueStore() {
   /** The queue: the clips waiting to be downloaded, in the order they sit. */
+  /** @type {Card[]} */
   let queue = [];
 
   /**
@@ -60,6 +64,7 @@ export function createQueueStore() {
    * clears the record (`clearDone`). It's what makes re-fetching a profile cheap: a clip that's
    * already been written is known, so it isn't queued a second time.
    */
+  /** @type {Card[]} */
   let done = [];
 
   /** The queue, or [] when nothing is waiting. */
@@ -81,7 +86,9 @@ export function createQueueStore() {
    * the same reason `markSaved` matches on the id. The path fallback is there for the odd link that
    * carries no clip id at all, which still has to dedup against itself.
    */
+  /** @param {Card[]} cards */
   function byClipKey(cards) {
+    /** @type {Map<string, Card>} */
     const found = new Map();
     for (const card of cards) {
       const key = clipKey(card.link);
@@ -129,14 +136,20 @@ export function createQueueStore() {
    * user about — a queue that quietly stops growing looks like the app is losing clips at random — and
    * `inserted` is for the server's own callers, which have to echo back what they stored.
    */
+  /**
+   * @param {unknown} incoming
+   * @param {{ at?: "start" | "end", after?: string }} [options]
+   */
   function addClips(incoming, { at = "end", after = "" } = {}) {
     const known = byClipKey(queue);
     // The record's newest card per clip, for seeding a re-asked clip's fresh card.
+    /** @type {Map<string, Card>} */
     const recorded = new Map();
     for (const card of done) {
       const key = clipKey(card.link);
       if (key) recorded.set(key, card);
     }
+    /** @type {Card[]} */
     const fresh = [];
     for (const raw of Array.isArray(incoming) ? incoming : []) {
       const clean = sanitizeCard(raw);
@@ -166,6 +179,7 @@ export function createQueueStore() {
     // total the server never agreed to hold. A re-asked clip is a *new* card beside the record's row,
     // so it needs a slot of its own.
     let slots = Math.max(0, MAX_CARDS - queue.length - done.length);
+    /** @type {Card[]} */
     const kept = [];
     for (const card of fresh) {
       if (slots > 0) {
@@ -178,7 +192,7 @@ export function createQueueStore() {
 
     // The same rule the page applies to its own copy of the queue, so a paste that arrives in runs
     // lands in the same order in both places. See shared/grid-insert.js.
-    queue = insertAt(queue, (card) => clipKey(card.link), kept, { at, after: clipKey(after) });
+    queue = insertAt(queue, (/** @type {Card} */ card) => clipKey(card.link), kept, { at, after: clipKey(after) });
     return { cards: queue, added: kept.length, dropped, inserted: kept };
   }
 
@@ -201,8 +215,12 @@ export function createQueueStore() {
    *
    * Returns how many cards actually moved, so a caller can tell a real reorder from a no-op.
    */
+  /**
+   * @param {string[]} keys
+   * @param {string[]} orderedKeys
+   */
   function reorderSlots(keys, orderedKeys) {
-    const { list, moved } = reorderIn(queue, (card) => clipKey(card.link), keys, orderedKeys);
+    const { list, moved } = reorderIn(queue, (/** @type {Card} */ card) => clipKey(card.link), keys, orderedKeys);
     if (moved) queue = list;
     return moved;
   }
@@ -226,14 +244,18 @@ export function createQueueStore() {
    *
    * A link or id that isn't in its list is ignored — it may already have gone, from this tab or another.
    */
+  /**
+   * @param {unknown} links
+   * @param {unknown} [doneIds]
+   */
   function removeClips(links, doneIds = []) {
-    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipKey(link)).filter(Boolean));
-    const rows = new Set((Array.isArray(doneIds) ? doneIds : []).filter((id) => typeof id === "string" && id));
+    const wanted = new Set((Array.isArray(links) ? links : []).map((/** @type {string} */ link) => clipKey(link)).filter(Boolean));
+    const rows = new Set(/** @type {string[]} */ ((Array.isArray(doneIds) ? doneIds : []).filter((id) => typeof id === "string" && id)));
     if (!wanted.size && !rows.size) return { cards: queue, removed: 0 };
 
     const before = queue.length + done.length;
     if (wanted.size) queue = queue.filter((card) => !wanted.has(clipKey(card.link)));
-    if (rows.size) done = done.filter((card) => !rows.has(card.doneId));
+    if (rows.size) done = done.filter((card) => !card.doneId || !rows.has(card.doneId));
     return { cards: queue, removed: before - queue.length - done.length };
   }
 
@@ -249,14 +271,16 @@ export function createQueueStore() {
    * `updates` is `[{ link, selected }]`; a link that isn't in the queue is ignored rather than added,
    * because selection is a property of a clip that's already there.
    */
+  /** @param {unknown} updates */
   function setSelection(updates) {
+    /** @type {Map<string, Card>} */
     const byKey = new Map();
     for (const card of queue) {
       const key = clipKey(card.link);
       if (key && !byKey.has(key)) byKey.set(key, card);
     }
     let changed = 0;
-    for (const update of Array.isArray(updates) ? updates : []) {
+    for (const update of /** @type {{ link?: unknown, selected?: unknown }[]} */ (Array.isArray(updates) ? updates : [])) {
       const card = update?.link ? byKey.get(clipKey(update.link)) : null;
       if (!card) continue;
       const value = update.selected !== false;
@@ -281,13 +305,16 @@ export function createQueueStore() {
    * not a thing worth writing; `probed` true with size 0 means "asked, and there's no answer", and that
    * is worth writing because it's what stops the summary's "still counting" sign coming back.
    */
+  /** @param {unknown} updates */
   function stampSizes(updates) {
     const byKey = byClipKey([...queue, ...done]);
     let stamped = 0;
-    for (const update of Array.isArray(updates) ? updates : []) {
+    // `size` is declared as a number only so the guard below reads; the guard is what actually decides.
+    for (const update of /** @type {{ link?: unknown, size?: number, probed?: unknown }[]} */ (Array.isArray(updates) ? updates : [])) {
       const card = update?.link ? byKey.get(clipKey(update.link)) : null;
       if (!card) continue;
-      const size = Number.isFinite(update.size) && update.size > 0 ? Math.floor(update.size) : 0;
+      const claimed = Number(update.size);
+      const size = Number.isFinite(claimed) && claimed > 0 ? Math.floor(claimed) : 0;
       const probed = update.probed === true;
       if (!probed && !size) continue;
       if (card.size === size && card.probed === probed) continue;
@@ -311,6 +338,11 @@ export function createQueueStore() {
    * back.
    *
    * Returns the moved card, or null when nothing moved, so a caller can tell a hit from a miss.
+   */
+  /**
+   * @param {string} link
+   * @param {string} savedAs
+   * @param {string} savedAt
    */
   function markSaved(link, savedAs, savedAt) {
     const id = clipIdFrom(link);
@@ -347,6 +379,11 @@ export function createQueueStore() {
    *
    * Returns the number of cards marked, so a caller can tell a hit from a miss.
    */
+  /**
+   * @param {string} link
+   * @param {string} message
+   * @param {string} when
+   */
   function markFailed(link, message, when) {
     const id = clipIdFrom(link);
     if (!id) return 0;
@@ -363,6 +400,7 @@ export function createQueueStore() {
   }
 
   /** Forgets a card's failure mark. A card that just saved clears its own; nothing else does. */
+  /** @param {Card} card */
   function clearFailure(card) {
     if (!card.failed && !card.failedAt && !card.failedMessage) return false;
     card.failed = false;
@@ -385,6 +423,10 @@ export function createQueueStore() {
    * unsavable while the user looks at it.
    *
    * Returns the number of cards stamped, so a caller can tell a hit from a miss.
+   */
+  /**
+   * @param {string} link
+   * @param {string} url
    */
   function stampUrl(link, url) {
     const id = clipIdFrom(link);
@@ -409,6 +451,10 @@ export function createQueueStore() {
    * worth remembering — but it isn't always permanent, so remembering it *without* its age would turn
    * a temporary "no" into a permanent one. The walk and the page both read the pair back through
    * `linkIsChasable` in shared/link-retry.js, which is what decides whether a clip is owed a page yet.
+   */
+  /**
+   * @param {string} link
+   * @param {string} when
    */
   function stampLinkFailed(link, when) {
     const id = clipIdFrom(link);
@@ -438,8 +484,9 @@ export function createQueueStore() {
    * A card that has a url is left alone: clearing a mark beside a real url would be writing a fact
    * that isn't true.
    */
+  /** @param {unknown} links */
   function clearLinkFailed(links) {
-    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    const wanted = new Set((Array.isArray(links) ? links : []).map((/** @type {string} */ link) => clipIdFrom(link)).filter(Boolean));
     if (!wanted.size) return 0;
 
     let cleared = 0;
@@ -468,10 +515,12 @@ export function createQueueStore() {
    * Copies, never the cards: a caller that kept a live reference could write through it and bypass
    * everything else in this file that owns the two lists.
    */
+  /** @param {string[] | null} [links] */
   function sizeTargets(links = null) {
-    const wanted = links === null ? null : new Set((Array.isArray(links) ? links : []).map((link) => clipKey(link)).filter(Boolean));
-    if (links !== null && !wanted.size) return [];
+    const wanted = links === null ? null : new Set(links.map((/** @type {string} */ link) => clipKey(link)).filter(Boolean));
+    if (wanted && !wanted.size) return [];
 
+    /** @type {{ link: string, url: string }[]} */
     const found = [];
     for (const card of [...queue, ...done]) {
       if (!card.url || card.probed) continue;
@@ -489,8 +538,10 @@ export function createQueueStore() {
    * rather than from the caller's own list is what makes the rule hold for a tab that has never seen
    * the clip — a second tab, or this one after a reload.
    */
+  /** @param {unknown} links */
   function linkStateById(links) {
-    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    const wanted = new Set((Array.isArray(links) ? links : []).map((/** @type {string} */ link) => clipIdFrom(link)).filter(Boolean));
+    /** @type {Map<string, { url: string, linkFailed: boolean, linkFailedAt: string, size: number, probed: boolean }>} */
     const found = new Map();
     if (!wanted.size) return found;
     for (const card of [...queue, ...done]) {
@@ -519,7 +570,9 @@ export function createQueueStore() {
    * another clip page, and shouldn't have to.
    */
   function outstandingTargets() {
+    /** @type {{ link: string, linkFailed: boolean, linkFailedAt: string }[]} */
     const urls = [];
+    /** @type {{ link: string, url: string }[]} */
     const sizes = [];
     for (const card of queue) {
       if (card.url) {
@@ -538,8 +591,10 @@ export function createQueueStore() {
    * and is called once a batch; this is for a caller that means to *use* the card — the download job,
    * which needs the url and the metadata of a clip it's about to write.
    */
+  /** @param {unknown} links */
   function cardsById(links) {
-    const wanted = new Set((Array.isArray(links) ? links : []).map((link) => clipIdFrom(link)).filter(Boolean));
+    const wanted = new Set((Array.isArray(links) ? links : []).map((/** @type {string} */ link) => clipIdFrom(link)).filter(Boolean));
+    /** @type {Map<string, Card>} */
     const found = new Map();
     if (!wanted.size) return found;
     for (const card of [...queue, ...done]) {
@@ -570,11 +625,13 @@ export function createQueueStore() {
    * The queue's copy wins over the record's for a clip in both: a clip asked for again after saving
    * has a fresh card in the queue, and that's the one being downloaded.
    */
+  /** @param {unknown} links */
   function downloadCards(links) {
-    const asked = Array.isArray(links) ? links : [];
+    const asked = /** @type {unknown[]} */ (Array.isArray(links) ? links : []);
     if (!asked.length) return { cards: [], missing: [] };
 
     const wantKeys = new Set(asked.map((link) => (typeof link === "string" ? clipKey(link) : "")).filter(Boolean));
+    /** @type {Map<string, Card>} */
     const found = new Map();
     // done first, then queue, so a clip's fresh queue card overwrites its record row for a clip in both.
     for (const card of [...done, ...queue]) {
@@ -582,7 +639,9 @@ export function createQueueStore() {
       if (key && wantKeys.has(key)) found.set(key, card);
     }
 
+    /** @type {Card[]} */
     const cards = [];
+    /** @type {unknown[]} */
     const missing = [];
     for (const link of asked) {
       const card = typeof link === "string" ? found.get(clipKey(link)) : undefined;
