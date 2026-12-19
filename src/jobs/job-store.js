@@ -1,3 +1,4 @@
+// @ts-check
 // The bookkeeping both long-running jobs share: a registry of jobs and the rules for forgetting
 // finished ones.
 //
@@ -19,14 +20,29 @@ const FINISHED_JOB_TTL_MS = 60 * 60_000;
 const MAX_FINISHED_JOBS = 20;
 
 /**
+ * A job as far as the registry is concerned: an id, the two timestamps the sweep needs, and the
+ * handle the shutdown gate awaits. Each job module hangs its own payload off the same object, and
+ * assigns `settled` after registering, which is why it's optional here.
+ *
+ * @typedef {object} Job
+ * @property {string} id
+ * @property {number} createdAt
+ * @property {number | null} finishedAt
+ * @property {Promise<void>} [settled]
+ */
+
+/**
  * Creates one job registry.
  *
  * `isRunning` decides what the store counts as still-working. It's passed in rather than fixed
  * because the two jobs spell their states differently — a scrape is "running"/"finished"/"cancelled",
  * a batch is "running"/"done"/"cancelled" — and neither is worth renaming to suit this file.
+ *
+ * @param {{ isRunning: (job: Job) => boolean }} options
  */
 export function createJobStore({ isRunning }) {
   /** id -> job, running and finished alike. */
+  /** @type {Map<string, Job>} */
   const jobs = new Map();
 
   /** How many jobs are still working. */
@@ -42,6 +58,7 @@ export function createJobStore({ isRunning }) {
     return null;
   }
 
+  /** @param {string} id */
   function find(id) {
     return jobs.get(id) ?? null;
   }
@@ -52,6 +69,7 @@ export function createJobStore({ isRunning }) {
   }
 
   /** Registers a job and trims anything that has aged out. */
+  /** @param {Job} job */
   function add(job) {
     jobs.set(job.id, job);
     sweep();
@@ -74,6 +92,7 @@ export function createJobStore({ isRunning }) {
   }
 
   /** A job object with the fields this store relies on. Callers add their own alongside. */
+  /** @param {string} id */
   function createJob(id) {
     return { id, createdAt: Date.now(), finishedAt: null };
   }

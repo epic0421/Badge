@@ -1,3 +1,4 @@
+// @ts-check
 // One call that stops every kind of job, for the process's shutdown path.
 //
 // `server.js` has to stop the jobs itself (see ./job-lifecycle.js for why) — and it shouldn't have

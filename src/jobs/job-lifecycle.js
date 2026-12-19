@@ -1,3 +1,4 @@
+// @ts-check
 // The shutdown mechanics every long-running job shares.
 //
 // A job runs on the server's clock rather than on the request that started it, so nothing about an
@@ -20,12 +21,22 @@
 //   - Cancelling is not enough. The job's own promise has to be awaited, because that's what lets
 //     its cleanup run. `settled` is the handle each job keeps on it.
 
+/** @typedef {import("./job-store.js").Job} Job */
+
 /**
  * Builds the shutdown gate for one job type.
  *
  * `store` is the job registry (./job-store.js), `isRunning` says which of its jobs are still working,
  * `cancel` stops one job (and is the job's own cancellation, whatever that costs), and `log`/`noun`
  * only shape the one line it writes.
+ *
+ * @param {{
+ *   store: { all: () => Iterable<Job> },
+ *   isRunning: (job: Job) => boolean,
+ *   cancel: (job: Job) => void,
+ *   log: { info: (message: string, fields?: Record<string, unknown>) => void },
+ *   noun: string,
+ * }} options
  */
 export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
   let shuttingDown = false;

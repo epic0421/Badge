@@ -1,3 +1,4 @@
+// @ts-check
 // GET /healthz -> { "status": "ok" }
 //
 // A liveness probe: the one endpoint that answers "is this process up and accepting requests?" and
@@ -32,6 +33,9 @@ const HEALTHY = { status: "ok" };
  * `request` and `url` are unused on purpose: a handler that could vary its answer from the request is
  * a handler that can be asked for something it shouldn't reveal. The router calls every handler as
  * `(request, response, url)`, so the response sits in the second slot.
+ *
+ * @param {import("node:http").IncomingMessage} _request
+ * @param {import("node:http").ServerResponse} response
  */
 export function handleHealth(_request, response) {
   sendJson(response, HEALTHY);

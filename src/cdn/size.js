@@ -1,3 +1,4 @@
+// @ts-check
 // Asking the CDN how big a clip's file is.
 //
 // Medal's API doesn't report file sizes anywhere, so the only way to learn one is to ask the
@@ -45,6 +46,9 @@ const SIZE_BEARING = new Set([200, 206]);
  * A 4xx other than the two that mean "later" is permanent for this url — the signature has expired
  * or the object is gone — and two more one-byte requests won't change that. Every other non-answer
  * gets the full retry budget, which is what the three attempts are for.
+ *
+ * @param {number} status
+ * @returns {boolean}
  */
 function isPermanent(status) {
   return status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -55,6 +59,10 @@ function isPermanent(status) {
  *
  * `null` is not `0` — see the header. A caller must leave a clip it got `null` for unsettled, so a
  * later pass can ask again with a fresher url.
+ *
+ * @param {string} videoUrl
+ * @param {AbortSignal | null} [signal]
+ * @returns {Promise<number | null>}
  */
 export async function probeSize(videoUrl, signal) {
   for (let attempt = 1; ; attempt++) {
@@ -75,13 +83,29 @@ export async function probeSize(videoUrl, signal) {
  * `Number("")` and `Number(null)` are both 0, so a header that simply wasn't sent would read as a
  * zero-byte file — which is exactly the settled answer we must not invent. Hence the explicit
  * presence check, and the digit check rather than a bare `Number.isFinite`.
+ *
+ * @param {string | null} header
+ * @returns {number | null}
  */
 function byteCount(header) {
   if (header === null || !/^\d+$/.test(header.trim())) return null;
   return Number(header);
 }
 
-/** `{ size }` when the CDN stated one; otherwise `{ size: null, retryable }`. */
+/**
+ * `{ size }` when the CDN stated one; otherwise `{ size: null, retryable }`.
+ *
+ * @typedef {{ size: number, retryable?: undefined } | { size: null, retryable: boolean }} ProbeResult
+ */
+
+/**
+ * One attempt. `retryable` is only meaningful alongside a `null`: it says whether another attempt
+ * could plausibly get an answer, which is what stops the caller burning its budget on a 404.
+ *
+ * @param {string} videoUrl
+ * @param {AbortSignal | null | undefined} signal
+ * @returns {Promise<ProbeResult>}
+ */
 async function probeOnce(videoUrl, signal) {
   let upstream;
   try {
