@@ -33,6 +33,18 @@ import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
  */
 export const MAX_DRAFT_BYTES = 1_000_000;
 
+/**
+ * The ceiling on the *wire* body, which is looser than the ceiling on the text.
+ *
+ * The body is `{"text":"…"}`, and JSON escaping grows it: a control character becomes `\u0000` (six
+ * bytes for one), a newline or quote becomes two. So a draft whose raw text is exactly at the cap can
+ * arrive as a body up to six times larger, and the transport guard must let all of that through —
+ * otherwise a box the semantic check below would happily accept is refused first, by the generic
+ * "body too large" rather than the sentence that says how much to cut. Six is the worst case, not an
+ * estimate: it's what `JSON.stringify` emits for a run of control characters.
+ */
+const MAX_DRAFT_WIRE_BYTES = MAX_DRAFT_BYTES * 6 + 4096;
+
 /** The one draft this instance holds. A module-level string, not a store: there is exactly one. */
 let draft = "";
 
@@ -66,7 +78,7 @@ export async function handleDraftStatus(_request, response) {
  * @param {import("node:http").ServerResponse} response
  */
 export async function handleDraft(request, response) {
-  const body = await readJsonBody(request, { maxBytes: MAX_DRAFT_BYTES + 4096 });
+  const body = await readJsonBody(request, { maxBytes: MAX_DRAFT_WIRE_BYTES });
   if (!body || typeof body !== "object" || typeof body.text !== "string") {
     return sendError(response, 400, 'expected a JSON body like {"text":"…"}');
   }

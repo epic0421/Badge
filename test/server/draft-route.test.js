@@ -199,6 +199,23 @@ test("the cap is in bytes, not characters", async () => {
   }
 });
 
+test("a draft at the cap that JSON-escapes past it is still accepted", async () => {
+  // The cap is on the text, but the body is `{"text":"…"}` and escaping grows it: a newline is two
+  // bytes on the wire, a control character six. A box of a million newlines is exactly at the text cap
+  // yet arrives as a body of over two million bytes — and the transport guard must let all of that
+  // through so the semantic check, not the transport, is what decides. Before the wire cap was widened,
+  // this got the generic "body too large" instead of a stored draft.
+  resetDraft();
+  const server = await startServer();
+  try {
+    const response = await server.call("PUT", "/draft", { text: "\n".repeat(MAX_DRAFT_BYTES) });
+    assert.equal(response.status, 200, "a text at the cap is accepted however much it escapes to");
+    assert.equal((await server.call("GET", "/draft")).json.text.length, MAX_DRAFT_BYTES);
+  } finally {
+    await server.close();
+  }
+});
+
 test("a cross-site page cannot write the draft", async () => {
   // `PUT` is an unsafe method, so the gate's origin check applies; and because the gate now demands
   // JSON for a PUT too, a cross-site form post can't be made to look like one either.
