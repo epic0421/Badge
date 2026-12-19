@@ -87,8 +87,9 @@ shared/
                          running-job phases the server writes into index.html and the page redraws
 
 src/                     the server
-  config.js              shared constants and environment configuration
+  config.js              shared constants and environment configuration, each value validated
   log.js                 the one logging path: levels, timestamps, and signed urls redacted
+  preflight.js           the clip and state folders, checked once at startup, each in one sentence
   router.js              the route table (method checks, error shapes)
 
   routes/                one file per endpoint — start here to follow a request

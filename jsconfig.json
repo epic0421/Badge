@@ -18,6 +18,14 @@
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "lib": ["esnext", "dom", "dom.iterable"],
+
+    // `@types/node` is a devDependency for the server files, and this is what actually loads it.
+    // Without it, an opted-in file that touches a Node API reports "Cannot find name 'process'" —
+    // which went unnoticed for as long as the only opted-in files were browser modules and shared
+    // helpers, none of which reach for one. `types` replaces the default of "every package under
+    // node_modules/@types", so it also keeps the check honest: nothing new can start influencing
+    // the results without being named here.
+    "types": ["node"],
     "allowJs": true,
     "checkJs": false,
     "noEmit": true,

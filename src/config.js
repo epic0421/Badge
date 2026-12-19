@@ -47,6 +47,28 @@ function numberFromEnv(name, fallback) {
 }
 
 /**
+ * A whole number in `[min, max]` from an env var, or a startup failure saying so.
+ *
+ * These are the settings where a wrong value can't be quietly defaulted, because the value the
+ * operator wrote is the thing they meant: a fractional `CDN_CONNECTIONS` of 2.5 asks for two and a
+ * half sockets, and a `PORT` of 70000 is refused by `server.listen` with a raw
+ * `ERR_SOCKET_BAD_PORT` stack — which, since `listen` reports asynchronously, lands before the
+ * process handlers are installed and so with no timestamp and no explanation.
+ *
+ * Refusing rather than clamping is deliberate: `PORT=80800` silently becoming 65535 publishes the
+ * app on a port nobody asked for, which is worse to diagnose than a process that exits and names the
+ * line to fix.
+ */
+function intFromEnv(name, fallback, { min, max }) {
+  const raw = readSetting(name, fallback);
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number between ${min} and ${max} (got "${raw}").`);
+  }
+  return value;
+}
+
+/**
  * A current desktop Chrome UA — what `USER_AGENT` falls back to. Medal doesn't gate on it today, but
  * it's cheap insurance against bot checks and matches the desktop markup the scraper expects.
  */
@@ -55,7 +77,7 @@ export const DEFAULT_USER_AGENT =
 
 export const USER_AGENT = readSetting("USER_AGENT", DEFAULT_USER_AGENT);
 
-export const PORT = numberFromEnv("PORT", 21475);
+export const PORT = intFromEnv("PORT", 21475, { min: 1, max: 65535 });
 
 /**
  * The interface the server listens on.
@@ -124,13 +146,13 @@ export const FETCH_TIMEOUT_MS = numberFromEnv("FETCH_TIMEOUT_MS", 20_000);
  * How many byte-range pieces of one clip the multipart download fetches ahead of the writer.
  * More lookahead hides more CDN latency but holds more memory in flight.
  */
-export const LOOKAHEAD_PARTS = numberFromEnv("LOOKAHEAD", 8);
+export const LOOKAHEAD_PARTS = intFromEnv("LOOKAHEAD", 8, { min: 1, max: 64 });
 
 /** Ceiling on pieces already downloaded but not yet written to disk (default 48 MB). */
-export const MAX_BUFFERED_BYTES = numberFromEnv("BUFFER_BYTES", 48 << 20);
+export const MAX_BUFFERED_BYTES = intFromEnv("BUFFER_BYTES", 48 << 20, { min: 1 << 20, max: Number.MAX_SAFE_INTEGER });
 
 /** Ceiling on simultaneous CDN sockets (also the number of clips that can download at once). */
-export const CDN_CONNECTIONS = numberFromEnv("CDN_CONNECTIONS", 8);
+export const CDN_CONNECTIONS = intFromEnv("CDN_CONNECTIONS", 8, { min: 1, max: 64 });
 
 /**
  * How many clips the /download route writes to disk at once. A small clip uses a single CDN
@@ -138,7 +160,7 @@ export const CDN_CONNECTIONS = numberFromEnv("CDN_CONNECTIONS", 8);
  * those fetches. The CDN socket pool (`CDN_CONNECTIONS`) still caps real concurrency, so this is
  * an upper bound on simultaneous files, not a guarantee.
  */
-export const SAVE_CONCURRENCY_CLIPS = numberFromEnv("SAVE_CONCURRENCY", 4);
+export const SAVE_CONCURRENCY_CLIPS = intFromEnv("SAVE_CONCURRENCY", 4, { min: 1, max: 64 });
 
 /**
  * The sustained request rate one client is allowed, in requests per second.
