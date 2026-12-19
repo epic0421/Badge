@@ -234,6 +234,39 @@ test("a successful ask-again leaves the mark cleared", async () => {
   }
 });
 
+test("an ask-again that starts its own fetch and gets no job also puts the mark back", async () => {
+  const clip = refusedClip();
+  state.clips = [clip];
+  // No running fetch, so `askAgainLink` starts one of its own — the branch the join tests above never
+  // reach. The server refuses it, so nothing will ever chase this clip's link.
+  const store = createStore({ fetching: false, saving: false, addRunning: false });
+  const previous = globalThis.fetch;
+  const statuses = [];
+  globalThis.fetch = async () => json({ error: "This server is stopping. Try again once it has restarted." }, 503);
+  try {
+    const flow = createFetchFlow({
+      store,
+      linksBox: { value: "" },
+      ui: {
+        setStatus: (message) => statuses.push(message),
+        setProgress: () => {},
+        setClipSize: () => {},
+        setClipUrl: () => {},
+        render: () => {},
+        resetPage: () => {},
+      },
+    });
+    await flow.askAgainLink(clip);
+
+    assert.equal(clip.linkFailed, true, "a fetch that never started is not a queued clip");
+    assert.equal(clip.linkFailedAt, "2026-01-01T00:00:00.000Z", "with the time it had, not a fresh one");
+    assert.match(statuses.at(-1) ?? "", /stopping/, "and the user is told why nothing happened");
+  } finally {
+    globalThis.fetch = previous;
+    emptyPage();
+  }
+});
+
 test("an ask-again that landed in a new fetch re-attaches and keeps the mark cleared", async () => {
   const clip = refusedClip();
   state.clips = [clip];
