@@ -99,15 +99,18 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  // A url that is *present* but off-limits is hostile or corrupt data, so the whole request is refused
-  // before anything is fetched. A url that is *absent* is not: it's the normal state of a clip Medal
-  // disguises (see `needsUrl` in ../medal/records.js), and the batch looks those up itself (see
-  // `recoverUrl` in ../jobs/download-jobs.js). Refusing the batch for one of those would cost the user
-  // every clip they selected over one link we hadn't got to yet.
-  const invalid = cards.find((card) => card.url && !isAllowedVideoUrl(card.url));
-  if (invalid) {
-    sendError(response, 400, `Refusing to fetch a URL that is not an allowed Medal video URL: ${invalid.url}`);
-    return;
+  // A url that is *present* but off-limits is hostile or corrupt data, and it is never fetched — but
+  // it costs that card its url rather than the whole batch. `saveClip` already treats a missing url
+  // as a per-clip problem and looks a fresh one up from the clip page (see `recoverUrl` in
+  // ../jobs/download-jobs.js), so a card whose stored url has gone bad is exactly the case that
+  // recovery exists for. Refusing the batch here was both stricter than the fetcher and permanent:
+  // the queue keeps the bad url, so the user could never start the other ninety-nine clips without
+  // clearing the queue and re-adding them.
+  //
+  // A url that is *absent* is not a problem at all: it's the normal state of a clip Medal disguises
+  // (see `needsUrl` in ../medal/records.js), and the batch looks those up itself.
+  for (const card of cards) {
+    if (card.url && !isAllowedVideoUrl(card.url)) card.url = "";
   }
 
   const { ok, job, reason } = startJob(cards, readTimeZone(request));

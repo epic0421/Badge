@@ -404,11 +404,16 @@ for the same reason (see [Cross-site requests](#cross-site-requests)).
 | `400` `No clips selected.` | the body is JSON but holds no array of links, or an empty one |
 | `400` `Clip N of this batch isn't a link — …` | an entry that isn't a text link. Refused here rather than part way through the batch, because a batch is one request and one answer |
 | `400` `N of the clips you asked for … no longer in the queue (…)` | a link the queue doesn't hold, so the page's grid is out of date |
-| `400` `Refusing to fetch a URL that is not an allowed Medal video URL: …` | a stored card's `url` is present but off-limits (see [Outbound requests are confined to one host](security.md#outbound-requests-are-confined-to-one-host)) |
 | `409` | a batch is already running |
 
 A card with no `url` is not a problem: a clip Medal disguises has no video url until the batch looks
 one up, and a clip with no date has no date.
+
+A card whose stored `url` is present but off-limits is treated the same way as one that has no url —
+it is dropped from that card, the batch starts, and the clip's url is looked up fresh. One bad card
+never refuses the other clips, and the batch's own counts report the clip as failed if the lookup
+doesn't recover it. Either way an off-host url is never fetched (see
+[Outbound requests are confined to Medal](security.md#outbound-requests-are-confined-to-medal)).
 
 ---
 
