@@ -216,8 +216,9 @@ jobs:
   smoke:
     needs: test
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    # No `permissions:` block: this job wants exactly what the workflow-level grant gives it, and a
+    # job-level block would only restate it. `build` and `cleanup` need theirs because they add
+    # `packages: write`, and a job-level block replaces the workflow's rather than adding to it.
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
