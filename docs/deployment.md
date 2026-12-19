@@ -50,6 +50,13 @@ Tags follow the usual convention:
 | `1.2`, `1` | the newest patch within that minor / major line |
 | `latest` | the tip of `main` — never an older release |
 | `7987cb2` | one commit on `main`, by its short SHA |
+| `7987cb2-amd64`, `7987cb2-arm64` | that same commit's image for one architecture |
+
+The bare tags above all point at the multi-arch index, which picks the right architecture when you
+pull, so you only need the `-amd64` / `-arm64` ones to name a single architecture deliberately. They
+are tagged onto the manifests the push already uploaded rather than uploaded again, so they add no
+extra package versions — which also means GitHub's version list can lag a little before it shows
+them. Pulling by one works immediately.
 
 `latest` moves with `main`, so pin a version tag if you'd rather not be moved along by someone
 else's idea of the current version. To hold an exact commit on `main`, pull it by its short SHA —

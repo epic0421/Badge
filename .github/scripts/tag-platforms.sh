@@ -14,9 +14,9 @@
 # `buildx imagetools create`, is not used here precisely because it does create a version: it wraps
 # the manifest in a fresh single-platform index rather than tagging the original.)
 #
-# The tradeoff, accepted: a tag created this way pulls correctly but does not appear in GitHub's
-# package version list, because that list is built from push events, not from raw tag writes. The
-# `<sha>-<arch>` tags are therefore a pull-time convenience, not something to browse.
+# One thing to expect: GitHub's package version list is built from push events, so it does not
+# reflect a raw tag write straight away — a tag created here reads as untagged in the list for a
+# while and appears later. Pulling by that tag works immediately regardless.
 set -euo pipefail
 
 # github.repository is "epic0421/Badge" with a capital B; ghcr.io rejects uppercase in image
