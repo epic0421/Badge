@@ -17,6 +17,7 @@ import { checkAccess } from "./src/http/access.js";
 import { hostWithoutPort, isIpLiteral, sendError } from "./src/http/helpers.js";
 import { createRateLimiter, clientKey } from "./src/http/rate-limit.js";
 import { shutdownAllJobs } from "./src/jobs/shutdown.js";
+import { preflightWarnings } from "./src/preflight.js";
 import { createLogger, invalidLogLevel, logLevel } from "./src/log.js";
 import {
   ALLOWED_HOSTS,
@@ -157,9 +158,9 @@ const server = http.createServer(
     requestTimeout: REQUEST_TIMEOUT_MS,
     keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
     maxHeaderSize: MAX_HEADER_BYTES,
-    // A clip download is a long-lived response; Node's default 300s server timeout would cut
-    // one off, so it's disabled here and the streaming handlers police their own stalls.
-    serverTimeout: 0,
+    // No `serverTimeout`: `server.timeout` already defaults to 0 (no timeout) since Node 13, and
+    // `serverTimeout` isn't an option of `http.createServer` at all — passing it was ignored. Long
+    // clip responses are safe by default here, and the streaming handlers police their own stalls.
   },
   async (request, response) => {
     // Applied before any handler can write, so even a 404 carries them. Defence in depth rather
@@ -327,6 +328,12 @@ function logStartup() {
   // "I set debug and saw nothing" hard to spot from inside a container.
   if (invalidLogLevel) log.warn("unrecognised LOG_LEVEL, using info", { value: invalidLogLevel });
 
+  // The clip and state folders, checked before the first save needs them. Under Docker a bind mount
+  // that nobody created is made by the daemon as root while this process runs as uid 1000, so the
+  // symptom is a healthy-looking container whose first save fails with EACCES minutes later — much
+  // slower to trace back than one line here. See src/preflight.js.
+  for (const warning of preflightWarnings()) log.warn(`the ${warning}`, { help: "docs/deployment.md" });
+
   // The address the log names is the address that was bound, so a loopback-only server can't be
   // mistaken for one the LAN can reach — and vice versa, which is the case that matters.
   const bound = server.address();
@@ -342,11 +349,14 @@ function logStartup() {
 
 // Bound to HOST, not to everything. See src/config.js: the default is loopback because there's no
 // login, and the Docker image is what opts out (its own network namespace is the boundary).
-server.listen(PORT, HOST, logStartup);
-
-// `listen` reports failures asynchronously, so without this a hostname that doesn't resolve or an
-// address this machine doesn't have leaves the process sitting there with no server and no explanation.
+//
+// Everything that can go wrong with the process is wired up *before* `listen` runs, because `listen`
+// reports failures on a later tick and a crash can arrive as soon as the socket is being opened. A
+// `uncaughtException` that lands before its handler exists is printed by Node itself — a raw,
+// undated stack dump, which is the one thing this file's handler exists to avoid.
 server.on("error", (error) => {
+  // `listen` reports failures asynchronously, so without this a hostname that doesn't resolve or an
+  // address this machine doesn't have leaves the process sitting there with no server and no explanation.
   if (error.code === "EADDRINUSE") {
     log.error(`port ${PORT} is already in use — set PORT, or stop whatever is holding it`);
   } else if (error.code === "EACCES") {
@@ -356,6 +366,24 @@ server.on("error", (error) => {
   }
   process.exit(1);
 });
+
+process.on("uncaughtException", (error) => {
+  // Same net effect as Node's default — the process dies — but the crash lands as one timestamped
+  // line rather than a multi-line dump interleaved into the access log, which is what makes a
+  // restart under `restart: unless-stopped` traceable to the code that caused it.
+  log.error("uncaught exception, exiting", { error: error?.stack || error });
+  process.exit(1);
+});
+
+process.on("unhandledRejection", (reason) => {
+  // A rejected promise nobody is awaiting would otherwise kill the process mid-download.
+  // Log it loudly — it's a bug — but keep serving.
+  log.error("unhandled rejection", { error: reason?.stack || reason });
+});
+
+for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shutdown(signal));
+
+server.listen(PORT, HOST, logStartup);
 
 /**
  * Docker (and Ctrl-C) sends SIGTERM, then kills the process after the stop grace period.
@@ -398,19 +426,3 @@ async function shutdown(signal) {
   });
   server.closeIdleConnections();
 }
-
-for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shutdown(signal));
-
-process.on("uncaughtException", (error) => {
-  // Same net effect as Node's default — the process dies — but the crash lands as one timestamped
-  // line rather than a multi-line dump interleaved into the access log, which is what makes a
-  // restart under `restart: unless-stopped` traceable to the code that caused it.
-  log.error("uncaught exception, exiting", { error: error?.stack || error });
-  process.exit(1);
-});
-
-process.on("unhandledRejection", (reason) => {
-  // A rejected promise nobody is awaiting would otherwise kill the process mid-download.
-  // Log it loudly — it's a bug — but keep serving.
-  log.error("unhandled rejection", { error: reason?.stack || reason });
-});

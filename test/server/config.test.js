@@ -9,7 +9,19 @@ import path from "node:path";
 // `tzAfterImport` is read before the environment is put back, because importing config.js assigns
 // process.env.TZ as a side effect — restoring the environment afterwards would undo exactly the
 // thing some cases are checking.
-const ENV_NAMES = ["PORT", "HOST", "ALLOWED_HOSTS", "USER_AGENT", "TZ"];
+const ENV_NAMES = [
+  "PORT",
+  "HOST",
+  "ALLOWED_HOSTS",
+  "USER_AGENT",
+  "TZ",
+  // The validated counts. Listed so a case that sets one can't leak it into the next case, or into
+  // the rest of the suite — a `CDN_CONNECTIONS=0` left in the environment would break cdn.test.js.
+  "CDN_CONNECTIONS",
+  "LOOKAHEAD",
+  "SAVE_CONCURRENCY",
+  "BUFFER_BYTES",
+];
 
 async function loadConfig(env) {
   const saved = {};
@@ -80,6 +92,48 @@ test("whitespace-only counts as empty, and a padded real value is trimmed", asyn
   assert.equal(error, null);
   assert.equal(config.PORT, 8080);
   assert.equal(config.ALLOWED_HOSTS, "badge.local");
+});
+
+test("a PORT outside 1-65535, or not a whole number, is a startup error naming the range", async () => {
+  // `server.listen` refuses these itself, but asynchronously and with a raw ERR_SOCKET_BAD_PORT stack
+  // — which, since `listen` reports on a later tick, lands before the process handlers can dress it
+  // up. A fractional port slipped through the old `Number.isFinite` check entirely.
+  for (const value of ["70000", "21475.5", "0", "-1", "not-a-port", "65536"]) {
+    const { error } = await loadConfig({ PORT: value });
+    assert.ok(error, `PORT=${value} should have refused to start`);
+    assert.match(error.message, /^PORT must be a whole number between 1 and 65535/, `PORT=${value}`);
+  }
+
+  // Clamping would be worse than refusing: `PORT=80800` silently becoming 65535 publishes the app on
+  // a port nobody asked for.
+  const { config, error } = await loadConfig({ PORT: "80" });
+  assert.equal(error, null);
+  assert.equal(config.PORT, 80);
+});
+
+test("the pool sizes must be whole numbers too, and name themselves when they aren't", async () => {
+  // A fractional `CDN_CONNECTIONS` of 2.5 asks for two and a half sockets; the old check only asked
+  // whether the value was finite and positive.
+  const cases = [
+    ["CDN_CONNECTIONS", "2.5"],
+    ["CDN_CONNECTIONS", "0"],
+    ["LOOKAHEAD", "0"],
+    ["SAVE_CONCURRENCY", "-4"],
+    ["BUFFER_BYTES", "0"],
+    ["BUFFER_BYTES", "lots"],
+  ];
+  for (const [name, value] of cases) {
+    const { error } = await loadConfig({ [name]: value });
+    assert.ok(error, `${name}=${value} should have refused to start`);
+    assert.match(error.message, new RegExp(`^${name} must be a whole number between`), `${name}=${value}`);
+  }
+
+  // A real value at the top of a range is accepted, so the ceiling is a ceiling and not a surprise.
+  const { config, error } = await loadConfig({ CDN_CONNECTIONS: "64", LOOKAHEAD: "1", SAVE_CONCURRENCY: "64" });
+  assert.equal(error, null);
+  assert.equal(config.CDN_CONNECTIONS, 64);
+  assert.equal(config.LOOKAHEAD_PARTS, 1);
+  assert.equal(config.SAVE_CONCURRENCY_CLIPS, 64);
 });
 
 test("omitting them entirely is fine and yields the documented defaults", async () => {
