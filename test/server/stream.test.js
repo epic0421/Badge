@@ -133,7 +133,15 @@ test("a piece that fails cancels the pieces still in flight", async () => {
     }
 
     const start = Number(/bytes=(\d+)-/.exec(range)[1]);
-    if (start === 0) throw new Error("CDN dropped this piece");
+    // A window shifted by one byte: the CDN answered the range wrongly, which is the one failure the
+    // single-stream fallback is for.
+    if (start === 0) {
+      const [, , end] = /bytes=(\d+)-(\d+)/.exec(range).map(Number);
+      return new Response(new Uint8Array(end - start + 1), {
+        status: 206,
+        headers: { "content-range": `bytes ${start + 1}-${end + 1}/${real}` },
+      });
+    }
 
     // Every other piece sits there, which is what an unresponsive CDN does. It only ever finishes if
     // the caller gives up on it — and that's the thing under test.
@@ -156,6 +164,36 @@ test("a piece that fails cancels the pieces still in flight", async () => {
       `every in-flight piece should have been cancelled: ${JSON.stringify(hung)}`,
     );
     assert.equal(written, real, "the clip should still have been saved by the fallback");
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
+test("a piece lost to the network fails the clip without a second whole-file attempt", async () => {
+  // The fallback is for a CDN that won't serve ranges, not for a connection that dropped. Retrying a
+  // network failure as one plain request — and then again when `saveClip` retries with a fresh url —
+  // let one bad moment cost four full reads of the same clip, each with its own 30s idle timeout.
+  const real = 9 << 20;
+  const original = globalThis.fetch;
+  const asked = [];
+
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    asked.push(range ?? "whole");
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array([0]), { status: 206, headers: { "content-range": `bytes 0-0/${real}` } });
+    }
+    throw new Error("socket hung up");
+  };
+
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, null, new AbortController().signal, filePath), /socket hung up/);
+    assert.ok(
+      !asked.includes("whole"),
+      `a network failure must not spend a second whole-file request: ${asked.join(", ")}`,
+    );
   } finally {
     globalThis.fetch = original;
     cleanup(dir);
