@@ -1,3 +1,4 @@
+// @ts-check
 // ---- What the server said was running when it sent this page ----
 //
 // A job outlives the page that started it. Reload halfway through a fetch and the work carries on, so
@@ -38,6 +39,7 @@ import { isWritingPhase } from "../../../shared/boot-state.js";
  * @returns {BootJobFacts}
  */
 export function readBootJobFacts(doc = globalThis.document) {
+  /** @param {string} name */
   const read = (name) => doc?.querySelector(`meta[name="badge:${name}"]`)?.getAttribute("content") || "";
   const addPhase = read("running-add") || null;
   return {
@@ -51,7 +53,21 @@ export function readBootJobFacts(doc = globalThis.document) {
 }
 
 /**
- * @param {{ elements?: Record<string, HTMLElement>, filenameLock?: (locked: boolean) => void, doc?: Document }} deps
+ * `elements` is deliberately the four controls this locks rather than the page's whole element map:
+ * `disabled` and `hidden` are what's written here, and naming the control types says which of them
+ * carry `disabled` at all — a `HTMLElement` doesn't, so the annotation would have to lie.
+ *
+ * @param {{
+ *   elements?: {
+ *     linksBox?: HTMLTextAreaElement | null,
+ *     addButton?: HTMLButtonElement | null,
+ *     clearTextButton?: HTMLButtonElement | null,
+ *     cancelFetchButton?: HTMLButtonElement | null,
+ *     downloadButton?: HTMLButtonElement | null,
+ *   },
+ *   filenameLock?: (locked: boolean) => void,
+ *   doc?: Document,
+ * }} deps
  *   `doc` defaults to the live document; a test can hand over its own to stand in for a busy server.
  */
 export function createBootLocks({ elements = {}, filenameLock = () => {}, doc = undefined } = {}) {

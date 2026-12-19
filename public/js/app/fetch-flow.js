@@ -1,3 +1,4 @@
+// @ts-check
 // The page's half of "Fetch clips": ask, draw, stop.
 //
 // The fetch itself is the server's. One job takes the links the user pasted and does all four kinds of
@@ -55,7 +56,51 @@ const SIZING = "Checking file sizes";
  * `store` is required rather than defaulted: the flags are the interface between the flows and the page,
  * so a flow that can't publish them isn't wired up, not running quietly.
  */
-export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
+/**
+ * The render controls this flow drives. Declared here rather than read off `ui/render.js` because
+ * that module is one closure and exports nothing until it's split; this is the honest shape of the
+ * dependency — the controls a fetch touches, and nothing else.
+ *
+ * @typedef {{
+ *   setStatus?: (message: string) => void,
+ *   setProgress?: (fraction: number | null | "indeterminate", caption?: string) => void,
+ *   setClipSize?: (clip: import("./state.js").Clip, bytes: number, settled?: boolean) => void,
+ *   setClipUrl?: (clip: import("./state.js").Clip, url: string | null, at?: string) => void,
+ *   render?: () => void,
+ *   resetPage?: () => void,
+ *   revealGrid?: () => void,
+ *   onAddAnswer?: (ready: { status: string }) => void,
+ * }} FetchUi
+ */
+
+/** The handle `startAdd` and `watchRunningAdd` both return. */
+/** @typedef {ReturnType<typeof startAdd>} AddHandle */
+
+/** One line of the job's event log, as it arrives off the wire. */
+/** @typedef {Record<string, any>} AddEvent */
+
+/**
+ * What one profile read reported, held until the fetch ends so the closing sentence can say it all at
+ * once. `kind` is which of the three answers it was, and only the fields that sentence needs are kept.
+ *
+ * @typedef {{ kind: "count", name: string, count: number, note: string }
+ *   | { kind: "empty", name: string }
+ *   | { kind: "error", name: string, error: string }} ProfileNote
+ */
+
+/**
+ * `store` is required rather than defaulted: the flags are the interface between the flows and the
+ * page, so a flow that can't publish them isn't running quietly, it isn't wired up. The two it writes
+ * and the one it reads are named, which is what lets the compiler object when a flow reaches for a
+ * flag it doesn't own.
+ *
+ * @param {{
+ *   store: import("../lib/store.js").Store<{ fetching: boolean, saving: boolean, addRunning: boolean }>,
+ *   ui?: FetchUi,
+ *   linksBox?: HTMLTextAreaElement | null,
+ * }} deps
+ */
+export function createFetchFlow({ store, ui = {}, linksBox }) {
   // Defaults keep a flow built with no page (a test) callable.
   const {
     setStatus = () => {},
@@ -95,6 +140,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
   // ---- The fetch this page is following ----
 
   /** The fetch this page is following, or null when nothing is. */
+  /** @type {AddHandle | null} */
   let addHandle = null;
   /**
    * Counts the fetches this page has followed, so only the newest one may report.
@@ -134,6 +180,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    */
   let cursor = "";
   /** What the profile reads have reported, held until the fetch ends and can say it all at once. */
+  /** @type {ProfileNote[]} */
   let profileNotes = [];
 
   // ---- Drawing the job's answers ----
@@ -145,6 +192,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * a different grid since the answer was asked for. A clip that isn't here any more is skipped rather
    * than resurrected.
    */
+  /** @param {string} link @returns {import("./state.js").Clip | null} */
   function clipForLink(link) {
     const key = clipKey(link);
     if (!key) return null;
@@ -159,7 +207,9 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * walked into. Either way the page must conclude nothing about what it *wasn't* sent, which is why the
    * status line is built from the job's own counters rather than a tally kept here.
    */
+  /** @param {Record<string, any>} snapshot */
   function applyEvents(snapshot) {
+    /** @type {AddEvent[]} */
     const events = Array.isArray(snapshot.events) ? snapshot.events : [];
     if (!events.length) return;
 
@@ -167,6 +217,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
     // The cards this snapshot has placed but not yet drawn. A whole run goes into the page's list in one
     // `insertAt` behind the card the run started after, which is exactly what inserting them one at a
     // time would produce — and turns a thousand cards into one copy of the list rather than a thousand.
+    /** @type {import("./state.js").Clip[]} */
     let pending = [];
     // Where the run currently being collected goes behind: the cursor as it was when the run started,
     // not as it is now. The server inserts a batch behind the last card of the batch before it and only
@@ -176,7 +227,10 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
 
     const flush = () => {
       if (!pending.length) return;
-      state.clips = insertAt(state.clips, (clip) => clipKey(clip.link), pending, { at: "start", after: anchor });
+      state.clips = insertAt(state.clips, (/** @type {import("./state.js").Clip} */ clip) => clipKey(clip.link), pending, {
+        at: "start",
+        after: anchor,
+      });
       pending = [];
       painted = true;
     };
@@ -217,7 +271,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
         // to as well — otherwise the next batch anchors inside this profile's block here while the
         // server puts it below the block, and the tiles jump on the next re-read.
         const present = new Set(state.clips.map((clip) => clipKey(clip.link)));
-        const tail = event.order.filter((key) => present.has(key)).at(-1);
+        const tail = event.order.filter((/** @type {string} */ key) => present.has(key)).at(-1);
         if (tail) cursor = tail;
         // Not a `continue`: an order only ever rides on a profile's finished event, which is also the
         // event carrying that profile's count. Stopping here would lay the tiles and lose the sentence.
@@ -267,6 +321,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * The bar, with the one rule that matters: a 0% determinate bar is an empty track that reads as
    * "gone", so the sliding style stays until the first answer actually lands.
    */
+  /** @param {number} fraction @param {string} [text] */
   const linkProgress = (fraction, text) => setProgress(fraction === 0 ? "indeterminate" : fraction, text);
 
   /**
@@ -277,6 +332,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * measure against — Medal's feed has no length — so the bar slides under a live count; once the job is
    * buying links or sizes it knows both numbers, and the bar fills against them.
    */
+  /** @param {Record<string, any>} snapshot */
   function paintProgress(snapshot) {
     if (saveOwnsGrid() || snapshot.running === false) return;
 
@@ -304,6 +360,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
 
   // ---- The sentences a fetch owes ----
 
+  /** @param {string[]} notes */
   function joinNotes(notes) {
     return notes.map((note) => (/[.!?…]$/.test(note) ? note : `${note}.`)).join(" ");
   }
@@ -315,6 +372,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * headline total, so spelling it out again repeats the number already in front of the user.
    */
   function profileSentences() {
+    /** @type {string[]} */
     const notes = [];
     const counts = profileNotes.filter((note) => note.kind === "count");
     if (counts.length > 1) notes.push(counts.map((note) => `${note.count} from @${note.name}`).join(", "));
@@ -336,6 +394,14 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    *
    * The counts are the job's own rather than a tally of what this page was sent: a page that reloaded
    * mid-fetch has no memory of the clips it missed and still owes an honest "Added N".
+   */
+  /**
+   * `outcome` is the job's last snapshot with a `status` on the front, so the counts the sentence is
+   * built from are the server's own.
+   *
+   * @param {Record<string, any>} outcome
+   * @param {{ message?: string, job?: string, nothingNew?: boolean }} [ready]
+   * @param {{ reveal?: boolean }} [options]
    */
   function reportEnd(outcome, ready = {}, { reveal = true } = {}) {
     // Walking away from a fetch isn't a failure and isn't news: either the other tab is still watching
@@ -416,6 +482,10 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    *
    * `reveal` is only ever off for a sweep. The clips a fetch produces are worth scrolling to when the
    * user pressed Fetch; stealing their scroll when they didn't is hostile.
+   */
+  /**
+   * @param {AddHandle} handle
+   * @param {{ report?: "always" | "if-joined" | "never", status?: string, reveal?: boolean }} [options]
    */
   async function follow(handle, { report = "always", status = "", reveal = true } = {}) {
     const turn = ++followTurn;
@@ -513,6 +583,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * undoable: if the ask never reaches a job, a card left without its mark reads as queued and working
    * when it is neither, and nothing in the app will ever offer that clip again on its own.
    */
+  /** @param {import("./state.js").Clip} clip */
   function askAgainLink(clip) {
     if (!clip || !clip.linkFailed) return;
     const was = { linkFailed: clip.linkFailed, linkFailedAt: clip.linkFailedAt };
@@ -592,6 +663,7 @@ export function createFetchFlow({ store, ui = {}, linksBox } = {}) {
    * The order matters — the count in the status line is a count of the cards on the grid, so the cards
    * have to land first.
    */
+  /** @param {Record<string, any>} snapshot */
   function onSnapshot(snapshot) {
     if (queueDropped) return;
     if (typeof snapshot?.phase === "string" && snapshot.phase && snapshot.phase !== phase) {

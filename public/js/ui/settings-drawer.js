@@ -1,3 +1,4 @@
+// @ts-check
 // The settings drawer: what it takes to open a dialog and hand the page back afterwards. The drawer's
 // *contents* are the file-name panel's business (see ./filename-panel.js); this file is the dialog
 // around them, kept apart so the panel stays about filenames. A floating panel has to:
@@ -28,14 +29,26 @@ const FOCUSABLE =
  * }} options
  */
 export function createSettingsDrawer({ drawer, backdrop, closeButton, openers = [], onOpen = () => {} }) {
+  /** The control to hand focus back to on the way out, if it's still in the document. */
+  /** @type {HTMLElement | null} */
   let lastFocus = null;
 
+  /** @returns {HTMLElement[]} */
   function focusables() {
-    return [...drawer.querySelectorAll(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    // `offsetParent` is the visibility test: it's null for anything `display: none`, which is how a
+    // disabled-but-hidden control is kept out of the tab ring. It's on HTMLElement, not Element, and
+    // every selector in FOCUSABLE matches an HTML element — but `querySelectorAll` only infers that
+    // from a literal selector, not a constant, so the element type is stated at the filter instead.
+    const items = /** @type {NodeListOf<HTMLElement>} */ (drawer.querySelectorAll(FOCUSABLE));
+    return [...items].filter((el) => el.offsetParent !== null || el === document.activeElement);
   }
 
+  /** @param {HTMLElement | null} [opener] */
   function open(opener) {
     if (!drawer.hidden) return;
+    // The DOM lib types `activeElement` as `Element | null`, but focus only ever lands on something
+    // that can take it — which is what `lastFocus` is declared as, and all it is used for is `focus()`.
+    // @ts-expect-error -- `Element` is not assignable to `HTMLElement`
     lastFocus = opener ?? document.activeElement;
     drawer.hidden = false;
     backdrop.hidden = false;

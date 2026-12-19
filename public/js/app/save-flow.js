@@ -1,3 +1,4 @@
+// @ts-check
 // Saving the queue: starting a batch, following it, and coming back to one this page lost.
 //
 // A save runs on the server's clock (see ../../../src/jobs/download-jobs.js), which is what makes
@@ -22,6 +23,8 @@
 
 import { state } from "./state.js";
 import { startDownload, watchRunningDownload, clipFromCard } from "./download.js";
+
+/** @typedef {import("./download.js").SaveOutcome} SaveOutcome */
 import { loadQueue, mergeSavedLists } from "./queue.js";
 import { createProgress } from "./save-progress.js";
 import { watchServerJobs } from "../lib/job-watch.js";
@@ -43,13 +46,53 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back (which is
  *                         also the point at which the grid's outstanding sizes and links are swept)
  */
-export function createSaveFlow({
-  store,
-  grid,
-  ui = {},
-  selectedClips,
-  adoptStoredQueue = async () => {},
-} = {}) {
+/**
+ * `store` is the two flags this flow has an opinion about: it writes `saving` and reads `fetching`.
+ * Naming them rather than the page's whole set is what lets the compiler say when a flow reaches for
+ * a flag it doesn't own.
+ */
+/** @typedef {import("../lib/store.js").Store<{ fetching: boolean, saving: boolean }>} SaveStore */
+
+/**
+ * The render controls this flow drives. Declared here rather than read off `ui/render.js` because
+ * that module is one closure and exports nothing until it's split; this is the honest shape of the
+ * dependency — the eight controls a save touches, and nothing else.
+ *
+ * @typedef {{
+ *   setStatus?: (message: string) => void,
+ *   setProgress?: (fraction: number | null, caption?: string) => void,
+ *   setClipSize?: (clip: import("./state.js").Clip, bytes: number, settled?: boolean) => void,
+ *   setSaveButtonMode?: (mode: "save" | "cancel") => void,
+ *   setSaveState?: (snapshot: Record<string, any>) => void,
+ *   render?: () => void,
+ *   resetPage?: () => void,
+ *   onSaveAnswer?: (ready: { status: string }) => void,
+ * }} SaveUi
+ */
+
+/** The handle `startDownload` and `watchRunningDownload` both return. */
+/** @typedef {ReturnType<typeof startDownload>} SaveHandle */
+
+/** The progress tracker `createProgress` builds for one batch. */
+/** @typedef {ReturnType<typeof createProgress>} SaveProgress */
+
+/** What a save has in flight: the control that can stop it. */
+/** @typedef {{ cancel: () => Promise<void> | void }} SaveController */
+
+/**
+ * `store`, `grid` and `selectedClips` are required rather than defaulted: a save flow that can't
+ * publish its flag, flush the grid's pending writes or say what a Download press would take isn't
+ * running quietly, it isn't wired up.
+ *
+ * @param {{
+ *   store: SaveStore,
+ *   grid: { flushPending: () => Promise<void> },
+ *   ui?: SaveUi,
+ *   selectedClips: () => import("./state.js").Clip[],
+ *   adoptStoredQueue?: () => Promise<void>,
+ * }} deps
+ */
+export function createSaveFlow({ store, grid, ui = {}, selectedClips, adoptStoredQueue = async () => {} }) {
 
 // Defaults keep a flow built with no page (a test) callable.
 const {
@@ -113,6 +156,7 @@ async function pullSavedCards() {
   }
 }
 
+/** @param {SaveProgress} progress @returns {(snapshot: Record<string, any>) => void} */
 const paintSnapshot = (progress) => (snapshot) => {
   progress.onSnapshot(snapshot);
   setSaveState(snapshot);
@@ -145,11 +189,13 @@ function publishSaving() {
 // While a save is running, this holds the current download's `cancel` so the Save button (and
 // Clear) can abort it. It's null once the batch is over. The freeze helpers read it to decide
 // whether anything is in flight, so it must be truthy for the whole download.
+/** @type {SaveController | null} */
 let saveController = null;
 
 // The handle of the batch this page is watching, whether it started it or found it. Held so the
 // page can ask it for an immediate answer when the tab comes back to the foreground, and so the
 // idle watch can stand down while a faster one is already running.
+/** @type {SaveHandle | null} */
 let saveHandle = null;
 
 // True while a resume probe is in flight. Until a probe comes back the page genuinely looks idle to
@@ -162,6 +208,7 @@ let saveResumeInFlight = false;
  * Puts the page in its "a save is running" state. `cancel` is how the button stops it — the batch
  * on the server, not merely this page's view of it.
  */
+/** @param {() => Promise<void> | void} cancel */
 function enterSavingState(cancel) {
   saveController = { cancel };
   publishSaving();
@@ -186,6 +233,7 @@ function leaveSavingState() {
  * The caller has already locked the page before the request went out (so the button is "Cancel"
  * immediately); this hands the state back on the way out.
  */
+/** @param {SaveHandle} download @param {SaveProgress} progress */
 async function followSave(download, progress) {
   saveHandle = download;
   const ready = await download.ready;
@@ -223,11 +271,17 @@ async function followSave(download, progress) {
  * the time the reload attached — in which case there's no state to hand back and no counts to claim
  * as this page's.
  */
+/**
+ * @param {SaveHandle} download
+ * @param {SaveProgress} progress
+ * @param {{ locked: boolean }} options
+ */
 async function drainSave(download, progress, { locked }) {
+  /** @type {SaveOutcome} */
   let outcome;
   try {
     outcome = await download.promise;
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // A bug in the download plumbing must not leave the page locked with a stuck "Cancel".
     outcome = { status: "error", message: `Download failed: ${error?.message || error}` };
   }
@@ -251,12 +305,17 @@ async function drainSave(download, progress, { locked }) {
     return;
   }
 
-  const ok = Number(outcome.ok ?? progress.done());
-  const bad = Number(outcome.failed ?? progress.failed());
+  // Only a batch that ran reaches here: `followSave` returns early for "busy", and
+  // `lookForRunningSave` only calls this once it has attached, so what's left is "done" and
+  // "cancelled" — both of which carry the server's counts. The `??` below is the belt for a server
+  // that answered without them, not a way of reaching a shape that has none.
+  const tally = /** @type {{ ok?: number, failed?: number, message?: string }} */ (outcome);
+  const ok = Number(tally.ok ?? progress.done());
+  const bad = Number(tally.failed ?? progress.failed());
   // A batch that never ran reports the reason rather than a count of failures: "Saved 0 clips — 12
   // failed" hides that the output folder couldn't be written to, which is the fixable part.
-  if (outcome.message && ok === 0) {
-    setStatus(outcome.message);
+  if (tally.message && ok === 0) {
+    setStatus(tally.message);
     return;
   }
   if (outcome.status === "cancelled") {
@@ -270,6 +329,7 @@ async function drainSave(download, progress, { locked }) {
   setStatus(bad ? `${saved} \u2014 ${bad} failed, and ${bad === 1 ? "is" : "are"} still in the queue.` : `${saved}.`);
 }
 
+/** @param {import("./state.js").Clip[]} [clips] */
 async function startSave(clips = selectedClips()) {
   if (!clips.length) {
     setStatus("Tick at least one clip to download.");
@@ -334,6 +394,7 @@ async function onSaveClicked() {
 //
 // It's stopped while a save is being watched, because at that point the save's own poll (which runs
 // far faster) is already asking the same question — and it's restarted when that watch ends.
+/** @type {ReturnType<typeof watchServerJobs> | null} */
 let jobWatch = null;
 
 function startJobWatch() {
@@ -448,6 +509,7 @@ async function lookForRunningSave() {
  * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid to
  * show nothing would be a worse outcome than a bar with the previous tiles under it.
  */
+/** @param {Record<string, any>[] | null | undefined} cards */
 function restoreQueue(cards) {
   if (!cards?.length) return;
   state.clips = cards.map(clipFromCard);
