@@ -1,3 +1,4 @@
+// @ts-check
 // Everything that touches the page: the rows, the action bar, the chips, the two pagers, the
 // empty/finished states and the one status line.
 //
@@ -19,6 +20,56 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
 import { downloadLabel, summaryLine } from "@shared/boot-state.js";
 import { formatBytes, formatDate } from "../lib/format.js";
+
+/** @typedef {import("../app/state.js").Clip} Clip */
+
+/**
+ * What a clip is doing, as one word. `clipState` is the only thing that decides it, and the badge,
+ * the chip counts, the filter and the bulk bar all read it from there.
+ *
+ * @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState
+ */
+
+/** What the user can do to a row in the done list. */
+/** @typedef {"download-again" | "remove"} DoneAction */
+
+/**
+ * What the user did to the grid: a sweep of tick boxes carries every clip it touched, a removal
+ * carries the one clip. `main.js` tells the two apart with `Array.isArray`, which is the only form
+ * TypeScript narrows a shared parameter with.
+ *
+ * @typedef {"selection" | "remove"} QueueChangeKind
+ * @typedef {(kind: QueueChangeKind, changed: Clip[] | Clip) => void} QueueChangeListener
+ */
+
+/**
+ * One row the page is holding: the row itself plus the handful of parts a poll repaints, so a byte
+ * counter doesn't have to find its way back to them by class name.
+ *
+ * @typedef {object} RowEntry
+ * @property {HTMLDivElement} row
+ * @property {"queue" | "done"} mode Which list the row belongs to; it decides the first and last cells.
+ * @property {HTMLInputElement | null} checkbox Null for a done row, which has no tick box.
+ * @property {HTMLSpanElement} sub
+ * @property {HTMLSpanElement} reason
+ * @property {HTMLSpanElement} sizeEl
+ * @property {HTMLSpanElement} badge
+ * @property {HTMLSpanElement} inlineBadge
+ * @property {HTMLSpanElement} inlineSize
+ * @property {HTMLDivElement} progress
+ * @property {HTMLSpanElement} progressFill
+ * @property {HTMLButtonElement} remove
+ * @property {HTMLButtonElement} retryLink
+ * @property {HTMLButtonElement} retryDownload
+ * @property {HTMLSpanElement} title
+ */
+
+/**
+ * What the running batch has in flight for one clip. `bytes` and `total` are absent from a `start`
+ * event, so `setSaveState` fills them with 0 on the way in: a bar with no numbers is a bar at zero.
+ *
+ * @typedef {{ bytes: number, total: number }} ActiveTask
+ */
 
 /** Rows per page, in both lists. */
 const PAGE_SIZE = 12;
@@ -59,12 +110,87 @@ const FAILURE_COPY = [
   { test: /bytes for this clip|byte range|honouring Range|ignored the Range/i, text: "The download stopped part way through. Retry." },
 ];
 
+/** @param {unknown} message */
 export function failureSentence(message) {
   const text = String(message ?? "").trim();
   if (!text) return "";
   for (const { test, text: copy } of FAILURE_COPY) if (test.test(text)) return copy;
   return text;
 }
+
+/**
+ * The page's controls, by the type the markup gives them.
+ *
+ * Every id below is in index.html, the only page that loads this file, and ./status-messages.test.js
+ * checks the two against each other on every run — so the map is complete and no lookup is null.
+ * `getElementById` can't see that, and answers with `HTMLElement | null` for all of them, which would
+ * mean a null test on every paint and no `disabled`, `checked` or `value` at all. The icons are
+ * `Element`: they're <svg>, which is not an `HTMLElement`, and only `toggleAttribute` is used on them.
+ *
+ * @typedef {{
+ *   linksBox: HTMLTextAreaElement,
+ *   addButton: HTMLButtonElement,
+ *   addLabel: HTMLSpanElement,
+ *   clearTextButton: HTMLButtonElement,
+ *   errorBanner: HTMLDivElement,
+ *   errorBannerText: HTMLParagraphElement,
+ *   errorBannerDismiss: HTMLButtonElement,
+ *   actionBar: HTMLDivElement,
+ *   summaryText: HTMLParagraphElement,
+ *   statusText: HTMLParagraphElement,
+ *   downloadButton: HTMLButtonElement,
+ *   downloadLabel: HTMLSpanElement,
+ *   downloadIcon: Element,
+ *   cancelIcon: Element,
+ *   cancelFetchButton: HTMLButtonElement,
+ *   clearQueueButton: HTMLButtonElement,
+ *   progressBar: HTMLDivElement,
+ *   progressCaption: HTMLParagraphElement,
+ *   progressFill: HTMLDivElement,
+ *   progressPercent: HTMLSpanElement,
+ *   templateLine: HTMLParagraphElement,
+ *   templateText: HTMLSpanElement,
+ *   templateEditButton: HTMLButtonElement,
+ *   filters: HTMLDivElement,
+ *   filterInput: HTMLInputElement,
+ *   filterClear: HTMLButtonElement,
+ *   chips: HTMLDivElement,
+ *   bulkBar: HTMLDivElement,
+ *   bulkText: HTMLParagraphElement,
+ *   bulkRetry: HTMLButtonElement,
+ *   bulkRemove: HTMLButtonElement,
+ *   finished: HTMLDivElement,
+ *   finishedSummary: HTMLParagraphElement,
+ *   finishedDir: HTMLParagraphElement,
+ *   finishedRetry: HTMLButtonElement,
+ *   finishedClose: HTMLButtonElement,
+ *   listHead: HTMLDivElement,
+ *   clipsList: HTMLDivElement,
+ *   selectAll: HTMLInputElement,
+ *   emptyState: HTMLDivElement,
+ *   emptyTitle: HTMLHeadingElement,
+ *   emptyHint: HTMLParagraphElement,
+ *   emptyExamples: HTMLUListElement,
+ *   pager: HTMLElement,
+ *   pagerInfo: HTMLParagraphElement,
+ *   pagerPrev: HTMLButtonElement,
+ *   pagerNext: HTMLButtonElement,
+ *   pagerPages: HTMLDivElement,
+ *   doneToggle: HTMLButtonElement,
+ *   doneHead: HTMLDivElement,
+ *   doneBody: HTMLDivElement,
+ *   doneCount: HTMLSpanElement,
+ *   doneList: HTMLDivElement,
+ *   doneHint: HTMLParagraphElement,
+ *   doneEmpty: HTMLParagraphElement,
+ *   clearDoneButton: HTMLButtonElement,
+ *   donePager: HTMLElement,
+ *   donePagerInfo: HTMLParagraphElement,
+ *   donePagerPrev: HTMLButtonElement,
+ *   donePagerNext: HTMLButtonElement,
+ *   donePagerPages: HTMLDivElement,
+ * }} Elements
+ */
 
 /**
  * Finds the page's controls and builds the renderer over them.
@@ -77,10 +203,10 @@ export function failureSentence(message) {
  * so a reload puts it back the way the user had it. It's handed in rather than reached for directly so
  * the renderer stays testable without a real browser.
  *
- * @param {{ state: { clips: import("../app/state.js").Clip[], done: import("../app/state.js").Clip[] }, storage?: { getItem: (key: string) => string | null, setItem: (key: string, value: string) => void } }} page
+ * @param {{ state: { clips: import("../app/state.js").Clip[], done: import("../app/state.js").Clip[] }, storage?: { getItem: (key: string) => string | null, setItem: (key: string, value: string) => void, removeItem: (key: string) => void } }} page
  */
 export function createRenderer({ state, storage = globalThis.sessionStorage }) {
-  const elements = {
+  const elements = /** @type {Elements} */ (/** @type {unknown} */ ({
     linksBox: document.getElementById("links"),
     addButton: document.getElementById("add-button"),
     addLabel: document.getElementById("add-label"),
@@ -149,7 +275,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     donePagerPrev: document.getElementById("done-pager-prev"),
     donePagerNext: document.getElementById("done-pager-next"),
     donePagerPages: document.getElementById("done-pager-pages"),
-  };
+  }));
 
   // ---- the one status line ----
   //
@@ -157,6 +283,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // paste just did. It's the only live region outside the drawer, so a screen reader hears one sentence
   // per change rather than a chorus.
 
+  /** @param {string | null | undefined} message */
   function setStatus(message) {
     elements.statusText.textContent = message ?? "";
   }
@@ -168,9 +295,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // the ceiling) can't clear each other — the banner shows the first one still open and disappears when
   // the last one closes.
 
+  /** @type {Map<string, string>} */
   const problems = new Map();
   let dismissed = false;
 
+  /**
+   * @param {string} key
+   * @param {string} message
+   */
   function reportProblem(key, message) {
     if (problems.get(key) === message) return;
     problems.set(key, message);
@@ -178,6 +310,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     paintProblems();
   }
 
+  /** @param {string} key */
   function resolveProblem(key) {
     if (!problems.delete(key)) return;
     paintProblems();
@@ -206,6 +339,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * banner rather than the status line because "you lost clips" must not vanish because a size probe
    * finished. `updateSummary` resolves it on every pass once the grid is back under the cap.
    */
+  /** @param {number} dropped */
   function setCapNotice(dropped) {
     if (!dropped) {
       resolveProblem("cap");
@@ -227,6 +361,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * links 40 of 210". It has its own line because the status line above is a running commentary that a
    * finished size probe or a filter hint overwrites, which would leave a percentage with nothing to
    * explain it. Only whoever holds the bar writes it.
+   */
+  /**
+   * @param {number | "indeterminate" | null} fraction
+   * @param {string} [caption]
    */
   function setProgress(fraction, caption = "") {
     if (fraction === null) {
@@ -260,6 +398,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // `makeElement` is the only way anything user-supplied reaches the page: `textContent`, never
   // `innerHTML`. A clip title is Medal's text, and a filename is built from it.
 
+  /**
+   * @template {keyof HTMLElementTagNameMap} T
+   * @param {T} tag
+   * @param {string | null} [className]
+   * @param {string} [text]
+   * @returns {HTMLElementTagNameMap[T]}
+   */
   function makeElement(tag, className, text) {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -268,6 +413,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /** An inline stroke icon. Icons are decoration, so they're hidden from assistive tech. */
+  /** @param {string[]} pathData @param {number} [size] */
   function makeIcon(pathData, size = 16) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -292,6 +438,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * untrusted: only an absolute http(s) url is used, anything else (a javascript: url, a data: url
    * that could carry script, or junk) gets no image at all.
    */
+  /** @param {unknown} url */
   function thumbnailUrl(url) {
     if (typeof url !== "string" || !url) return "";
     try {
@@ -308,6 +455,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // to agree, and a second opinion on "is this clip downloading" is how they drift.
 
   /** Indices the running batch has in flight, as `index -> { bytes, total }`, filled by setSaveState. */
+  /** @type {Map<number, ActiveTask>} */
   let activeTasks = new Map();
 
   /**
@@ -321,6 +469,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   let downloadingKey = "";
 
+  /** @param {Clip} clip @returns {ClipState} */
   function clipState(clip) {
     if (clip.failed === true) return "failed";
     if (typeof clip.index === "number" && activeTasks.has(clip.index)) return "downloading";
@@ -330,9 +479,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /** The badge's text. Every state carries words, so colour is never the only signal. */
+  /** @param {Clip} clip @param {ClipState} state */
   function badgeText(clip, state) {
     if (state === "downloading") {
-      const task = activeTasks.get(clip.index);
+      const task = clip.index === undefined ? undefined : activeTasks.get(clip.index);
       const percent = task && task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : null;
       return percent === null ? "Downloading" : `Downloading ${percent}%`;
     }
@@ -346,28 +496,37 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   //
   // One entry per clip the page is drawing: the row itself and the handful of parts a poll repaints.
   // Keyed by the clip object, which is the identity the flows hold on to across a re-read.
+  /** @type {Map<Clip, RowEntry>} */
   const rows = new Map();
 
   /** Called whenever the *user* changes the grid — a tick, a removal, select-all. */
+  /** @type {QueueChangeListener} */
   let queueChanged = () => {};
+  /** @param {QueueChangeListener} listener */
   function onQueueChange(listener) {
     queueChanged = listener;
   }
 
   /** Called when the user asks for one refused clip's link again. */
+  /** @type {(clip: Clip) => void} */
   let askAgain = () => {};
+  /** @param {(clip: Clip) => void} listener */
   function onLinkAskAgain(listener) {
     askAgain = listener;
   }
 
   /** Called when the user asks to download one failed clip again. */
+  /** @type {(clip: Clip) => void} */
   let retryDownload = () => {};
+  /** @param {(clip: Clip) => void} listener */
   function onRetryDownload(listener) {
     retryDownload = listener;
   }
 
   /** Called when the user acts on a saved clip: "download-again" or "remove". */
+  /** @type {(action: DoneAction, clip: Clip) => void} */
   let doneAction = () => {};
+  /** @param {(action: DoneAction, clip: Clip) => void} listener */
   function onDoneAction(listener) {
     doneAction = listener;
   }
@@ -404,6 +563,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * `mode` is "queue" or "done", and it changes exactly two things: the first cell (a tick box, or
    * nothing — the column stays so the two lists line up) and the last (a remove button, or "Download
    * again" plus one). Everything else is the same clip and the same cells.
+   */
+  /**
+   * @param {Clip} clip
+   * @param {"queue" | "done"} mode
+   * @returns {HTMLDivElement}
    */
   function renderRow(clip, mode) {
     const row = makeElement("div", "row");
@@ -493,12 +657,18 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     progress.hidden = true;
     row.append(selectCell, thumbCell, textCell, sizeCell, stateCell, actionCell, progress);
 
+    /** @type {RowEntry} */
     const entry = { row, mode, checkbox, sub, reason, sizeEl, badge, inlineBadge, inlineSize, progress, progressFill, remove, retryLink, retryDownload: retryDownloadBtn, title };
     rows.set(clip, entry);
     paintRow(clip, entry);
     return row;
   }
 
+  /**
+   * @param {Clip} clip
+   * @param {HTMLDivElement} row
+   * @returns {HTMLInputElement}
+   */
   function makeCheck(clip, row) {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
@@ -506,6 +676,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     checkbox.checked = clip.selected !== false;
     checkbox.disabled = busy;
     checkbox.setAttribute("aria-label", `Include ${clip.title || "this clip"}`);
+    /** @param {boolean} value */
     const setSelected = (value) => {
       clip.selected = value;
       checkbox.checked = value;
@@ -520,6 +691,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return checkbox;
   }
 
+  /** @param {Clip} clip @returns {HTMLSpanElement} */
   function makeThumb(clip) {
     const box = makeElement("span", "thumb-box");
     const image = thumbnailUrl(clip.thumbnail);
@@ -537,6 +709,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return box;
   }
 
+  /**
+   * @param {string} label
+   * @param {string[]} pathData
+   */
   function makeIconButton(label, pathData) {
     const button = document.createElement("button");
     button.type = "button";
@@ -549,6 +725,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * The title, linking to its Medal page when we have a usable one. The text is always set through
    * `textContent`, so a title containing markup renders as the markup it is.
    */
+  /** @param {Clip} clip @returns {HTMLSpanElement} */
   function makeTitle(clip) {
     const title = makeElement("span", "row-title");
     const pageUrl = medalPageUrl(clip.link);
@@ -568,12 +745,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /** The dim second line: game · uploader · date, or the saved filename in the done list. */
+  /** @param {Clip} clip @param {"queue" | "done"} mode */
   function subLine(clip, mode) {
     if (mode === "done") return clip.savedAs || "";
     return [clip.game ? titleCase(clip.game) : "", clip.username || "", formatDate(clip.date)].filter(Boolean).join(" · ");
   }
 
   /** Repaints the parts of a row a poll can change, without rebuilding it. */
+  /** @param {Clip} clip @param {RowEntry | undefined} [entry] */
   function paintRow(clip, entry = rows.get(clip)) {
     if (!entry) return;
     const state = clipState(clip);
@@ -607,7 +786,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     entry.reason.hidden = !reason;
     entry.reason.setAttribute("title", clip.failedMessage || reason);
 
-    const task = state === "downloading" ? activeTasks.get(clip.index) : null;
+    const task = state === "downloading" && clip.index !== undefined ? activeTasks.get(clip.index) : null;
     entry.progress.hidden = !task;
     if (task) {
       const percent = task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : 0;
@@ -648,6 +827,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * per-row width would slide that row's numbers left of the labels above them. Hence the class on the
    * head and the whole list at once, and hence this call after anything that shows or hides one.
    */
+  /** @param {HTMLDivElement | null} head @param {HTMLDivElement | null} list */
   function syncActionColumn(head, list) {
     if (!head || !list) return;
     const wide = Boolean(list.querySelector(".row-again:not([hidden])"));
@@ -663,6 +843,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   // ---- the summary, the chips and the bar ----
 
   /** The clips the list should show: the chip's state, and the search box's words. */
+  /** @type {string[]} */
   let filterTerms = [];
   let chip = "all";
 
@@ -681,6 +862,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     });
   }
 
+  /** @param {Clip} clip */
   function matchesChip(clip) {
     return chip === "all" || clipState(clip) === chip;
   }
@@ -696,8 +878,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return fetching.concat(shown.filter((clip) => clipState(clip) !== "downloading"));
   }
 
+  /** @returns {Record<ClipState | "all", number>} */
   function stateCounts() {
-    const counts = { all: state.clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 };
+    const counts = /** @type {Record<ClipState | "all", number>} */ ({ all: state.clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 });
     for (const clip of state.clips) counts[clipState(clip)] += 1;
     return counts;
   }
@@ -719,6 +902,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     renderChips(counts);
   }
 
+  /** @param {Record<ClipState | "all", number>} counts */
   function renderChips(counts) {
     if (elements.chips.childElementCount !== CHIPS.length) {
       elements.chips.replaceChildren(
@@ -737,10 +921,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
         }),
       );
     }
-    for (const button of elements.chips.children) {
-      const key = button.dataset.chip;
+    for (const element of elements.chips.children) {
+      const button = /** @type {HTMLButtonElement} */ (element);
+      const key = /** @type {ClipState | "all"} */ (button.dataset.chip);
       button.setAttribute("aria-pressed", String(chip === key));
-      button.querySelector(".chip-count").textContent = String(counts[key] ?? 0);
+      /** @type {HTMLSpanElement} */ (button.querySelector(".chip-count")).textContent = String(counts[key] ?? 0);
     }
   }
 
@@ -837,6 +1022,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /** Shows the bar's main button as "Download N" or "Cancel download". */
+  /** @param {"save" | "cancel"} mode */
   function setSaveButtonMode(mode) {
     saveMode = mode;
     const cancel = mode === "cancel";
@@ -880,6 +1066,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * It lives in the bar rather than beside the links box because the bar is where the count the fetch is
    * changing is shown, and that's the number a decision to stop is made against.
    */
+  /** @param {"cancel" | "idle"} mode */
   function setFetchButtonMode(mode) {
     // The same fact drives both controls: a running fetch shows the Cancel and takes the Download out.
     fetchActive = mode === "cancel";
@@ -898,8 +1085,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * it can't know the size of a clip the CDN hasn't answered for yet. So the byte clause is printed
    * only when both numbers are there.
    */
+  /**
+   * @param {{ total?: number, done?: number, failed?: number, active?: { index: number, bytes?: number | null, total?: number | null }[], bytesDone?: number, bytesTotal?: number }} [snapshot]
+   */
   function setSaveState({ total = 0, done = 0, failed = 0, active = [], bytesDone = 0, bytesTotal = 0 } = {}) {
-    activeTasks = new Map(active.map((task) => [task.index, task]));
+    activeTasks = new Map(active.map((task) => [task.index, { bytes: task.bytes ?? 0, total: task.total ?? 0 }]));
     // The list leads with whatever's downloading, so a snapshot that changes *which* clips are in
     // flight has to rebuild the rows in their new order; one that only moves a byte counter redraws
     // them where they sit. The sorted in-flight indices are a cheap fingerprint of that.
@@ -932,6 +1122,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * fetch can't run at once (each flow refuses to start while the other's flag is set), so this never
    * races the "Cancel download" state.
    */
+  /** @param {boolean} value */
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
@@ -951,6 +1142,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * and the summary line from a queue this page hasn't loaded yet, erasing for a frame and a half the
    * numbers the server had already painted into the HTML (see src/http/boot-state.js).
    */
+  /** @param {boolean} value */
   function setBusy(value) {
     if (busy === value) return;
     busy = value;
@@ -965,6 +1157,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    *
    * The refusal is stamped with the time here as well as in the stored grid, because the page's clip
    * objects are what decide whether the *next* fetch is asked to chase this one (shared/link-retry.js).
+   */
+  /**
+   * @param {Clip} clip
+   * @param {string} url
+   * @param {string} [at]
    */
   function setClipUrl(clip, url, at) {
     clip.url = url;
@@ -987,6 +1184,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * a stated size, a stated zero, or a clip we've given up on linking. Without the split, a failed
    * probe would settle the clip at 0 and the queue's total would stay short with nothing to retry.
    */
+  /**
+   * @param {Clip} clip
+   * @param {number} bytes
+   * @param {boolean} [settled]
+   */
   function setClipSize(clip, bytes, settled = true) {
     clip.sizeBytes = bytes;
     clip.sizeProbed = settled !== false;
@@ -995,6 +1197,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /** Select or deselect every clip in the queue — not merely the ones on this page or in this view. */
+  /** @param {boolean} selected */
   function setAllSelected(selected) {
     const changed = state.clips.filter((clip) => (clip.selected !== false) !== selected);
     for (const clip of changed) clip.selected = selected;
@@ -1094,6 +1297,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       return false;
     }
   }
+  /** @param {boolean} value */
   function writeFinishedDismissed(value) {
     try {
       if (value) storage.setItem(FINISHED_DISMISSED_KEY, "1");
@@ -1158,8 +1362,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * clip queue is 84 pages, and a control that listed them all is a wall of numbers you scan rather
    * than read — but "Page 7 of 84" with only Prev and Next means 7 presses to get anywhere.
    */
+  /**
+   * @param {number} current
+   * @param {number} pageCount
+   * @returns {(number | null)[]}
+   */
   function pageSlots(current, pageCount) {
     const wanted = new Set([0, pageCount - 1, current - 2, current - 1, current, current + 1, current + 2]);
+    /** @type {(number | null)[]} */
     const slots = [];
     let previous = -2;
     for (let index = 0; index < pageCount; index += 1) {
@@ -1174,6 +1384,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return slots;
   }
 
+  /**
+   * @param {HTMLElement} nav
+   * @param {HTMLParagraphElement} info
+   * @param {HTMLButtonElement} prev
+   * @param {HTMLButtonElement} next
+   * @param {HTMLDivElement} pages
+   * @param {number} shown
+   * @param {number} total
+   * @param {number} current
+   */
   function renderPager(nav, info, prev, next, pages, shown, total, current) {
     const show = total > PAGE_SIZE;
     nav.hidden = !show;
@@ -1212,6 +1432,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Both pagers are drawn by the same function, and the only thing that differs is which counter the
    * click has to move — so the button is matched back to its pager by identity rather than by an id
    * string that would have to be kept in step with the markup.
+   */
+  /**
+   * @param {HTMLDivElement} pages
+   * @param {number} index
    */
   function onPageChosen(pages, index) {
     if (pages === elements.pagerPages) applyPage(index);
@@ -1327,6 +1551,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, pageClips.length, ordered.length, donePage);
   }
 
+  /** @param {boolean} open */
   function setDoneOpen(open) {
     doneOpen = open;
     // Remembered so a reload reopens the section the user had left open. Written on every press: the
@@ -1341,7 +1566,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   elements.doneToggle.onclick = () => setDoneOpen(!doneOpen);
 
   /** Called when the button is pressed. The page does the actual clearing. */
+  /** @type {() => void | Promise<void>} */
   let clearDoneAsked = () => {};
+  /** @param {() => void | Promise<void>} listener */
   function onClearDone(listener) {
     clearDoneAsked = listener;
   }
@@ -1360,6 +1587,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * goes away with an empty record — focus can't sit on a hidden control, so the page passes the links
    * box instead.
    */
+  /** @param {HTMLElement | null} [focus] */
   function clearDoneSettled(focus) {
     // The press took the button out; the write has landed, so it comes back — unless a batch started
     // while it was away, in which case the renderer's own rule about `busy` still applies.
@@ -1373,6 +1601,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    *
    * The list is only repainted when its rows are stale, so a page change has to say so itself.
    */
+  /** @param {number} n */
   function applyDonePage(n) {
     const pageCount = Math.max(1, Math.ceil(state.done.length / PAGE_SIZE));
     donePage = Math.min(Math.max(n, 0), pageCount - 1);
@@ -1420,6 +1649,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * The empty state says different things depending on why nothing is showing: an empty queue needs
    * links, a filtered one just needs the filter cleared.
    */
+  /** @param {number} visibleCount @param {number} total */
   function renderEmptyState(visibleCount, total) {
     const filtered = total > 0 && visibleCount === 0;
     // The closing card already says "nothing queued, and here's what got saved", so it takes the empty
@@ -1464,6 +1694,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     `revealGrid` stays for the moments that do want the jump: a fetch that just dropped new clips at
     the top.
   */
+  /** @param {number} n */
   function applyPage(n) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
     page = Math.min(Math.max(n, 0), pageCount - 1);
@@ -1481,6 +1712,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   elements.finishedClose.onclick = dismissFinished;
 
   /** The line under the bar saying what files are called, and how to change it. */
+  /** @param {string} text */
   function setFilenameTemplate(text) {
     // `.mp4` and no full stop: the sentence is a file name, and the thing it's compared against on
     // disk has the extension and not the period. The drawer's preview already spells it this way —

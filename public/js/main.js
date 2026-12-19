@@ -1,3 +1,4 @@
+// @ts-check
 // The wiring: the page's controls, and the two long-running jobs they start.
 //
 // The jobs themselves live in app/fetch-flow.js and app/save-flow.js. Both are built by a factory and
@@ -66,13 +67,15 @@ bootLocks.apply();
 
 // The drawer's own elements, not the renderer's: nothing in ui/render.js draws inside the dialog.
 // Nothing holds the result — the call is the setup, and it wires the drawer's own handlers.
-createSettingsDrawer({
+// One cast over the whole object rather than four over the lookups: ./queue-layout.test.js pins the
+// `openers` array as a literal, so the ids inside it can't each carry their own element type.
+createSettingsDrawer(/** @type {import("./ui/settings-drawer.js").DrawerOptions} */ ({
   drawer: document.getElementById("settings-drawer"),
   backdrop: document.getElementById("drawer-backdrop"),
   closeButton: document.getElementById("drawer-close"),
   // Whichever of the two was pressed is where the focus goes on the way out.
   openers: [document.getElementById("settings-button"), templateEditButton],
-});
+}));
 
 /**
  * The clips a save would take: the ones on the queue the user has left ticked.
@@ -159,6 +162,7 @@ const grid = createQueueSync({
  * successful read of the queue (see `adoptStoredQueue`), which is the page's actual evidence
  * that the server is answering again.
  */
+/** @param {string} message */
 function reportWriteFailure(message) {
   setStatus(message);
   reportProblem("writes", message);
@@ -213,9 +217,13 @@ initFilenamePanel(filenameSettings);
 // renderer's changes are the page's to persist: a tick, a removal, and a clip added by a paste.
 // Everything else it reports (a re-render, a filter, a re-read) is the page reacting to the server,
 // and sending anything back for those lets a stale tab overwrite a newer one.
+//
+// The `Array.isArray` tests are the compiler's, not the page's: the renderer's one `changed` argument
+// is a list for a sweep of tick boxes and a single clip for a removal, and this is the only form it
+// narrows a shared parameter with. Both branches already held that way.
 onQueueChange((kind, changed) => {
-  if (kind === "selection") grid.persistSelection(changed ?? []);
-  else if (kind === "remove") grid.removeClip(changed);
+  if (kind === "selection") grid.persistSelection(Array.isArray(changed) ? changed : []);
+  else if (kind === "remove" && !Array.isArray(changed)) grid.removeClip(changed);
 });
 
 /**
@@ -246,6 +254,8 @@ async function adoptStoredQueue() {
 /**
  * Lays the server's cards over both lists, keeping the clip objects the page already has. The merge
  * itself lives in app/queue.js beside the queue's other rules.
+ *
+ * @param {{ clips?: import("./app/state.js").Clip[], done?: import("./app/state.js").Clip[] } | null} lists
  */
 function adoptStoredLists(lists) {
   const merged = mergeStoredLists(state.clips, state.done, lists);
@@ -324,6 +334,7 @@ onRetryDownload((clip) => void save.startSave([clip]));
  * on a reload — "nothing running", because nothing has been asked yet — unlocks what the served markup
  * had correctly locked.
  */
+/** @param {{ fetching: boolean, saving: boolean, addRunning: boolean }} snapshot */
 function syncFlags(snapshot) {
   const flags = bootLocks.effective(snapshot);
   setBusy(flags.saving);
