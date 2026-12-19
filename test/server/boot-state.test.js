@@ -74,6 +74,28 @@ test("a populated server paints every answer", () => {
   assert.equal(out.split('class="template-line" hidden>').length - 1, 0);
 });
 
+test("a value holding $& is inserted literally, not expanded by String.replace", () => {
+  // `swap` replaces with a function, not a string, because a string replacement expands `$&`, `$'`
+  // and `` $` ``. None of the injected values can hold a bare `$&` today — `escapeHtml` turns the `&`
+  // into `&amp;` first — but the sequence `$&amp;` still contains `$&`, and a string replacement
+  // would splice the matched markup into the middle of it. A swap that is safe only because of what
+  // its callers happen to pass is a trap for the next one.
+  const out = applyBootState(HTML, {
+    now: "",
+    rows: 5,
+    template: "$&$'x",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+  });
+
+  // The escaped form of the value, inserted verbatim.
+  assert.match(out, /Files are named like \$&amp;\$&#39;x\.mp4/);
+  // The tell-tale of the bug: `$&` would have re-inserted the matched `<span …></span>` here, so the
+  // template-text span would appear more than once.
+  assert.equal(out.split('<span id="template-text">').length - 1, 1, "$& must not splice the matched markup back in");
+});
+
 test("an empty server sends the markup out unchanged", () => {
   // This is the case a fresh process is in, and the one the markup tests read the file against. If it
   // ever stops holding, the shipped HTML and the served HTML have quietly diverged.

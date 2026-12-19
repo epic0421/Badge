@@ -78,9 +78,17 @@ function phaseOfOrNull(job) {
   return job ? phaseOf(job) : null;
 }
 
-/** Replaces `from` with `to`, but only if `from` is still there. */
+/**
+ * Replaces `from` with `to`, but only if `from` is still there.
+ *
+ * The replacement is a function, not a string: `String.replace` expands `$&`, `$'` and `` $` `` inside
+ * a string replacement, so a value carrying one of those sequences would splice part of the document
+ * into itself. None of the injected values can hold one today — they're numbers, unit names, and text
+ * that `escapeHtml` has already turned `&` into `&amp;` — but a swap that is safe only because of what
+ * its callers happen to pass is a trap for the next one.
+ */
 function swap(html, from, to) {
-  return html.includes(from) ? html.replace(from, to) : html;
+  return html.includes(from) ? html.replace(from, () => to) : html;
 }
 
 /**
