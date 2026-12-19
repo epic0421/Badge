@@ -74,12 +74,14 @@ mkdir -p downloads state
 docker compose up -d
 ```
 
-`mkdir -p downloads state` matters more than it looks: Compose will happily create a missing folder
-for you, but it creates it as **root**, and the app runs as uid 1000 — so a folder Compose made on
-your behalf can't be written by the app, and anything the server wants to save there silently fails.
-Creating them your first time means they're owned by you. See
-[the filesystem section](#what-the-compose-file-locks-down) for the whole story, and
-[the state folder](#the-state-folder) for what `state` holds.
+A `git clone` already brought the two folders `compose.yml` bind-mounts, `downloads` and `state`, so
+the `mkdir` above is a no-op in that case — keep it if you copied the Compose file out of the
+repository rather than cloning it. It matters more than it looks either way: Compose will happily
+create a missing folder for you, but it creates it as **root**, and the app runs as uid 1000 — so a
+folder Compose made on your behalf can't be written by the app, and anything the server wants to save
+there fails. Creating them your first time means they're owned by you, and the server says so in one
+line at startup if they aren't. See [the filesystem section](#what-the-compose-file-locks-down) for
+the whole story, and [the state folder](#the-state-folder) for what `state` holds.
 
 `compose.yml` is the file that pulls, so a bare `docker compose up` finds it and needs no flags. To
 run a release rather than the tip of `main`, change the `image:` tag in that file.
@@ -179,15 +181,18 @@ file, where the equivalent `docker run` needs a long flag list to be typed corre
 | Lifecycle | `init: true`, `STOPSIGNAL SIGTERM`, 15 s stop grace period |
 | Observability | healthcheck, and a bounded `json-file` log (5 MB × 3) |
 
-The app writes to `/tmp` (the guest-token cache and the failed-page dump) and to `/data/downloads` (the
-downloaded clips). Both `/data` folders are bind-mounted from
+The app writes to `/tmp` (a page that failed to parse, and nothing else), to `/data/state` (the
+filename template and the Medal guest-token cache), and to `/data/downloads` (the downloaded clips).
+Both `/data` folders are bind-mounted from
 `docker/downloads` and `docker/state` on the host, so your clips survive the container
-and you can open the clips directly. The host folders have to be writable by the uid the container runs
-as — 1000 unless you built the image with different ids, see
-[Running as your own user](#running-as-your-own-user). **Create them yourself before the first
-`up`** (`mkdir -p downloads state`, run inside `docker`): Compose does create a missing folder, but it
-creates it as **root**, and the app runs as uid 1000 — so a folder Compose made for you can't be
-written by the app, and anything the server wants to save there fails. If you've already hit that,
+and you can open the clips directly. Both folders ship with the repository (each holds a `.gitkeep`
+and nothing else), which is deliberate: their *contents* are runtime data, but if the folder itself is
+missing, Compose creates it as **root**, and the app runs as uid 1000 — so a folder Compose made for
+you can't be written by the app, and anything the server wants to save there fails. A `git clone`
+therefore needs no setup; a hand-copied Compose file does (`mkdir -p downloads state`). Either way the
+host folders have to be writable by the uid the container runs as — 1000 unless you built the image
+with different ids, see [Running as your own user](#running-as-your-own-user) — and the server checks
+both at startup and logs one plain sentence if it can't write to one. If you've already hit that,
 `sudo chown 1000:1000 docker/downloads docker/state` fixes both. The
 memory cap bounds how big a *single* clip can be, not the size of the whole save — each clip streams to
 disk in bounded pieces.
@@ -223,12 +228,19 @@ tools the base image ships, and both read `PORT` so they stay correct when it's 
 `docker/state` (mounted in the container as `/data/state`, and `DATA_DIR` outside Docker) is where the
 server keeps its own files, kept apart from `docker/downloads` so clearing one doesn't touch the other.
 
-It holds one file: **`settings.json`**, the filename template the Settings drawer edits (the part order,
-which parts are on, and the date format). It's the one thing the server writes to disk, because it's a
-preference someone set deliberately and would have to work out again from scratch — unlike the clip
-queue, the "Done this session" list and the links box's draft, which are all held in memory and emptied
-by a restart. A restart may empty the queue; it shouldn't quietly change what your files are called. See
-[How it works](how-it-works.md#the-filename-template).
+It holds two files:
+
+- **`settings.json`** — the filename template the Settings drawer edits (the part order, which parts
+  are on, and the date format). It's the one *preference* the server writes to disk, because it's
+  something someone set deliberately and would have to work out again from scratch — unlike the clip
+  queue, the "Done this session" list and the links box's draft, which are all held in memory and
+  emptied by a restart. A restart may empty the queue; it shouldn't quietly change what your files are
+  called. See [How it works](how-it-works.md#the-filename-template).
+- **`badge-guest.json`** — the pool of Medal guest tokens, written `0600` because they're live API
+  keys. Medal's guest tokens never expire, so reusing them after a restart is what keeps a back-to-back
+  scrape off the sign-up endpoint, which is the part that rate limits. It's here rather than in the
+  temp dir because the container's `/tmp` is wiped on stop, and because `/tmp` is world-readable.
+  Deleting the file costs nothing but a fresh sign-up.
 
 The file is written atomically (a temp file, then a rename), so a crash mid-write can't leave a
 half-written one. If the server ever finds a `settings.json` it can't read, it moves it aside to a

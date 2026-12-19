@@ -8,14 +8,22 @@ npm-debug.log*
 
 # Saved clips. These are downloaded media, not source, and they're bind-mounted into the
 # container as /data/downloads.
-downloads/
+/downloads/
 
 # The server's own state folder. The clip queue is *not* in it — that's memory only, and a restart
 # empties it (see src/queue/store.js) — but the folder and its bind mount stay for the settings
 # file that belongs there. Defaults to ./data outside Docker and ./docker/state (bind-mounted to
 # /data/state) inside it. Runtime data, not source.
-data/
-docker/state/
+/data/
+
+# The two folders `docker/compose.yml` bind-mounts. Their *contents* are runtime data, but the
+# folders themselves are committed with a `.gitkeep` each, so a fresh clone has them and the first
+# `docker compose up` doesn't have to create them — Compose would, but as root, and the app runs as
+# uid 1000, so a folder it makes is one the server can't write into.
+docker/downloads/*
+!docker/downloads/.gitkeep
+docker/state/*
+!docker/state/.gitkeep
 
 # Logs
 *.log
