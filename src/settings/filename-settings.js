@@ -118,11 +118,27 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
   }
 
   /**
+   * The timestamp a rescue name carries, for sorting. `preserveUnreadable` writes
+   * `<name>.corrupt-<pid>-<stamp>`, and the pid's length varies between boots, so comparing whole
+   * names sorts by pid first — a rescue from pid 99999 would outrank a later one from pid 1234, and
+   * pruning could delete the file we just moved aside. The stamp is a fixed-width ISO string, so the
+   * text after the pid sorts in the order the rescues happened.
+   *
+   * @param {string} name
+   * @returns {string}
+   */
+  function rescueStamp(name) {
+    const match = /\.corrupt-\d+-(.+)$/.exec(name);
+    // A name that doesn't match the shape we write still sorts somewhere, rather than throwing.
+    return match ? match[1] : name;
+  }
+
+  /**
    * Deletes all but the newest `MAX_CORRUPT_BACKUPS` rescued files.
    *
-   * Sorted by name rather than by mtime: the name carries the timestamp the rename used, so the sort
-   * is the order the rescues happened in and doesn't depend on the filesystem keeping a modification
-   * time we could trust.
+   * Sorted by the timestamp in the name rather than by mtime: the name carries the time the rename
+   * used, so the sort is the order the rescues happened in and doesn't depend on the filesystem
+   * keeping a modification time we could trust.
    *
    */
   function pruneUnreadable() {
@@ -131,7 +147,7 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
       const siblings = fs
         .readdirSync(path.dirname(file))
         .filter((name) => name.startsWith(`${path.basename(file)}.corrupt-`))
-        .sort();
+        .sort((a, b) => (rescueStamp(a) < rescueStamp(b) ? -1 : rescueStamp(a) > rescueStamp(b) ? 1 : 0));
       const stale = siblings.slice(0, Math.max(0, siblings.length - MAX_CORRUPT_BACKUPS));
       for (const name of stale) fs.rmSync(path.join(path.dirname(file), name), { force: true });
       if (stale.length) {

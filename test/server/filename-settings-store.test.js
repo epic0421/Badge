@@ -219,6 +219,39 @@ test("at most three unreadable files are kept", () => {
   assert.equal(aside.length, 3);
 });
 
+test("the rescue this boot just made survives pruning even when its pid is shorter than the older ones'", () => {
+  // The rescue name is `<file>.corrupt-<pid>-<stamp>`, and pid lengths vary between boots. Sorting
+  // the whole name compares the pid before the timestamp, so a short pid sorts first no matter how
+  // recent the stamp is — which would let pruning delete the file we just moved aside. The previous
+  // test dodged this by giving every pre-created rescue the same pid.
+  const { dir, file } = scratch();
+  // Three older rescues from a long pid, all stamped well in the past. Lexicographically these sort
+  // *after* anything from a short pid, so a whole-name sort treats them as the newest and keeps them
+  // while deleting the recent rescue made below.
+  const older = [
+    "settings.json.corrupt-99999-2000-01-01T00-00-00-000Z",
+    "settings.json.corrupt-99999-2000-01-02T00-00-00-000Z",
+    "settings.json.corrupt-99999-2000-01-03T00-00-00-000Z",
+  ];
+  for (const name of older) fs.writeFileSync(path.join(dir, name), "old garbage");
+  fs.writeFileSync(file, "not json at all");
+
+  const originalPid = process.pid;
+  Object.defineProperty(process, "pid", { value: 1234, configurable: true });
+  try {
+    createFilenameSettingsStore({ file });
+  } finally {
+    Object.defineProperty(process, "pid", { value: originalPid, configurable: true });
+  }
+
+  const aside = fs.readdirSync(dir).filter((name) => name.startsWith("settings.json.corrupt-"));
+  const madeThisBoot = aside.find((name) => name.includes(".corrupt-1234-"));
+  assert.ok(madeThisBoot, "the rescue this boot just made must not be pruned in favour of older ones");
+  assert.equal(aside.length, 3, `expected the newest three rescues, saw ${aside.length}`);
+  // Sorting by the timestamp, the oldest of the pre-existing rescues is the one that goes.
+  assert.ok(!aside.includes(older[0]), "the oldest rescue is the one deleted");
+});
+
 test("a corrupt rescue doesn't disturb a settings file that reads fine", () => {
   const { dir, file } = scratch();
   createFilenameSettingsStore({ file }).set(CUSTOM);
