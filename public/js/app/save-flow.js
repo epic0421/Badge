@@ -222,6 +222,21 @@ function enterSavingState(cancel) {
   setSaveButtonMode("cancel");
 }
 
+/**
+ * Drops every clip's batch position.
+ *
+ * `index` is page-only and survives a save: a clip that saved in an earlier batch keeps the position
+ * it had there, and a clip re-asked from the done list is the very same object the page still holds.
+ * The renderer calls a clip "downloading" whenever its `index` matches an in-flight task, so a stale
+ * position that happens to equal a position in the current batch lights up an unrelated clip — a saved
+ * one, or one from the other list — as if it were downloading. Clearing before a batch's own indices
+ * are stamped means at most the current batch's clips carry one.
+ */
+function clearBatchIndices() {
+  for (const clip of state.clips) delete clip.index;
+  for (const clip of state.done) delete clip.index;
+}
+
 /** Hands the page back once a batch is over. */
 function leaveSavingState() {
   saveController = null;
@@ -362,10 +377,14 @@ async function startSave(clips = selectedClips()) {
     saveStarting = false;
   }
 
+  // Clear every clip's batch position before stamping this one's, so a stale position from an earlier
+  // batch can't make an unrelated clip read as "downloading" (see `clearBatchIndices`).
+  clearBatchIndices();
+
   // Stamp each clip with its position in the batch, which is the key the snapshot's `active` list
-  // uses: a clip can only be called "downloading" when its `index` matches an in-flight task, and the
-  // clips a Download press takes carry no index. The order is the batch's own — the server numbers the
-  // clips in the order it receives them, and `clips` is that same array.
+  // uses: a clip can only be called "downloading" when its `index` matches an in-flight task. The
+  // order is the batch's own — the server numbers the clips in the order it receives them, and `clips`
+  // is that same array.
   clips.forEach((clip, index) => {
     clip.index = index;
   });
@@ -531,6 +550,10 @@ async function lookForRunningSave() {
 /** @param {Record<string, any>[] | null | undefined} cards */
 function restoreQueue(cards) {
   if (!cards?.length) return;
+  // The batch's cards carry the server's own indices, but the done list is left as it was — so clear
+  // the stale positions first, or a saved clip whose old position matches one of these cards reads as
+  // "downloading" (see `clearBatchIndices`).
+  clearBatchIndices();
   state.clips = cards.map(clipFromCard);
   resetPage();
   render();

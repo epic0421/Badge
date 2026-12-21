@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { createFetchFlow } from "../../public/js/app/fetch-flow.js";
 import { createSaveFlow } from "../../public/js/app/save-flow.js";
+import { state } from "../../public/js/app/state.js";
 import { createStore } from "../../public/js/lib/store.js";
 
 // The fetch and save flows were moved out of main.js so they can be driven from a test with no page.
@@ -90,6 +91,51 @@ test("a Download press stamps each clip with its position in the batch", async (
     globalThis.fetch = previous;
   }
   assert.deepEqual(clips.map((clip) => clip.index), [0, 1, 2]);
+});
+
+test("a Download press clears the batch position a saved clip kept from an earlier batch", async () => {
+  // `index` is page-only and survives a save, so a clip that saved in an earlier batch keeps the
+  // position it had there. If a later batch reuses that position, the renderer — which calls a clip
+  // "downloading" whenever its `index` matches an in-flight task — lights up the unrelated saved clip
+  // as if it were downloading. The fix wipes every clip's `index` before stamping the new batch, so
+  // only the current batch's clips carry one. This is the guard: a done clip holding a stale index
+  // must have it cleared by a press that doesn't take it.
+  const store = freshStore();
+  const clips = [
+    { link: "https://medal.tv/clips/a", title: "A" },
+    { link: "https://medal.tv/clips/b", title: "B" },
+  ];
+  // A clip already saved, still carrying position 0 from the batch that saved it.
+  const saved = { link: "https://medal.tv/clips/z", title: "Z", savedAs: "z.mp4", index: 0 };
+  state.clips = clips;
+  state.done = [saved];
+
+  const previous = globalThis.fetch;
+  let save;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ job: "j1", total: 2, done: 2, failed: 0, running: false, active: [], clips: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  try {
+    save = createSaveFlow({
+      store,
+      grid: { flushPending: async () => {} },
+      selectedClips: () => clips,
+      adoptStoredQueue: async () => {},
+    });
+    await save.startSave(clips);
+  } finally {
+    save.stopJobWatch();
+    state.clips = [];
+    state.done = [];
+    globalThis.fetch = previous;
+  }
+
+  // The batch's own clips carry their new positions...
+  assert.deepEqual(clips.map((clip) => clip.index), [0, 1]);
+  // ...and the saved clip that was not part of this batch no longer carries its stale one.
+  assert.equal(saved.index, undefined, "a clip outside the batch must not keep a batch position");
 });
 
 test("the two flows share one store and no longer reach each other", () => {
