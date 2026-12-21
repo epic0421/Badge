@@ -13,6 +13,7 @@ import { USER_AGENT } from "../config.js";
 import { profileNameFrom } from "../../shared/medal-links.js";
 import { toClip } from "./records.js";
 import { fetchWithRetry, apiGet, createSession, releaseSession } from "./guest-session.js";
+import { drainBody } from "../utils/response.js";
 import { createLogger } from "../log.js";
 
 const log = createLogger("medal");
@@ -60,8 +61,14 @@ async function resolveUserId(name) {
     retryStatuses: PAGE_RETRY_STATUSES,
     retryDelays: PAGE_RETRY_DELAYS_MS,
   });
-  if (response.status === 404) return "";
-  if (!response.ok) throw new Error(`profile page returned HTTP ${response.status}`);
+  if (response.status === 404) {
+    await drainBody(response);
+    return "";
+  }
+  if (!response.ok) {
+    await drainBody(response);
+    throw new Error(`profile page returned HTTP ${response.status}`);
+  }
 
   return userIdFrom(await response.text());
 }
@@ -115,7 +122,11 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
         session,
         { signal },
       );
-      if (!response.ok) return { response, page: null };
+      if (!response.ok) {
+        // walkQuery only reads this response's status, so its body is never consumed — release it.
+        await drainBody(response);
+        return { response, page: null };
+      }
       const page = await response.json();
       return { response, page: Array.isArray(page) ? page : null };
     } catch (error) {
@@ -383,7 +394,10 @@ async function followedCategories(userId) {
   const session = createSession();
   try {
     const response = await apiGet(`users/${userId}/categories`, session);
-    if (!response.ok) return [];
+    if (!response.ok) {
+      await drainBody(response);
+      return [];
+    }
     const list = await response.json();
     return Array.isArray(list) ? list.map((category) => category?.categoryId).filter(Boolean) : [];
   } catch {

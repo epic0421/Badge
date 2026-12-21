@@ -108,7 +108,10 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
       honorRetryAfter: true,
       maxRetryWaitMs: PAGE_MAX_RETRY_WAIT_MS,
     });
-    if (!response.ok) return "";
+    if (!response.ok) {
+      await drainBody(response);
+      return "";
+    }
 
     const clip = (await fromJsonLd(await response.text()))?.url ?? "";
     return isUsableVideoUrl(clip) ? clip : "";

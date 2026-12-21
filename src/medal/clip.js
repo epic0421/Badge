@@ -13,6 +13,7 @@ import { USER_AGENT, DEBUG_DIR } from "../config.js";
 import { extractClip, describePage } from "./clip-html.js";
 import { realVideoUrl } from "./clip-url.js";
 import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
+import { drainBody } from "../utils/response.js";
 import { createLogger } from "../log.js";
 
 const log = createLogger("medal");
@@ -41,7 +42,10 @@ async function fromApi(clipId) {
   if (!clipId) return null;
 
   const response = await fetchPage(`https://medal.tv/api/content/${encodeURIComponent(clipId)}`);
-  if (!response.ok) return null;
+  if (!response.ok) {
+    await drainBody(response);
+    return null;
+  }
 
   const data = await response.json();
   if (!data?.contentUrl) return null;
