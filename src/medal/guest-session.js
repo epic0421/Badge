@@ -272,7 +272,13 @@ async function createGuest(signal) {
     retryDelays: SIGNUP_DELAYS_MS,
     signal,
   });
-  if (!response.ok) throw new Error(`guest sign-up was rejected (HTTP ${response.status})`);
+  if (!response.ok) {
+    // Rejected without being read, this response holds its socket until the body times out. A walk
+    // rotates through up to MAX_GUEST_ROTATIONS guests and every rotation signs one up, so a sign-up
+    // endpoint that answers 4xx would park that many sockets — see the note on apiGet.
+    await drainBody(response);
+    throw new Error(`guest sign-up was rejected (HTTP ${response.status})`);
+  }
 
   const auth = (await response.json())?.auth;
   if (!auth?.userId || !auth?.key) throw new Error("guest sign-up returned no auth key");
