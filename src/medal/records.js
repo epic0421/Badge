@@ -9,6 +9,25 @@
 
 import { isStandInUrl } from "../../shared/medal-links.js";
 
+/**
+ * Medal's `created` as an ISO string, or "" when it isn't a date at all.
+ *
+ * `new Date(x).toISOString()` throws `RangeError` for any truthy value it can't parse — a timestamp
+ * sent as a string ("1700000000"), a date out of range, or a plain non-date — and that throw is not
+ * a cost worth paying for one bad record. It escapes through `onPage` in ../profile.js, which sits
+ * outside the walk's error handling, so a single unparseable `created` discards every clip the walk
+ * has already paid for and reports it as "Couldn't reach Medal". A clip with no readable date is one
+ * clip with no date; the name falls back to the date placeholder and the save still happens.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function isoDate(value) {
+  if (value == null || value === "") return "";
+  const date = new Date(/** @type {any} */ (value));
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
 // How many disguised clips to chase at once. Every one of them costs a full clip page (~285 KB),
 // and Medal rate-limits that page hard, so this is deliberately lower than the parallelism the
 // clip-list walks use. Past ~12 the extra workers mostly earn 429s and sit out the 10s window
@@ -63,7 +82,7 @@ export function toClip(item) {
     username: item.poster?.displayName || "Unknown",
     title: item.contentTitle || "Unknown",
     game: item.category?.categoryName || "Unknown",
-    date: item.created ? new Date(item.created).toISOString() : "",
+    date: isoDate(item.created),
     url: disguised ? "" : item.contentUrl || "",
     thumbnail: item.thumbnailUrl || "",
     // The share link is what the browser keys dedup and its "open on Medal" link on, and it's

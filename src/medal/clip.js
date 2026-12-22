@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { USER_AGENT, DEBUG_DIR } from "../config.js";
 import { extractClip, describePage } from "./clip-html.js";
+import { isoDate } from "./records.js";
 import { realVideoUrl } from "./clip-url.js";
 import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
@@ -57,7 +58,7 @@ async function fromApi(clipId) {
     username: data.poster?.displayName || "Unknown",
     title: data.contentTitle || "Unknown",
     game: data.category?.categoryName || "Unknown",
-    date: data.created ? new Date(data.created).toISOString() : "",
+    date: isoDate(data.created),
     url,
     thumbnail: data.thumbnailUrl || "",
   };

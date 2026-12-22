@@ -16,7 +16,10 @@ const clipRecord = (i) => ({
   contentUrl: `https://cdn.medal.tv/mediac/fake${i}.mp4?auth=exp=1~hmac=abc`,
   thumbnailUrl: `https://cdn.medal.tv/thumb/fake${i}.png`,
   contentShareUrl: `https://medal.tv/games/fakegame/clips/1aaaaaaaaaaaaa${i}`,
-  created: 1700000000 + i * 60,
+  // Milliseconds, not seconds: `created` arrives as a JS timestamp (or an ISO string), and a
+  // seconds-scale value here parses as January 1970 — which every date in the page and every saved
+  // filename would then carry, so a real regression in the date handling would look like this fixture.
+  created: (1700000000 + i * 60) * 1000,
   requireLogin: false,
   poster: { displayName: "exampleuser", profileId: "100000" },
   category: { categoryId: 1, categoryName: "FakeGame" },
