@@ -189,7 +189,14 @@ function moveButton(direction, part, disabled) {
     const again = /** @type {HTMLButtonElement | null} */ (
       list.querySelector(`.part-move[data-part="${part}"][data-direction="${direction}"]`)
     );
-    again?.focus();
+    // A part moved to the top has its "up" arrow rebuilt disabled (and to the bottom, its "down"),
+    // and `focus()` on a disabled control is a no-op that leaves focus on `<body>` — from there the
+    // drawer's focus trap throws the next Tab out of the list entirely. The other arrow on the same
+    // row is always usable: a part sitting at one end can always move away from it.
+    const target = again && !again.disabled
+      ? again
+      : /** @type {HTMLElement | null} */ (list.querySelector(`.part-move[data-part="${part}"]:not([disabled])`));
+    target?.focus();
   };
   return button;
 }

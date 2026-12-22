@@ -33,13 +33,14 @@ function makeDom() {
       this.parentNode = null;
       this.isConnected = false;
       this.id = "";
-      this.className = "";
       this.textContent = "";
       this.value = "";
       this.checked = false;
       this.disabled = false;
       this.dataset = {};
       this.attrs = {};
+      // `className` below is an accessor over this set: the panel assigns class names as strings
+      // (`button.className = "btn-plain part-move"`), and the selectors have to match on them.
       this.classes = new Set();
       this.classList = {
         add: (c) => this.classes.add(c),
@@ -49,6 +50,14 @@ function makeDom() {
       };
       this.onclick = null;
       this.onchange = null;
+    }
+
+    get className() {
+      return [...this.classes].join(" ");
+    }
+
+    set className(value) {
+      this.classes = new Set(String(value).split(/\s+/).filter(Boolean));
     }
 
     setAttribute(name, value) {
@@ -86,8 +95,10 @@ function makeDom() {
     }
 
     focus() {
-      // The rule the whole test turns on: a detached element cannot be focused.
-      if (!this.isConnected) return;
+      // The rules the whole test turns on: a detached element cannot be focused, and neither can a
+      // disabled one. In both cases the browser makes `focus()` a no-op and leaves focus where it
+      // was — which is how a rebuild that lands the user on a now-disabled button loses the keyboard.
+      if (!this.isConnected || this.disabled) return;
       document.activeElement = this;
     }
 
@@ -101,10 +112,15 @@ function makeDom() {
       return null;
     }
 
-    /** The two selectors the panel uses, and nothing else. */
+    /** The selectors the panel uses, and nothing else. */
     querySelector(selector) {
+      // `.part-move` is honoured as a class, not ignored: the row carries `data-part` too, so a
+      // predicate that only looked at the attribute would match the row before its button.
+      const isMove = (el) => el.classes.has("part-move");
       const move = /^\.part-move\[data-part="([^"]+)"\]\[data-direction="([^"]+)"\]$/.exec(selector);
-      if (move) return this.find((el) => el.dataset.part === move[1] && el.dataset.direction === move[2]);
+      if (move) return this.find((el) => isMove(el) && el.dataset.part === move[1] && el.dataset.direction === move[2]);
+      const liveMove = /^\.part-move\[data-part="([^"]+)"\]:not\(\[disabled\]\)$/.exec(selector);
+      if (liveMove) return this.find((el) => isMove(el) && el.dataset.part === liveMove[1] && !el.disabled);
       const id = /^#([\w-]+)$/.exec(selector);
       if (id) return this.find((el) => el.id === id[1]);
       throw new Error(`shim does not implement selector: ${selector}`);
@@ -225,4 +241,26 @@ test("the move buttons keep focus on the button that was pressed", async () => {
   assert.equal(focused.dataset.part, "title", "focus stayed on title's move-up button");
   assert.equal(focused.dataset.direction, "up", "rather than falling to the body");
   assert.equal(focused.isConnected, true, "on the rebuilt button");
+});
+
+test("moving a part to the top keeps the keyboard, though its move-up button is now disabled", async () => {
+  // A part sitting at the top has no "up" left to press, so the rebuild disables the very button the
+  // user just pressed — and `focus()` on a disabled control is a no-op that leaves focus on the body.
+  // From there the drawer's focus trap throws the next Tab out of the list altogether, which is the
+  // exact loss the panel's re-find exists to prevent.
+  const dom = await loadPanel(ALL_ON);
+  const button = dom.list.querySelector('.part-move[data-part="username"][data-direction="up"]');
+  assert.ok(button, "the second part has a working move-up button");
+
+  button.focus();
+  button.onclick();
+
+  assert.equal(dom.sync.changes.length, 1, "the move reached the settings sync");
+  assert.deepEqual(dom.sync.changes[0].order.slice(0, 2), ["username", "game"], "and username is now at the top");
+
+  const focused = document.activeElement;
+  assert.notEqual(focused, dom.body, "focus did not fall to the body");
+  assert.equal(focused.dataset.part, "username", "it stayed on username's row");
+  assert.equal(focused.dataset.direction, "down", "on the arrow that is still usable at the top");
+  assert.equal(focused.disabled, false, "and that a browser will actually take focus on");
 });
