@@ -764,9 +764,26 @@ async function boot() {
  */
 async function loadFilenameSettings() {
   await filenameSettings.adopt();
+  // Both accessors are guarded because `localStorage` is a *throwing* accessor: Firefox raises
+  // `SecurityError` from the getter itself when the site's storage is blocked, and `boot()` is awaited
+  // here with nothing above it to catch. A migration that can't run is worth skipping — the server's
+  // own template is what the page actually needs — but a throw here takes the rest of `boot()` with
+  // it, and the first thing after it is the read that puts the queue on the screen.
   await filenameSettings.migrate({
-    read: () => localStorage.getItem(LEGACY_STORAGE_KEY),
-    remove: () => localStorage.removeItem(LEGACY_STORAGE_KEY),
+    read: () => {
+      try {
+        return localStorage.getItem(LEGACY_STORAGE_KEY);
+      } catch {
+        return null;
+      }
+    },
+    remove: () => {
+      try {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // A key this page can't reach is a key this page is finished with.
+      }
+    },
   });
   setFilenameTemplate(templateExample());
 }
