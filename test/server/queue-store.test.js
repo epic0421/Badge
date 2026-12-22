@@ -393,6 +393,21 @@ test("a size learned about a done clip still lands", () => {
   assert.equal(store.getDone()[0].size, 900);
 });
 
+test("a clip held on the queue and in the record at once gets its size in both rows", () => {
+  // "Download again" puts a saved clip back on the queue and deliberately leaves its record row where
+  // it was, so one clip legitimately has two cards — the store's own doc on `markSaved` says so. A
+  // size belongs to the clip, not to whichever row was found first: stamping only the queue card
+  // leaves the record showing "still counting" beside a tile that already has the number.
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]);
+  store.markSaved("https://medal.tv/clips/abc", "abc.mp4", "t");
+  store.addClips([card("https://medal.tv/clips/abc", { url: "https://cdn.medal.tv/abc.mp4" })]); // "Download again"
+
+  assert.equal(store.stampSizes([{ link: "https://medal.tv/clips/abc", size: 1200, probed: true }]).stamped, 2);
+  assert.equal(store.get()[0].size, 1200, "the queue tile");
+  assert.equal(store.getDone()[0].size, 1200, "and the record row");
+});
+
 test("a probed size of zero is stored, because it's an answer", () => {
   // "Asked the CDN, got nothing" is worth remembering — it's what stops the summary's "still
   // counting" sign coming back on every reload.

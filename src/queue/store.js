@@ -98,6 +98,28 @@ export function createQueueStore() {
   }
 
   /**
+   * The same index, but keeping *every* card a key matches.
+   *
+   * `byClipKey`'s first-wins is right where a key names one thing (the queue, which dedupes on it) and
+   * wrong where it names a clip that may legitimately be held twice — the doc on `markSaved` says a
+   * clip can be on the queue and in the record at once, and a size belongs to the clip, not to one of
+   * its rows.
+   */
+  /** @param {Card[]} cards */
+  function everyByClipKey(cards) {
+    /** @type {Map<string, Card[]>} */
+    const found = new Map();
+    for (const card of cards) {
+      const key = clipKey(card.link);
+      if (!key) continue;
+      const list = found.get(key);
+      if (list) list.push(card);
+      else found.set(key, [card]);
+    }
+    return found;
+  }
+
+  /**
    * Adds clips to the queue, skipping any already queued, at either end.
    *
    * This is the only way a clip enters the queue, and the dedupe is the point of it: two tabs pasting
@@ -307,20 +329,25 @@ export function createQueueStore() {
    */
   /** @param {unknown} updates */
   function stampSizes(updates) {
-    const byKey = byClipKey([...queue, ...done]);
+    const byKey = everyByClipKey([...queue, ...done]);
     let stamped = 0;
     // `size` is declared as a number only so the guard below reads; the guard is what actually decides.
     for (const update of /** @type {{ link?: unknown, size?: number, probed?: unknown }[]} */ (Array.isArray(updates) ? updates : [])) {
-      const card = update?.link ? byKey.get(clipKey(update.link)) : null;
-      if (!card) continue;
+      const cards = update?.link ? byKey.get(clipKey(update.link)) : null;
+      if (!cards) continue;
       const claimed = Number(update.size);
       const size = Number.isFinite(claimed) && claimed > 0 ? Math.floor(claimed) : 0;
       const probed = update.probed === true;
       if (!probed && !size) continue;
-      if (card.size === size && card.probed === probed) continue;
-      card.size = size;
-      card.probed = probed;
-      stamped++;
+      // Every row that names this clip, not the first: the queue tile and the "Done this session" row
+      // are the same clip, and stamping only the queue one leaves the record saying "still counting"
+      // for the rest of the session while the tile beside it shows a size.
+      for (const card of cards) {
+        if (card.size === size && card.probed === probed) continue;
+        card.size = size;
+        card.probed = probed;
+        stamped++;
+      }
     }
     return { cards: queue, stamped };
   }
