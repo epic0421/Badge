@@ -23,6 +23,12 @@ const log = createLogger("medal");
 // limit is usually a window that needs to expire rather than a transient blip.
 const PAGE_RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 const PAGE_RETRY_DELAYS_MS = [1000, 3000, 8000];
+// Medal answers a page 429 with `retry-after: 10`, and these delays are only a floor for a response
+// that omits the header. Waiting less than the window it advertises just spends another request on
+// the same closed window — see the measured note in ./clip-url.js, where the same clip page went from
+// recovering 19 of 67 throttled clips to 255 of 256 once the header was honoured. The cap has to
+// clear the advertised 10s or it would truncate the header back down to the delays.
+const PAGE_MAX_RETRY_WAIT_MS = 15_000;
 
 const PAGE_SIZE = 60; // the largest page the API accepts; bigger pages mean fewer requests
 const MAX_OFFSET = 1020; // Medal rejects any offset at or beyond this
@@ -60,6 +66,8 @@ async function resolveUserId(name) {
     redirect: "follow",
     retryStatuses: PAGE_RETRY_STATUSES,
     retryDelays: PAGE_RETRY_DELAYS_MS,
+    honorRetryAfter: true,
+    maxRetryWaitMs: PAGE_MAX_RETRY_WAIT_MS,
   });
   if (response.status === 404) {
     await drainBody(response);
