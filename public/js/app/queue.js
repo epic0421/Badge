@@ -506,7 +506,11 @@ export function createQueueSync({
         }
         return;
       }
-      owed.shift();
+      // By identity, not position. `stopPending()` (a "Clear queue" mid-send) reassigns `owed` while
+      // this `await` is on the wire, and anything the user does afterwards lands in the *new* array —
+      // so a positional shift here would drop an operation that was never sent and `announce()` as
+      // though it had been, losing a tick or a clip with nothing to show for it.
+      if (owed[0] === op) owed.shift();
       attempts = 0;
       announce();
       // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a queue

@@ -429,6 +429,32 @@ test("stopping the queue also drops a queued membership operation", async (t) =>
   assert.equal(http.calls.length, 1, "the queued add never goes out, so a clear isn't resurrected by it");
 });
 
+test("a change the user makes while a clear is mid-flight still reaches the server", async (t) => {
+  // The case the one above misses. `stopPending()` reassigns `owed`, so the array a resumed drain
+  // resumes into is no longer the array its in-flight operation came from — and it cannot recall a
+  // request already on the wire. Dropping the sent operation by *position* therefore throws away
+  // whatever the user did next (a tick, one pasted clip) while announcing it as delivered, so it
+  // silently isn't there after a reload and nothing ever re-sends it.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: () => new Promise((resolve) => { http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) }); }),
+  });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+
+  sync.addClips([clip()], "end"); // goes out at once, and is held open
+  await settle();
+  sync.stopPending(); // "Clear queue" lands while that POST is still on the wire
+  sync.persistSelection([{ link: "https://medal.tv/clip/1", selected: false }]); // the user ticks a box
+  await settle();
+
+  http.hold(); // the in-flight add is finally answered
+  await settle();
+
+  assert.equal(http.calls.length, 2, "the tick made after the clear is not swallowed by the add it followed");
+  assert.equal(http.calls[1].body.op, "select", "and what goes out is the operation actually still owed");
+});
+
 // ---- leaving the page ----
 
 test("a write waiting out a retry still goes out on the way away", async (t) => {
