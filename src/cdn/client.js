@@ -248,6 +248,10 @@ export async function fetchVideo(url, range, signal) {
   if (range) headers.range = range;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    // `addEventListener` does not replay an `abort` that already fired, so a signal that went off while
+    // the previous hop's body was being drained would go unnoticed by the listener below and this hop
+    // would be asked for bytes nobody is going to read.
+    if (signal?.aborted) throw new Error("aborted");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
     const onAbort = () => controller.abort();
@@ -316,7 +320,19 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
         // download from a size the CDN has just told us it doesn't have.
         throw new RangeMismatchError(`the CDN answered 416 for bytes ${start}-${end}`);
       }
-      if (upstream.status !== 206) return null;
+      if (upstream.status !== 206) {
+        // `null` means one specific thing to the caller: "this file can't be fetched in pieces", which
+        // buys a whole-file re-request from byte zero. An error status is not that answer — a 403 says
+        // the signed url expired, and a whole-file GET with the same url expires just as hard, so
+        // falling back would throw away every piece already landed and pay for a request that cannot
+        // succeed. Throwing instead keeps the pieces, skips the pointless fallback, and still reaches
+        // `saveClip`'s fresh-url retry, which is the right response to an expired signature.
+        if (upstream.status >= 400) {
+          await drainBody(upstream);
+          throw new Error(`CDN responded ${upstream.status} to a byte range.`);
+        }
+        return null;
+      }
 
       // A 206 that carries no body is a CDN that said "here is a piece of the file" and sent
       // nothing. `null` would read as "this file won't split" and quietly cost a whole clip.
