@@ -493,16 +493,19 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     publishFlags();
 
     const ready = await handle.ready;
+    // Retiring the boot claim is not part of drawing, so it sits outside the generation guard below.
+    // The claim exists to hold the controls locked on the server's word alone until *this page* has
+    // asked for itself and been answered; once it has, the store's flags are the whole story whether or
+    // not this page still cares about the answer. Guarded along with the drawing, a clear landing
+    // inside the probe's window skipped it, and the page kept a disabled links box and a hidden
+    // Download button with nothing running — recoverable only by reloading.
+    onAddAnswer(ready);
     // A newer fetch, or a clear, has taken the page's attention; the flags are that one's to publish.
     if (followTurn === turn) {
       fetchInFlight = false;
       addLive = ready.status === "attached" && ready.running !== false;
       if (ready.status !== "attached") addHandle = null;
       publishFlags();
-      // The page may have been locking the add side on the server's word alone, from the markup that
-      // carried it (./boot-locks.js). This is the first answer this page asked for itself, so from here
-      // on the flags above are the whole story and the page can stop adding the boot claim to them.
-      onAddAnswer(ready);
       // A refusal from the server is the only answer whose reason the user hasn't already seen.
       if (status) setStatus(status);
       if (ready.status !== "attached" && ready.message) setStatus(ready.message);

@@ -324,3 +324,58 @@ test("a fetch the user starts next is not held back by an earlier clear", async 
     emptyPage();
   }
 });
+
+test("a clear during the page's first probe still hands the add-side controls back", async () => {
+  // A page that loads while a fetch is running is locked from its first frame, and it stays locked on
+  // the server's word alone — read out of the markup — until *this page's own* probe comes back. That
+  // answer is what retires the claim, and it is only ever sent from one place: the branch of `follow`
+  // that runs when nothing has superseded it.
+  //
+  // So a clear landing inside the probe's window is not harmless. It bumps the generation, the branch
+  // is skipped, the claim is never retired, and the page is left with a disabled links box and a hidden
+  // Download button while nothing at all is running. Only a reload gets it back.
+  emptyPage();
+  const server = stubServer();
+  const clock = fakeClock();
+  try {
+    const store = createStore({ fetching: false, saving: false, addRunning: false });
+    let addAnswers = 0;
+    const flow = createFetchFlow({
+      store,
+      linksBox: { value: PROFILE },
+      ui: {
+        setStatus: () => {},
+        setProgress: () => {},
+        setClipSize: () => {},
+        setClipUrl: () => {},
+        render: () => {},
+        resetPage: () => {},
+        revealGrid: () => {},
+        onAddAnswer: () => {
+          addAnswers += 1;
+        },
+      },
+    });
+
+    const held = holdAnswer();
+    server.next(held.answer);
+    const watched = flow.resumeAdd(); // what main.js does last at boot
+    await tick();
+
+    flow.onQueueCleared(); // this tab's "Clear queue", or a sibling tab's
+    held.resolve(running([CLIP_A]));
+    await clock.advance();
+    await tick();
+    await watched;
+
+    assert.equal(
+      addAnswers,
+      1,
+      "the probe still has to retire the boot claim, or the page stays locked with nothing running",
+    );
+  } finally {
+    clock.restore();
+    server.restore();
+    emptyPage();
+  }
+});
