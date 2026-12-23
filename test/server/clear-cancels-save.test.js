@@ -16,9 +16,10 @@ import path from "node:path";
 // told about: the page counts them ("Saved 7 clips"), the folder holds them, and "Download again" has
 // no row to reach them with.
 //
-// This is reachable from the page, not only from a script: the clear button is disabled while *this
-// tab* is saving, but a second tab that was open before the batch started has no idea it exists — the
-// tab bridge announces queue changes, not jobs — so its button is live.
+// It's reachable from the page, though only briefly: the clear button is disabled while *this* tab
+// is saving, and an idle sibling picks the batch up from its 5-second job watch and disables its
+// own — but that watch is a poll, so between a Download press and the next tick the sibling's
+// button is still live. A scripted client never asks at all.
 //
 // One worker, so a three-clip batch really does park its second clip behind its first and the clear
 // lands on a batch that is genuinely mid-flight.

@@ -147,9 +147,11 @@ export function createQueueHandler({ store = queueStore } = {}) {
         // them with. Cancelling first closes that: the clips already on disk were recorded as they
         // landed, and the ones still to come are never written.
         //
-        // The page can't reach this itself — its own clear button is disabled while it is saving — but a
-        // second tab that was open before the batch started can, because the tab bridge announces queue
-        // changes and not jobs.
+        // The page narrows this to a few seconds rather than closing it: a tab's own clear button is
+        // disabled while it is saving, and an idle sibling picks the batch up from its 5-second job
+        // watch (../lib/job-watch.js) and disables its own. But the watch is a poll, not a doorbell, so
+        // between a Download press and the next tick a second tab's button is still live — and a
+        // scripted client never asks at all.
         const batch = runningJob();
         if (batch) cancelJob(batch);
         store.clearQueue();
