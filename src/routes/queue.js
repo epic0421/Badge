@@ -34,6 +34,7 @@ import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 import { createQueueStore, queueStore, MAX_CARDS } from "../queue/store.js";
 import { MAX_CARD_BYTES } from "../queue/cards.js";
 import { cancelRunningJobs } from "../jobs/add-jobs.js";
+import { cancelJob, runningJob } from "../jobs/download-jobs.js";
 
 // Derived, not picked. A cap on cards chosen by feel and a cap on bytes chosen by feel drift apart,
 // and when they do the page loses a queue it was told it could have — a flat 4 MB body limit would
@@ -137,6 +138,20 @@ export function createQueueHandler({ store = queueStore } = {}) {
         // clear has to stop the job — every clip page and CDN probe still to be made is spent on cards
         // that no longer exist.
         cancelRunningJobs();
+        // The save goes the same way, for the same reason: its remaining clips are cards that no longer
+        // exist. It matters more here than it looks, because a batch drives itself from the work list it
+        // was handed at the start and so carries straight on regardless — while each clip it lands is
+        // recorded by moving *its queue card* into the done list (`markSaved`), and a cleared card is
+        // not there to move. A batch left running past a clear therefore writes files nobody is told
+        // about: the page counts them, the folder holds them, and "Download again" has no row to reach
+        // them with. Cancelling first closes that: the clips already on disk were recorded as they
+        // landed, and the ones still to come are never written.
+        //
+        // The page can't reach this itself — its own clear button is disabled while it is saving — but a
+        // second tab that was open before the batch started can, because the tab bridge announces queue
+        // changes and not jobs.
+        const batch = runningJob();
+        if (batch) cancelJob(batch);
         store.clearQueue();
         // The done list is left alone too, and the answer carries it: the page re-reads from this
         // response, so sending `done: []` would empty the record on screen as well as on the server.
