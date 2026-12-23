@@ -1,7 +1,7 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 
-import { normalizeLinks } from "../../public/js/lib/links.js";
+import { normalizeLinks, parseLinks } from "../../public/js/lib/links.js";
 import { findChrome, openBrowser } from "../helpers/browser.mjs";
 import { startServer } from "../helpers/server.mjs";
 
@@ -46,6 +46,17 @@ test("normalizeLinks leaves a line that isn't a Medal link alone", () => {
 test("normalizeLinks is a no-op on a paste that's already tidy", () => {
   const tidy = `${clipLink(0)}\n${clipLink(1)}`;
   assert.equal(normalizeLinks(tidy), tidy);
+});
+
+test("parseLinks keeps a Medal link however its host is spelled", () => {
+  // Regression: an upper-case host survived `normalizeLinks` (its test is case-insensitive) so it sat
+  // in the box looking accepted, but `parseLinks` never rewrote it into a scheme, the strict link test
+  // rejected it, and it fell into `invalid` — which no caller reads. The paste was silently discarded,
+  // while the same line pasted by a script reached the server and worked.
+  assert.deepEqual(parseLinks("HTTPS://MEDAL.TV/clips/abc").clips, ["https://medal.tv/clips/abc"]);
+  assert.deepEqual(parseLinks("Medal.Tv/u/ExampleUser").profiles, ["https://medal.tv/u/ExampleUser"]);
+  // A different host is still not a Medal link, in any case.
+  assert.deepEqual(parseLinks("https://NOTMEDAL.TV/clips/abc").clips, []);
 });
 
 let server;

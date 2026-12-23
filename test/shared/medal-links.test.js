@@ -160,3 +160,14 @@ test("separateMedalLinks does not split a different host that ends in medal.tv",
   // A host that merely *starts* with medal.tv was already safe; keep it that way.
   assert.deepEqual(separate("https://medal.tv.evil.test/clips/abc"), ["https://medal.tv.evil.test/clips/abc"]);
 });
+
+test("separateMedalLinks rewrites a host in any case", () => {
+  // Regression: this rewrite is the only thing that turns a bare host into a link `parseLinks` will
+  // accept, and it was case-sensitive. "HTTPS://MEDAL.TV/clips/abc" came back untouched, failed the
+  // strict link test and was dropped — while the server, which matches the host with `/i`, accepted it.
+  assert.deepEqual(separate("HTTPS://MEDAL.TV/clips/abc"), ["https://medal.tv/clips/abc"]);
+  assert.deepEqual(separate("Medal.Tv/clips/abc"), ["https://medal.tv/clips/abc"]);
+  assert.deepEqual(separate("WWW.MEDAL.TV/clips/abc"), ["https://medal.tv/clips/abc"]);
+  // The lookbehind still guards a different host, whatever its case.
+  assert.deepEqual(separate("https://NOTMEDAL.TV/clips/abc"), ["https://NOTMEDAL.TV/clips/abc"]);
+});

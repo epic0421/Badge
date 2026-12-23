@@ -41,8 +41,14 @@ const CLIP_ID = /(?:^|\/)clips\/([^/?#]+)/;
  * (notmedal.tv, sub.medal.tv) would be split too, turning "https://notmedal.tv/clips/x" into a
  * bogus "https://medal.tv/clips/x" clip plus a junk "https://not" fragment. A scheme always
  * marks a host boundary, so only the bare form needs the guard.
+ *
+ * The host is matched in any case, like `PASTED_PAGE_LINK`: this rewrite is the only thing that gives a
+ * pasted link the scheme `parseLinks` then insists on, so a case-sensitive match meant a paste of
+ * "HTTPS://MEDAL.TV/clips/x" was dropped in silence while the server — which is case-insensitive too —
+ * would have fetched it. The replacement is always the canonical lower-case host, so nothing downstream
+ * sees the spelling that arrived.
  */
-const MEDAL_LINK_START = /(?:https?:\/\/(?:www\.)?|(?<![A-Za-z0-9.-])(?:www\.)?)medal\.tv\//g;
+const MEDAL_LINK_START = /(?:https?:\/\/(?:www\.)?|(?<![A-Za-z0-9.-])(?:www\.)?)medal\.tv\//gi;
 
 /** Characters that must never appear in a url we put in an href or hand to fetch(). */
 const UNSAFE_IN_URL = /[^\x21-\x7E]/;
