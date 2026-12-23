@@ -23,7 +23,7 @@ import { hostWithoutPort, isIpLiteral, sendError } from "./http/helpers.js";
 import { createRateLimiter, clientKey } from "./http/rate-limit.js";
 import { shutdownAllJobs } from "./jobs/shutdown.js";
 import { preflightWarnings } from "./preflight.js";
-import { createLogger, invalidLogLevel, logLevel } from "./log.js";
+import { createLogger, invalidLogLevel, logLevel, redactUrl } from "./log.js";
 import {
   ALLOWED_HOSTS,
   CDN_CONNECTIONS,
@@ -63,6 +63,11 @@ const MAX_HEADER_BYTES = 32 * 1024;
 // has to sit inside `stop_grace_period` (15s in docker/compose.yml) with room left for the close,
 // or the container gets SIGKILLed mid-cleanup and the log ends without a word.
 const FORCE_EXIT_MS = 12_000;
+
+// How often the rate limiter is allowed to say so. See the refusal branch in the request handler.
+const THROTTLE_LOG_INTERVAL_MS = 1_000;
+let lastThrottleLogMs = 0;
+let suppressedThrottles = 0;
 
 /**
  * Requests must arrive with a Host we can account for. Without this, a page on any site the
@@ -196,11 +201,22 @@ const server = http.createServer(
         // figure is in the body so the page can back off precisely rather than by a whole second.
         response.setHeader("retry-after", Math.ceil(limit.retryAfterMs / 1000));
         response.setHeader("x-ratelimit-remaining", String(limit.remaining));
-        httpLog.warn("throttled", {
-          method: request.method,
-          path: String(request.url).split("?", 1)[0],
-          retry_after_ms: limit.retryAfterMs,
-        });
+        // Refusals are not themselves rate-limited, so an unconditional warn here lets the one client
+        // the limiter is supposed to contain write a line to stderr per request forever — the limiter
+        // holds the traffic back while the log grows without bound. One line per second, with the
+        // suppressed count attached, keeps the symptom visible without handing a runaway the log.
+        const now = Date.now();
+        suppressedThrottles += 1;
+        if (now - lastThrottleLogMs >= THROTTLE_LOG_INTERVAL_MS) {
+          httpLog.warn("throttled", {
+            method: request.method,
+            path: String(request.url).split("?", 1)[0],
+            retry_after_ms: limit.retryAfterMs,
+            suppressed: suppressedThrottles - 1,
+          });
+          suppressedThrottles = 0;
+          lastThrottleLogMs = now;
+        }
         sendError(response, 429, `Too many requests. Try again in ${Math.ceil(limit.retryAfterMs / 1000)} seconds.`);
         return;
       }
@@ -236,7 +252,10 @@ const server = http.createServer(
       // The host is only used to resolve a relative path; the request line is always absolute.
       url = new URL(request.url ?? "", "http://localhost");
     } catch {
-      httpLog.warn("rejected", { reason: "unparseable request line", url: request.url });
+      // Redacted like every other logged url: `request.url` is the request target verbatim, and Node's
+      // parser accepts absolute-form targets that the `URL` constructor rejects, so this line can be
+      // reached with an arbitrary query string attached.
+      httpLog.warn("rejected", { reason: "unparseable request line", url: redactUrl(request.url ?? "") });
       sendError(response, 400, "bad request");
       return;
     }
