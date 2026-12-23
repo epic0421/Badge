@@ -136,11 +136,13 @@ test("a client that resets mid-drain does not take the server down", async () =>
       }
       assert.match(received, /413/, `expected a 413, got: ${received.split("\r\n")[0] || "(nothing)"}`);
 
-      // The mid-drain guarantee: bytes the server has not read are still in the pipe, and the body can
-      // not have been drained to the end because it never ends. So the discard is running right now.
+      // The mid-drain guarantee comes from the body itself: chunked and never terminated, so the
+      // discard can never reach the end of it and is running at every moment between the 413 and the
+      // reset. A deep `writableLength` is *not* required — the discard reads as fast as the client
+      // writes, which is the point: bytes left unread are what stalled the keep-alive socket.
       assert.ok(
-        socket.writableLength > 1024 * 1024,
-        `expected a backlog still in flight to make this a mid-drain abort, had ${socket.writableLength} bytes`,
+        socket.writableLength < BACKLOG_BYTES,
+        `the discard should be keeping up with the client, but ${socket.writableLength} bytes were queued unread`,
       );
 
       // The abort: RST while the server is discarding.
@@ -174,3 +176,53 @@ test("a client that resets mid-drain does not take the server down", async () =>
     await server.close();
   }
 });
+
+test("an oversized body does not poison the keep-alive connection it was refused on", async () => {
+  // The 413 is written with `Connection: keep-alive`, so the client is entitled to reuse the socket.
+  // That only holds if the refused body is actually consumed: bytes left unread keep Node's parser
+  // mid-request, and the client's *next* request on that connection is never parsed or answered. The
+  // socket then sits there until `requestTimeout` destroys it 120 seconds later.
+  const server = await startRealServer();
+  try {
+    const socket = net.connect(server.port, "127.0.0.1");
+    let received = "";
+    socket.on("data", (chunk) => (received += chunk.toString("latin1")));
+    socket.on("error", () => {});
+    await new Promise((resolve) => socket.once("connect", resolve));
+
+    const body = "x".repeat(100 * 1024); // `PUT /filename-settings` caps its body at 4KB
+    socket.write(
+      [
+        "PUT /filename-settings HTTP/1.1",
+        `host: 127.0.0.1:${server.port}`,
+        `origin: http://127.0.0.1:${server.port}`,
+        "content-type: application/json",
+        `content-length: ${body.length}`,
+        "connection: keep-alive",
+        "",
+        body,
+      ].join("\r\n"),
+    );
+
+    await waitFor(() => received.includes("413"), "the 413");
+
+    // Same socket, second request. If the discarded bytes were never read, this never gets an answer.
+    received = "";
+    socket.write(`GET ${HEALTH_PATH} HTTP/1.1\r\nhost: 127.0.0.1:${server.port}\r\nconnection: keep-alive\r\n\r\n`);
+    await waitFor(() => received.includes("HTTP/"), "the follow-up request to be answered");
+    assert.match(received.split("\r\n")[0], /200/, "the connection is still usable after a 413");
+
+    socket.destroy();
+  } finally {
+    await server.close();
+  }
+});
+
+/** Resolves once `ready()` is true, and fails loudly rather than hanging if it never is. */
+async function waitFor(ready, what) {
+  for (let i = 0; i < 200; i += 1) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}

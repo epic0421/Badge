@@ -78,33 +78,43 @@ export function discardRequestBody(request, { maxDiscardedBytes = MAX_DISCARDED_
  * @returns {Promise<string>}
  */
 export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES) {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  let received = 0;
+  return new Promise((resolve, reject) => {
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let received = 0;
+    let settled = false;
 
-  // Not `for await`: its iterator destroys the stream when the loop exits early, which is exactly the
-  // case here, and a destroyed stream can no longer be drained. `destroyOnReturn: false` leaves the
-  // body readable so the catch below can consume it.
-  const body = /** @type {AsyncIterableIterator<Buffer>} */ (
-    /** @type {any} */ (request)[Symbol.asyncIterator]({ destroyOnReturn: false })
-  );
-
-  try {
-    while (true) {
-      const { value, done } = await body.next();
-      if (done) break;
+    // Plain listeners rather than `for await`. An async iterator that is abandoned without `return()`
+    // keeps the stream's read state to itself, and a stream in that state delivers nothing to
+    // `resume()` or a later `data` listener — so the `discardRequestBody` below would read zero bytes,
+    // the unread remainder would keep the socket paused, and the client's *next* request on that
+    // keep-alive connection would never be parsed at all.
+    /** @param {Buffer} value */
+    const onData = (value) => {
       received += value.length;
-      if (received > maxBytes) throw new BodyTooLargeError();
+      if (received > maxBytes) {
+        if (settled) return;
+        settled = true;
+        request.removeListener("data", onData);
+        // Only this one is ours to clean up. Any other failure means the stream died by itself, and
+        // there's nothing left to drain.
+        discardRequestBody(request);
+        reject(new BodyTooLargeError());
+        return;
+      }
       chunks.push(value);
-    }
-  } catch (error) {
-    // Only this one is ours to clean up. Any other failure means the stream died by itself, and
-    // there's nothing left to drain.
-    if (error instanceof BodyTooLargeError) discardRequestBody(request);
-    throw error;
-  }
+    };
+    const finish = (/** @type {() => void} */ fn) => {
+      if (settled) return;
+      settled = true;
+      request.removeListener("data", onData);
+      fn();
+    };
 
-  return Buffer.concat(chunks).toString("utf8");
+    request.on("data", onData);
+    request.once("end", () => finish(() => resolve(Buffer.concat(chunks).toString("utf8"))));
+    request.once("error", (error) => finish(() => reject(error)));
+  });
 }
 
 /**
