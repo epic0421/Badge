@@ -1063,3 +1063,45 @@ test("a worker that throws ends the job as a failure, not the process", async ()
     medal.restore();
   }
 });
+
+test("a link pasted while a failed job is winding down starts a new job rather than being promised", async () => {
+  reset();
+  queueStore.addClips(Array.from({ length: 5 }, (_, i) => ({ link: link(`boom${i}`), title: `clip ${i}` })));
+  // Every worker stays in flight for a beat, so the job sits in the gap between "a worker threw and
+  // the loops are leaving" and "the last in-flight worker landed" — which is where `settle` would
+  // otherwise still report the job as open to joins.
+  const medal = fakeMedal({ pageUrl: () => "", delay: (id) => (id === "boom0" ? 0 : 80) });
+  const real = queueStore.stampLinkFailed;
+  let calls = 0;
+  try {
+    queueStore.stampLinkFailed = (link_, at) => {
+      calls += 1;
+      if (calls === 1) throw new Error("store exploded");
+      return real(link_, at);
+    };
+    const { job } = startAddJob([], { sweep: true });
+    await waitFor(() => job.error === "store exploded", "the worker's throw to land");
+
+    assert.equal(job.closed, true, "a job whose pumps are leaving is closed to joins");
+    // The window this is about: workers are still in flight and the job is still nominally running,
+    // so a join guard that waits for `settle` to set `closed` would take the paste — and the loops
+    // that would have read it have already left.
+    assert.ok(job.active > 0, "workers are still in flight");
+    assert.equal(job.state, "running", "and the job is still nominally running");
+
+    const late = startAddJob([link("late")]);
+    assert.equal(late.ok, true);
+    assert.equal(late.joined, false, "a winding-down job must not answer a join for links it will never read");
+    assert.notEqual(late.job.id, job.id, "and the link has to land in a job that will work it");
+
+    await settle(job);
+    await settle(late.job);
+    assert.ok(
+      queueStore.get().some((card) => clipIdOf(card.link) === "late"),
+      "the pasted clip reached the grid",
+    );
+  } finally {
+    queueStore.stampLinkFailed = real;
+    medal.restore();
+  }
+});

@@ -301,6 +301,11 @@ function wake(job) {
 function stopJob(job, reason) {
   if (job.stopped) return;
   job.stopped = reason;
+  // Closed as well as stopped, and here rather than in `settle`: every pump loop tests `stopped`, so
+  // from this instant the loops are leaving and nothing is going to read what gets appended. `settle`
+  // only sets `closed` once `job.active` reaches zero, which can be a whole profile read away, and a
+  // join during that window is answered `202 queued` for links that are never looked at.
+  job.closed = true;
   log.warn("add hit its limit", { job: job.id, reason, added: job.added });
   wake(job);
 }
@@ -363,6 +368,9 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
       } catch (/** @type {any} */ error) {
         if (!job.error) job.error = error?.message || "Add failed.";
         job.aborted = true;
+        // Un-joinable from here, for the same reason `stopJob` does it: the loops are leaving, and a
+        // join before the last in-flight worker lands would be promised to links nobody will read.
+        job.closed = true;
         wake(job);
         return;
       } finally {
