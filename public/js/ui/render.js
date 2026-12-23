@@ -894,7 +894,15 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   function updateSummary() {
     const total = state.clips.length + state.done.length;
-    if (total < MAX_CARDS) setCapNotice(0);
+    // Back under the ceiling, so the warning has nothing left to warn about — but not while a batch
+    // owns the grid. A batch replaces `state.clips` with its own work list (see `restoreQueue` in
+    // ../app/save-flow.js), which is whatever the user ticked rather than the queue, so this total
+    // says nothing about the queue's ceiling; and a batch runs size probes, each of which lands here,
+    // so the first one would erase a warning about clips the user never got. That is the exact thing
+    // the banner exists to prevent. `leaveSavingState` drops the saving flag before it hands the
+    // button back, so this still reads "batch" on the repaint that comes out of one; the queue is
+    // re-adopted after that, and the check resumes against a real queue length.
+    if (total < MAX_CARDS && saveMode !== "cancel") setCapNotice(0);
 
     const counts = stateCounts();
     elements.summaryText.textContent = summaryLine(state.clips, state.done.length);

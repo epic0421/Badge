@@ -242,11 +242,15 @@ test("the cap warning lives in the banner, not the status line", () => {
 
 test("the cap warning is only cleared once the list is back under the ceiling", () => {
   // Hiding it on any render would erase it again as soon as anything repainted, which is the bug.
-  assert.match(RENDER, /if \(total < MAX_CARDS\) setCapNotice\(0\);/, "it goes away when the grid drops under the cap");
+  assert.match(RENDER, /if \(total < MAX_CARDS && saveMode !== "cancel"\) setCapNotice\(0\);/, "it goes away when the grid drops under the cap");
+  // And not while a batch owns the grid: `state.clips` is the batch's work list then, so `total` is
+  // the clips the user ticked, not the queue — and a batch runs size probes, each of which repaints
+  // the summary, so the first one to land would erase a warning about clips the user never got.
+  //
   // And that check runs before the empty-list return, so clearing the queue clears it too.
   const summary = RENDER.slice(RENDER.indexOf("function updateSummary()"));
   assert.ok(
-    summary.indexOf("if (total < MAX_CARDS)") < summary.indexOf("elements.summaryText.textContent = summaryLine("),
+    summary.indexOf("if (total < MAX_CARDS") < summary.indexOf("elements.summaryText.textContent = summaryLine("),
     "the check precedes the summary being written",
   );
 });
