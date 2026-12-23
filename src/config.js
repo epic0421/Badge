@@ -234,7 +234,10 @@ function rateLimitFromEnv(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined) return fallback;
   const value = raw.trim().toLowerCase();
-  if (value === "" || value === "off" || value === "disabled" || value === "0") return 0;
+  // An *absent* variable is the only thing that means "use the default"; a blank one is a setting
+  // someone left half-written (an uncommented `RATE_LIMIT_PER_SECOND=` in docker/.env), and mapping
+  // it to 0 silently switches the limiter off. Every other numeric setting falls back on blank.
+  if (value === "off" || value === "disabled" || value === "0") return 0;
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
