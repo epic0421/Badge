@@ -394,8 +394,9 @@ test("a big clip whose pieces go wrong is still saved by one plain request", asy
 
 test("the partial file from a failed ranged attempt is never left as the saved clip", async () => {
   const real = 9 << 20;
-  // The first piece lands, the second is refused. Without the discard, the writer would open the
-  // file again on top of whatever the first piece had already written.
+  // The first piece lands, the second comes back as a whole-file 200: the CDN has stopped honouring
+  // `Range`, which is the one answer that justifies changing tactics. Without the discard, the writer
+  // would open the file again on top of whatever the first piece had already written.
   let pieces = 0;
   const cdn = stubBrokenRanges(real, (range) => {
     pieces += 1;
@@ -406,13 +407,41 @@ test("the partial file from a failed ranged attempt is never left as the saved c
         headers: { "content-range": `bytes ${start}-${end}/${real}` },
       });
     }
-    return new Response(null, { status: 500 });
+    return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
   });
   const { dir, filePath } = tmpFile();
   try {
     const written = await writeClipToDisk(URL, null, new AbortController().signal, filePath);
     assert.equal(written, real, "the file must be the whole clip, not a piece plus a stream");
     assert.equal(fs.statSync(filePath).size, real);
+  } finally {
+    cdn.restore();
+    cleanup(dir);
+  }
+});
+
+test("an error status on a byte range is not treated as a CDN that won't split", async () => {
+  const real = 9 << 20;
+  // A 403 on a piece means the signed url expired, not that the file can't be fetched in pieces.
+  // Reading it as "won't split" throws away the pieces already landed and buys a whole-file request
+  // with the same expired url, which is refused exactly the same way.
+  let pieces = 0;
+  const cdn = stubBrokenRanges(real, () => {
+    pieces += 1;
+    return new Response(null, { status: 403 });
+  });
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(
+      () => writeClipToDisk(URL, null, new AbortController().signal, filePath),
+      /CDN responded 403 to a byte range/,
+    );
+    // One probe plus one piece: no whole-file re-request was paid for.
+    assert.deepEqual(
+      cdn.asked.filter((r) => r === "whole"),
+      [],
+      "a refused range must not trigger a whole-file request",
+    );
   } finally {
     cdn.restore();
     cleanup(dir);
@@ -499,5 +528,62 @@ test("a probe that reports a shifted one-byte piece is not trusted as a size", a
   } finally {
     globalThis.fetch = original;
     cleanup(dir);
+  }
+});
+
+// ---- A body that isn't a file, and a body that isn't released ------------------
+
+test("a CDN that answers with an empty body is a failure, not a zero-byte clip", async () => {
+  // `saveClip` renames whatever this resolves to straight into the output folder and counts the clip
+  // as saved, so an accepted empty body lands as a 0-byte .mp4 the user has to notice by hand.
+  // The content-length check can't catch it: a header truthfully saying `0` is deliberately not a
+  // usable expectation, and a chunked response has no header at all.
+  const original = globalThis.fetch;
+  for (const make of [
+    () => new Response(new Uint8Array(0), { status: 200, headers: { "content-length": "0" } }),
+    () => new Response(null, { status: 200 }),
+  ]) {
+    globalThis.fetch = async () => make();
+    const { dir, filePath } = tmpFile();
+    try {
+      await assert.rejects(
+        () => writeClipToDisk(URL, null, new AbortController().signal, filePath),
+        /empty body/,
+      );
+    } finally {
+      globalThis.fetch = original;
+      cleanup(dir);
+    }
+  }
+});
+
+test("a response whose write fails part way through is cancelled, not abandoned", async () => {
+  // When `pipeline` destroys its source — here, a disk error — it closes the generator with
+  // `return()`, which runs only `finally`. A `reader.cancel()` living in the `catch` never runs, and
+  // the CDN's socket stays checked out of the pool until the far end closes it.
+  const original = globalThis.fetch;
+  let cancelled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(4096));
+      controller.enqueue(new Uint8Array(4096));
+      controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  globalThis.fetch = async () => new Response(body, { status: 200, headers: { "content-length": "8192" } });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-stream-"));
+  // A directory that doesn't exist: the write stream fails on open, which is the earliest possible
+  // early-close and so the surest way through the `return()` path.
+  const missing = path.join(dir, "no-such-dir", "clip.mp4.part");
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, null, new AbortController().signal, missing));
+    assert.ok(cancelled, "the CDN response was never cancelled, so its socket is stranded");
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

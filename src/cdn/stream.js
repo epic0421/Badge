@@ -217,10 +217,13 @@ async function* bodyChunks(response, signal) {
       if (done) break;
       yield value;
     }
-  } catch (error) {
-    await reader.cancel().catch(() => {});
-    throw error;
   } finally {
+    // In the `finally`, not a `catch`, because the common exit through here is not a throw at all:
+    // when `pipeline` destroys its source — a disk error, or `counted()` refusing an aborted job —
+    // `Readable.from` closes the generator with `return()`, which runs only `finally`. Cancelling in
+    // the `catch` alone leaves that response's body undrained and its socket out of the pool until
+    // the CDN closes it. On a body that already ran to completion this is a no-op.
+    await reader.cancel().catch(() => {});
     if (signal && onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
@@ -417,6 +420,12 @@ async function writeSingle(target, total, claimed, signal, filePath, onProgress)
     if (expected !== null && written !== expected) {
       throw new Error(`CDN sent ${written} of ${expected} bytes for this clip`);
     }
+    // A body that arrives empty is not a short clip, it is no clip: `saveClip` renames whatever this
+    // resolves to straight into the output folder and counts the clip as saved, so a 0-byte response
+    // would land as a playable-looking file and never be retried. The length check above cannot catch
+    // it — a header truthfully saying `0` is deliberately not a usable expectation, and a response
+    // with no header at all has nothing to check against.
+    if (written === 0) throw new Error("The CDN sent an empty body for this clip.");
     return written;
   }, signal);
 }
