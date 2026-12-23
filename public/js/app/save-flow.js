@@ -518,6 +518,12 @@ async function lookForRunningSave() {
     // until the *next* poll, a second and a half of a page that looks like it lost the download.
     progress.paint();
     setStatus("A download is already running — following it.");
+  } else {
+    // Attached but already over, so it took neither the idle branch nor the saving state — and the
+    // claim on `saving` is spent by one of those two, so this exit has to spend it itself. Left
+    // unspent, the page keeps a disabled Download button and a locked filename panel with nothing
+    // running, and only a reload clears it.
+    onSaveAnswer(ready);
   }
   await drainSave(download, progress, { locked });
   // A batch that had already finished never took the saving state, so nothing handed the handle
