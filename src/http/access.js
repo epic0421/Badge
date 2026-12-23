@@ -73,6 +73,10 @@ function originIsThisServer(origin, requestHost, requestPort) {
   try {
     const url = new URL(origin);
     if (unbracket(url.hostname.toLowerCase()) !== requestHost) return false;
+    // A Host that names no port is a proxy that stripped it, so the port isn't this server's to check.
+    // The hole this leaves is closed elsewhere: the relaxation only matters for a request the browser
+    // can send without a preflight, and every mutating endpoint refuses a non-JSON content-type with
+    // 415 — and `application/json` always forces the preflight, which this server never answers.
     if (!requestPort) return true;
     // `URL.port` is "" for a scheme's default port, so `https://badge.example.lan` and
     // `https://badge.example.lan:443` are the same origin and both read as "". A client that spelled
