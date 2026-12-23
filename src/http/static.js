@@ -151,7 +151,13 @@ export function serveStatic(request, response, pathname) {
   const filePath = resolveStaticPath(requested);
 
   if (!filePath) {
-    response.writeHead(404, { ...STRICT_SECURITY_HEADERS, "content-type": "text/plain; charset=utf-8" });
+    // `no-store` because a 404 is heuristically cacheable, and this one is for a path that may well
+    // exist after the next deploy — a cached refusal would outlive the fix it was standing in for.
+    response.writeHead(404, {
+      ...STRICT_SECURITY_HEADERS,
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    });
     response.end("not found");
     return;
   }
