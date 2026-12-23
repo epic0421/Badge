@@ -368,14 +368,46 @@ test("a paste mixing Medal links with someone else's keeps only the Medal ones",
 });
 
 test("a Medal link with no scheme or an uppercase host still counts", async () => {
-  await withAdd(null, async (server) => {
-    // Both are spellings people actually paste, and both name a real clip. Dropping them would tell
-    // the user "those aren't Medal links" about a link that works everywhere else in the app.
-    for (const raw of ["medal.tv/clips/abc", "https://MEDAL.TV/clips/abc", "https://medal.tv/u/ExampleUser"]) {
+  // Both are spellings people actually paste, and both name a real clip. Dropping them would tell
+  // the user "those aren't Medal links" about a link that works everywhere else in the app.
+  //
+  // One `withAdd` per spelling, because they are the *same clip*: canonicalising them means the
+  // second paste of the three is correctly told "nothing new", which is indistinguishable from a
+  // refusal unless each starts from an empty grid.
+  for (const [raw, resolves] of [
+    ["medal.tv/clips/abc", true],
+    ["https://MEDAL.TV/clips/abc", true],
+    // A profile is routed, not fetched as a clip, and this stub has nothing behind this name — so it
+    // is only checked for being routed at all.
+    ["https://medal.tv/u/ExampleUser", false],
+  ]) {
+    await withAdd(null, async (server) => {
       const response = await server.post([raw]);
       assert.equal(response.statusCode, 202, `${raw} was refused`);
-      await drain(server, body(response.text).job);
-    }
+      const snap = await drain(server, body(response.text).job);
+      assert.equal(snap.total, 1, `${raw} wasn't routed as a Medal link`);
+      if (resolves) {
+        // The discriminating half: before the link was canonicalised, both spellings were routed but
+        // the strict fetcher refused them, so each arrived here as `failed: 1`.
+        assert.equal(snap.failed, 0, `${raw} was routed but couldn't be fetched`);
+        assert.equal(snap.urlsFailed, 0, `${raw} was fetched but its link couldn't be resolved`);
+      }
+    });
+  }
+});
+
+test("the same clip pasted in two spellings is one clip, not two", async () => {
+  await withAdd(null, async (server) => {
+    const first = await server.post(["medal.tv/clips/abc"]);
+    assert.equal(first.statusCode, 202);
+    await drain(server, body(first.text).job);
+
+    // Now that the bare spelling resolves at all, a second paste of the same clip under a different
+    // spelling has to be recognised as the clip the grid already holds.
+    const second = await server.post(["https://MEDAL.TV/clips/abc"]);
+    assert.equal(second.statusCode, 200, "the same clip under another spelling is nothing new");
+    assert.equal(body(second.text).nothingNew, true);
+    assert.equal(queueStore.get().filter((card) => clipIdOf(card.link) === "abc").length, 1);
   });
 });
 

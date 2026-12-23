@@ -67,6 +67,24 @@ export function looksLikeMedalLink(link) {
 }
 
 /**
+ * The canonical spelling of a pasted Medal link: `https://` and a lower-case host.
+ *
+ * `looksLikeMedalLink` deliberately accepts a bare host and any case, because it answers "is there any
+ * point asking about this?" about a paste. Everything downstream — `isMedalLink`, `PROFILE_LINK`,
+ * `canonicalClipUrl` — is strict, because those gate what goes on the wire. Admitting a link on the
+ * lenient test and routing it with the strict ones meant `medal.tv/u/someone` was queued as a *clip*
+ * and `https://MEDAL.TV/clips/abc` was refused by the fetcher, so a perfectly good paste failed one
+ * line at a time. Canonicalising once, before routing, makes every admitted spelling satisfy all of
+ * them.
+ */
+/** @param {string} link @returns {string} */
+export function canonicalizeMedalLink(link) {
+  if (isMedalLink(link)) return link;
+  const rest = link.replace(/^(?:https?:\/\/)?(?:www\.)?medal\.tv\//i, "");
+  return rest ? `https://medal.tv/${rest}` : link;
+}
+
+/**
  * Break pasted text at every Medal link, so links pasted with no separator between them
  * ("…/clips/1https://medal.tv/clips/2") end up on their own lines. Non-Medal text is left
  * untouched; the caller splits on newlines and classifies each piece.
