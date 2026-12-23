@@ -96,9 +96,9 @@ async function fromRedirect(clipId) {
  */
 /**
  * @param {string} clipId
- * @param {{ rethrow?: boolean }} [options]
+ * @param {{ rethrow?: boolean, signal?: AbortSignal }} [options]
  */
-async function fromClipPage(clipId, { rethrow = false } = {}) {
+async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
   try {
     const response = await fetchWithRetry(`https://medal.tv/clips/${encodeURIComponent(clipId)}`, {
       headers: { "user-agent": USER_AGENT },
@@ -107,6 +107,10 @@ async function fromClipPage(clipId, { rethrow = false } = {}) {
       retryDelays: PAGE_RETRY_DELAYS_MS,
       honorRetryAfter: true,
       maxRetryWaitMs: PAGE_MAX_RETRY_WAIT_MS,
+      // Without this the retry loop's own abort guards and its `sleep` between attempts are all inert,
+      // and a throttled page (429 + `retry-after`) keeps a cancelled job — and the shutdown that is
+      // waiting on it — busy for minutes.
+      signal,
     });
     if (!response.ok) {
       await drainBody(response);
@@ -186,16 +190,17 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  */
 /**
  * @param {string} clipId
+ * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<string>}
  */
-export async function clipPageUrl(clipId) {
+export async function clipPageUrl(clipId, { signal } = {}) {
   if (!clipId) return "";
 
   const result = await resolveVideoUrlOnce(clipId, async () => {
     const cached = cachedVideoUrl(clipId);
     if (cached) return cached;
 
-    const fresh = await fromClipPage(clipId, { rethrow: true });
+    const fresh = await fromClipPage(clipId, { rethrow: true, signal });
     rememberVideoUrl(clipId, fresh);
     return fresh;
   });

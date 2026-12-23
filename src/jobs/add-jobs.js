@@ -513,7 +513,7 @@ async function readProfile(job, link) {
  */
 /** @param {AddJob} job @param {string} link @param {number} index */
 async function readClip(job, link, index) {
-  const record = await scrapeClip(link);
+  const record = await scrapeClip(link, { signal: job.controller.signal });
   // The scrape is already paid for, but the job that asked for it has stopped. A cancelled job was
   // told to stop buying more, and a discarded one was writing into a grid the user has emptied —
   // either way the answer goes nowhere, and buffering it would only hand it to the final flush.
@@ -593,12 +593,12 @@ async function resolveUrl(job, link) {
     return;
   }
 
-  const url = await askForUrl(link);
+  const url = await askForUrl(link, job.controller.signal);
   recordUrl(job, link, url);
 }
 
-/** @param {string} link @returns {Promise<string | null>} */
-async function askForUrl(link) {
+/** @param {string} link @param {AbortSignal} signal @returns {Promise<string | null>} */
+async function askForUrl(link, signal) {
   const id = clipIdFrom(link);
   if (!id) return "";
   try {
@@ -606,7 +606,7 @@ async function askForUrl(link) {
     // share re-encode rather than the clip itself, so asking for the page straight away skips a
     // wasted request every time. `clipPageUrl` rather than `realVideoUrl` because this caller has to
     // keep a refusal and a dropped fetch apart. See ../medal/clip-url.js.
-    return await clipPageUrl(id);
+    return await clipPageUrl(id, { signal });
   } catch {
     return null;
   }

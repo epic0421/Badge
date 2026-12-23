@@ -24,8 +24,16 @@ const NOT_FOUND = { username: "", title: "", game: "", date: "", url: "", thumbn
 
 const REQUEST_TIMEOUT_MS = 15_000;
 
-const fetchPage = (/** @type {string} */ url) =>
-  fetch(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+// `signal` is the caller's cancel button, and it is combined with our own timeout rather than
+// replacing it: a job that has been cancelled should stop paying for a page it will throw away, and a
+// page that simply never answers still has to die. `AbortSignal.any` keeps both triggers alive.
+const fetchPage = (/** @type {string} */ url, /** @type {AbortSignal | undefined} */ signal) =>
+  fetch(url, {
+    headers: { "user-agent": USER_AGENT },
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
 
 /**
  * Strategy 1: Medal's public content API (no auth). Richest source: real username, game,
@@ -37,12 +45,13 @@ const fetchPage = (/** @type {string} */ url) =>
  * read the url out of the page's JSON-LD instead.
  *
  * @param {string} clipId
+ * @param {AbortSignal | undefined} [signal]
  * @returns {Promise<{ username: string, title: string, game: string, date: string, url: string, thumbnail: string } | null>}
  */
-async function fromApi(clipId) {
+async function fromApi(clipId, signal) {
   if (!clipId) return null;
 
-  const response = await fetchPage(`https://medal.tv/api/content/${encodeURIComponent(clipId)}`);
+  const response = await fetchPage(`https://medal.tv/api/content/${encodeURIComponent(clipId)}`, signal);
   if (!response.ok) {
     await drainBody(response);
     return null;
@@ -86,10 +95,15 @@ function saveFailedPage(html) {
 /**
  * Look up one clip. Never throws: returns NOT_FOUND on any problem.
  *
+ * `signal` is the caller's cancel button. Without it a cancelled job — or a process being asked to
+ * shut down — still waits out every in-flight page, which is what pushed `shutdownAllJobs` past the
+ * shutdown deadline and let the process exit mid-cleanup.
+ *
  * @param {string} link
+ * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<{ username: string, title: string, game: string, date: string, url: string, thumbnail: string, link: string }>}
  */
-export async function scrapeClip(link) {
+export async function scrapeClip(link, { signal } = {}) {
   if (!isMedalLink(link)) return NOT_FOUND;
 
   const pageUrl = canonicalClipUrl(link);
@@ -97,14 +111,14 @@ export async function scrapeClip(link) {
   try {
     let viaApi = null;
     try {
-      viaApi = await fromApi(clipIdFrom(pageUrl));
+      viaApi = await fromApi(clipIdFrom(pageUrl), signal);
     } catch {
       /* API unreachable or malformed; the page strategies below may still work */
     }
     if (viaApi?.url) return { ...viaApi, link: pageUrl };
 
     // Only now is the page worth its weight.
-    const response = await fetchPage(pageUrl);
+    const response = await fetchPage(pageUrl, signal);
     const html = await response.text();
 
     const clip = await extractClip(html);
@@ -116,6 +130,9 @@ export async function scrapeClip(link) {
     log.error("page was", { describe: describePage(response, html) });
     log.error("saved page dump", { file: saveFailedPage(html) });
   } catch (error) {
+    // A cancelled job throws here for every clip it still had in flight, and none of it is a problem
+    // worth an error line — the caller asked for this.
+    if (signal?.aborted) return NOT_FOUND;
     log.error("could not scrape", { link, error: error instanceof Error ? error.message : String(error) });
   }
   return NOT_FOUND;

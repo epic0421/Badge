@@ -665,8 +665,9 @@ test("cancelling a paste stops the size probes already in flight", async () => {
 test("cancelling a profile read stops the lookups already in flight", async () => {
   reset();
   // Every clip the profile yields is disguised, so the first page that lands hands the url pump a
-  // batch of clip-page lookups. Those are slow, and `clipPageUrl` carries no abort signal, so they
-  // answer after the Cancel — which is the case: the walk stops, but the lookups it paid for don't.
+  // batch of clip-page lookups. Those are slow, so they are still in flight when the Cancel lands.
+  // (They are aborted on the Cancel now, but the fake answers anyway — which is the useful half of
+  // this test: a late answer must still not reach the grid. See the abort test at the end of the file.)
   // The second feed page is parked instead, so it dies with the walk and can't muddy the count.
   const medal = fakeMedal({ profile: { total: 120, disguised: 120 }, holdFrom: PAGE_SIZE, delay: () => 120 });
   try {
@@ -1102,6 +1103,37 @@ test("a link pasted while a failed job is winding down starts a new job rather t
     );
   } finally {
     queueStore.stampLinkFailed = real;
+    medal.restore();
+  }
+});
+
+test("cancelling a job aborts the clip-page lookups it had already paid for", async () => {
+  // A cancelled job has to let go, not merely stop starting new work. Before the signal reached
+  // `clipPageUrl`, a throttled Medal (429 + `retry-after`) kept a cancelled job — and the shutdown
+  // waiting on `job.settled` — busy for minutes, which is what pushed the process past its own
+  // shutdown deadline and out mid-cleanup.
+  reset();
+  const medal = fakeMedal({ profile: { total: 120, disguised: 120 }, holdFrom: PAGE_SIZE, delay: () => 200 });
+  const through = globalThis.fetch;
+  /** @type {Array<AbortSignal | undefined>} */
+  const pageSignals = [];
+  globalThis.fetch = (url, options) => {
+    if (/^https:\/\/medal\.tv\/clips\//.test(String(url))) pageSignals.push(options?.signal);
+    return through(url, options);
+  };
+  try {
+    const { job } = startAddJob([PROFILE]);
+    await waitFor(() => pageSignals.length >= 1, "a clip-page lookup to be in flight");
+
+    cancelAddJob(job.id);
+    await waitFor(
+      () => pageSignals.every((signal) => signal?.aborted),
+      "every in-flight clip-page lookup to be aborted",
+    );
+    await settle(job);
+    assert.equal(snapshotPayload(findJob(job.id)).state, "cancelled");
+  } finally {
+    globalThis.fetch = through;
     medal.restore();
   }
 });
