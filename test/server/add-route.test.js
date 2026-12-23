@@ -140,12 +140,27 @@ const body = (text) => JSON.parse(text);
  * case that needs to hold the job open passes a gated one, and it is installed here so the ordering
  * against the grid reset is fixed in one place.
  */
+/**
+ * Yields macrotask turns so a pump that was already past its last `await` can finish.
+ *
+ * `activeAddJobCount()` drops the instant a job's state flips, which is a few promise hops before its
+ * last pump writes the card it was in the middle of fetching. Waiting on the count alone is therefore
+ * not the same as "nothing else is going to write", and a card that lands after the grid has been
+ * cleared is a card the *next* case silently inherits.
+ */
+const settlePumps = async () => {
+  for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
 async function withAdd(stub, run) {
   // A case that ends while a job is still in flight would hand the next one pumps that call *this*
   // case's stub, so the counts a case reads are nobody else's. `resetAddJobs` forgets the registry;
   // it can't stop the pumps, so the case before this one has to have let go.
   for (let i = 0; activeAddJobCount() && i < 500; i++) await new Promise((resolve) => setTimeout(resolve, 2));
   assert.equal(activeAddJobCount(), 0, "the case before this one left a job running");
+  // ...and the pumps it had already started get their turn before the grid is wiped, so a late card is
+  // discarded here rather than surfacing three requests into an unrelated case.
+  await settlePumps();
 
   resetAddJobs();
   queueStore.reset();
@@ -158,6 +173,7 @@ async function withAdd(stub, run) {
     // The stub has to stay installed until the case's own pumps have gone: a job still working would
     // otherwise be handed the real `fetch` and start asking Medal about clips from a finished case.
     for (let i = 0; activeAddJobCount() && i < 500; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    await settlePumps();
     active.restore();
     await server.close();
     resetAddJobs();
@@ -285,7 +301,14 @@ test("a DELETE stops the job by id, and refuses to guess which job was meant", a
     assert.equal((await server.del()).statusCode, 400);
     assert.equal((await server.del("nope")).statusCode, 400);
 
-    const started = body((await server.post([link("aaa")])).text);
+    // The server answers a paste with nothing left to do with an idle snapshot that carries no job id
+    // at all — correct, but it means this case has to know it actually got a job before it asks the
+    // server to cancel one. Without this the failure three lines later is "not valid JSON".
+    const post = await server.post([link("aaa")]);
+    assert.equal(post.statusCode, 202, `the job should have started, but the server said: ${post.text}`);
+    const started = body(post.text);
+    assert.ok(started.job, "a started job answers with its id");
+
     const cancelled = body((await server.del(started.job)).text);
     assert.equal(cancelled.cancelled, true);
     assert.equal(cancelled.job, started.job);
