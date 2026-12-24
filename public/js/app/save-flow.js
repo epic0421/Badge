@@ -45,6 +45,10 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *   `selectedClips`     — the clips a Download press would take
  *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back (which is
  *                         also the point at which the grid's outstanding sizes and links are swept)
+ *   `announceQueue`      — tell the browser's other tabs the grid changed (the tab bridge's
+ *                         `announceQueue`). A batch moves every clip it took out of the queue and
+ *                         into the record, which is the largest change the grid ever sees, and a
+ *                         sibling tab re-reads on this announcement and on nothing else.
  */
 /**
  * `store` is the two flags this flow has an opinion about: it writes `saving` and reads `fetching`.
@@ -90,9 +94,17 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *   ui?: SaveUi,
  *   selectedClips: () => import("./state.js").Clip[],
  *   adoptStoredQueue?: () => Promise<void>,
+ *   announceQueue?: () => void,
  * }} deps
  */
-export function createSaveFlow({ store, grid, ui = {}, selectedClips, adoptStoredQueue = async () => {} }) {
+export function createSaveFlow({
+  store,
+  grid,
+  ui = {},
+  selectedClips,
+  adoptStoredQueue = async () => {},
+  announceQueue = () => {},
+}) {
 
 // Defaults keep a flow built with no page (a test) callable.
 const {
@@ -313,6 +325,14 @@ async function drainSave(download, progress, { locked }) {
   // was up the page's own changes were held back — so the working list is restored from the server
   // rather than left showing a finished batch's tiles.
   if (locked) await adoptStoredQueue();
+  // And the other tabs get the same invitation this page just took. Every write the grid makes
+  // through its scheduler announces itself, but a batch moves its clips queue-to-done on the server,
+  // straight past the scheduler — so without this a tab that never attached to the batch is left
+  // showing clips that were saved minutes ago as still queued. It can't be left to the idle watch:
+  // that asks every five seconds whether a save is *running*, and a short batch is over long before
+  // a tick lands. A sibling that answers re-reads for itself, and re-reading does not announce, so
+  // this cannot echo back and forth between them.
+  if (locked) announceQueue();
 
   if (outcome.status === "error") {
     setStatus(outcome.message || "Couldn't start the download.");

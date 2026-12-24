@@ -311,6 +311,7 @@ const save = createSaveFlow({
   ui,
   selectedClips,
   adoptStoredQueue,
+  announceQueue: () => tabBridge.announceQueue(),
 });
 
 // A failed clip stays in the queue, so the row's "try again" is a batch that takes just that clip —

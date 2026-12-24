@@ -138,6 +138,46 @@ test("a Download press clears the batch position a saved clip kept from an earli
   assert.equal(saved.index, undefined, "a clip outside the batch must not keep a batch position");
 });
 
+test("a batch that finishes tells the other tabs the grid changed", async () => {
+  // A save is the biggest change the grid ever makes — every clip it took leaves the queue and lands
+  // in the record — and it was the only grid change that went unannounced. The scheduler announces
+  // every add, remove, tick and clear, and a sibling tab re-reads on that announcement and nothing
+  // else. So a tab that never attached to the batch kept showing the grid from before it: the saved
+  // clips still queued, and a "Done this session" fold still saying nothing had ever been saved. It
+  // can't wait for the idle watch either — that asks every five seconds, and a short batch is long
+  // over before a tick lands.
+  const store = freshStore();
+  const clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  let announced = 0;
+  let adopted = 0;
+  const previous = globalThis.fetch;
+  let save;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ job: "j1", total: 1, done: 1, failed: 0, running: false, active: [], clips: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  try {
+    save = createSaveFlow({
+      store,
+      grid: { flushPending: async () => {} },
+      selectedClips: () => clips,
+      adoptStoredQueue: async () => {
+        adopted += 1;
+      },
+      announceQueue: () => {
+        announced += 1;
+      },
+    });
+    await save.startSave(clips);
+  } finally {
+    save.stopJobWatch();
+    globalThis.fetch = previous;
+  }
+  assert.equal(adopted, 1, "the page restores its own grid from the server");
+  assert.equal(announced, 1, "and announces the change, so a sibling tab restores its own");
+});
+
 test("the two flows share one store and no longer reach each other", () => {
   const store = freshStore();
   // Built in either order, with no lazy arrow between them: the only thing they share is the store.
