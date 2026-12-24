@@ -183,6 +183,11 @@ test("a batch started after the clear is untouched", async () => {
     const started = await server.startBatch([fresh]);
     assert.equal(started.status, 202);
     await waitFor(() => queueStore.getDone().length === 1, "the fresh batch to save its clip");
+    // Waited for, not asserted straight off. A clip is recorded the moment its file lands, but the job
+    // closes its books a beat later — so asking whether it has finished in the same breath as asking
+    // whether the clip arrived asks the question inside that gap, and on a loaded runner the gap wins.
+    // The case above waits for the batch to come home before it asks anything of it; this one has to.
+    await waitFor(() => runningJob() === null, "the fresh batch to finish");
     assert.equal(runningJob(), null, "and finish, untouched by the clear that came first");
   } finally {
     restore();
