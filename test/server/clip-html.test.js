@@ -158,3 +158,17 @@ test("a broken numeric entity is left as written rather than losing the clip", a
   const clip = await extractClip(html);
   assert.equal(clip.title, "bad &#xD800; and &#x110000; here");
 });
+
+test("an entity naming an inherited property is left as written", async () => {
+  // The named-entity table is a plain object, so a bare index finds the prototype chain as well:
+  // `&constructor;` in a title decoded to `Object`'s constructor, and the clip was filed under
+  // "function Object() { [native code] }". `constructor` is the only reachable one — the lookup
+  // lowercases first, so `&toString;` misses — but a page that emitted a raw one would still name a
+  // clip after a function. An unknown entity is left exactly as it arrived, as everywhere else here.
+  const html = `<html><head>
+    <meta property="og:video:secure_url" content="${REAL}">
+    <meta property="og:title" content="a &constructor; and a &toString; in the title">
+  </head><body></body></html>`;
+  const clip = await extractClip(html);
+  assert.equal(clip.title, "a &constructor; and a &toString; in the title");
+});

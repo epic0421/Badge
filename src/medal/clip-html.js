@@ -88,6 +88,8 @@ export function fromJsonLd(html) {
 // Keyed by the entity's body, without the leading `&` and the trailing `;`, which is what the
 // decoder below captures. `&#34;` and `&#39;` sit here with the names because Medal writes both forms
 // for the same character.
+// Looked up with `Object.hasOwn`, not `??`: a bare index walks the prototype chain, so a page whose
+// title held a raw `&constructor;` would hand back `Object`'s constructor instead of the text.
 /** @type {Record<string, string>} */
 const NAMED_ENTITIES = { quot: '"', "#34": '"', "#39": "'", apos: "'", lt: "<", gt: ">", "#38": "&", amp: "&" };
 
@@ -95,7 +97,7 @@ const NAMED_ENTITIES = { quot: '"', "#34": '"', "#39": "'", apos: "'", lt: "<", 
 function decodeHtmlEntities(text) {
   return String(text).replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (/** @type {string} */ match, /** @type {string} */ body) => {
     const lower = body.toLowerCase();
-    if (lower[0] !== "#") return NAMED_ENTITIES[lower] ?? match;
+    if (lower[0] !== "#") return Object.hasOwn(NAMED_ENTITIES, lower) ? NAMED_ENTITIES[lower] : match;
     const code = lower[1] === "x" ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
     // Surrogates and out-of-range values would throw or leave half of a pair behind.
     if (!Number.isFinite(code) || code < 1 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return match;
