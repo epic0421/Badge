@@ -141,6 +141,14 @@ let savedSeen = 0;
 /** True while a re-read is in flight, so a fast batch doesn't start four of them at once. */
 let savedReading = false;
 
+// Bumped the moment this page stops following a batch. `drainSave` re-adopts the *whole* grid straight
+// after that, so a saved-card read still out at that point is answering a question nobody is asking
+// any more — and drawing its answer would be actively wrong, because `mergeSavedLists` rebuilds the
+// record from exactly the cards it was handed. A read that started when four clips had landed would
+// put a four-row record over the complete one the re-read just brought back, and the last clips of the
+// batch would vanish from "Done this session" until the next reload.
+let batchEpoch = 0;
+
 /**
  * Moves the clips the server has written out of the queue and into the record, while the batch runs.
  *
@@ -155,9 +163,13 @@ let savedReading = false;
 async function pullSavedCards() {
   if (savedReading) return;
   savedReading = true;
+  const epoch = batchEpoch;
   try {
     const lists = await loadQueue();
-    if (!lists) return;
+    // The batch may have ended while this read was out. Test it after the await, for the same reason
+    // `adoptStoredQueue` does: the answer is only worth drawing if the batch it was read for is still
+    // the batch this page is following.
+    if (!lists || epoch !== batchEpoch) return;
     const merged = mergeSavedLists(state.clips, state.done, lists.done);
     const changed = merged.done.length !== state.done.length || merged.clips.length !== state.clips.length;
     state.clips = merged.clips;
@@ -253,6 +265,8 @@ function clearBatchIndices() {
 function leaveSavingState() {
   saveController = null;
   saveHandle = null;
+  // Any saved-card read still in flight is now answering for a batch this page has let go of.
+  batchEpoch += 1;
   publishSaving();
   startJobWatch();
   setSaveButtonMode("save");
@@ -376,11 +390,17 @@ async function startSave(clips = selectedClips()) {
     setStatus("Tick at least one clip to download.");
     return;
   }
-  // A second press must not start a second batch. `saveController` — what the button and
-  // `onSaveClicked` read to tell "start" from "cancel" — isn't set until `enterSavingState`, which is
-  // after the flush below, so a fast double click lands in a window where nothing looks busy. This
-  // flag closes it; `enterSavingState` takes the guard over the moment the controller exists.
-  if (saveStarting) return;
+  // A second press must not start a second batch. Two windows have to be closed, and they need
+  // different guards because the controller doesn't exist in the first one:
+  //
+  //   `saveStarting` covers the gap between this function's start and `enterSavingState`, which is
+  //   where a fast double click lands — nothing looks busy yet, so the flag has to.
+  //   `saveController` covers everything after that, for as long as the batch runs. `onSaveClicked`
+  //   turns a press in this window into a cancel, but the finished card's "Retry N failed" calls
+  //   `startSave` directly, and the card is visible while a batch is still running as long as the
+  //   queue has drained. Without this test a second press reaches the server, takes the `409`, and
+  //   `followSave`'s busy branch hands the page back to the user mid-batch.
+  if (saveStarting || saveController) return;
   saveStarting = true;
 
   // Whatever was waiting to be written goes now, and *before* the batch starts: the save owns the

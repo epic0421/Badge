@@ -521,8 +521,17 @@ async function doClearQueue() {
   // would have a sibling empty a queue the server hasn't cleared yet, and if the clear fails outright
   // the others must not be told about a clear that didn't happen.
   const cleared = await clearStoredQueue();
-  if (cleared) tabBridge.announceQueueCleared();
-  setStatus(cleared ? "Cleared your queue." : "Couldn't clear your queue — the server didn't confirm it.");
+  if (cleared) {
+    tabBridge.announceQueueCleared();
+    setStatus("Cleared your queue.");
+    return;
+  }
+  // The grid was emptied in the page before the write, so a refused clear leaves this tab showing an
+  // empty queue over a server that still holds every clip — and the next read puts them all back with
+  // no explanation of why they returned. Re-reading now is the same recovery "Clear done list" makes on
+  // the same failure: the user sees what they had, and can press the button again.
+  setStatus("Couldn't clear your queue — the server didn't confirm it.");
+  await adoptStoredQueue();
 }
 
 /**

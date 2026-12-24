@@ -647,3 +647,33 @@ test("the scrollbar's space is reserved, so the column never narrows when the pa
   // fraction of a second after load. Reserving the gutter means the width never changes.
   assert.match(BASE_CSS, /scrollbar-gutter:\s*stable/);
 });
+
+test("every control gated on `busy` is redrawn when a batch starts or ends", () => {
+  // `setBusy` is the only thing that runs when a batch starts or ends *without* a full `render()`:
+  // `setSaveButtonMode("cancel")` returns before one, and the first snapshots of a batch carry an empty
+  // `active` list, so `setSaveState` takes its cheap redraw rather than a rebuild. A control whose
+  // `disabled` comes from `busy` therefore only reads correctly if `setBusy` redraws the surface that
+  // owns it — otherwise it keeps whatever the last full render wrote, which is wrong in both
+  // directions: live beside a running batch, or still greyed out once the page is idle again.
+  //
+  // "Remove all failed" was exactly that: gated on `busy` inside `renderBulkBar`, which only `render()`
+  // calls. Clicking "Retry N failed" started a batch, the bar kept its enabled Remove, and clicking
+  // that stripped clips out of the work list the bar was still counting while the server refused the
+  // write — so the page said they were gone and the next read put them back.
+  const gated = [...RENDER.matchAll(/elements\.(\w+)\.disabled = busy/g)].map((m) => m[1]);
+  assert.deepEqual(
+    [...new Set(gated)].sort(),
+    ["bulkRemove", "bulkRetry", "clearDoneButton", "clearQueueButton", "finishedRetry", "selectAll"],
+    "the set of busy-gated bar controls; if a new one appears, say below which repaint function owns it",
+  );
+
+  const setBusy = /function setBusy\(value\) \{[\s\S]*?\n  \}/.exec(RENDER);
+  assert.ok(setBusy, "expected setBusy");
+  const body = setBusy[0];
+  // selectAll and clearQueueButton are drawn by syncSelection, clearDoneButton by renderDone,
+  // bulkRetry/bulkRemove by renderBulkBar, finishedRetry by renderFinished; the per-row controls are
+  // redrawn by repaintRows.
+  for (const repaint of ["repaintRows", "syncSelection", "renderDone", "renderBulkBar", "renderFinished"]) {
+    assert.match(body, new RegExp(`\\b${repaint}\\(\\);`), `setBusy must redraw ${repaint}`);
+  }
+});

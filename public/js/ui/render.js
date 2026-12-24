@@ -1122,13 +1122,18 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    *
    * A save freezes the rows because it's writing into clips the user is looking at. A fetch is
    * *adding* clips, and the cards it brings in are the thing the user is watching — so its only effect
-   * is on the bar's buttons: you can't start a batch over a queue that's still being written.
+   * is on the bar's buttons: the bar offers no way to start a batch over a queue that's still being
+   * written.
    *
    * The Download button is taken out of the bar outright rather than left there greyed: a disabled
    * button still occupies its slot and still reads as the bar's primary action, so a fetch left a dead
-   * button next to a live "Cancel". Hiding it leaves the bar's one live control unopposed. A save and a
-   * fetch can't run at once (each flow refuses to start while the other's flag is set), so this never
-   * races the "Cancel download" state.
+   * button next to a live "Cancel". Hiding it leaves the bar's one live control unopposed.
+   *
+   * It does not follow that a save and a fetch can't overlap — they can, because nothing in the save
+   * flow refuses to start while `fetching` is set (its only read of the flag is the idle watch standing
+   * down), and a row's "Try again" is gated on `busy` alone. So a batch really can start under a live
+   * fetch. What keeps this from racing the "Cancel download" state is `syncDownloadVisibility`'s own
+   * first line: while the button is the batch's Cancel, a fetch doesn't get to hide it.
    */
   /** @param {boolean} value */
   function setFetching(value) {
@@ -1158,6 +1163,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     syncSelection();
     doneDirty = true;
     renderDone();
+    // Every surface that reads `busy` has to be redrawn here, because nothing else is guaranteed to
+    // repaint it: `setSaveButtonMode("cancel")` returns before a full `render()`, and the first
+    // snapshots of a batch carry an empty `active` list, so `setSaveState` takes its cheap redraw
+    // rather than a rebuild. The bulk bar and the finished card are the two that a full `render()`
+    // owns — the bar's "Remove all failed" would otherwise stay live beside a running batch, and the
+    // card outlives the queue, so its Retry is on screen the whole time a batch runs.
+    renderBulkBar();
+    renderFinished();
   }
 
   /**
@@ -1358,7 +1371,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // Retry only means something for failures the queue still holds; a batch's failures that the user
     // has since removed have nothing left to retry.
     elements.finishedRetry.hidden = failed.length === 0;
-    if (failed.length) elements.finishedRetry.textContent = `Retry ${failed.length} failed`;
+    if (failed.length) {
+      elements.finishedRetry.textContent = `Retry ${failed.length} failed`;
+      // The card outlives the queue, not the batch: it shows as soon as the queue empties, which
+      // happens while the last clips of a batch are still downloading. Gated like the bulk bar's
+      // Retry, so the one retry control that isn't behind `onSaveClicked`'s cancel branch reads the
+      // same way. `setBusy` repaints this card for the same reason.
+      elements.finishedRetry.disabled = busy;
+    }
   }
 
   // ---- the two pagers ----

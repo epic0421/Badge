@@ -567,6 +567,13 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
   function sweep() {
     if (addHandle) return addHandle.sweep();
     queueDropped = false;
+    // A page that starts following a job is handed its *whole* event log — it sends no `seen` cursor, so
+    // the server sends everything (see ./add.js). Replaying from the first event therefore has to start
+    // from the same empty anchor the job itself started with, or the new job's cards are placed behind
+    // the last card of whatever job this page followed last, while the server has them at the top.
+    // `cursor` and `profileNotes` are both per-job for that reason, and `onFetchClicked` resets both.
+    cursor = "";
+    profileNotes = [];
     return follow(startAdd([], { sweep: true, onSnapshot }), { report: "if-joined", reveal: false });
   }
 
@@ -650,6 +657,10 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
    */
   function resumeAdd() {
     if (addHandle) return addHandle.promise;
+    // Same reason as `sweep`: joining means replaying the job's whole log, and the log's first event
+    // goes where the job's own first card went — at the top, behind nothing.
+    cursor = "";
+    profileNotes = [];
     return follow(watchRunningAdd({ onSnapshot }), { report: "always" });
   }
 

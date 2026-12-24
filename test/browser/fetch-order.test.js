@@ -172,3 +172,87 @@ test("a profile's clips land below the block above it, not inside it", async () 
     cleanup(flow, pages)();
   }
 });
+
+test("a job joined by a sweep starts its cards at the top, not behind the last job's", async () => {
+  // A page that starts following a job sends no `seen`, so the server hands it the job's whole event
+  // log. Replaying that log has to begin from the same empty anchor the job began with — the server
+  // prepends a new job's cards, so a page that still holds the *previous* job's cursor puts them at the
+  // bottom instead, and the two grids disagree until something forces a full re-read.
+  state.clips = [];
+  const pages = stubFetch(
+    json(finished([
+      { link: "https://medal.tv/clips/a1", clip: clip("a1") },
+      { link: "https://medal.tv/clips/a2", clip: clip("a2") },
+    ])),
+    json(
+      finished(
+        [
+          { link: "https://medal.tv/clips/b1", clip: clip("b1") },
+          { link: "https://medal.tv/clips/b2", clip: clip("b2") },
+        ],
+        { job: "a2", joined: true },
+      ),
+    ),
+  );
+  const { flow } = buildFlow({ linksBox: { value: "https://medal.tv/clips/a1\nhttps://medal.tv/clips/a2" } });
+
+  try {
+    flow.onFetchClicked();
+    await tick();
+    assert.deepEqual(
+      state.clips.map((clipOnPage) => clipOnPage.link),
+      ["https://medal.tv/clips/a1", "https://medal.tv/clips/a2"],
+      "the first job laid its two cards",
+    );
+
+    await flow.sweep();
+    await tick();
+
+    assert.deepEqual(
+      state.clips.map((clipOnPage) => clipOnPage.link),
+      ["https://medal.tv/clips/b1", "https://medal.tv/clips/b2", "https://medal.tv/clips/a1", "https://medal.tv/clips/a2"],
+      "the joined job's cards went on top, where the server put them",
+    );
+  } finally {
+    cleanup(flow, pages)();
+  }
+});
+
+test("a profile note from a fetch this page stopped does not reach the next one's line", async () => {
+  // The notes are collected as the events arrive and spoken once, by the closing sentence. But
+  // `reportEnd` returns early for a fetch that was cancelled, lost, or gone — without emptying them —
+  // so they sit there until the *next* sentence the page writes. A page that joins that next fetch
+  // rather than starting it never passes the reset "Fetch clips" does, and ends up telling the user it
+  // couldn't read a profile they haven't mentioned in two jobs.
+  state.clips = [];
+  const pages = stubFetch(
+    json(
+      finished(
+        [
+          { link: "https://medal.tv/clips/a1", clip: clip("a1") },
+          { link: "https://medal.tv/u/oldprofile", name: "oldprofile", error: "rate limited" },
+        ],
+        // `state`, not `cancelled`: that's the field ./add.js reads to build the outcome's flag.
+        { state: "cancelled" },
+      ),
+    ),
+    json(
+      finished([{ link: "https://medal.tv/clips/b1", clip: clip("b1") }], { job: "a2", joined: true }),
+    ),
+  );
+  const { flow, said } = buildFlow({ linksBox: { value: "https://medal.tv/u/oldprofile" } });
+
+  try {
+    flow.onFetchClicked();
+    await tick();
+
+    await flow.sweep();
+    await tick();
+
+    const line = said.join(" ");
+    assert.match(line, /Added 1 clip/, "the joined fetch still reported its own result");
+    assert.doesNotMatch(line, /oldprofile/, "and did not resurrect the stopped fetch's profile failure");
+  } finally {
+    cleanup(flow, pages)();
+  }
+});

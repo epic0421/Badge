@@ -195,3 +195,130 @@ test("the two flows share one store and no longer reach each other", () => {
   fetch.onQueueCleared();
   assert.deepEqual(store.all(), { fetching: false, saving: false, addRunning: false });
 });
+
+test("a second Download press while a batch is running does not unlock the page", async () => {
+  // "Retry N failed" in the finished card calls `startSave` directly, and the card is visible while a
+  // batch is still running as long as the queue has drained — so it is the one retry entry point that
+  // does not go through `onSaveClicked`'s "already saving? cancel instead" branch. A second press used
+  // to reach the server a second time, take the 409, and let `followSave`'s busy branch run
+  // `leaveSavingState`, which drops this page's handle on the live batch: the bar vanishes, the button
+  // flips back to "Download", the rows unlock, and the batch can no longer be cancelled from here.
+  const store = freshStore();
+  const clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  let posts = 0;
+  let running = true;
+  const previous = globalThis.fetch;
+  let save;
+  globalThis.fetch = async (_url, init) => {
+    const starting = String(init?.method ?? "GET").toUpperCase() === "POST";
+    if (starting) posts += 1;
+    // The server's real answer to a second batch while one is running: `409`, which is what makes the
+    // page give up its handle.
+    return new Response(
+      JSON.stringify({ job: "j1", total: 1, done: 0, failed: 0, running, active: [{ index: 0 }], clips: [] }),
+      { status: starting && posts > 1 ? 409 : 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 1_800));
+  try {
+    save = createSaveFlow({
+      store,
+      grid: { flushPending: async () => {} },
+      selectedClips: () => clips,
+      adoptStoredQueue: async () => {},
+    });
+    // Neither press is awaited: while a batch runs, `startSave` does not return.
+    void save.startSave(clips);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(store.get("saving"), true, "the first press must have locked the page");
+    assert.equal(posts, 1, "the first press should have asked for exactly one batch");
+
+    void save.startSave(clips);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(store.get("saving"), true, "a second press must not unlock a running batch");
+    assert.equal(posts, 1, "a second press must not ask the server for a second batch");
+  } finally {
+    // Ends the batch so both poll loops release their timers before the process exits.
+    running = false;
+    if (save) await settle();
+    save?.stopJobWatch();
+    globalThis.fetch = previous;
+  }
+});
+
+test("a saved-card read that lands after the batch ended does not shrink the record", async () => {
+  // Mid-batch the snapshot only says *how many* clips have landed, so the page re-reads `GET /queue`
+  // to get the cards themselves. `mergeSavedLists` rebuilds the record from exactly the cards it was
+  // handed — so a read that started when one clip had landed, and answered after the batch had ended
+  // and `drainSave` had re-adopted the complete grid, would put a one-row record over a three-row one.
+  // The last clips of the batch disappear from "Done this session" with nothing to indicate they were
+  // ever there.
+  const store = freshStore();
+  const card = (n) => ({ link: `https://medal.tv/clips/s${n}`, title: `S${n}`, savedAs: `s${n}.mp4`, doneId: `d${n}` });
+  const staleLists = { clips: [], done: [card(1)] };
+  const finalLists = { clips: [], done: [card(1), card(2), card(3)] };
+
+  /** Resolved once the test lets the held `GET /queue` answer. */
+  let releaseStaleRead;
+  const staleRead = new Promise((resolve) => {
+    releaseStaleRead = resolve;
+  });
+  let snapshot = { job: "j1", total: 3, done: 1, failed: 0, running: true, active: [{ index: 0 }], clips: [] };
+
+  const previous = globalThis.fetch;
+  const savedClips = state.clips;
+  const savedDone = state.done;
+  let save;
+  let adopted;
+  const adoptedSettled = new Promise((resolve) => {
+    adopted = resolve;
+  });
+  state.clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  state.done = [];
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/queue")) {
+      await staleRead;
+      return new Response(JSON.stringify(staleLists), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify(snapshot), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    save = createSaveFlow({
+      store,
+      grid: { flushPending: async () => {} },
+      selectedClips: () => state.clips,
+      adoptStoredQueue: async () => {
+        // What `drainSave` does once the batch is over: lay the server's complete grid over the page.
+        state.clips = finalLists.clips;
+        state.done = finalLists.done;
+        adopted();
+      },
+    });
+    void save.startSave(state.clips);
+    // Let the POST answer and the saved-card read get into flight.
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(store.get("saving"), true, "the batch should still be running");
+
+    // The batch ends, and the page re-adopts the whole grid.
+    snapshot = { job: "j1", total: 3, done: 3, failed: 0, running: false, active: [], clips: finalLists.done };
+    save.refreshJobWatches();
+    await adoptedSettled;
+    assert.equal(state.done.length, 3, "the re-read should have drawn the complete record");
+
+    // Now the read that started a clip in finally answers.
+    releaseStaleRead();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(state.done.length, 3, "a stale read must not replace the record with a shorter one");
+  } finally {
+    save?.stopJobWatch();
+    state.clips = savedClips;
+    state.done = savedDone;
+    globalThis.fetch = previous;
+  }
+});

@@ -233,6 +233,26 @@ test("this tab's own clear tells its siblings, and stops its own jobs first", ()
   assert.doesNotMatch(body, /tabBridge\.announceQueue\(\);/, "not the ordinary 'come and look'");
 });
 
+test("a refused clear puts the queue back rather than leaving the page empty", () => {
+  // The grid is emptied in the page *before* the write, so the failure path owes the user their clips
+  // back: without a re-read this tab shows an empty queue over a server that still holds everything,
+  // and the next ordinary read restores them with nothing to explain why. "Clear done list" already
+  // recovers this way; the queue has to as well.
+  const clear = /async function doClearQueue\(\) \{[\s\S]*?\n\}/.exec(MAIN);
+  assert.ok(clear, "expected the clear handler");
+  const body = clear[0];
+  assert.match(body, /await adoptStoredQueue\(\);/, "a refused clear re-reads the grid the server kept");
+  assert.ok(
+    body.indexOf('setStatus("Couldn\'t clear your queue') < body.indexOf("await adoptStoredQueue()"),
+    "the user is told before the grid is redrawn under them",
+  );
+  // And only on the failure: adopting after a *successful* clear would race the sibling tabs' own
+  // re-reads for a grid that is genuinely empty.
+  const success = /if \(cleared\) \{[\s\S]*?\n  \}/.exec(body);
+  assert.ok(success, "expected the success branch to be its own block");
+  assert.doesNotMatch(success[0], /adoptStoredQueue/, "a clear that worked has nothing to restore");
+});
+
 // ---- the filename template ----
 
 test("a sibling's filename change is adopted, not merged", () => {
