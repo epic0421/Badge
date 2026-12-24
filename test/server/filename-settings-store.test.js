@@ -262,6 +262,19 @@ test("a corrupt rescue doesn't disturb a settings file that reads fine", () => {
   assert.ok(fs.existsSync(path.join(dir, "settings.json.corrupt-1234-2026-01-01T00-00-00-000Z")), "an old rescue is nobody's business to delete");
 });
 
+test("a failed disk write is refused, cleans its temp file, and leaves the previous settings in memory", () => {
+  const { dir, file } = scratch();
+  fs.mkdirSync(file);
+  const store = createFilenameSettingsStore({ file });
+
+  const result = store.set(CUSTOM);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 500);
+  assert.match(result.message, /couldn't be saved to disk/);
+  assert.deepEqual(store.get(), { order: DEFAULT_ORDER, enabled: DEFAULT_ORDER, dateFormat: "iso" });
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")), []);
+});
+
 test("the data folder is created if it isn't there", () => {
   // A fresh container has the folder because the image makes it, but a plain `node server.js` in a
   // checkout doesn't — and the settings are the first thing anyone writes there.

@@ -1064,6 +1064,44 @@ test("a walk stops at its link limit, counting items started rather than the que
   }
 });
 
+test("a late answer cannot write after the job hits its link limit", async () => {
+  reset();
+  queueStore.addClips(Array.from({ length: MAX_LINKS_PER_JOB + 5 }, (_, i) => ({ link: link(`over${i}`), title: `clip ${i}` })));
+  const medal = fakeMedal({
+    pageUrl: (id) => videoUrl(id),
+    delay: (id) => (id === "over0" ? 100 : 0),
+  });
+  try {
+    const { job } = startAddJob([], { sweep: true });
+    await settle(job);
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.stopped, "count");
+    const late = queueStore.get().find((card) => clipIdOf(card.link) === "over0");
+    assert.equal(late.url, "", "the answer that arrived after the limit wrote nothing");
+    assert.ok(!snap.events.some((event) => event.link === link("over0") && "url" in event));
+  } finally {
+    medal.restore();
+  }
+});
+
+test("a profile answer cannot write after the job hits its link limit", async () => {
+  reset();
+  queueStore.addClips(Array.from({ length: MAX_LINKS_PER_JOB + 5 }, (_, i) => ({ link: link(`over${i}`), title: `clip ${i}` })));
+  const medal = fakeMedal({ profile: { total: 2 }, feedDelay: () => 100, pageUrl: (id) => videoUrl(id) });
+  try {
+    const { job } = startAddJob([PROFILE], { sweep: true });
+    await settle(job);
+
+    const snap = snapshotPayload(findJob(job.id));
+    assert.equal(snap.stopped, "count");
+    assert.equal(queueStore.get().length, MAX_LINKS_PER_JOB + 5, "the late profile added no cards");
+    assert.ok(!snap.events.some((event) => event.name === "exampleuser"), "the late profile reported no result");
+  } finally {
+    medal.restore();
+  }
+});
+
 test("a worker that throws ends the job as a failure, not the process", async () => {
   reset();
   queueStore.addClips(Array.from({ length: 5 }, (_, i) => ({ link: link(`boom${i}`), title: `clip ${i}` })));
@@ -1126,6 +1164,10 @@ test("a link pasted while a failed job is winding down starts a new job rather t
     assert.ok(
       queueStore.get().some((card) => clipIdOf(card.link) === "late"),
       "the pasted clip reached the grid",
+    );
+    assert.ok(
+      queueStore.get().every((card) => !card.linkFailed),
+      "answers from the failed job's other workers wrote nothing",
     );
   } finally {
     queueStore.stampLinkFailed = real;

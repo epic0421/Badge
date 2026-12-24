@@ -46,8 +46,9 @@ export async function handleFilenameSettingsStatus(_request, response) {
  *
  * The body is the whole settings object. Anything invalid is a `400` naming the field that's wrong,
  * and the stored settings are left exactly as they were — so the page can put its panel back to what
- * the server still holds and say so. On success the reply *is* the stored settings, which is what
- * lets the page adopt the server's answer rather than trusting what it sent.
+ * the server still holds and say so. Invalid bodies are a `400`; a disk write failure is a `500`.
+ * On success the reply *is* the stored settings, which is what lets the page adopt the server's
+ * answer rather than trusting what it sent.
  *
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response
@@ -68,7 +69,7 @@ export async function handleFilenameSettings(request, response) {
   }
 
   const result = filenameSettings.set(body);
-  if (!result.ok) return sendError(response, 400, result.message);
+  if (!result.ok) return sendError(response, result.status, result.message);
 
   // The settings back rather than `{ ok: true }`: echoing the stored object is the only answer that
   // can't disagree with the next `GET`.

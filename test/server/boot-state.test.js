@@ -74,6 +74,19 @@ test("a populated server paints every answer", () => {
   assert.equal(out.split('class="template-line" hidden>').length - 1, 0);
 });
 
+test("the served links box contains the draft, escaped", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    draft: "first\n</textarea><script>alert(1)</script>&",
+  });
+
+  assert.match(out, /<textarea[^>]*>first\n&lt;\/textarea&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;&amp;<\/textarea>/);
+});
+
 test("a value holding $& is inserted literally, not expanded by String.replace", () => {
   // `swap` replaces with a function, not a string, because a string replacement expands `$&`, `$'`
   // and `` $` ``. None of the injected values can hold a bare `$&` today — `escapeHtml` turns the `&`
@@ -258,6 +271,7 @@ test("the served page carries the boot state, and an empty one doesn't", async (
   try {
     const page = await getPage();
     assert.match(page, /id="links" rows="6"/);
+    assert.match(page, /<textarea[^>]*>a\nb\nc\nd\ne\nf<\/textarea>/);
     assert.match(page, /<p id="summary" class="summary-line">1 clip · about 1.9 MB<\/p>/);
     assert.match(page, /<span id="download-label">Download 1 clip · 1.9 MB<\/span>/);
     // The nonce rewrite still happens, and the marker never survives into the body. Three inline

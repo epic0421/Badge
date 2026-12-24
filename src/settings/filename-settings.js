@@ -167,7 +167,8 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
    * mid-write leaves either the old file or the new one — never the half-file that `load` would
    * then have to rescue.
    */
-  function writeSync() {
+  /** @param {FilenameSettings} settings */
+  function writeSync(settings) {
     if (!file) return true;
     /*
       Indented, because this file is the only one of the server's own files a user is expected to open:
@@ -175,17 +176,22 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
       A compact one-liner is unreadable once the two six-item lists are in it, and nothing reads the
       file byte-for-byte — `load` parses it, so the whitespace costs nothing.
     */
-    const body = `${JSON.stringify(current, null, 2)}\n`;
+    const body = `${JSON.stringify(settings, null, 2)}\n`;
+    const tmp = `${file}.${process.pid}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, body, { mode: 0o600 });
       fs.renameSync(tmp, file);
       return true;
     } catch (/** @type {any} */ error) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // The original write error is the useful one; a cleanup failure must not hide it.
+      }
       // The settings are a convenience, not a database: a failed write costs the user their
-      // preference on the next restart, not the clips they've already saved. Surface it, and keep
-      // serving from memory so this session still names files the way they asked.
+      // preference on the next restart, not the clips they've already saved. Surface it, and leave
+      // the previous settings in memory so this session and the disk don't disagree.
       log.error("could not save the filename settings", { file, error });
       return false;
     }
@@ -200,19 +206,28 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
     /**
      * Checks `raw`, and stores it if it's valid.
      *
-     * Returns `{ ok, settings, message }`: `settings` is what the server now holds, and `message` is
-     * the sentence a `400` should carry. The write happens only after the check, so a refused body
-     * leaves the stored settings untouched — that's what lets the page put its panel back.
+     * Returns `{ ok, settings, message, status }`: `settings` is what the server now holds, and
+     * `message` is the sentence the route should carry. The write happens only after the check, so a
+     * refused body or a failed disk write leaves the stored settings untouched — that's what lets
+     * the page put its panel back.
      *
      * @param {unknown} raw
-     * @returns {{ ok: true, settings: FilenameSettings } | { ok: false, message: string, settings: FilenameSettings }}
+     * @returns {{ ok: true, settings: FilenameSettings } | { ok: false, message: string, settings: FilenameSettings, status: 400 | 500 }}
      */
     set(raw) {
       const checked = validateSettings(raw);
-      if (!checked.ok) return { ok: false, message: checked.message, settings: copy(current) };
+      if (!checked.ok) return { ok: false, message: checked.message, settings: copy(current), status: 400 };
 
+      const saved = writeSync(checked.settings);
+      if (!saved) {
+        return {
+          ok: false,
+          message: "The filename settings couldn't be saved to disk. Your previous settings are still in use.",
+          settings: copy(current),
+          status: 500,
+        };
+      }
       current = checked.settings;
-      const saved = writeSync();
       log.info("filename settings saved", {
         file: file ?? "(memory)",
         order: current.order.join(","),

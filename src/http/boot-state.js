@@ -60,6 +60,7 @@ export function bootState(now = new Date()) {
   const done = queueStore.getDone();
   return {
     now: now.toISOString(),
+    draft: getDraft(),
     rows: linkRows(getDraft()),
     template: templateExample(filenameSettings.get(), TIMEZONE, now),
     summary: summaryLine(cards, done.length),
@@ -123,6 +124,9 @@ export function applyBootState(html, state = bootState()) {
   if (state.rows > MIN_LINK_ROWS) {
     out = swap(out, 'id="links" rows="5"', `id="links" rows="${state.rows}"`);
   }
+  // The draft is text, not markup: escape it before putting it between the textarea's tags. Doing
+  // this at the closing tag keeps the row-count and disabled substitutions independent of its value.
+  if (state.draft) out = swap(out, "</textarea>", `${escapeHtml(state.draft)}</textarea>`);
 
   // The sentence under the queue, and the row it occupies. `setFilenameTemplate` in the renderer
   // writes the same sentence from the same helper, so the two agree whenever the browser's time zone

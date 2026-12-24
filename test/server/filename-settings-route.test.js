@@ -263,6 +263,29 @@ test("a GET with no Origin header still works, because it changes nothing", asyn
   }
 });
 
+test("a disk write failure is a 500 and leaves the stored settings alone", async () => {
+  reset();
+  const server = await startServer();
+  const file = path.join(process.env.DATA_DIR, "settings.json");
+  try {
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    const refused = await server.call("PUT", "/filename-settings", CUSTOM);
+    assert.equal(refused.status, 500);
+    assert.match(refused.text, /couldn't be saved to disk/);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith(".tmp")), []);
+    assert.deepEqual((await server.call("GET", "/filename-settings")).json, {
+      order: DEFAULT_ORDER,
+      enabled: DEFAULT_ORDER,
+      dateFormat: "iso",
+    });
+  } finally {
+    fs.rmSync(file, { recursive: true, force: true });
+    reset();
+    await server.close();
+  }
+});
+
 test("a method the route doesn't offer is refused with 405 and an Allow header", async () => {
   reset();
   const server = await startServer();

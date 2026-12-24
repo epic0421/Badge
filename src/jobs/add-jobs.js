@@ -138,10 +138,13 @@ const store = createJobStore({ isRunning });
  * clips already on the grid stay, but nothing new goes in. A job whose clips were discarded is
  * writing into a grid the user has emptied, so any answer at all is a deleted clip put back.
  *
- * Every write goes through one of the four guarded functions below — `insertCards`, `recordUrl`,
- * `probeOne` and the buffer flush — so this is asked there rather than at each call site.
+ * A limit or worker failure can leave `state` running while the other workers wind down, so the
+ * stopped and aborted flags are checked as well as the state. Every write goes through one of the
+ * four guarded functions below — `insertCards`, `recordUrl`, `probeOne` and the buffer flush — so
+ * this is asked there rather than at each call site.
  */
-const mayWrite = (/** @type {AddJob} */ job) => job.state === "running" && !job.discard;
+const mayWrite = (/** @type {AddJob} */ job) =>
+  job.state === "running" && !job.stopped && !job.aborted && !job.discard;
 
 const lifecycle = createJobLifecycle({
   store,
@@ -427,8 +430,9 @@ async function runAdd(job) {
 
   // Whatever is still sitting in the reorder buffer couldn't be flushed in order; `force` drains it
   // anyway, since the work is paid for and a page that never hears about it can't explain the clips
-  // it's missing. A cancelled job is the exception and is already excluded: it was told to stop, so
-  // the clips it hadn't reported yet are ones the user asked to stop at, not ones it owes them.
+  // it's missing. A cancelled, stopped or failed job is the exception and is already excluded: it
+  // was told to stop, so the clips it hadn't reported yet are ones the user asked to stop at, not
+  // ones it owes them.
   if (mayWrite(job)) flushClipBuffer(job, true);
 
   if (job.state !== "running") return;
@@ -460,13 +464,13 @@ async function readProfile(job, link) {
   const result = await scrapeProfile(link, {
     signal: job.controller.signal,
     onProgress: (fresh) => {
-      if (job.state !== "running") return;
+      if (!mayWrite(job)) return;
       insertCards(job, fresh, contributed);
     },
   });
-  // A cancelled job has already been closed out; don't resurrect it, and don't reorder a grid that
-  // may already have been cleared.
-  if (job.state !== "running") return;
+  // A cancelled, stopped or failed job has already been closed out; don't resurrect it, and don't
+  // reorder a grid that may already have been cleared.
+  if (!mayWrite(job)) return;
 
   job.read += 1;
   if (job.discard) return;
