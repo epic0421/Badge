@@ -733,3 +733,37 @@ test("the clip id the fake Medal serves is the one the page put in the queue", {
   const served = await (await fetch(`${origin}/queue`)).json();
   assert.deepEqual(served.clips.map((clip) => clipIdOf(clip.link)), ["1aaaaaaaaaaaaa0", "1aaaaaaaaaaaaa1"]);
 });
+
+test("an open drawer locks the page behind it", { skip: NO_BROWSER }, async () => {
+  // `settings-drawer.js` puts `drawer-open` on `<html>` when it opens and takes it off when it closes,
+  // and its comment says why: the page behind is dimmed and unreachable, so scrolling it moves content
+  // the user can neither see nor get back. The class is only half of that — a class does nothing until a
+  // rule consumes it, and the scrolling lives on the document, not on the drawer.
+  //
+  // So this asks Chrome what the document actually computes while the real dialog is open, rather than
+  // reading the stylesheet's text: a rule can be present and still not apply, and the class can be set
+  // by the script and styled by nobody.
+  await queue([card(0), card(1), card(2)]);
+  const shut = await page.styleOf("html", ["overflowY"]);
+
+  await page.click("#settings-button");
+  await page.waitForVisible("#settings-drawer");
+  // Contains, not equals: `<html>` carries other state of its own (`done-open` rides there too), and
+  // this file's cases share one page, so the exact class list depends on which test ran last.
+  const marked = async () => String(await page.prop("html", "className")).includes("drawer-open");
+  assert.equal(await marked(), true, "the script did mark the document");
+  const open = await page.styleOf("html", ["overflowY"]);
+  assert.ok(
+    open.overflowY === "hidden" || open.overflowY === "clip",
+    `the document can't be scrolled with the drawer up, but computes overflow-y: ${open.overflowY}`,
+  );
+
+  // And the lock is the drawer's, not the page's: closing it has to hand the scroll back, or the only
+  // way to read the queue again is a reload. `close()` flips `hidden` synchronously, so the click
+  // resolving is already the signal — the slide out is a paint, not a state change.
+  await page.click("#drawer-close");
+  assert.equal(await page.prop("#settings-drawer", "hidden"), true);
+  assert.equal(await marked(), false, "and the mark comes off with it");
+  const closed = await page.styleOf("html", ["overflowY"]);
+  assert.equal(closed.overflowY, shut.overflowY, "closing gives the page its scroll back");
+});

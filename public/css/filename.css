@@ -19,7 +19,17 @@
 
    `@starting-style` is still here, but it is no longer load-bearing: because the hidden drawer keeps
    its computed `translateX(100%)`, the browser already has a "before" value to animate from on the way
-   in. It's belt-and-braces for a browser that resolves the first painted frame differently. */
+   in. It's belt-and-braces for a browser that resolves the first painted frame differently.
+
+   The scroll lock. `settings-drawer.js` marks `<html>` with `drawer-open` while the dialog is up, and
+   the mark is only half the mechanism: a class styles nothing until a rule reads it, and the scrolling
+   here belongs to the document, not to the drawer. The backdrop covers the viewport but is not a
+   scroll container, so a wheel over it goes straight to the page behind — which is dimmed, unreachable,
+   and (once it has moved) not something the user can see or get back. `overflow: hidden` on the
+   scrolling element is what stops that. It costs no layout shift because `base.css` already reserves the
+   scrollbar's gutter whether or not a bar is drawn. */
+html.drawer-open { overflow: hidden; }
+
 .drawer-backdrop {
   position: fixed;
   inset: 0;
