@@ -99,6 +99,7 @@ const MAX_PARALLEL_PROFILES = 1;
  *   urlCursor: number,
  *   sizeCursor: number,
  *   active: number,
+ *   activeByPhase: { resolving: number, sizing: number },
  *   _waiters: (() => void)[],
  *   closed: boolean,
  *   aborted: boolean,
@@ -216,6 +217,12 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
  * true statement about the *waiting* work and a false one about the only work. Reading wins the
  * tie because it's the part a user waits longest for and the one whose name they typed.
  *
+ * A cursor alone can't answer the question, because it catches up with its queue the moment the last
+ * item is *handed* to a worker — which is the start of that item's work, not the end. So the two back
+ * pumps are also asked whether they have anything in flight; without that, a job spends the whole of
+ * its tail reporting "reading", and a sweep (which has no profiles or clips to read, ever) reports
+ * nothing else for its entire life.
+ *
  * Exported for `src/http/boot-state.js`, which has to answer "can this job still bring in clips?"
  * before any page has asked a question.
  */
@@ -227,8 +234,8 @@ export function phaseOf(job) {
   if (job.state !== "running") return "done";
   if (job.profileCursor < job.profiles.length) return "reading";
   if (job.clipCursor < job.clips.length) return "reading";
-  if (job.urlCursor < job.urls.length) return "resolving";
-  if (job.sizeCursor < job.sizes.length) return "sizing";
+  if (job.urlCursor < job.urls.length || job.activeByPhase.resolving > 0) return "resolving";
+  if (job.sizeCursor < job.sizes.length || job.activeByPhase.sizing > 0) return "sizing";
   return "reading";
 }
 
@@ -342,10 +349,10 @@ function settle(job) {
  * @param {AddJob} job
  * @param {Q[]} queue
  * @param {"profileCursor" | "clipCursor" | "urlCursor" | "sizeCursor"} cursorKey
- * @param {{ limit: number, worker: (index: number, item: Q) => Promise<void>, maxCount?: number }} options
+ * @param {{ limit: number, worker: (index: number, item: Q) => Promise<void>, maxCount?: number, phase?: "resolving" | "sizing" | null }} options
  * @returns {Promise<void[]>}
  */
-function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) {
+function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity, phase = null }) {
   const loop = async () => {
     while (!job.aborted && !job.stopped && !job.closed) {
       if (job[cursorKey] >= queue.length) {
@@ -363,6 +370,7 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
       const index = job[cursorKey];
       job[cursorKey] = index + 1;
       job.active += 1;
+      if (phase) job.activeByPhase[phase] += 1;
       try {
         await worker(index, queue[index]);
       } catch (/** @type {any} */ error) {
@@ -375,6 +383,7 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity }) 
         return;
       } finally {
         job.active -= 1;
+        if (phase) job.activeByPhase[phase] -= 1;
         settle(job);
       }
     }
@@ -407,10 +416,12 @@ async function runAdd(job) {
       limit: MAX_PARALLEL_URL_LOOKUPS,
       worker: (_index, link) => resolveUrl(job, link),
       maxCount: MAX_LINKS_PER_JOB,
+      phase: "resolving",
     }),
     runPump(job, job.sizes, "sizeCursor", {
       limit: MAX_PARALLEL_PROBES,
       worker: (_index, target) => probeOne(job, target),
+      phase: "sizing",
     }),
   ]);
 
@@ -810,6 +821,10 @@ function newJob() {
   job.sizeCursor = 0;
   // Live workers. The job is only over when this is zero *and* every cursor has caught up.
   job.active = 0;
+  // The same count split by the two pumps whose work outlives its cursor. A cursor catches up the
+  // moment its last item is *handed* to a worker, so on its own it can't tell "nothing left to do"
+  // from "everything outstanding is in flight" — and `phaseOf` needs that difference.
+  job.activeByPhase = { resolving: 0, sizing: 0 };
   job._waiters = [];
   // Set by `settle` the moment the work runs out, which is what lets a late POST start a fresh job
   // rather than append to one whose pumps have given up.

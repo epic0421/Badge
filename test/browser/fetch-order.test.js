@@ -56,11 +56,18 @@ function stubFetch(...answers) {
 function buildFlow({ linksBox }) {
   const store = createStore({ fetching: false, saving: false, addRunning: false });
   const said = [];
+  // The status line is a single shared slot, and `withdrawLiveLine` only clears a line the page is
+  // still showing — so the harness has to model the slot, not just the writes.
+  let line = "";
   const flow = createFetchFlow({
     store,
     linksBox,
     ui: {
-      setStatus: (message) => said.push(message),
+      setStatus: (message) => {
+        line = message;
+        said.push(message);
+      },
+      getStatus: () => line,
       setProgress: () => {},
       setClipSize: () => {},
       setClipUrl: () => {},
@@ -212,6 +219,52 @@ test("a job joined by a sweep starts its cards at the top, not behind the last j
       state.clips.map((clipOnPage) => clipOnPage.link),
       ["https://medal.tv/clips/b1", "https://medal.tv/clips/b2", "https://medal.tv/clips/a1", "https://medal.tv/clips/a2"],
       "the joined job's cards went on top, where the server put them",
+    );
+  } finally {
+    cleanup(flow, pages)();
+  }
+});
+
+test("a sweep that ran a job takes its live status line back when the job ends", async () => {
+  // A sweep reports nothing at its end on purpose — the user never asked to fetch anything, so a
+  // closing sentence would invent the request. But "nothing at the end" is not "leave the middle up":
+  // while the job runs, `paintProgress` writes a live line ("Checking file sizes… 0 of 6"), and if
+  // nothing replaces it the page sits on that claim forever. Every batch with a failed clip ends this
+  // way, because an unmeasured card keeps the sweep's work alive.
+  state.clips = [];
+  const pages = stubFetch(
+    // The sweep starts a real job, so the page is handed a running snapshot and paints it.
+    json({
+      job: "s1",
+      state: "running",
+      running: true,
+      phase: "sizing",
+      total: 0,
+      read: 0,
+      added: 0,
+      failed: 0,
+      seen: 0,
+      events: [],
+      sizesTotal: 6,
+      sizesPending: 6,
+      urlsTotal: 0,
+      urlsPending: 0,
+    }),
+    // The poll's answer: the job is over, and a finished snapshot paints nothing.
+    json(finished([], { job: "s1", added: 0 })),
+  );
+  const { flow, said } = buildFlow({ linksBox: { value: "" } });
+
+  try {
+    await flow.sweep();
+    await tick();
+
+    assert.ok(said.length, "the running snapshot did paint a live line");
+    const last = said[said.length - 1];
+    assert.doesNotMatch(
+      last,
+      /Reading Medal links|Looking up clip links|Checking file sizes/,
+      "the live line was taken back rather than left claiming a fetch is still going",
     );
   } finally {
     cleanup(flow, pages)();

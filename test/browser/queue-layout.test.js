@@ -677,3 +677,41 @@ test("every control gated on `busy` is redrawn when a batch starts or ends", () 
     assert.match(body, new RegExp(`\\b${repaint}\\(\\);`), `setBusy must redraw ${repaint}`);
   }
 });
+
+test("every render control a flow asks for is actually handed to it", () => {
+  // Both flows pull their render controls out of `ui` with a no-op default, so a control the page
+  // never forwards isn't an error — it's a silent no-op that only shows up as a feature that doesn't
+  // happen. `getStatus` was exactly that: the fetch flow asked for it, main.js never passed it, and the
+  // guard that stops a finished sweep wiping someone else's status line could therefore never fire.
+  const main = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
+  const saveFlow = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "save-flow.js"), "utf8");
+
+  /** The control names a flow destructures out of `ui`. */
+  const askedFor = (source, what) => {
+    const block = /\n\s*const \{\s*\n([\s\S]*?)\n\s*\} = ui;/.exec(source);
+    assert.ok(block, `${what} should destructure its render controls from \`ui\``);
+    const names = block[1]
+      .split("\n")
+      .map((line) => /^\s*(\w+)\s*(=|,|$)/.exec(line)?.[1])
+      .filter(Boolean);
+    assert.ok(names.length > 3, `${what}: found too few controls (${names.length}) — the regex stopped matching`);
+    return [...new Set(names)];
+  };
+
+  // The one `ui` object literal main.js builds and hands to both factories.
+  const literal = /\nconst ui = \{\s*\n([\s\S]*?)\n\};/.exec(main);
+  assert.ok(literal, "main.js should build one `ui` object for the flows");
+  const given = new Set(
+    literal[1]
+      .split("\n")
+      .map((line) => /^\s*(\w+)\s*:/.exec(line)?.[1] ?? /^\s*(\w+),\s*$/.exec(line)?.[1])
+      .filter(Boolean),
+  );
+  assert.ok(given.size > 5, `main.js: found too few controls (${given.size}) — the regex stopped matching`);
+
+  for (const [what, source] of [["fetch-flow.js", FETCH_FLOW], ["save-flow.js", saveFlow]]) {
+    for (const control of askedFor(source, what)) {
+      assert.ok(given.has(control), `${what} asks ui for "${control}", but main.js never passes it`);
+    }
+  }
+});

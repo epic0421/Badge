@@ -33,6 +33,7 @@ const {
   elements,
   render,
   setStatus,
+  getStatus,
   setProgress,
   setBusy,
   setFetching,
@@ -277,6 +278,9 @@ function adoptStoredLists(lists) {
 // signature a handful of named collaborators instead of a wall.
 const ui = {
   setStatus,
+  // The fetch flow needs this to withdraw its own live progress line: the status line is shared, so a
+  // sentence something else has spoken over is that message's to keep, not the fetch's to clear.
+  getStatus,
   setProgress,
   setClipSize,
   setClipUrl,

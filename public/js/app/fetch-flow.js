@@ -63,6 +63,7 @@ const SIZING = "Checking file sizes";
  *
  * @typedef {{
  *   setStatus?: (message: string) => void,
+ *   getStatus?: () => string,
  *   setProgress?: (fraction: number | null | "indeterminate", caption?: string) => void,
  *   setClipSize?: (clip: import("./state.js").Clip, bytes: number, settled?: boolean) => void,
  *   setClipUrl?: (clip: import("./state.js").Clip, url: string, at?: string) => void,
@@ -104,6 +105,7 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
   // Defaults keep a flow built with no page (a test) callable.
   const {
     setStatus = () => {},
+    getStatus = () => "",
     setProgress = () => {},
     setClipSize = () => {},
     setClipUrl = () => {},
@@ -182,6 +184,15 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
   /** What the profile reads have reported, held until the fetch ends and can say it all at once. */
   /** @type {ProfileNote[]} */
   let profileNotes = [];
+  /**
+   * The live progress line this flow last wrote, or "" when it isn't holding the line.
+   *
+   * Every snapshot redraws the sentence, and a fetch the page reports replaces it with a closing one.
+   * A sweep reports nothing at its end — by design, since the user never asked to fetch anything — so
+   * without remembering the sentence here, the last live line is simply what's left on the page after
+   * the job is over: a standing claim that Medal's pages are still arriving, forever.
+   */
+  let liveLine = "";
 
   // ---- Drawing the job's answers ----
 
@@ -325,6 +336,28 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
   const linkProgress = (fraction, text) => setProgress(fraction === 0 ? "indeterminate" : fraction, text);
 
   /**
+   * Writes one of this flow's live progress lines, remembering it so `withdrawLiveLine` can take it
+   * back once the job is over.
+   */
+  /** @param {string} line */
+  const paintLine = (line) => {
+    liveLine = line;
+    setStatus(line);
+  };
+
+  /**
+   * Takes back the live progress line, but only while the page is still showing it.
+   *
+   * The line is shared with a batch's counts, one-off results, and the selection's standing hints, so a
+   * sentence that has been spoken over is that message's to keep rather than this one's to clear.
+   */
+  function withdrawLiveLine() {
+    const line = liveLine;
+    liveLine = "";
+    if (line && getStatus() === line) setStatus("");
+  }
+
+  /**
    * One line and one bar, from the job's own snapshot.
    *
    * The bar runs for the whole fetch rather than one phase of it, because a fetch that stops showing
@@ -341,7 +374,7 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
       const total = Number(phase === "resolving" ? snapshot.urlsTotal : snapshot.sizesTotal) || 0;
       const left = Number(phase === "resolving" ? snapshot.urlsPending : snapshot.sizesPending) || 0;
       const done = Math.max(0, total - left);
-      setStatus(`${label}…`);
+      paintLine(`${label}…`);
       // The caption spells the numbers out rather than writing them as `40/210`: a percentage with
       // nothing to explain it is a number the user has to interpret before they can read it.
       linkProgress(total ? done / total : 0, `${label} ${done} of ${total} · running on the server, safe to close this tab`);
@@ -349,7 +382,7 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     }
 
     const added = Number(snapshot.added) || 0;
-    setStatus(`${READING}… ${added} clip${added === 1 ? "" : "s"} so far`);
+    paintLine(`${READING}… ${added} clip${added === 1 ? "" : "s"} so far`);
     linkProgress(0, "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet");
   }
 
@@ -519,6 +552,11 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     publishFlags();
     retireBar();
     if (report === "always" || (report === "if-joined" && ready.joined)) reportEnd(outcome, ready, { reveal });
+    // The job is over, so its live sentence is out of date — and for a fetch this page doesn't report,
+    // it's the only sentence there ever was, which is how a finished sweep ends up sitting on the page
+    // claiming Medal's pages are still arriving. Withdraw it unless the closing sentence, or anything
+    // else, has spoken since.
+    withdrawLiveLine();
     return outcome;
   }
 

@@ -288,6 +288,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.statusText.textContent = message ?? "";
   }
 
+  /**
+   * What the line currently says.
+   *
+   * The line is shared — a job's progress, a one-off result, and a standing hint about the selection
+   * all write it — so a writer that wants to *withdraw* its own sentence has to be able to tell whether
+   * the line is still its own. Only the exact string counts: anything else is somebody else's message
+   * and none of this writer's business.
+   */
+  const getStatus = () => elements.statusText.textContent ?? "";
+
   // ---- the error banner ----
   //
   // The status line is a running commentary, so it's the wrong home for anything that has to outlive the
@@ -1756,6 +1766,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements,
     render,
     setStatus,
+    getStatus,
     setCapNotice,
     reportProblem,
     resolveProblem,

@@ -322,6 +322,32 @@ test("a profile's clips land as its pages arrive, not only when the read is over
   }
 });
 
+test("a job waiting on its last size probes still says it is sizing, not reading", async () => {
+  // `phase` is the page's only clue about what a fetch is doing, and it drives both the sentence and
+  // the bar. Every cursor catches up with its queue the moment the last probe is *handed* to a worker,
+  // which is long before the answer lands — so a phase derived from the cursors alone drops back to
+  // "reading" for the whole tail of the job. On the page that reads as the bar collapsing from a
+  // filled "Checking file sizes… 32 of 40" back to a sliding "Reading Medal links… 40 clips so far",
+  // and for a sweep (which has no profiles at all) it is the only phase the job ever reports.
+  reset();
+  const medal = fakeMedal({ profile: { total: 4 }, sizeDelay: () => 250 });
+  try {
+    const { job } = startAddJob([PROFILE]);
+    await waitFor(() => medal.asked.cdn.length === 4, "every clip's size to be asked about");
+
+    const snap = snapshotPayload(job);
+    assert.equal(snap.running, true, "the four probes are still out");
+    assert.equal(snap.sizesPending, 0, "every queued probe has been dispatched, so the cursor has caught up");
+    assert.equal(snap.sizesTotal, 4);
+    assert.equal(snap.phase, "sizing", "and the job is waiting on those probes, not on Medal's pages");
+
+    await settle(job);
+    assert.equal(snapshotPayload(findJob(job.id)).phase, "done");
+  } finally {
+    medal.restore();
+  }
+});
+
 test("a disguised clip's link is paid for by the job, then its size", async () => {
   reset();
   // The last 2 of 3 clips come back without a usable url, which is what Medal does to a clip it
