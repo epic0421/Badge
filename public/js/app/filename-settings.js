@@ -77,6 +77,8 @@ export function createFilenameSettingsSync({
   /** The pending debounced write, or null. */
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
+  /** Invalidates responses from writes superseded by a newer edit. */
+  let writeGeneration = 0;
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
 
@@ -118,10 +120,11 @@ export function createFilenameSettingsSync({
   function change(/** @type {Settings} */ settings) {
     current = copy(settings);
     onChanged();
+    const generation = ++writeGeneration;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      void send(current);
+      void send(current, generation);
     }, DEBOUNCE_MS);
   }
 
@@ -137,7 +140,7 @@ export function createFilenameSettingsSync({
       clearTimeout(timer);
       timer = null;
     }
-    return send(settings);
+    return send(settings, ++writeGeneration);
   }
 
   /**
@@ -147,8 +150,9 @@ export function createFilenameSettingsSync({
    * shows what the server has, because that's what the next file will be named by.
    *
    * @param {Settings} settings
+   * @param {number} generation
    */
-  async function send(settings) {
+  async function send(settings, generation = ++writeGeneration) {
     // Checked here as well as there so a template the server would refuse never costs a round trip —
     // and so the sentence appears without the panel first looking like it took the change.
     const checked = normalizeSettings(settings);
@@ -162,6 +166,9 @@ export function createFilenameSettingsSync({
       headers: { "content-type": "application/json" },
       body: JSON.stringify(checked),
     });
+    // A newer edit may already have been made while this request was on the wire. Its response is
+    // stale even if it arrived last, and must not put the panel back or announce a success.
+    if (generation !== writeGeneration) return false;
 
     if (!answer) {
       // Unreachable, not refused — and the difference is what the user does next. The panel goes back

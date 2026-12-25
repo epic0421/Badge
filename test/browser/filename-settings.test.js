@@ -160,6 +160,25 @@ test("a successful write announces and adopts the server's reply", async () => {
 
 // ---- a write the server refuses ----
 
+test("a slower older write cannot overwrite a newer one", async () => {
+  const pending = new Map();
+  const fetchImpl = (url, options) => new Promise((resolve) => {
+    const settings = JSON.parse(options.body);
+    pending.set(settings.dateFormat, () => resolve(jsonResponse(200, settings)));
+  });
+  const { sync } = harness({ fetchImpl });
+  const newer = { ...CUSTOM, dateFormat: "mdy" };
+
+  const olderWrite = sync.set(CUSTOM);
+  const newerWrite = sync.set(newer);
+  pending.get("mdy")();
+  await newerWrite;
+  pending.get("dmy")();
+  await olderWrite;
+
+  assert.deepEqual(sync.get(), newer, "the last edit wins even when its response arrives first");
+});
+
 test("a refused write puts the panel back and says why", async () => {
   // The body is one the page's own check accepts, so the refusal really is the server's — which is
   // the case the page can't predict: a newer server with a stricter rule, or a settings file another

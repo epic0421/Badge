@@ -140,6 +140,33 @@ test("a write is announced to the other tabs", async () => {
   assert.deepEqual(announced, ["draft"]);
 });
 
+test("a slower older write cannot make the next flush send a duplicate", async () => {
+  const pending = new Map();
+  const calls = [];
+  let defer = true;
+  const fetchImpl = (url, options = {}) => {
+    const text = options.body ? JSON.parse(options.body).text : null;
+    calls.push(text);
+    if (options.method !== "PUT" || !defer) return Promise.resolve(jsonResponse(200, { ok: true }));
+    return new Promise((resolve) => pending.set(text, () => {
+      pending.delete(text);
+      resolve(jsonResponse(200, { ok: true }));
+    }));
+  };
+  const { draft } = harness("", { fetchImpl });
+
+  const olderWrite = draft.setText("old");
+  const newerWrite = draft.setText("new");
+  defer = false;
+  pending.get("new")();
+  await newerWrite;
+  pending.get("old")();
+  await olderWrite;
+  await draft.flushOnLeave();
+
+  assert.deepEqual(calls, ["old", "new"], "the newest response must be the one `known` records");
+});
+
 test("a write that didn't land isn't announced", async () => {
   // Announcing a change the server refused would have the sibling tabs re-read a draft that never
   // changed, and — worse — tell this tab's user nothing had gone wrong.

@@ -82,8 +82,10 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * reloaded, since the box comes back from the server already holding exactly what the server has.
    */
   let known = "";
-  /** True while a write is on the wire, so `flushOnLeave` knows to send again rather than assume. */
-  let inFlight = false;
+  /** Number of writes on the wire, so overlapping writes cannot make the flag go false early. */
+  let inFlight = 0;
+  /** Invalidates responses from writes superseded by a newer edit. */
+  let writeGeneration = 0;
 
   /**
    * True when the server's text must not be painted into the box.
@@ -135,8 +137,8 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * text over the cap is refused here rather than uploaded to be refused there — the byte count is the
    * same number the server would quote, and the sentence is the same one.
    */
-  /** @param {string} text @returns {Promise<boolean>} */
-  async function send(text) {
+  /** @param {string} text @param {number} generation @returns {Promise<boolean>} */
+  async function send(text, generation = ++writeGeneration) {
     const bytes = utf8Bytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
       setStatus(
@@ -145,13 +147,20 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       return false;
     }
 
-    inFlight = true;
-    const answer = await requestJson(fetchImpl, "/draft", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    inFlight = false;
+    inFlight += 1;
+    let answer;
+    try {
+      answer = await requestJson(fetchImpl, "/draft", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+    } finally {
+      inFlight -= 1;
+    }
+    // A newer edit may already have been made while this request was on the wire. Its response is
+    // stale even if it arrived last, and must not change `known` or announce a success.
+    if (generation !== writeGeneration) return false;
 
     if (!answer) {
       // Unreachable, not refused. The box still holds what the user typed, and the next write — or the
@@ -180,13 +189,14 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    */
   function typed() {
     lastTypedAt = Date.now();
+    const generation = ++writeGeneration;
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
       // `box` is optional in the deps, like every other read here; a sync built without one has no
       // text to send.
       if (!box || box.value === known) return;
-      void send(box.value);
+      void send(box.value, generation);
     }, DEBOUNCE_MS);
   }
 
@@ -204,7 +214,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       timer = null;
     }
     if (box) box.value = text;
-    return send(text);
+    return send(text, ++writeGeneration);
   }
 
   /**
@@ -221,7 +231,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       timer = null;
     }
     const text = box?.value ?? "";
-    if (text === known && !inFlight) return;
+    if (text === known && inFlight === 0) return;
     if (utf8Bytes(text) > MAX_DRAFT_BYTES) return;
     await requestJson(fetchImpl, "/draft", {
       method: "PUT",

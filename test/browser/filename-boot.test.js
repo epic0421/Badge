@@ -165,7 +165,7 @@ test("a successful save says so in the drawer, not only in the status line", () 
   // is refused, and congratulating the user for that would be the worst possible timing.
   assert.match(MAIN, /onSaved: \(\) => \{\n\s*markFilenameSaved\(\);/);
   const SYNC = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "filename-settings.js"), "utf8");
-  const send = SYNC.slice(SYNC.indexOf("async function send(settings)"));
+  const send = SYNC.slice(SYNC.indexOf("async function send(settings"));
   assert.ok(
     send.indexOf("onSaved();") > send.indexOf("announce();"),
     "the note is only rung once the server has actually taken the settings",
