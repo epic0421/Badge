@@ -137,6 +137,21 @@ test("a fetch that is still adding clips locks the add side in the markup itself
   assert.match(out, /<meta name="badge:running-save" content="">/);
 });
 
+test("a saved draft does not defeat the first-frame fetch lock", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    draft: "https://medal.tv/u/exampleuser",
+    addPhase: "reading",
+    saveRunning: false,
+  });
+
+  assert.match(out, /<textarea id="links" rows="5"[^>]*disabled>https:\/\/medal\.tv\/u\/exampleuser<\/textarea>/);
+});
+
 test("a fetch that is only measuring sizes locks the bar but not the links box", () => {
   // `sizing` is the one add phase in which no more clips can arrive, so a Download press and a fresh
   // paste are both safe. The bar's Cancel still has to be reachable, because the job is still running.

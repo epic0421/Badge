@@ -124,10 +124,6 @@ export function applyBootState(html, state = bootState()) {
   if (state.rows > MIN_LINK_ROWS) {
     out = swap(out, 'id="links" rows="5"', `id="links" rows="${state.rows}"`);
   }
-  // The draft is text, not markup: escape it before putting it between the textarea's tags. Doing
-  // this at the closing tag keeps the row-count and disabled substitutions independent of its value.
-  if (state.draft) out = swap(out, "</textarea>", `${escapeHtml(state.draft)}</textarea>`);
-
   // The sentence under the queue, and the row it occupies. `setFilenameTemplate` in the renderer
   // writes the same sentence from the same helper, so the two agree whenever the browser's time zone
   // matches the server's, and differ only in digits when it doesn't.
@@ -191,6 +187,10 @@ export function applyBootState(html, state = bootState()) {
     out = swap(out, '<button id="cancel-fetch-button" class="btn danger" type="button" hidden>', '<button id="cancel-fetch-button" class="btn danger" type="button">');
     out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn primary" type="button" disabled hidden>');
   }
+
+  // Inject the draft after the control substitutions: the disabled swap matches the original empty
+  // textarea, and adding text first would make that target disappear.
+  if (state.draft) out = swap(out, "</textarea>", `${escapeHtml(state.draft)}</textarea>`);
 
   return out;
 }
