@@ -11,6 +11,7 @@ import {
   downloadLabel,
   isWritingPhase,
   linkRows,
+  progressLabel,
   summaryLine,
   templateExample,
 } from "../../shared/boot-state.js";
@@ -46,6 +47,9 @@ function escapeHtml(value) {
 export function bootState(now = new Date()) {
   const cards = queueStore.get();
   const done = queueStore.getDone();
+  const addJob = runningAddJob();
+  const saveJob = runningSaveJob();
+  const jobProgress = saveJob ? saveProgress(saveJob) : addProgress(addJob);
   return {
     now: now.toISOString(),
     draft: getDraft(),
@@ -54,8 +58,10 @@ export function bootState(now = new Date()) {
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
     hasDone: done.length > 0,
-    addPhase: phaseOfOrNull(runningAddJob()),
-    saveRunning: Boolean(runningSaveJob()),
+    addPhase: phaseOfOrNull(addJob),
+    saveRunning: Boolean(saveJob),
+    status: jobProgress?.status ?? "",
+    progress: jobProgress?.progress ?? null,
   };
 }
 
@@ -63,6 +69,57 @@ export function bootState(now = new Date()) {
 /** @param {ReturnType<typeof runningAddJob>} job */
 function phaseOfOrNull(job) {
   return job ? phaseOf(job) : null;
+}
+
+/**
+ * @param {ReturnType<typeof runningAddJob>} job
+ * @returns {{ status: string, progress: { caption: string, fraction: number | "indeterminate" } } | null}
+ */
+function addProgress(job) {
+  if (!job) return null;
+  const phase = phaseOf(job);
+  if (phase === "resolving" || phase === "sizing") {
+    const label = phase === "resolving" ? "Looking up clip links" : "Checking file sizes";
+    const total = phase === "resolving" ? job.urls.length : job.sizes.length;
+    const pending = phase === "resolving"
+      ? Math.max(0, job.urls.length - job.urlCursor)
+      : Math.max(0, job.sizes.length - job.sizeCursor);
+    const done = Math.max(0, total - pending);
+    const fraction = total ? done / total : 0;
+    return {
+      status: `${label}…`,
+      progress: {
+        caption: `${label} ${done} of ${total} · running on the server, safe to close this tab`,
+        fraction: fraction === 0 ? "indeterminate" : fraction,
+      },
+    };
+  }
+  const added = job.discard ? 0 : job.added;
+  return {
+    status: `Reading Medal links… ${added} clip${added === 1 ? "" : "s"} so far`,
+    progress: {
+      caption: "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet",
+      fraction: "indeterminate",
+    },
+  };
+}
+
+/**
+ * @param {ReturnType<typeof runningSaveJob>} job
+ * @returns {{ status: string, progress: { caption: string, fraction: number } } | null}
+ */
+function saveProgress(job) {
+  if (!job) return null;
+  const finished = job.done + job.failed;
+  const total = job.total;
+  const active = /** @type {{ file?: string, name?: string, bytes?: number, total?: number }[]} */ ([...job.active.values()]);
+  return {
+    status: `Downloading ${finished} of ${total} · running on the server, safe to close this tab`,
+    progress: {
+      caption: progressLabel(finished, total, active),
+      fraction: total ? finished / total : 1,
+    },
+  };
 }
 
 /**
@@ -116,6 +173,38 @@ export function applyBootState(html, state = bootState()) {
 
   if (state.label && state.label !== "Download") {
     out = swap(out, '<span id="download-label">Download</span>', `<span id="download-label">${escapeHtml(state.label)}</span>`);
+  }
+
+  if (state.status) {
+    out = swap(
+      out,
+      '<p id="status" class="status" role="status" aria-live="polite"></p>',
+      `<p id="status" class="status" role="status" aria-live="polite">${escapeHtml(state.status)}</p>`,
+    );
+  }
+
+  if (state.progress) {
+    const { caption, fraction } = state.progress;
+    const indeterminate = fraction === "indeterminate";
+    const bounded = fraction === "indeterminate" ? 0 : Math.min(Math.max(fraction, 0), 1);
+    const percent = indeterminate ? "" : `${Math.round(bounded * 100)}%`;
+    const fillClass = indeterminate ? "progress-fill progress-fill--indeterminate" : "progress-fill";
+    out = swap(out, '<div id="progress" class="progress" hidden>', '<div id="progress" class="progress">');
+    out = swap(
+      out,
+      '<p id="progress-caption" class="progress-caption"></p>',
+      `<p id="progress-caption" class="progress-caption">${escapeHtml(caption)}</p>`,
+    );
+    out = swap(
+      out,
+      '<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>',
+      `<div id="progress-fill" class="${fillClass}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(bounded * 100)}"></div>`,
+    );
+    out = swap(
+      out,
+      '<span id="progress-percent" class="progress-percent"></span>',
+      `<span id="progress-percent" class="progress-percent">${percent}</span>`,
+    );
   }
 
   if (state.hasDone) {

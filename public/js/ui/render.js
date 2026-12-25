@@ -876,7 +876,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const total = state.clips.length;
     const chosen = state.clips.filter((clip) => clip.selected !== false).length;
     const fetchLocked = fetching || fetchActive;
-    if (saveMode === "cancel") return;
+    if (saveMode === "cancel") {
+      elements.clearQueueButton.disabled = true;
+      explainBarLocks();
+      return;
+    }
     elements.downloadButton.disabled = chosen === 0 || busy || fetchLocked;
     elements.clearQueueButton.disabled = busy || fetchLocked || total === 0;
     explainBarLocks();
@@ -933,6 +937,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       elements.downloadButton.hidden = false;
       elements.downloadLabel.textContent = "Cancel download";
       elements.downloadButton.disabled = false;
+      syncBarLocks();
       return;
     }
     syncDownloadVisibility();

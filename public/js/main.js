@@ -195,7 +195,12 @@ const ui = {
   },
 };
 
-const fetchFlow = createFetchFlow({ store, ui, linksBox });
+const fetchFlow = createFetchFlow({
+  store,
+  ui,
+  linksBox,
+  saveOwnsGrid: () => bootLocks.effective(store.all()).saving,
+});
 
 onLinkAskAgain((clip) => fetchFlow.askAgainLink(clip));
 
@@ -526,6 +531,7 @@ async function boot() {
   paintBootJobFlags();
   render();
   resumeRunningJobs();
+  document.documentElement.classList.remove("booting");
 }
 
 /**

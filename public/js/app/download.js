@@ -2,8 +2,9 @@
 
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
-import { formatBytes } from "../lib/format.js";
 import { localTimeZone } from "../../../shared/timezone.js";
+
+export { progressLabel } from "../../../shared/boot-state.js";
 
 /** @typedef {import("../lib/job-poll.js").Timer} Timer */
 
@@ -309,35 +310,6 @@ function counts(snapshot) {
     failed,
     ...(snapshot?.error ? { message: String(snapshot.error) } : {}),
   };
-}
-
-/**
- * The caption under the progress bar.
- *
- * It deliberately says something the status line above it doesn't. The status line counts the *batch*
- * ("Downloading 37 of 528 · 1.8 GB of 14.2 GB"), which is the number you glance at; the bar's own
- * line names the *file being written right now* and how far into it the bytes have got — the thing
- * you look at when a bar seems to have stopped. Naming the first in-flight clip rather than all of
- * them keeps the line from flickering as clips start and stop.
- *
- * `file`, not `name`: a clip that has just started carries both the raw title (`name`) and the saved
- * filename (`file`, always ending `.mp4`), but one reporting bytes carries only `file` — so preferring
- * the title makes the caption change the moment bytes start flowing.
- *
- * The byte clause is printed only when the CDN has answered with a size. A clip that has just started
- * has no `total` yet, and "0 B of 0 B" is a worse guess than saying nothing.
- */
-/**
- * @param {number} finished
- * @param {number} total
- * @param {{ file?: string, name?: string, bytes?: number, total?: number }[]} active
- */
-export function progressLabel(finished, total, active) {
-  if (!active.length) return `Downloaded ${finished}/${total}`;
-  const task = active[0];
-  const name = task.file || task.name || "the next clip";
-  const bytes = task.total ? ` · ${formatBytes(task.bytes || 0)} of ${formatBytes(task.total)}` : "";
-  return `Downloading ${finished}/${total} — ${name}${bytes}`;
 }
 
 /**

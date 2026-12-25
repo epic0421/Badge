@@ -142,3 +142,19 @@ export function formatBytes(bytes) {
   const value = bytes / 1024 ** index;
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
+
+/**
+ * Label a download's progress, including the current file when one is active.
+ *
+ * @param {number} finished
+ * @param {number} total
+ * @param {{ file?: string, name?: string, bytes?: number, total?: number }[]} active
+ * @returns {string}
+ */
+export function progressLabel(finished, total, active) {
+  if (!active.length) return `Downloaded ${finished}/${total}`;
+  const task = active[0];
+  const name = task.file || task.name || "the next clip";
+  const bytes = task.total ? ` · ${formatBytes(task.bytes || 0)} of ${formatBytes(task.total)}` : "";
+  return `Downloading ${finished}/${total} — ${name}${bytes}`;
+}

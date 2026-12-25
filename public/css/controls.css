@@ -78,6 +78,15 @@ textarea::-webkit-scrollbar-thumb { background: var(--border-strong); border: 3p
   transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
 }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+/* Keep action buttons inert until boot has applied the server's job state. */
+html.booting #add-button,
+html.booting #clear-text-button,
+html.booting #clear-queue-button,
+html.booting #download-button {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 .btn.primary { background: linear-gradient(180deg, var(--accent-strong), var(--accent)); color: var(--accent-ink); font-weight: 650; }
 .btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-hover), var(--accent-strong)); }
 /*

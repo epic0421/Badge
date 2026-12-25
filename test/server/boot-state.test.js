@@ -32,6 +32,11 @@ const TARGETS = [
   ['<span id="template-text"></span>', "an empty template sentence"],
   ['<p id="summary" class="summary-line"></p>', "an empty summary line"],
   ['<span id="download-label">Download</span>', "a bare Download label"],
+  ['<p id="status" class="status" role="status" aria-live="polite"></p>', "the empty status line"],
+  ['<div id="progress" class="progress" hidden>', "the hidden progress block"],
+  ['<p id="progress-caption" class="progress-caption"></p>', "the empty progress caption"],
+  ['<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>', "the empty progress fill"],
+  ['<span id="progress-percent" class="progress-percent"></span>', "the empty progress percentage"],
   ['<p id="done-hint" class="done-hint" hidden>', "the record's non-empty hint, hidden"],
   ['<p id="done-empty" class="done-hint">', "the record's empty line"],
   ['<div id="done-head" class="list-head" hidden>', "the record's column header, hidden"],
@@ -72,6 +77,47 @@ test("a populated server paints every answer", () => {
 
   // The template line's own `hidden` is the only one that goes away.
   assert.equal(out.split('class="template-line" hidden>').length - 1, 0);
+});
+
+test("a running fetch paints status and progress in the first HTML", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "240 clips",
+    label: "Download 240 clips",
+    hasDone: false,
+    status: "Checking file sizes…",
+    progress: {
+      caption: "Checking file sizes 32 of 240 · running on the server, safe to close this tab",
+      fraction: 0.13,
+    },
+  });
+
+  assert.match(out, /<p id="status" class="status" role="status" aria-live="polite">Checking file sizes…<\/p>/);
+  assert.match(out, /<div id="progress" class="progress">/);
+  assert.match(out, /Checking file sizes 32 of 240 · running on the server, safe to close this tab/);
+  assert.match(out, /aria-valuenow="13"/);
+  assert.doesNotMatch(out, /style="width:/, "boot HTML must not violate the style CSP");
+  assert.match(out, /<span id="progress-percent" class="progress-percent">13%<\/span>/);
+});
+
+test("an indeterminate fetch paints a visible sliding bar", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    status: "Reading Medal links… 4 clips so far",
+    progress: {
+      caption: "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet",
+      fraction: "indeterminate",
+    },
+  });
+
+  assert.match(out, /<div id="progress" class="progress">/);
+  assert.match(out, /class="progress-fill progress-fill--indeterminate"/);
+  assert.match(out, /<span id="progress-percent" class="progress-percent"><\/span>/);
 });
 
 test("the served links box contains the draft, escaped", () => {
@@ -242,6 +288,23 @@ test("the injected strings are escaped", () => {
   assert.match(out, /<p id="summary" class="summary-line">&lt;script&gt;1&lt;\/script&gt;<\/p>/);
   assert.match(out, /<span id="download-label">Download &amp; tick<\/span>/);
   assert.equal(out.includes("<script>1</script>"), false);
+});
+
+test("boot status and progress strings are escaped", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    status: "<script>1</script>",
+    progress: { caption: "<img src=x onerror=alert(1)>", fraction: "indeterminate" },
+  });
+
+  assert.match(out, /&lt;script&gt;1&lt;\/script&gt;/);
+  assert.match(out, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.equal(out.includes("<script>1</script>"), false);
+  assert.equal(out.includes("<img src=x onerror=alert(1)>"), false);
 });
 
 test("bootState reads the live draft, queue and settings", async () => {

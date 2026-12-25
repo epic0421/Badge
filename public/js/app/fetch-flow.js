@@ -72,9 +72,10 @@ const SIZING = "Checking file sizes";
  *   store: import("../lib/store.js").Store<{ fetching: boolean, saving: boolean, addRunning: boolean }>,
  *   ui?: FetchUi,
  *   linksBox?: HTMLTextAreaElement | null,
+ *   saveOwnsGrid?: () => boolean,
  * }} deps
  */
-export function createFetchFlow({ store, ui = {}, linksBox }) {
+export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () => store.get("saving") }) {
   const {
     setStatus = () => {},
     getStatus = () => "",
@@ -86,8 +87,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     revealGrid = () => {},
     onAddAnswer = () => {},
   } = ui;
-
-  const saveOwnsGrid = () => store.get("saving");
 
   function publishFlags() {
     store.set({

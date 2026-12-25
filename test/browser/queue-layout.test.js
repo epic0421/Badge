@@ -39,6 +39,13 @@ const SHARED = fs.readFileSync(path.join(SHARED_DIR, "boot-state.js"), "utf8");
 
 // ---- the action bar ----
 
+test("action buttons start disabled during boot", () => {
+  assert.match(INDEX, /<html lang="en" class="booting">/);
+  assert.match(CONTROLS_CSS, /html\.booting #add-button/);
+  assert.match(CONTROLS_CSS, /html\.booting #clear-queue-button/);
+  assert.match(CONTROLS_CSS, /pointer-events: none/);
+});
+
 test("the queue's controls live in one bar at the top of the section", () => {
   assert.match(INDEX, /<div id="action-bar" class="action-bar">/);
   // Everything the bar is meant to hold is inside it, not scattered back through the panel.
