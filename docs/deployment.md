@@ -60,7 +60,8 @@ service also uses a read-only root filesystem, a 64 MB `/tmp` tmpfs, dropped cap
 
 Both the Dockerfile and Compose health check call `/healthz` with Node's `fetch`, using a 30-second
 interval, 5-second timeout, 10-second start period, and three retries. The probe respects `PORT` and
-avoids the host and origin gates that could make a healthy container look unhealthy.
+avoids the host and origin gates that could make a healthy container look unhealthy. This is an HTTP
+liveness check only; it does not verify Medal/CDN connectivity or volume writability.
 
 On `SIGTERM` or `SIGINT`, Badge stops accepting new jobs, cancels running jobs, and waits for cleanup
 before closing the HTTP server. The application has a 12-second shutdown deadline; Compose allows 15

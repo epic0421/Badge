@@ -26,6 +26,19 @@ empty is a startup error. A blank `USER_AGENT` instead selects the default user 
 | `TZ` | Machine timezone | Timezone for server dates and batch folder stamps |
 | `USER_AGENT` | Desktop Chrome | User agent sent to Medal |
 
+## Parsing and validation
+
+- `PORT` must be an integer from 1 through 65535. `LOOKAHEAD`, `CDN_CONNECTIONS`, and
+  `SAVE_CONCURRENCY` must be integers from 1 through 64; `BUFFER_BYTES` must be an integer from 1 MiB
+  through `Number.MAX_SAFE_INTEGER`. Invalid values for these settings are startup errors, not
+  silently clamped.
+- `FETCH_TIMEOUT_MS` and `RATE_LIMIT_BURST` fall back to their defaults when unset, blank,
+  nonnumeric, or nonpositive. `RATE_LIMIT_PER_SECOND` accepts `0`, `off`, or `disabled` to disable
+  limiting; other invalid values also fall back to the default.
+- A nonempty `TZ` is checked with `Intl`. An unrecognized name logs a warning and falls back to the
+  default timezone, with `UTC` as the final fallback. Explicitly empty `PORT`, `HOST`, `ALLOWED_HOSTS`,
+  or `TZ` values are startup errors; a blank `USER_AGENT` selects the default user agent.
+
 ## Docker defaults
 
 The image sets `HOST=0.0.0.0`, `OUTPUT_DIR=/data/downloads`, and `DATA_DIR=/data/state`. Compose maps

@@ -17,17 +17,27 @@ traversal, malformed escapes, NUL bytes, and links escaping `public/` or `shared
 
 ## Browser write gates
 
-The `Host` header is allow-listed; localhost and IP literals are always accepted. Unsafe browser
-methods also require a same-origin `Origin` or a non-cross-site `Sec-Fetch-Site`. `POST` and `PUT`
-require `content-type: application/json`, preventing cross-site form writes. `GET /healthz` is the
-fixed liveness exception and exposes no state.
+The `Host` header is allow-listed; localhost and IP literals are always accepted. For `POST`, `PUT`,
+`PATCH`, and `DELETE`, an `Origin` header, when present, must match the request host (including the
+port when the `Host` header includes one). If `Origin` is absent, a `Sec-Fetch-Site` value of
+`cross-site` or `cross-origin` is rejected; requests with neither header are not rejected by this
+browser gate. `POST` and `PUT` additionally require `content-type: application/json`, preventing
+cross-site form writes; `DELETE` does not require a JSON body. `GET /healthz` is the fixed liveness
+exception and exposes no state.
+
+## Response headers
+
+Every response receives `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, a restrictive `Permissions-Policy`, and
+`Cross-Origin-Opener-Policy: same-origin`. The CSP uses `default-src 'self'`; the HTML import map is
+allowed by a per-response nonce, while other responses use `script-src 'self'`.
 
 ## Rate limiting
 
 The default token bucket allows 30 requests per second with a burst of 200 per remote address. It
 returns `429` with `Retry-After`. The limiter is keyed by socket address, so a reverse proxy can make
-clients share a bucket. Setting `RATE_LIMIT_PER_SECOND=0` or `off` disables it; the health probe remains
-exempt.
+clients share a bucket. Setting `RATE_LIMIT_PER_SECOND=0` or `off` disables it. The exemption is
+exactly `GET /healthz`; `HEAD` and other methods are not exempt.
 
 ## Operational limits
 

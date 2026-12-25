@@ -1,7 +1,8 @@
 # API reference
 
-The default base URL is `http://localhost:21475`. Successful API responses are JSON; errors are
-plain text. Browser writes are same-origin and require `content-type: application/json`.
+The default base URL is `http://localhost:21475`. Successful API responses are JSON
+(`application/json; charset=utf-8`) with `Cache-Control: no-store`; errors are plain text. Browser
+writes use same-origin checks, and `POST` and `PUT` require `content-type: application/json`.
 
 ## Endpoints
 
@@ -27,6 +28,10 @@ A known API path with the wrong method returns `405` and an `Allow` header.
 
 ## Jobs
 
+Job ids are 24 lowercase hexadecimal characters. When jobs are registered, the registry sweeps
+finished jobs older than one hour and retains at most 20 finished entries; polling a forgotten id
+returns `404`.
+
 ### Fetch
 
 `POST /add` accepts:
@@ -39,12 +44,15 @@ A known API path with the wrong method returns `405` and an `Allow` header.
 }
 ```
 
-`links` is required and must be an array of strings. `force` asks again for a refused clip. `sweep`
-also finishes outstanding work in the stored queue. A successful start or join returns `202` with a
-job snapshot. If there is nothing new, the server returns `200` with `idle: true` and optionally
-`nothingNew: true`. Invalid input returns `400`; shutdown returns `503`.
+`links` is required and must be an array of strings. Blank entries are discarded, and at most 5,000
+non-empty links are accepted per request; an empty array is valid for `sweep: true`. `force` asks
+again for a refused clip. `sweep` also finishes outstanding work in the stored queue. A successful
+start or join returns `202` with a job snapshot. If there is nothing new, the server returns `200`
+with `idle: true` and optionally `nothingNew: true`. Invalid input returns `400`; shutdown returns
+`503`.
 
-`GET /add?job=<id>&seen=<n>` returns the snapshot and only events after `seen`. Omit `seen` to get the
+`GET /add?job=<id>&seen=<n>` returns the snapshot and only events after `seen`. The response's
+`seen` field is the total event count, so it can be used as the next cursor. Omit `seen` to get the
 whole event log. `GET /add` without an id returns the most recently registered running fetch, or
 `{ "idle": true, "running": false }`. A named job that has been forgotten returns `404`.
 `DELETE /add?job=<id>` requires the id and requests cancellation; the final snapshot arrives through
@@ -65,9 +73,10 @@ The server resolves each link from the queue and done list, with a fresh queue c
 over an older record row. A link present in neither list refuses the whole batch. A running batch
 returns `409` to another `POST /download`. A successful start returns `202` with a snapshot.
 
-`GET /download?job=<id>&seen=<n>` returns the batch snapshot. `DELETE /download?job=<id>` requires
-the id and requests cancellation. The final counts come from the terminal snapshot, not just the
-cancel response.
+`GET /download?job=<id>&seen=<n>` returns the batch snapshot. For downloads, `seen` is a clip count,
+not an event offset: while running, `clips` contains tasks after that count, and a terminal snapshot
+always contains the complete work list. `DELETE /download?job=<id>` requires the id and requests
+cancellation. The final counts come from the terminal snapshot, not just the cancel response.
 
 A download snapshot includes `job`, `total`, `done`, `failed`, `cancelled`, `running`, `count`,
 `active`, `clips`, and optional `error`. The final snapshot includes the complete work list.
@@ -93,7 +102,8 @@ false; `probed: true` with size zero means a settled answer with no measurable s
 ## Draft and filename settings
 
 `GET /draft` returns `{ "text": "..." }`. `PUT /draft` accepts `{ "text": "..." }`; the text limit is
-1,000,000 UTF-8 bytes. The draft is memory-only.
+1,000,000 UTF-8 bytes after JSON parsing. The transport limit allows for JSON escaping (up to six
+times the text limit plus 4,096 bytes). The draft is memory-only.
 
 `GET /filename-settings` returns an object with `order`, `enabled`, and `dateFormat`. `PUT` replaces
 the whole object. `order` contains every part exactly once; `enabled` is a non-empty subset;
@@ -103,12 +113,15 @@ settings in use. Settings are persisted atomically in `settings.json`.
 
 ## Errors and access
 
-- `400`: malformed input or an invalid job id.
+- `400`: malformed input, an invalid job id, or a disallowed `Host` header.
+- `403`: a cross-site browser write was refused.
 - `404`: a named job is finished and forgotten.
+- `405`: the path is known but the method is not allowed; `Allow` lists valid methods.
 - `409`: another download is running.
 - `413`: request body too large.
-- `415`: a write did not carry a JSON content type.
+- `415`: a `POST` or `PUT` did not carry a JSON content type.
 - `429`: the client exceeded the rate limit; `Retry-After` is supplied.
+- `500`: an unexpected handler failure or a filename-settings disk write failure.
 - `503`: the server is shutting down.
 
 `GET /healthz` returns `{"status":"ok"}` and is exempt from the host, origin, and rate-limit gates.

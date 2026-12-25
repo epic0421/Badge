@@ -24,6 +24,10 @@ and oldest-first walks cover large profiles; category walks provide another wind
 Guest sessions rotate before Medal's request budget is exhausted. A walk is bounded by 2,000 clip
 pages or 30 minutes and reports which limit ended it.
 
+The pumps overlap rather than run sequentially: the implementation uses one profile pump, up to 20
+clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
+and worker failure set guards that prevent late responses from writing cards, events, or counters.
+
 ## Downloads
 
 `POST /download` resolves the selected links from the queue and done list, builds filenames from the
@@ -34,6 +38,10 @@ Large files use parallel byte ranges. Every range is checked against `Content-Ra
 byte count. A range mismatch falls back to one plain request; network and disk failures are not
 retried through that fallback. A retry with a recovered URL is made only when that URL differs from
 the URL actually attempted.
+
+Only one download batch can run at a time. Its worker pool is bounded by `SAVE_CONCURRENCY`, while
+`CDN_CONNECTIONS` caps CDN sockets. Each clip is written to a temporary `.part` file and renamed only
+after completion; cancellation leaves completed files and cleans up in-flight temporary files.
 
 ## State and polling
 
