@@ -119,6 +119,35 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
 }
 
 /**
+ * @param {Map<string, Clip[]>} map
+ * @param {Clip} clip
+ */
+function bucketByClipKey(map, clip) {
+  const key = clipKey(clip.link);
+  if (!key) return;
+  if (!map.has(key)) map.set(key, []);
+  map.get(key)?.push(clip);
+}
+
+/**
+ * @param {Map<string, Clip[]>} map
+ * @param {string} key
+ * @param {Set<Clip>} claimed
+ * @returns {Clip | null}
+ */
+function takeUnclaimed(map, key, claimed) {
+  const list = map.get(key);
+  if (!list) return null;
+  for (const clip of list) {
+    if (!claimed.has(clip)) {
+      claimed.add(clip);
+      return clip;
+    }
+  }
+  return null;
+}
+
+/**
  * Lays the server's two lists over the page's, and returns both to show.
  *
  * Membership and order follow the server's cards exactly — a clip the server doesn't list in a given
@@ -156,30 +185,13 @@ export function mergeStoredLists(queue, done, cards) {
   const recorded = new Map();
   /** @type {Map<string, Clip>} */
   const byDoneId = new Map();
-  const bucket = (/** @type {Map<string, Clip[]>} */ map, /** @type {Clip} */ clip) => {
-    const key = clipKey(clip.link);
-    if (!key) return;
-    if (!map.has(key)) map.set(key, []);
-    map.get(key)?.push(clip);
-  };
-  for (const clip of queue) bucket(queued, clip);
+  for (const clip of queue) bucketByClipKey(queued, clip);
   for (const clip of done) {
-    bucket(recorded, clip);
+    bucketByClipKey(recorded, clip);
     if (clip.doneId) byDoneId.set(clip.doneId, clip);
   }
 
   const claimed = new Set();
-  const take = (/** @type {Map<string, Clip[]>} */ map, /** @type {string} */ key) => {
-    const list = map.get(key);
-    if (!list) return null;
-    for (const clip of list) {
-      if (!claimed.has(clip)) {
-        claimed.add(clip);
-        return clip;
-      }
-    }
-    return null;
-  };
 
   const adopt = (/** @type {Clip} */ clip, /** @type {Clip} */ fresh, /** @type {string} */ doneId) => {
     if (fresh.url || !clip.url) clip.url = fresh.url;
@@ -205,7 +217,7 @@ export function mergeStoredLists(queue, done, cards) {
   const clips = (Array.isArray(cards?.clips) ? cards.clips : []).map((card) => {
     const fresh = clipFromCard(card);
     const key = clipKey(fresh.link);
-    const clip = (key && (take(queued, key) ?? take(recorded, key))) || null;
+    const clip = (key && (takeUnclaimed(queued, key, claimed) ?? takeUnclaimed(recorded, key, claimed))) || null;
     return clip ? adopt(clip, fresh, "") : fresh;
   });
 
@@ -213,7 +225,7 @@ export function mergeStoredLists(queue, done, cards) {
     const fresh = clipFromCard(card);
     const key = clipKey(fresh.link);
     const byId = card.doneId ? byDoneId.get(card.doneId) : null;
-    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || take(recorded, key) || take(queued, key) || null;
+    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || takeUnclaimed(recorded, key, claimed) || takeUnclaimed(queued, key, claimed) || null;
     return clip ? adopt(clip, fresh, fresh.doneId ?? "") : fresh;
   });
 
@@ -254,38 +266,21 @@ export function mergeSavedLists(queue, done, cards) {
   const queued = new Map();
   /** @type {Map<string, Clip>} */
   const byDoneId = new Map();
-  const bucket = (/** @type {Map<string, Clip[]>} */ map, /** @type {Clip} */ clip) => {
-    const key = clipKey(clip.link);
-    if (!key) return;
-    if (!map.has(key)) map.set(key, []);
-    map.get(key)?.push(clip);
-  };
   for (const clip of done) {
-    bucket(recorded, clip);
+    bucketByClipKey(recorded, clip);
     if (clip.doneId) byDoneId.set(clip.doneId, clip);
   }
-  for (const clip of queue) bucket(queued, clip);
+  for (const clip of queue) bucketByClipKey(queued, clip);
   const inQueue = new Set(queue);
 
   const claimed = new Set();
   const movedFromQueue = new Set();
-  const take = (/** @type {Map<string, Clip[]>} */ map, /** @type {string} */ key) => {
-    const list = map.get(key);
-    if (!list) return null;
-    for (const clip of list) {
-      if (!claimed.has(clip)) {
-        claimed.add(clip);
-        return clip;
-      }
-    }
-    return null;
-  };
 
   const merged = [];
   for (const card of saved) {
     const key = clipKey(card.link);
     const byId = card.doneId ? byDoneId.get(card.doneId) : null;
-    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || take(recorded, key) || take(queued, key) || null;
+    const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || takeUnclaimed(recorded, key, claimed) || takeUnclaimed(queued, key, claimed) || null;
     if (!clip) {
       merged.push(clipFromCard(card));
       continue;
