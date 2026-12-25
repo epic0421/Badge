@@ -66,9 +66,11 @@ export function bootState(now = new Date()) {
 }
 
 /** The running add job's phase, or null when nothing is adding. */
-/** @param {ReturnType<typeof runningAddJob>} job */
+/** @param {ReturnType<typeof runningAddJob>} job @returns {string | null} */
 function phaseOfOrNull(job) {
-  return job ? phaseOf(job) : null;
+  if (!job || job.state !== "running") return null;
+  const phase = phaseOf(job);
+  return phase === "done" ? null : phase;
 }
 
 /**
@@ -150,6 +152,7 @@ function swap(html, from, to) {
  */
 export function applyBootState(html, state = bootState()) {
   let out = html;
+  const addPhase = state.addPhase === "done" ? null : state.addPhase;
 
   if (state.now) {
     out = swap(out, '<meta name="badge:load-instant" content="">', `<meta name="badge:load-instant" content="${escapeHtml(state.now)}">`);
@@ -214,17 +217,17 @@ export function applyBootState(html, state = bootState()) {
     out = swap(out, '<div id="done-list" class="rows" hidden></div>', '<div id="done-list" class="rows"></div>');
   }
 
-  if (state.addPhase) {
-    out = swap(out, '<meta name="badge:running-add" content="">', `<meta name="badge:running-add" content="${escapeHtml(state.addPhase)}">`);
+  if (addPhase) {
+    out = swap(out, '<meta name="badge:running-add" content="">', `<meta name="badge:running-add" content="${escapeHtml(addPhase)}">`);
   }
   if (state.saveRunning) {
     out = swap(out, '<meta name="badge:running-save" content="">', '<meta name="badge:running-save" content="running">');
   }
 
-  if (state.addPhase && isWritingPhase(state.addPhase)) {
+  if (addPhase && isWritingPhase(addPhase)) {
     out = swap(out, 'autocomplete="off"></textarea>', 'autocomplete="off" disabled></textarea>');
   }
-  if (state.addPhase) {
+  if (addPhase) {
     out = swap(out, '<button id="cancel-fetch-button" class="btn danger" type="button" hidden>', '<button id="cancel-fetch-button" class="btn danger" type="button">');
     out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn primary" type="button" disabled hidden>');
   }

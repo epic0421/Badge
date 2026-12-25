@@ -236,6 +236,24 @@ test("a running download locks the file-name section through its meta", () => {
   assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button" hidden>/);
 });
 
+test("a finished add phase does not show Cancel fetch during a download", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "",
+    label: "Download",
+    hasDone: false,
+    addPhase: "done",
+    saveRunning: true,
+  });
+
+  assert.match(out, /<meta name="badge:running-add" content="">/);
+  assert.match(out, /<meta name="badge:running-save" content="running">/);
+  assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button" hidden>/);
+  assert.match(out, /<button id="download-button" class="btn primary" type="button" disabled>/);
+  assert.doesNotMatch(out, /<button id="download-button" class="btn primary" type="button" disabled hidden>/);
+});
+
 test("an idle server leaves the job metas empty and the controls alone", () => {
   // The shape `bootState()` actually returns when nothing is running: both facts present and both
   // negative. The test above covers the older shape that omits them entirely.

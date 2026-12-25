@@ -14,10 +14,11 @@ export function readBootJobFacts(doc = globalThis.document) {
   /** @param {string} name */
   const read = (name) => doc?.querySelector(`meta[name="badge:${name}"]`)?.getAttribute("content") || "";
   const addPhase = read("running-add") || null;
+  const addRunning = addPhase !== null && addPhase !== "done";
   return {
-    addPhase,
-    addFetching: addPhase !== null && isWritingPhase(addPhase),
-    addRunning: addPhase !== null,
+    addPhase: addRunning ? addPhase : null,
+    addFetching: addRunning && isWritingPhase(addPhase),
+    addRunning,
     saveRunning: read("running-save") === "running",
   };
 }

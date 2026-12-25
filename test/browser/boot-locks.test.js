@@ -119,6 +119,28 @@ test("a running download locks the file name section and nothing on the add side
   assert.equal(locks.effective({ fetching: false, saving: false, addRunning: false }).saving, true);
 });
 
+test("a finished add phase does not claim a fetch during a download", () => {
+  const doc = fakeDoc({ add: "done", save: "running" });
+  assert.deepEqual(readBootJobFacts(doc), {
+    addPhase: null,
+    addFetching: false,
+    addRunning: false,
+    saveRunning: true,
+  });
+
+  const elements = fakeElements();
+  const locks = createBootLocks({ elements, doc });
+  locks.apply();
+
+  assert.equal(elements.cancelFetchButton.hidden, true);
+  assert.equal(elements.downloadButton.hidden, false);
+  assert.deepEqual(locks.effective({ fetching: false, saving: false, addRunning: false }), {
+    fetching: false,
+    saving: true,
+    addRunning: false,
+  });
+});
+
 test("the add claim is dropped once, when this page's own probe answers", () => {
   const elements = fakeElements();
   const locks = createBootLocks({ elements, doc: fakeDoc({ add: "resolving" }) });
