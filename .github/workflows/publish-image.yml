@@ -54,6 +54,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -93,6 +94,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Job-level permissions replace the workflow's rather than adding to it, so `contents: read`
     # is repeated here for the checkout.
     permissions:
@@ -185,6 +187,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
@@ -217,6 +220,7 @@ jobs:
   smoke:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # No `permissions:` block: this job wants exactly what the workflow-level grant gives it, and a
     # job-level block would only restate it. `build` and `cleanup` need theirs because they add
     # `packages: write`, and a job-level block replaces the workflow's rather than adding to it.

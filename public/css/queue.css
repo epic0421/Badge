@@ -252,7 +252,6 @@
    behind it read as a button-in-a-button and drew a circle around a mark that's meant to sit quietly in
    the row. The X brightening is enough to say the mark is live. */
 .row-action:hover:not(:disabled) { color: var(--text); }
-.row-action:disabled { opacity: 0.45; cursor: not-allowed; }
 /* "Download again" is a word, not an icon, so it sits beside the round remove button rather than in it. */
 .row-again {
   min-height: 36px;
@@ -265,6 +264,7 @@
   white-space: nowrap;
 }
 .row-again:hover:not(:disabled) { color: var(--text); border-color: var(--text-dim); }
+.row-action:disabled,
 .row-again:disabled { opacity: 0.45; cursor: not-allowed; }
 .row-actions { display: flex; align-items: center; gap: 0.3rem; }
 
