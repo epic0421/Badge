@@ -1,11 +1,4 @@
 // @ts-check
-// Turning Medal's clip records into the shape the rest of the app uses.
-//
-// The profile feed, the search endpoint and the single-content endpoint all hand back the same
-// record shape, so the field rename into our clip shape lives here — a clip looks the same
-// whichever way it arrived. The awkward case is a clip Medal is pretending is private: its real
-// file costs a whole page to obtain (see ./clip-url.js for why), so it's marked `needsUrl` and
-// left for the link job rather than paid for during the read.
 
 import { isStandInUrl } from "../../shared/medal-links.js";
 
@@ -28,13 +21,6 @@ export function isoDate(value) {
   return Number.isNaN(date.getTime()) ? "" : date.toISOString();
 }
 
-// How many disguised clips to chase at once. Every one of them costs a full clip page (~285 KB),
-// and Medal rate-limits that page hard, so this is deliberately lower than the parallelism the
-// clip-list walks use. Past ~12 the extra workers mostly earn 429s and sit out the 10s window
-// they were told to wait for, which is slower than asking fewer at a time.
-//
-// Exported because the fetch job (../jobs/add-jobs.js) walks the same pages and has to share the
-// one number: two walkers each at twelve would be twenty-four against a limit that allows seven.
 export const MAX_PARALLEL_URL_LOOKUPS = 12;
 
 /**
@@ -85,8 +71,6 @@ export function toClip(item) {
     date: isoDate(item.created),
     url: disguised ? "" : item.contentUrl || "",
     thumbnail: item.thumbnailUrl || "",
-    // The share link is what the browser keys dedup and its "open on Medal" link on, and it's
-    // absent on exactly the clips we now keep, so fall back to the canonical clip page.
     link: item.contentShareUrl || `https://medal.tv/clips/${encodeURIComponent(item.contentId ?? "")}`,
     ...(disguised ? { needsUrl: true } : {}),
   };

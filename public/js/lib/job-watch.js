@@ -1,20 +1,4 @@
 // @ts-check
-// Asks the server, on a timer, whether there's a save this page should start watching.
-//
-// A page can find out about a save on its own — `GET /download` answers "what's running?" — but only
-// at a moment it chooses. That's fine for a page that's loading, and useless for one that's already
-// open and idle: nothing about its own state changes when another tab starts a batch, so it has no
-// moment to choose. So it asks on a timer.
-//
-// Polling rather than being told is a deliberate choice, and the reason is Firefox: a long-lived
-// request from a *backgrounded* tab is delayed by seconds there (measured 3s, 6.6s, 20s, against
-// 1–2ms in the foreground), so a push channel that several tabs share only ever reaches the
-// foregrounded ones. A short poll from a background tab is served in a couple of milliseconds, and a
-// delayed poll costs nothing because the next answer is complete on its own. See ../lib/job-poll.js.
-//
-// The interval is deliberately slow. This is the question a page asks while it has nothing else to
-// do, and a save that started in another tab becoming visible a couple of seconds late is not worth
-// a fast loop. Once a save is found, the watching itself is fast — that's `createJobPoll`.
 
 import { requestJson } from "./http.js";
 
@@ -66,10 +50,6 @@ export function watchServerJobs({
     busy = false;
     if (stopped) return;
 
-    // `running` is the whole question, so it's read straight off this answer rather than by making
-    // a second request to ask it again. `idle` is the server's ordinary empty answer to "is anything
-    // running?", and no answer at all means the server is unreachable — neither is a save to go and
-    // look at. Either way the next tick asks again.
     if (answer && !answer.notFound && !answer.message && answer.value?.running && isIdle()) {
       Promise.resolve()
         .then(onLook)

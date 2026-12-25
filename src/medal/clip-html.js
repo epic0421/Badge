@@ -1,9 +1,4 @@
 // @ts-check
-// Pulling clip data out of a Medal clip *page*.
-//
-// Medal's markup shifts over time, so the page is read two ways and the first that yields a
-// video url wins: the JSON-LD block (schema.org VideoObject), then the Open Graph meta tags.
-// The API path in ./clip.js doesn't need any of this and is tried before either.
 
 import { isCdnUrl, isMedalFetchUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
@@ -37,7 +32,6 @@ function readJsonLdObjects(html) {
     try {
       collect(JSON.parse(json));
     } catch {
-      /* ignore a block that isn't valid JSON */
     }
   }
   return objects;
@@ -59,8 +53,6 @@ export function fromJsonLd(html) {
   const author = firstOf(video.author);
   const keywords = Array.isArray(video.keywords) ? video.keywords.join(",") : String(video.keywords ?? "");
   const thumbnail = firstOf(video.thumbnailUrl);
-  // contentUrl is a bare string for most clips but an array when Medal lists several renditions;
-  // left as-is it would flow out as an array and every later string test would pass on it.
   const contentUrl = firstOf(video.contentUrl);
 
   return {
@@ -85,11 +77,6 @@ export function fromJsonLd(html) {
  * One pass, so `&amp;quot;` becomes the literal `&quot;` and not `"`: an escaped ampersand is not
  * supposed to re-escape the text after it, which is the mistake a "`&amp;` last" chain makes.
  */
-// Keyed by the entity's body, without the leading `&` and the trailing `;`, which is what the
-// decoder below captures. `&#34;` and `&#39;` sit here with the names because Medal writes both forms
-// for the same character.
-// Looked up with `Object.hasOwn`, not `??`: a bare index walks the prototype chain, so a page whose
-// title held a raw `&constructor;` would hand back `Object`'s constructor instead of the text.
 /** @type {Record<string, string>} */
 const NAMED_ENTITIES = { quot: '"', "#34": '"', "#39": "'", apos: "'", lt: "<", gt: ">", "#38": "&", amp: "&" };
 
@@ -99,7 +86,6 @@ function decodeHtmlEntities(text) {
     const lower = body.toLowerCase();
     if (lower[0] !== "#") return Object.hasOwn(NAMED_ENTITIES, lower) ? NAMED_ENTITIES[lower] : match;
     const code = lower[1] === "x" ? parseInt(lower.slice(2), 16) : parseInt(lower.slice(1), 10);
-    // Surrogates and out-of-range values would throw or leave half of a pair behind.
     if (!Number.isFinite(code) || code < 1 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return match;
     return String.fromCodePoint(code);
   });
@@ -158,8 +144,6 @@ async function resolveToCdn(url) {
     await drainBody(response);
     break;
   }
-  // Both checks, because the loop can end by running out of hops, and the last `Location` it read
-  // never went through the gate at the top.
   return isCdnUrl(current) && isMedalFetchUrl(current) ? current : null;
 }
 
@@ -175,12 +159,6 @@ async function fromMetaTags(html) {
   const raw = readMeta(html, "og:video:secure_url") || readMeta(html, "og:video:url") || readMeta(html, "og:video");
   if (!raw) return null;
 
-  // og:video is often a medal.tv redirect endpoint rather than a direct file, and only the CDN
-  // may be fetched, so follow it to the real video URL (and bail if it never lands there).
-  //
-  // A url already on the CDN skips the walk, but only when it's https on the default port —
-  // `isCdnUrl` checks the hostname and nothing else, and this url is about to be fetched. Anything
-  // else goes through `resolveToCdn`, which refuses a first hop off the Medal hosts outright.
   const url = (isCdnUrl(raw) && isMedalFetchUrl(raw)) ? raw : await resolveToCdn(raw);
   if (!url) return null;
 
@@ -205,7 +183,6 @@ export async function extractClip(html) {
       const clip = await strategy(html);
       if (clip?.url) return clip;
     } catch {
-      /* this strategy didn't fit the page; try the next one */
     }
   }
   return null;

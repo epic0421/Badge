@@ -1,17 +1,4 @@
 // @ts-check
-// A tiny observable for the handful of page-wide flags several modules read and one writes.
-//
-// The page has a few booleans that everything else keys off: is a fetch running, is a save running,
-// is the size pump still draining. A flag that two modules read and one writes doesn't need to be
-// passed around — it needs to live in one place and be watched.
-//
-// So: a flow *sets* the flag it owns when its own state changes; the page *subscribes* and repaints
-// the controls. One writer per flag, one subscriber, no cycle. It's deliberately not a general state
-// library — no paths, no middleware, no batching — because the whole need is "these few booleans
-// changed, re-sync the buttons", and anything more would be a framework in disguise.
-//
-// `set` only notifies when a value actually changed, so a flow can call it liberally at the end of a
-// step without spamming repaints.
 
 /**
  * What `createStore` hands back, named so a flow can say which flags it reads and writes without
@@ -49,9 +36,6 @@ export function createStore(initial) {
       let changed = false;
       for (const [key, value] of Object.entries(patch)) {
         if (current[key] !== value) {
-          // The cast is the generic's fault, not the code's: `key` came out of `patch`, so it is one
-          // of T's own keys and `value` is that key's type — but `Object.entries` widens both to
-          // `string` and `unknown`, and TypeScript won't index-write a generic either way.
           current[/** @type {keyof T} */ (key)] = value;
           changed = true;
         }

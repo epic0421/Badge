@@ -1,13 +1,4 @@
 // @ts-check
-// Where new clips go in the grid, in one place, because both ends of the app have to agree on it.
-//
-// The server owns the grid, so it decides this for real. But the page holds its own copy of the grid
-// while it's drawing, and a job that adds a long paste a handful at a time lands those handfuls in the
-// grid in an order the page has to reproduce — otherwise the tiles jump around as the paste arrives.
-//
-// So the rule is a function rather than a line at each call site. It's deliberately about *ends* and a
-// *cursor*, never a numeric index: an index is a claim about a grid this caller may not be looking at,
-// and two callers holding different views of the grid is the normal case here, not the exception.
 
 /**
  * Returns a new list with `items` placed in it.

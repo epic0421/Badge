@@ -1,22 +1,6 @@
 // @ts-check
-// The bookkeeping both long-running jobs share: a registry of jobs and the rules for forgetting
-// finished ones.
-//
-// A profile scrape and a download batch are the same kind of thing from the server's side: work
-// that runs on the server's clock rather than on the request that started it, and staying
-// addressable by id afterwards so a page that reloaded can find its way back. Only the *payload*
-// differs — what a snapshot says, how the work is driven — and that stays in each job's own module.
-// What lives here is the id→job map and the sweep that bounds it.
-//
-// A job has nothing to push to — pages ask for a snapshot on a timer (see docs/how-it-works.md,
-// "How a page learns what's happening") — so it only has to keep its counters honest for whoever
-// asks next.
 
-// A finished job is kept around so a page that reloads an hour later can still be told how its
-// work ended rather than being handed a 404 and having to guess. Beyond that it's forgotten.
 const FINISHED_JOB_TTL_MS = 60 * 60_000;
-// Past the TTL, still trim to the most recent few: a scripted client could finish thousands of
-// tiny jobs inside one hour.
 const MAX_FINISHED_JOBS = 20;
 
 /**

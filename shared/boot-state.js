@@ -1,20 +1,4 @@
 // @ts-check
-// The handful of things the page cannot wait for the first API response to learn.
-//
-// `index.html` is served before any JavaScript runs, so whatever it says about the links box, the
-// filename template and the queue is what the browser paints first. When the module script finally
-// arrives — a second later on a slow connection — the renderer writes its own version of the same
-// facts, and every difference between the two is a visible jump. Measured on a populated queue, that
-// one frame of disagreement accounted for a layout-shift score of 0.08, which is Chromium's entire
-// "good" budget spent on a page refresh.
-//
-// So the server answers the questions it can already answer, and this module is where both sides
-// agree on the answers. It is deliberately pure: it takes the draft text, the filename settings and
-// the queue cards as arguments and returns strings, which is what lets the server render them into
-// HTML and the browser to assert against the same code.
-//
-// Relative imports, not the `@shared/` import-map specifiers: this file is loaded by the browser, by
-// the server, and by `node --test`, and only the relative form works in all three.
 import { buildFilename } from "./filename.js";
 
 /** @typedef {import("./filename.js").FilenameSettings} FilenameSettings */
@@ -139,9 +123,6 @@ export function templateExample(settings, timeZone, date) {
 /** @param {BootCard | null | undefined} clip @returns {number} */
 function finalSize(clip) {
   const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
-  // A size is final when it was settled as probed, or when there's a number to show. The second half
-  // matters: a card can hold a size that was never marked probed, and holding that back would make
-  // the server's first paint and the renderer's later one disagree about a total they both have.
   const settled = clip?.sizeProbed === true || clip?.probed === true || bytes > 0;
   return settled ? bytes : 0;
 }

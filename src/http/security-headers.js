@@ -1,5 +1,4 @@
 // @ts-check
-// The headers every response carries, and the one that can't be a constant.
 
 /**
  * The Content-Security-Policy, minus the `script-src` directive.
@@ -11,7 +10,6 @@
 const CSP_BASE = [
   "default-src 'self'",
   "style-src 'self'",
-  // Thumbnails come from Medal's CDN, so they have to be allowed by host.
   "img-src 'self' data: https://*.medal.tv",
   "connect-src 'self'",
   "media-src 'self'",
@@ -44,8 +42,6 @@ export const SECURITY_HEADERS_BASE = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-  // Only meaningful over https; harmless over http, and correct the moment this sits behind a
-  // TLS-terminating proxy.
   "cross-origin-opener-policy": "same-origin",
 };
 

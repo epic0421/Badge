@@ -1,5 +1,4 @@
 // @ts-check
-// The one piece of shared state: the clips on the page.
 
 /**
  * A clip as the page holds it. `url` costs a CDN or a clip-page lookup to obtain and so may still be

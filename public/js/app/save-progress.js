@@ -1,8 +1,4 @@
 // @ts-check
-// The save progress bar, for one viewer.
-//
-// Lives apart from main.js so the ordering below can be unit-tested: getting it wrong only shows as a
-// bar that flickers off for a moment on a reload, which no test catches without this being importable.
 
 import { progressLabel } from "./download.js";
 
@@ -30,7 +26,6 @@ export function createProgress(totalHint, draw, shouldPaint = () => true) {
   let total = totalHint;
   let done = 0;
   let failed = 0;
-  // Clips being fetched right now, so the caption can name one and show its byte count.
   /** @type {{ file?: string, name?: string, bytes?: number, total?: number }[]} */
   let active = [];
 

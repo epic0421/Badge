@@ -1,13 +1,7 @@
 // @ts-check
-// Tiny display helpers with no DOM dependency, so both the UI and the tests can use them.
 
-// Sizes live in shared/ because the server writes them into the first paint of the summary line and
-// the Download button, and a page that paints "13 MB" before the script replaces it with "12.9 MB"
-// is a page that just resized its own toolbar. Relative, not the `@shared/` import-map specifier, so
-// `node --test` can load it.
 export { formatBytes } from "../../../shared/boot-state.js";
 
-// Building an Intl formatter is comparatively costly, so we make it once and reuse it for every card.
 const shortDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric" });
 
 /**

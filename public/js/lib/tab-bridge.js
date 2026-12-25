@@ -1,20 +1,4 @@
 // @ts-check
-// Tells this browser's other tabs that something they can see changed, so they re-read it.
-//
-// The queue and the links-box draft both live on the server (see ../../../src/queue/store.js and
-// ../../../src/routes/draft.js), which is what makes a reload and a duplicated tab show the same
-// thing. But the server has no way to speak *back* to the tabs that didn't make the request: a tick in
-// one tab reaches the store and stops there, and every other tab would show a queue that's a step
-// behind until it next loaded.
-//
-// `BroadcastChannel` is the half that makes a change instant. It's scoped to one origin in one
-// browser, so it reaches the tabs that share this page's grid right now. Both halves are needed: the
-// channel makes a change land immediately, the server makes it survive a reload and reach a tab that
-// opens later, or a tab in another browser pointed at the same server.
-//
-// It carries an announcement rather than the grid itself: two tabs inventing the same merge is how
-// the two of them drift apart, so a tab that hears about a change goes and reads the one place that
-// defines it.
 
 /** Channel name. Same-origin only, so no other site can post into it. */
 export const TAB_CHANNEL = "badge.tabs";
@@ -39,7 +23,6 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
     try {
       bus?.postMessage({ type });
     } catch {
-      // A channel that has stopped (a torn-down context) costs this announcement, nothing more.
     }
   }
   if (broadcast) {
@@ -52,8 +35,6 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
         if (event?.data?.type === "filename") onFilename();
       };
     } catch {
-      // A channel that can't be opened only costs this tab its siblings; it still talks to the
-      // server for itself, and will be current the next time it loads.
       bus = null;
     }
   }

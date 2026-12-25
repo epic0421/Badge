@@ -1,11 +1,4 @@
 // @ts-check
-// One small shape for "ask the server something and read its answer", shared by the poller, the two
-// job starters and the two writers that have to survive a page going away.
-//
-// The point isn't to wrap `fetch`; it's that the three cases a page has to tell apart are easy to
-// confuse when each call site spells them out again. A server that answered with an error message, a
-// server that said "I've never heard of that job", and a request that never got an answer at all need
-// three different things drawn on screen.
 
 /**
  * The largest body the browser will still finish after the page is gone.
@@ -50,8 +43,6 @@ export async function requestJson(fetchImpl, url, init) {  /** @type {Response} 
   try {
     response = await fetchImpl(url, init);
   } catch (error) {
-    // An abort is the caller having walked away; everything else is the server being unreachable.
-    // Both mean "no answer", and the caller that aborted has already stopped listening.
     if (error instanceof Error && error.name === "AbortError") return null;
     return null;
   }

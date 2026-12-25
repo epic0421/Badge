@@ -1,18 +1,4 @@
 // @ts-check
-// The filename settings: one small object, held by the server, written to disk.
-//
-// They live here rather than in `localStorage` because a save can finish with every tab closed, so
-// the thing that decides the names has to be somewhere that's still there.
-//
-// So: one object, `{ order, enabled, dateFormat }`, one file, one instance. Unlike the queue and the
-// links box's draft — which are memory only, because losing a few minutes of work costs a re-paste —
-// these are a preference someone set deliberately and would have to work out again from scratch.
-// That's the whole test for what belongs here: a restart may empty the queue, but it shouldn't
-// quietly change what your files are called.
-//
-// The rules themselves (what a valid object is, and what a name looks like) live in
-// ../../shared/filename.js, because the panel has to preview the same name the server will write.
-// This file only owns *storage*: read it, check it, write it back without ever leaving a half-file.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -75,18 +61,12 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      // The one case where the file holds settings we simply can't read. Starting with the defaults
-      // is right, but the first write would then overwrite it and destroy the only copy of what the
-      // user had — so move it aside first, both to keep it for a human and to make clear the
-      // settings didn't just vanish.
       preserveUnreadable("not valid JSON");
       return;
     }
 
     const checked = validateSettings(parsed);
     if (!checked.ok) {
-      // Readable, so not data worth rescuing — but worth a line, because "my settings went back to
-      // the defaults" is otherwise indistinguishable from the file never having been written.
       log.warn("the settings file was not a settings object, using the defaults", { file, reason: checked.message });
       return;
     }
@@ -129,7 +109,6 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
    */
   function rescueStamp(name) {
     const match = /\.corrupt-\d+-(.+)$/.exec(name);
-    // A name that doesn't match the shape we write still sorts somewhere, rather than throwing.
     return match ? match[1] : name;
   }
 
@@ -154,7 +133,6 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
         log.info("pruned old settings backups", { file, pruned: stale.length, kept: siblings.length - stale.length });
       }
     } catch (/** @type {any} */ error) {
-      // Housekeeping only. A folder we can't list is not a reason to lose the rescue we just made.
       log.warn("could not prune the unreadable settings backups", { file, error });
     }
   }
@@ -170,12 +148,6 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
   /** @param {FilenameSettings} settings */
   function writeSync(settings) {
     if (!file) return true;
-    /*
-      Indented, because this file is the only one of the server's own files a user is expected to open:
-      it's their naming scheme, and the Settings dialog is a preview of it rather than the only way in.
-      A compact one-liner is unreadable once the two six-item lists are in it, and nothing reads the
-      file byte-for-byte — `load` parses it, so the whitespace costs nothing.
-    */
     const body = `${JSON.stringify(settings, null, 2)}\n`;
     const tmp = `${file}.${process.pid}.tmp`;
     try {
@@ -187,11 +159,7 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
       try {
         fs.rmSync(tmp, { force: true });
       } catch {
-        // The original write error is the useful one; a cleanup failure must not hide it.
       }
-      // The settings are a convenience, not a database: a failed write costs the user their
-      // preference on the next restart, not the clips they've already saved. Surface it, and leave
-      // the previous settings in memory so this session and the disk don't disagree.
       log.error("could not save the filename settings", { file, error });
       return false;
     }

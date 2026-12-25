@@ -1,21 +1,8 @@
 // @ts-check
-// Getting videos from the server and saving them to disk.
-//
-// The server downloads each selected clip straight into its output folder (see POST /download),
-// streaming to disk so neither the page nor the server ever holds a whole clip in memory. The POST
-// answers `202` with the batch's snapshot — its id, its totals and its work list — and the page then
-// asks how it's going by polling `GET /download` (see ../lib/job-poll.js for why that's a poll
-// rather than a stream the page holds open).
-//
-// The batch itself belongs to the server, not to this fetch: closing the connection only stops this
-// page asking. Only one batch runs at a time, so a second tab that asks to save is refused — its
-// clips are not added to the batch in flight, and the page says so rather than reporting that tab's
-// clips were saved.
 
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
 import { formatBytes } from "../lib/format.js";
-// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { localTimeZone } from "../../../shared/timezone.js";
 
 /** @typedef {import("../lib/job-poll.js").Timer} Timer */
@@ -76,22 +63,12 @@ export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fe
       method: "post",
       headers: {
         "content-type": "application/json",
-        // Tell the server our zone by name, so it stamps the batch folder — and every file's date
-        // and time — with our wall-clock time even when the server itself runs in UTC. A name rather
-        // than a UTC offset because an offset is a fact about one moment: it was an hour out for half
-        // the year in every zone that changes its clocks.
         "x-badge-tz": localTimeZone(),
       },
       body: JSON.stringify(buildDownloadEntries(clips)),
     });
 
     if (!answer) return view.fail("Couldn't reach the server.");
-    // A batch is already running — another tab's, or one this page lost by reloading. Its clips are
-    // not ours, and only one save runs at a time (they share the one CDN socket pool), so this
-    // request is refused rather than started.
-    //
-    // Watching the other batch from here would be a lie: the page would report "Saved N clips" from a
-    // batch that counts *that* one, while the clips the user actually ticked were never fetched.
     if (answer.status === 409) return view.busy();
     if (answer.message) return view.fail(answer.message);
     return view.follow(answer.value);
@@ -119,11 +96,6 @@ export function watchRunningDownload({ onSnapshot, fetchImpl = (url, init) => fe
 
   view.run(async () => {
     const answer = await requestJson(fetchImpl, "/download");
-    // 404 is the documented answer to "is anything running?" when nothing is, and a page that can't
-    // reach the server at all falls back to an idle load rather than an error — the batch, if there
-    // is one, is still running and the next load will find it again.
-    // A `404` that names a job the server has forgotten is also idle: those clips aren't the ones this
-    // tab asked for.
     if (!answer || answer.notFound || answer.value?.idle) return view.idle();
     if (answer.message) return view.fail(answer.message);
     return view.follow(answer.value);
@@ -181,8 +153,6 @@ function createSaveView({
    */
   let cancelRequested = false;
 
-  // Both promises are resolved from a callback assigned during construction, so they're declared
-  // first and claimed as resolving the type each one actually carries.
   /** @type {(outcome: SaveOutcome) => void} */
   let settlePromise;
   const promise = new Promise((/** @type {(value: SaveOutcome) => void} */ resolve) => (settlePromise = resolve));
@@ -225,22 +195,9 @@ function createSaveView({
   const follow = (snapshot) =>
     new Promise((resolve) => {
       last = snapshot;
-      // Everything the caller needs to draw the bar and the batch's cards, from the one answer that
-      // arrived. `running: false` is passed through rather than filtered out: a page that found a
-      // batch that had already finished must not lock itself around a bar that will never move.
       settleReady({ status: "attached", ...attachInfo(snapshot) });
-      // The answer that got us here carried the whole work list (a page never sends `seen` on the
-      // request that attaches it), so from here on we hold all of it and can ask the server to stop
-      // re-sending it. `count` is the batch's own total; fall back to the list's length for a server
-      // that predates the field.
       seenCount = Number(snapshot.count) || (Array.isArray(snapshot.clips) ? snapshot.clips.length : 0);
-      // The answer that got us here is also the first thing the caller draws. The poller's own first
-      // request is a second, later answer, so a bar that waited for it would sit blank for a whole
-      // poll interval on a page that already knows exactly where the batch is.
       onSnapshot(snapshot);
-      // A batch that's already over has nothing left to ask about. Settling from this answer is what
-      // a page that reloaded onto a finished save gets, and polling one would be a request per
-      // interval for a job that can never change.
       if (snapshot.running === false) {
         settlePromise(counts(snapshot));
         return undefined;
@@ -253,7 +210,6 @@ function createSaveView({
         timer,
         intervalMs,
         maxFailures,
-        // This answer *is* the first one; asking again straight away would be the same request twice.
         startNow: false,
         onSnapshot: (next) => {
           last = next;
@@ -261,9 +217,6 @@ function createSaveView({
         },
         onEnd: (end) =>
           resolve(
-            // The last snapshot the page saw is the server's own tally, so it's the report even for
-            // a batch this page only watched the tail of. "lost" has no tally to speak of: the
-            // server stopped answering, and the batch may still be running behind it.
             end.status === "gone"
               ? { status: "gone" }
               : end.status === "lost"
@@ -271,7 +224,6 @@ function createSaveView({
                 : counts(last),
           ),
       });
-      // A Cancel that arrived during the start request is honoured now that there's an id to stop.
       if (cancelRequested) void sendCancel();
       return undefined;
     });
@@ -282,9 +234,6 @@ function createSaveView({
     const id = poll?.jobId() ?? "";
     if (!id) return;
     await requestJson(fetchImpl, `/download?job=${encodeURIComponent(id)}`, { method: "delete" });
-    // The batch may have finished between the last poll and this request, in which case the next
-    // answer is a 404 and the watch settles just the same. Asking now only means the page learns
-    // it in a moment rather than on the next tick.
     poll?.refresh();
   };
 
@@ -358,9 +307,6 @@ function counts(snapshot) {
     status: /** @type {"cancelled" | "done"} */ (snapshot?.cancelled ? "cancelled" : "done"),
     ok,
     failed,
-    // Only a batch that never ran carries this — the output folder couldn't be created. The counts
-    // alone would read as "every clip failed for its own reason", which is a much less useful thing
-    // to tell someone than the one thing they can go and fix.
     ...(snapshot?.error ? { message: String(snapshot.error) } : {}),
   };
 }
@@ -437,32 +383,13 @@ export function clipFromCard(card) {
     url: card.url ?? "",
     date: card.date ?? null,
     sizeBytes: card.size ?? 0,
-    // A batch's cards carry their position in the batch, which is also the key the snapshot's
-    // `active` list uses. Carrying it across is what lets a row show its own byte count: the page
-    // can only match "clip 7 is at 40%" to a clip if the clip knows it is number 7. A stored card
-    // has no index, and gets no field.
     ...(Number.isInteger(card.index) ? { index: card.index } : {}),
-    // A card that came back with a size has already been asked; a card with none is still open, which
-    // is what keeps the summary's "+" meaning something real rather than being permanently on.
     sizeProbed: card.probed === true || (card.size ?? 0) > 0,
     linkFailed: card.linkFailed === true,
     ...(card.linkFailed && card.linkFailedAt ? { linkFailedAt: card.linkFailedAt } : {}),
-    // The file this clip was saved as, and when — present only on a clip in the done list. They come
-    // back because "already saved" is a fact about the past that nothing on the page can re-derive:
-    // the name depends on the template that save used, not the one showing now.
     ...(card.savedAs ? { savedAs: card.savedAs, savedAt: card.savedAt ?? "" } : {}),
-    // The record row's own handle, present only on a clip in the done list. The same clip can hold
-    // several rows now (it saved, was asked for again, and saved again), and "remove this row" /
-    // "download this row again" are per-row — so the page has to carry the id back on the row it's
-    // drawing. A queue tile has none, and gets no field.
     ...(card.doneId ? { doneId: card.doneId } : {}),
-    // Whether the last batch to try this clip couldn't write it, and what it said. A failed clip stays
-    // in the queue, so without these a reload shows it as just another clip nobody has tried — and a
-    // second tab never learns the batch happened at all.
     ...(card.failed ? { failed: true, failedAt: card.failedAt ?? "", failedMessage: card.failedMessage ?? "" } : {}),
-    // A save job's work list is by definition the clips the user chose, so a card from one is always
-    // selected — those cards carry no `selected` field. A card from the stored lists does, and it's the
-    // user's own ticking that has to come back.
     selected: card.selected !== false,
   };
 }

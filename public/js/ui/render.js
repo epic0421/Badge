@@ -1,18 +1,4 @@
 // @ts-check
-// Everything that touches the page: the rows, the action bar, the chips, the two pagers, the
-// empty/finished states and the one status line.
-//
-// This is a factory, not a module of singletons: the element handles, the row map, the two page
-// counters and the filter are per-instance state, which is what makes the file testable and keeps it
-// from leaking into every importer.
-//
-// The queue and the done list are drawn by the *same* row builder (`renderRow(clip, mode)`); they
-// differ only in what the row's first and last cells hold. Two copies of the row markup is how a
-// layout change ends up applied to one list and not the other.
-//
-// Rows are updated in place wherever a poll only changes a number; the list is rebuilt only when
-// membership, order, the filter or the page change — otherwise a 500-clip queue would rebuild 12 rows
-// (and lose the checkbox you're aiming at) every second and a half.
 
 import { titleCase } from "@shared/filename.js";
 import { matchesFilter, parseFilter } from "../lib/filter.js";
@@ -96,17 +82,12 @@ const CHIPS = [
  * because the raw message is usually the thing worth reading.
  */
 const FAILURE_COPY = [
-  // Signed-link cases first: Badge has no login, so an expired signature is a link that needs
-  // refreshing, not an auth problem. Matching the expiry words before the auth rule is what keeps them
-  // apart; a bare 401/403 with no expiry wording still falls through to the auth rule below.
   { test: /404|not found|expired|signature|no longer on/i, text: "Link expired. Retry later." },
   { test: /403|401|unauthor|forbidden|login|auth/i, text: "Needs a Medal login." },
   { test: /stall|timeout|timed out|network|socket|ECONN|fetch failed|aborted/i, text: "Network timeout. Retry." },
   { test: /no video link|couldn.t find a video/i, text: "Medal wouldn't give a video link. Retry later." },
   { test: /removed|deleted|private/i, text: "Clip removed by its owner. Retrying will not help." },
   { test: /output folder|EACCES|EPERM|ENOENT|mkdir/i, text: "The downloads folder couldn't be written to." },
-  // A ranged fetch that came back short or wrong, however the writer or the range validator words it:
-  // it didn't finish, and asking again usually works.
   { test: /bytes for this clip|byte range|honouring Range|ignored the Range/i, text: "The download stopped part way through. Retry." },
 ];
 
@@ -277,11 +258,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     donePagerPages: document.getElementById("done-pager-pages"),
   }));
 
-  // ---- the one status line ----
-  //
-  // Everything the page wants to say *now*: what a job is doing, why a button is disabled, what a
-  // paste just did. It's the only live region outside the drawer, so a screen reader hears one sentence
-  // per change rather than a chorus.
 
   /** @param {string | null | undefined} message */
   function setStatus(message) {
@@ -298,12 +274,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   const getStatus = () => elements.statusText.textContent ?? "";
 
-  // ---- the error banner ----
-  //
-  // The status line is a running commentary, so it's the wrong home for anything that has to outlive the
-  // next sentence. Problems are keyed, so two independent ones (a write that didn't land, a queue over
-  // the ceiling) can't clear each other — the banner shows the first one still open and disappears when
-  // the last one closes.
 
   /** @type {Map<string, string>} */
   const problems = new Map();
@@ -403,10 +373,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.progressPercent.textContent = `${percent}%`;
   }
 
-  // ---- small DOM helpers ----
-  //
-  // `makeElement` is the only way anything user-supplied reaches the page: `textContent`, never
-  // `innerHTML`. A clip title is Medal's text, and a filename is built from it.
 
   /**
    * @template {keyof HTMLElementTagNameMap} T
@@ -459,10 +425,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     }
   }
 
-  // ---- what a clip's state is ----
-  //
-  // One function answers it, because the badge, the chip counts, the filter and the bulk bar all have
-  // to agree, and a second opinion on "is this clip downloading" is how they drift.
 
   /** Indices the running batch has in flight, as `index -> { bytes, total }`, filled by setSaveState. */
   /** @type {Map<number, ActiveTask>} */
@@ -502,10 +464,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return "Queued";
   }
 
-  // ---- the rows ----
-  //
-  // One entry per clip the page is drawing: the row itself and the handful of parts a poll repaints.
-  // Keyed by the clip object, which is the identity the flows hold on to across a re-read.
   /** @type {Map<Clip, RowEntry>} */
   const rows = new Map();
 
@@ -541,29 +499,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     doneAction = listener;
   }
 
-  let busy = false; // a bulk save is running: individual controls are locked
-  let saveMode = "save"; // "save" | "cancel": what the bar's main button currently does
-  // True when the last thing the user did to the ticks was leave nothing ticked. The tick hint is
-  // derived on every pass (see `syncSelection`), so this flag's only job is to let a fresh untick write
-  // the hint even when the status line is holding a passive message that isn't ours to replace.
+  let busy = false;
+  let saveMode = "save";
   let untickJustHappened = false;
-  // The exact sentence `syncSelection` last wrote to the status line, or "" when the line isn't its
-  // to touch. The line is shared with job progress and one-off results, so `syncSelection` may only
-  // replace or clear a hint it wrote itself. Tracking the string (rather than a boolean) is what lets a
-  // hint refresh when the selection changes without clobbering a fresher message.
   let selectionHint = "";
-  // True while clips are still arriving from a fetch. Unlike `busy` it locks nothing in the rows —
-  // the cards arriving are the point of the job, and hiding their controls would be silly — but a
-  // Download press during one would start a batch over a queue that's still being written.
   let fetching = false;
-  // True while the server has a fetch this page is following, across every phase of it — reading,
-  // looking links up, and measuring sizes. `fetching` goes false once the cards have landed and only
-  // sizes are left, because by then a fresh paste is safe; the bar's Download button, though, must stay
-  // out for the whole fetch and not reappear beside "Cancel fetch".
   let fetchActive = false;
 
-  // Pagination. Each list has its own page, because turning a page in the record must not move the
-  // queue the user is working on.
   let page = 0;
   let donePage = 0;
 
@@ -595,7 +537,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const sub = makeElement("span", "row-sub");
     const reason = makeElement("span", "row-reason");
     reason.hidden = true;
-    // The phone's second line: the badge and the size, which have no columns of their own down there.
     const inline = makeElement("span", "row-inline");
     const inlineBadge = makeElement("span", "badge");
     const inlineSize = makeElement("span", "row-size");
@@ -620,8 +561,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       again.onclick = () => doneAction("download-again", clip);
       actions.append(again);
     }
-    // A clip Medal refused a link for is left alone for a day, so this is the only way to say "ask
-    // now". It's painted only for a queue row that's still linkless — see `paintRow`.
     const retryLink = makeElement("button", "btn-plain row-again", "Ask again");
     retryLink.type = "button";
     retryLink.disabled = busy;
@@ -630,9 +569,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     retryLink.onclick = () => askAgain(clip);
     actions.append(retryLink);
 
-    // A lone failure in an "All" view has no way to be retried on its own ("Retry N failed" only
-    // appears under the Failed chip), so this is the row's copy of that button. Painted only for a
-    // queue row whose last batch failed — see `paintRow`.
     const retryDownloadBtn = makeElement("button", "btn-plain row-again", "Try again");
     retryDownloadBtn.type = "button";
     retryDownloadBtn.disabled = busy;
@@ -652,7 +588,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       if (mode === "queue") {
         state.clips = state.clips.filter((other) => other !== clip);
         render();
-        // Named rather than "structure" so the page knows this one is the server's to undo too.
         queueChanged("remove", clip);
         return;
       }
@@ -691,8 +626,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       clip.selected = value;
       checkbox.checked = value;
       row.classList.toggle("selected", value);
-      // The hint belongs to this act and to nothing else, so it's armed here and spent in
-      // `syncSelection`.
       if (!value) untickJustHappened = true;
       syncSelection();
       queueChanged("selection", [clip]);
@@ -708,8 +641,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (image) {
       const img = document.createElement("img");
       img.src = image;
-      // An <img> with no usable src keeps its 16:9 box and shows only the CSS background, so an
-      // unusable thumbnail degrades to a plain dark tile rather than a broken-image icon.
       img.alt = "";
       img.loading = "lazy";
       box.append(img);
@@ -781,8 +712,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const sizeText = size || (counting ? "calculating" : "");
     entry.sizeEl.textContent = sizeText;
     entry.sizeEl.classList.toggle("calculating", counting && !size);
-    // The phone row has no Size column, so its inline copy needs the same text and the same italic
-    // "calculating" placeholder as the Size column.
     entry.inlineSize.textContent = sizeText;
     entry.inlineSize.classList.toggle("calculating", counting && !size);
 
@@ -805,20 +734,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
     if (entry.checkbox) entry.checkbox.disabled = busy;
     entry.remove.disabled = busy;
-    // "Ask again" only means something for a queue row Medal refused a link for — a clip that has a
-    // url has nothing to ask about, and a done row isn't in the queue to be filled.
     const askable = entry.mode === "queue" && !clip.url && clip.linkFailed === true;
-    // "Try again" is for a queue row whose last batch couldn't write it. A clip can't be both (a clip
-    // with no link was never downloadable), but the two share the fixed action column, so a failure
-    // wins and the ask is left out.
     const retryable = entry.mode === "queue" && clip.failed === true;
     entry.retryLink.hidden = !askable || retryable;
     entry.retryLink.disabled = busy;
     entry.retryDownload.hidden = !retryable;
     entry.retryDownload.disabled = busy;
-    // A repaint can be the thing that shows or hides a word button, and the column's width is a
-    // property of the whole list. `isConnected` skips the pass `renderRow` makes before the row has
-    // been appended — both lists' builders size the column once their new rows are all in place.
     if (entry.row.isConnected) syncActionColumns();
   }
 
@@ -850,18 +771,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     syncActionColumn(elements.doneHead, elements.doneList);
   }
 
-  // ---- the summary, the chips and the bar ----
 
   /** The clips the list should show: the chip's state, and the search box's words. */
   /** @type {string[]} */
   let filterTerms = [];
   let chip = "all";
 
-  // A state chip is selected, so a clip whose state changes moves in or out of the list the user is
-  // looking at — but while a fetch is resolving links or measuring sizes, `setClipUrl`/`setClipSize`
-  // repaint the row and the chip counts and leave the rows and the pager line alone, so "Waiting for
-  // link" keeps showing clips that have since resolved. This coalesces a burst of state changes into
-  // one re-paginating render on the next microtask.
   let gridRefreshQueued = false;
   function queueGridRefresh() {
     if (chip === "all" || gridRefreshQueued) return;
@@ -879,10 +794,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   function visibleClips() {
     const shown = state.clips.filter((clip) => matchesChip(clip) && matchesFilter(clip, filterTerms));
-    // A clip the batch is fetching right now leads the list: the byte count a user is watching is the
-    // thing they went looking for, and in a long queue it sat on whatever page its position fell on.
-    // Everything else keeps the order the queue already had — two stable filters, not a sort, so a
-    // re-render never shuffles the clips that aren't moving.
     const fetching = shown.filter((clip) => clipState(clip) === "downloading");
     if (fetching.length === 0) return shown;
     return fetching.concat(shown.filter((clip) => clipState(clip) !== "downloading"));
@@ -904,14 +815,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   function updateSummary() {
     const total = state.clips.length + state.done.length;
-    // Back under the ceiling, so the warning has nothing left to warn about — but not while a batch
-    // owns the grid. A batch replaces `state.clips` with its own work list (see `restoreQueue` in
-    // ../app/save-flow.js), which is whatever the user ticked rather than the queue, so this total
-    // says nothing about the queue's ceiling; and a batch runs size probes, each of which lands here,
-    // so the first one would erase a warning about clips the user never got. That is the exact thing
-    // the banner exists to prevent. `leaveSavingState` drops the saving flag before it hands the
-    // button back, so this still reads "batch" on the repaint that comes out of one; the queue is
-    // re-adopted after that, and the check resumes against a real queue length.
     if (total < MAX_CARDS && saveMode !== "cancel") setCapNotice(0);
 
     const counts = stateCounts();
@@ -958,8 +861,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   function explainBarLocks() {
     const why = fetching ? "Stop the fetch first" : busy ? "Stop the download first" : "";
-    // Only a button that's actually disabled gets the reason. "Select all" is locked by a save but not
-    // by a fetch, so a blanket sentence would have it claiming it's stuck on a job that isn't.
     for (const button of [elements.clearQueueButton, elements.selectAll, elements.clearDoneButton]) {
       if (why && button.disabled) {
         button.setAttribute("aria-description", why);
@@ -976,8 +877,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const visible = visibleClips();
 
     updateSummary();
-    // The box covers the whole queue, not the page you're looking at — which is what its label says,
-    // and why ticking it while filtered still takes every clip.
     elements.selectAll.disabled = busy || total === 0;
     elements.selectAll.checked = total > 0 && chosen.length === total;
     elements.selectAll.indeterminate = chosen.length > 0 && chosen.length < total;
@@ -985,29 +884,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     explainBarLocks();
 
     if (saveMode === "cancel") return;
-    // The number on the button is the number a press would take, so the two can't disagree. It says
-    // what the number counts, because "Download 279" on its own reads as a version number as easily
-    // as a count.
-    //
-    // Below the `saveMode` guard rather than in `updateSummary`: a batch calls `updateSummary` through
-    // the size probes landing under it, and that would rewrite "Cancel download" back to a Download
-    // label over a batch that was still running.
-    //
-    // The size rides on the button because the button is the press it describes, and both the count and
-    // the size are of the *selected* clips. Like the queue's own total, the size waits until every
-    // selected clip has been counted, and stays hidden when nothing was ever measured rather than
-    // claiming "0 B".
-    //
-    // `downloadLabel` is shared/boot-state.js's, the same code the server runs to write this label into
-    // the HTML before the first paint, so the two can't drift over an empty queue and make the button
-    // grow on every blank refresh.
     elements.downloadLabel.textContent = downloadLabel(state.clips);
     elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
-    // Nothing to clear once the queue is empty, so the button is disabled then too.
     elements.clearQueueButton.disabled = busy || fetching || total === 0;
-    // Two standing hints about the gap between what's ticked and what a press would take: nothing is
-    // ticked at all, or a filter is hiding some of what is. Both are derived from the current selection
-    // every pass, so they refresh when it changes and disappear when they stop applying.
     const visibleChosen = visible.filter((clip) => clip.selected !== false).length;
     const selectionMismatch = visibleChosen !== chosen.length || visible.some((clip) => clip.selected === false);
     let hint = "";
@@ -1015,26 +894,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       hint = "Tick at least one clip to download.";
     } else if (chosen.length && selectionMismatch) {
       const shown = visible.length.toLocaleString("en-US");
-      // Two different mismatches, and they want different sentences: everything is ticked but the view
-      // is narrowed (a press takes *more* than the screen shows), or the user has unticked clips (a
-      // press takes fewer than the queue holds). Neither claims *why* the numbers differ, because a
-      // filter and an untick can both be in play at once.
       hint =
         chosen.length === total
           ? `Download will take all ${total.toLocaleString("en-US")} clips in the queue, not just the ${shown} you can see.`
           : `Download will take the ${chosen.length.toLocaleString("en-US")} ticked clips in the queue — this view shows ${shown}.`;
     }
-    // The line is shared with job progress and one-off results, so `syncSelection` may only write or
-    // clear it when it's empty, when it already holds a hint this function wrote (so that hint can
-    // refresh or clear as the selection moves), or when the user has just unticked everything — a fresh
-    // act that outranks a passive message. An empty status line is fair game for a standing hint,
-    // because anything meant to outlive the next sentence goes to the banner.
     const ours = elements.statusText.textContent === "" || elements.statusText.textContent === selectionHint;
     if (hint && (ours || untickJustHappened)) {
       setStatus(hint);
       selectionHint = hint;
     } else if (ours && selectionHint) {
-      // The hint stopped applying — they ticked something, or the filter came off — so take it back.
       setStatus("");
       selectionHint = "";
     }
@@ -1046,22 +915,16 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function setSaveButtonMode(mode) {
     saveMode = mode;
     const cancel = mode === "cancel";
-    // SVG elements have no `hidden` IDL property, so toggle the attribute directly.
     elements.downloadIcon.toggleAttribute("hidden", cancel);
     elements.cancelIcon.toggleAttribute("hidden", !cancel);
     elements.downloadButton.classList.toggle("primary", !cancel);
     elements.downloadButton.classList.toggle("danger", cancel);
     if (cancel) {
-      // The button is the only way to stop a batch, so it comes back even when a fetch has taken it out
-      // of the bar: a row's "Try again" (or another tab's batch) can start a save while a fetch is still
-      // running, and a hidden Cancel is a batch nobody can stop.
       elements.downloadButton.hidden = false;
       elements.downloadLabel.textContent = "Cancel download";
       elements.downloadButton.disabled = false;
       return;
     }
-    // Back through the same rule `syncDownloadVisibility` applies rather than `syncSelection` alone: a
-    // batch can end while a fetch is still running, and the Cancel branch above un-hid the button.
     syncDownloadVisibility();
     syncSelection();
   }
@@ -1088,7 +951,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   /** @param {"cancel" | "idle"} mode */
   function setFetchButtonMode(mode) {
-    // The same fact drives both controls: a running fetch shows the Cancel and takes the Download out.
     fetchActive = mode === "cancel";
     elements.cancelFetchButton.hidden = !fetchActive;
     syncDownloadVisibility();
@@ -1110,9 +972,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   function setSaveState({ total = 0, done = 0, failed = 0, active = [], bytesDone = 0, bytesTotal = 0 } = {}) {
     activeTasks = new Map(active.map((task) => [task.index, { bytes: task.bytes ?? 0, total: task.total ?? 0 }]));
-    // The list leads with whatever's downloading, so a snapshot that changes *which* clips are in
-    // flight has to rebuild the rows in their new order; one that only moves a byte counter redraws
-    // them where they sit. The sorted in-flight indices are a cheap fingerprint of that.
     const key = [...activeTasks.keys()].sort((a, b) => a - b).join(",");
     if (key !== downloadingKey) {
       downloadingKey = key;
@@ -1151,8 +1010,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function setFetching(value) {
     if (fetching === value) return;
     fetching = value;
-    // The button's visibility is one rule shared with `setFetchButtonMode` (see
-    // `syncDownloadVisibility`), so the two flags can't disagree about who owns the bar.
     syncDownloadVisibility();
     syncSelection();
   }
@@ -1175,12 +1032,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     syncSelection();
     doneDirty = true;
     renderDone();
-    // Every surface that reads `busy` has to be redrawn here, because nothing else is guaranteed to
-    // repaint it: `setSaveButtonMode("cancel")` returns before a full `render()`, and the first
-    // snapshots of a batch carry an empty `active` list, so `setSaveState` takes its cheap redraw
-    // rather than a rebuild. The bulk bar and the finished card are the two that a full `render()`
-    // owns — the bar's "Remove all failed" would otherwise stay live beside a running batch, and the
-    // card outlives the queue, so its Retry is on screen the whole time a batch runs.
     renderBulkBar();
     renderFinished();
   }
@@ -1203,8 +1054,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (url) delete clip.needsUrl;
     paintRow(clip);
     renderChips(stateCounts());
-    // A resolved link moves the clip out of "Waiting for link" and into "Queued", so under either of
-    // those chips the visible list and its pager line have to follow. No-op on the "All" chip.
     queueGridRefresh();
   }
 
@@ -1234,28 +1083,20 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function setAllSelected(selected) {
     const changed = state.clips.filter((clip) => (clip.selected !== false) !== selected);
     for (const clip of changed) clip.selected = selected;
-    // Unticking from the header box is the same act as unticking a row's box, and gets the same answer.
     if (!selected && state.clips.length) untickJustHappened = true;
     for (const [clip, entry] of rows) {
       if (entry.checkbox) entry.checkbox.checked = clip.selected !== false;
       entry.row.classList.toggle("selected", clip.selected !== false);
     }
     syncSelection();
-    // One notification for the whole sweep, carrying the clips it touched: a thousand boxes is one
-    // patch, not a thousand.
     if (changed.length) queueChanged("selection", changed);
   }
 
-  // ---- the title filter ----
-  //
-  // A filter is presentation only: it never touches `state.clips`, so selection and a running save are
-  // both unaffected by what's currently on screen. Hiding a clip is not the same as leaving it out of
-  // a download.
 
   function onFilterChanged() {
     filterTerms = parseFilter(elements.filterInput.value);
     elements.filterClear.hidden = elements.filterInput.value === "";
-    page = 0; // a narrower list means the page you were on may not exist any more
+    page = 0;
     render();
   }
 
@@ -1282,7 +1123,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return changed;
   }
 
-  // ---- the bulk bar and the finished card ----
 
   const failedClips = () => state.clips.filter((clip) => clip.failed === true);
 
@@ -1315,13 +1155,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     return state.done.length > 0 && chosen.length === 0;
   }
 
-  // Set when the user dismisses the finished card. The card is a state, not a message, so the flag only
-  // hides it until the condition lapses and a later batch could bring it back.
-  //
-  // It rides in `sessionStorage` so a dismissal survives a reload: the card summarizes a batch that's
-  // already over, and a refresh that brought it back would re-show something the user already said
-  // they'd seen. Same reach as the done fold, and reading it can throw in private mode, so a missing
-  // value just means the default: not dismissed.
   let finishedDismissed = readFinishedDismissed();
   function readFinishedDismissed() {
     try {
@@ -1336,8 +1169,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       if (value) storage.setItem(FINISHED_DISMISSED_KEY, "1");
       else storage.removeItem(FINISHED_DISMISSED_KEY);
     } catch {
-      // A storage that refuses writes only costs the persistence; the in-memory flag still hides the
-      // card for this session.
     }
   }
 
@@ -1362,9 +1193,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const failed = failedClips();
     const show = finishedIsVisible();
     if (!show) {
-      // The state the card reports has lapsed, so the dismissal is spent: a later batch that ends the
-      // same way should get its own card. Forget it in storage too, or a fresh tab would inherit a
-      // dismissal for a card that no longer exists.
       if (finishedDismissed) {
         finishedDismissed = false;
         writeFinishedDismissed(false);
@@ -1380,20 +1208,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (size) parts.push(`${formatBytes(size)} in total`);
     elements.finishedSummary.textContent = parts.join(" · ");
     elements.finishedDir.textContent = "They're in this server's downloads folder, in a folder stamped with the time the batch ran.";
-    // Retry only means something for failures the queue still holds; a batch's failures that the user
-    // has since removed have nothing left to retry.
     elements.finishedRetry.hidden = failed.length === 0;
     if (failed.length) {
       elements.finishedRetry.textContent = `Retry ${failed.length} failed`;
-      // The card outlives the queue, not the batch: it shows as soon as the queue empties, which
-      // happens while the last clips of a batch are still downloading. Gated like the bulk bar's
-      // Retry, so the one retry control that isn't behind `onSaveClicked`'s cancel branch reads the
-      // same way. `setBusy` repaints this card for the same reason.
       elements.finishedRetry.disabled = busy;
     }
   }
 
-  // ---- the two pagers ----
 
   /**
    * Which page numbers to show, with `null` standing for an ellipsis.
@@ -1414,9 +1235,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     let previous = -2;
     for (let index = 0; index < pageCount; index += 1) {
       if (!wanted.has(index)) continue;
-      // A gap of exactly one page is better spent on the page itself than on an ellipsis. And never
-      // before the first number: the run always starts at page 1, so an ellipsis there is a hole in
-      // the row rather than a fold.
       if (slots.length && index - previous > 1) slots.push(null);
       slots.push(index);
       previous = index;
@@ -1440,8 +1258,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     if (!show) return;
     const from = current * PAGE_SIZE;
     const pageCount = Math.ceil(total / PAGE_SIZE);
-    // "Page 3 of 14" first, because it's the fact you act on; the range second, because it's the fact
-    // you check it against.
     info.textContent = `Page ${current + 1} of ${pageCount.toLocaleString("en-US")} · showing ${from + 1}\u2013${from + shown} of ${total.toLocaleString("en-US")}`;
     prev.disabled = current === 0;
     next.disabled = current >= pageCount - 1;
@@ -1458,7 +1274,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
         button.type = "button";
         button.textContent = String(index + 1);
         button.setAttribute("aria-label", `Go to page ${index + 1}`);
-        // The current page is a state, not a destination, so it isn't offered as a button.
         if (index === current) button.setAttribute("aria-current", "page");
         else button.onclick = () => onPageChosen(pages, index);
         return button;
@@ -1482,17 +1297,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     else applyDonePage(index);
   }
 
-  // ---- Done this session ----
 
-  // ---- clearing the record ----
-  //
-  // "Clear done list" empties the record and forgets which clips saved, so those clips can be queued
-  // again. It asks nothing: the files stay on disk and re-pasting the profile puts the clips back, so
-  // the worst a mis-click costs is a re-fetch.
 
-  // Whether the section was left open last time this tab had one. `sessionStorage` is the right reach
-  // (a reload of the same tab keeps it, a fresh tab starts collapsed) and reading it can throw in
-  // private mode, so a missing or unreadable value just means the default: closed.
   let doneOpen = readDoneOpen();
   function readDoneOpen() {
     try {
@@ -1504,15 +1310,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   /** Puts `doneOpen` on the controls. `renderDone` fills the rows; this only moves the fold. */
   function paintDoneOpen() {
-    // The chevron's rotation keys off `html.done-open` (set by the head script before first paint), so
-    // this keeps that class in step with the toggle rather than touching the section. The section's own
-    // open/closed state is the body's `hidden` and the toggle's `aria-expanded`.
     document.documentElement.classList.toggle("done-open", doneOpen);
     elements.doneToggle.setAttribute("aria-expanded", String(doneOpen));
     elements.doneBody.hidden = !doneOpen;
   }
-  // Restore the fold before the first render, so a section the user left open isn't drawn shut for a
-  // frame. The rows are filled by `render()` a moment later.
   paintDoneOpen();
 
   /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
@@ -1529,35 +1330,19 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   function renderDone() {
     const total = state.done.length;
     if (doneDrawn !== total) doneDirty = true;
-    // The panel is always on the page: it's a list you go to, so it stays put whether or not there's
-    // anything in it yet, rather than being an appendix to the queue that appears and disappears.
     const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    // Just the numbers. The "cleared when the server restarts" clause lives in its own span beside
-    // this one, so a phone can drop it without taking the count with it.
     elements.doneCount.textContent = total
       ? `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""})`
       : "";
-    // The button lives on the heading, outside the collapsible body, so it has to be put away by hand:
-    // offering to empty a list you can't see (or one that's already empty) is worse than not offering.
     elements.clearDoneButton.hidden = !doneOpen || total === 0;
-    // A running batch is moving clips into the record as it goes, and the write scheduler refuses a
-    // membership change while it owns the grid — so a clear asked for mid-batch could not land. The
-    // button says so instead of pressing to nothing.
     elements.clearDoneButton.disabled = busy;
-    // Again rather than earlier: `setBusy` reaches `syncSelection` before this line, so the reason
-    // written there was read against the button's previous state.
     explainBarLocks();
 
-    // An empty record has no rows, no header and no pages — just the one line saying so, and only for
-    // someone who opened the fold looking for clips that aren't there. The hint about what the two
-    // buttons do goes with them: an empty record offers neither.
     elements.doneEmpty.hidden = total !== 0;
     elements.doneHint.hidden = total === 0;
     elements.doneHead.hidden = total === 0;
     elements.doneList.hidden = total === 0;
     if (total === 0) {
-      // Nothing to draw, but the row cache still has to be emptied: a clip can only be in one place,
-      // and a stale "done" entry would keep a removed clip's row alive in the map.
       rows.forEach((entry, clip) => {
         if (entry.mode === "done") rows.delete(clip);
       });
@@ -1571,16 +1356,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       return;
     }
     if (!doneDirty) {
-      // A server read can update a card without changing the list's length. Repaint the existing
-      // rows so a size, URL, or failure mark cannot remain stale while the count changes.
       for (const [clip, entry] of rows) if (entry.mode === "done") paintRow(clip, entry);
       return;
     }
     doneDirty = false;
     doneDrawn = total;
 
-    // Newest first: the clip saved a moment ago is the one the user would want back, and the server
-    // keeps the list oldest-first, so the tail is the head here.
     const ordered = [...state.done].reverse();
     const pageCount = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
     if (donePage > pageCount - 1) donePage = pageCount - 1;
@@ -1599,8 +1380,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   /** @param {boolean} open */
   function setDoneOpen(open) {
     doneOpen = open;
-    // Remembered so a reload reopens the section the user had left open. Written on every press: the
-    // panel stays put whatever the record holds, so a press is always the user's own.
     try {
       storage.setItem(DONE_OPEN_KEY, open ? "1" : "0");
     } catch {}
@@ -1618,8 +1397,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     clearDoneAsked = listener;
   }
   elements.clearDoneButton.onclick = () => {
-    // Taken out while the write is in flight, so a second press can't ask the server twice. The
-    // renderer doesn't know when the write lands, so the page calls `clearDoneSettled`.
     elements.clearDoneButton.disabled = true;
     void clearDoneAsked();
   };
@@ -1634,8 +1411,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   /** @param {HTMLElement | null} [focus] */
   function clearDoneSettled(focus) {
-    // The press took the button out; the write has landed, so it comes back — unless a batch started
-    // while it was away, in which case the renderer's own rule about `busy` still applies.
     elements.clearDoneButton.disabled = busy;
     if (focus) focus.focus();
     else if (!elements.clearDoneButton.hidden) elements.clearDoneButton.focus();
@@ -1657,7 +1432,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   elements.donePagerPrev.onclick = () => applyDonePage(donePage - 1);
   elements.donePagerNext.onclick = () => applyDonePage(donePage + 1);
 
-  // ---- drawing everything ----
 
   /** Redraw the current page of the queue from state. */
   function render() {
@@ -1685,8 +1459,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     renderFinished();
     renderPager(elements.pager, elements.pagerInfo, elements.pagerPrev, elements.pagerNext, elements.pagerPages, pageClips.length, visible.length, page);
     syncSelection();
-    // The done list is drawn from `state.done` on every pass. It's cheap when closed (a length and a
-    // count) and only rebuilds rows when something actually changed.
     renderDone();
   }
 
@@ -1697,16 +1469,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   /** @param {number} visibleCount @param {number} total */
   function renderEmptyState(visibleCount, total) {
     const filtered = total > 0 && visibleCount === 0;
-    // The closing card already says "nothing queued, and here's what got saved", so it takes the empty
-    // panel's place rather than stacking under it. Only the empty-queue variant yields: a filter that's
-    // simply too tight still needs its "clear the filter" advice, and the card says nothing about one.
     elements.emptyState.hidden = filtered ? false : total > 0 || finishedIsVisible();
     if (filtered) {
       elements.emptyTitle.textContent = "No clips match";
       elements.emptyHint.replaceChildren();
       elements.emptyHint.append("Clear the filter to see all ", String(total), " clip", total === 1 ? "" : "s", ".");
-      // The examples teach someone how to fill an empty queue; someone whose filter is too tight needs
-      // the opposite advice.
       elements.emptyExamples.hidden = true;
       elements.emptyState.classList.add("filtered");
       return;
@@ -1731,14 +1498,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.actionBar.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
   }
 
-  /*
-    Move to page `n` (clamped) and redraw.
-
-    It deliberately does *not* scroll: turning a page is a small edit to a list you're already looking
-    at, and the pager sits under the list, so a scroll-to-top threw away wherever you'd scrolled.
-    `revealGrid` stays for the moments that do want the jump: a fetch that just dropped new clips at
-    the top.
-  */
   /** @param {number} n */
   function applyPage(n) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
@@ -1753,18 +1512,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   elements.pagerPrev.onclick = () => applyPage(page - 1);
   elements.pagerNext.onclick = () => applyPage(page + 1);
-  // Wired here rather than in main.js because the dismissed flag is this module's business.
   elements.finishedClose.onclick = dismissFinished;
 
   /** The line under the bar saying what files are called, and how to change it. */
   /** @param {string} text */
   function setFilenameTemplate(text) {
-    // `.mp4` and no full stop: the sentence is a file name, and the thing it's compared against on
-    // disk has the extension and not the period. The drawer's preview already spells it this way —
-    // both are built by shared/filename.js and both append the extension the writer appends.
-    //
-    // "named like", not "named": what follows is a worked example with a stand-in username and title,
-    // not the literal name of any file, so the sentence shouldn't assert it as fact.
     elements.templateText.textContent = text ? `Files are named like ${text}.mp4` : "";
     elements.templateLine.hidden = !text;
   }

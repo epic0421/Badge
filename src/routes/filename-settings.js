@@ -1,19 +1,4 @@
 // @ts-check
-// GET /filename-settings  ->  the stored settings
-// PUT /filename-settings  ->  replace them, and answer with what's now stored
-//
-// The Settings drawer's whole state, on the server rather than in one browser's `localStorage`. That
-// is what makes a second tab, a second browser and a server restart all show the same names — and
-// what lets a batch that outlives its tab be named by the settings the user actually chose, since
-// the drawer's preview and the batch's writer read the same one object.
-//
-// `PUT` rather than `POST` because it replaces the whole thing: there's no merging parts, and no
-// useful way to ask for part of a template. That also makes the write idempotent, which matters
-// because the page sends it on a debounce and a second tab may send the same thing a moment later.
-//
-// The rules for what a valid object is live in ../../shared/filename.js, next to the code that turns
-// an object into a name — so the panel can't offer something the server would refuse. This file owns
-// only the HTTP shape.
 
 import { readJsonBody, sendError, sendJson, BodyTooLargeError } from "../http/helpers.js";
 import { filenameSettings } from "../settings/filename-settings.js";
@@ -71,7 +56,5 @@ export async function handleFilenameSettings(request, response) {
   const result = filenameSettings.set(body);
   if (!result.ok) return sendError(response, result.status, result.message);
 
-  // The settings back rather than `{ ok: true }`: echoing the stored object is the only answer that
-  // can't disagree with the next `GET`.
   return sendJson(response, result.settings);
 }

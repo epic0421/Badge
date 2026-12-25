@@ -1,11 +1,4 @@
 // @ts-check
-// Everything that talks to Medal's video CDN: what we're allowed to ask for, how redirects
-// are policed, how many sockets we spend at once, and how one byte range is read.
-//
-// This is deliberately separate from the routes that use it: their job is answering a browser
-// or writing a file, and this file's job is making sure the bytes come from cdn.medal.tv and
-// nowhere else. Keeping the allow-list next to the fetch that uses it is what makes it hard to
-// bypass — there is no path through here that reaches another host.
 
 import { CDN_CONNECTIONS, USER_AGENT } from "../config.js";
 import { MEDAL_CDN_HOST } from "../../shared/medal-links.js";
@@ -66,9 +59,6 @@ export class RangeMismatchError extends Error {
   }
 }
 
-// "bytes 1024-2047/43637588". RFC 9110 requires a 206 to carry this header, and reserves the
-// unsatisfied-range form ("bytes */43637588") for a 416 — so a 206 that sends it, or that sends
-// nothing at all, is a CDN that isn't describing the piece it sent.
 const CONTENT_RANGE = /^bytes (\d{1,15})-(\d{1,15})\/(\d{1,15})$/;
 
 /**
@@ -106,14 +96,10 @@ export function checkContentRange(header, { start, end, total = null }) {
   if (gotStart !== start) {
     throw new RangeMismatchError(`asked for bytes from ${start}, "${raw}" starts at ${gotStart}`);
   }
-  // Checked before the window below, because a total that moved is the more useful thing to say:
-  // it means the file changed under us, not just that this one piece is off.
   if (total !== null && gotTotal !== total) {
     throw new RangeMismatchError(`the file was planned as ${total} bytes but "${raw}" says ${gotTotal}`);
   }
 
-  // The last piece of a file is short, so the end we asked for is only expected when the file
-  // reaches that far. Anything else is a window we didn't ask for.
   const wantEnd = Math.min(end, gotTotal - 1);
   if (gotEnd !== wantEnd) {
     throw new RangeMismatchError(`asked for bytes up to ${wantEnd}, "${raw}" stops at ${gotEnd}`);
@@ -168,8 +154,6 @@ class Semaphore {
         },
       };
       const onAbort = () => {
-        // Once the slot has been handed over, the holder owns it and will release it; stepping in
-        // here would hand out the same socket twice.
         if (waiter.handed) return;
         const at = this.waiters.indexOf(waiter);
         if (at !== -1) this.waiters.splice(at, 1);
@@ -181,9 +165,6 @@ class Semaphore {
   }
 
   release() {
-    // Hand the slot straight to the next waiter so `active` never dips below the limit. A waiter
-    // that was cancelled on the way here has already removed itself from the queue, so whoever is
-    // at the front still wants the socket.
     const next = this.waiters.shift();
     if (next) next.resolve();
     else this.active -= 1;
@@ -248,9 +229,6 @@ export async function fetchVideo(url, range, signal) {
   if (range) headers.range = range;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    // `addEventListener` does not replay an `abort` that already fired, so a signal that went off while
-    // the previous hop's body was being drained would go unnoticed by the listener below and this hop
-    // would be asked for bytes nobody is going to read.
     if (signal?.aborted) throw new Error("aborted");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONNECT_TIMEOUT_MS);
@@ -268,11 +246,8 @@ export async function fetchVideo(url, range, signal) {
     const isRedirect = upstream.status >= 300 && upstream.status < 400 && location;
     if (!isRedirect) return upstream;
 
-    // Every hop we decline to read is a live response holding a socket, so it's released before
-    // the next hop is asked — or before the chain is refused.
     await drainBody(upstream);
 
-    // A Location we can't even parse is a CDN misbehaving, not a security event.
     let next;
     try {
       next = new URL(location, current).href;
@@ -314,19 +289,9 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
     try {
       upstream = await fetchVideo(target, `bytes=${start}-${end}`, signal);
       if (upstream.status === 416) {
-        // "the range you asked for is outside the file". With a size we planned from, that's a
-        // file that shrank under us; without one, it's a CDN refusing a range it should serve.
-        // Either way it's not a "won't split" answer, and treating it as one would plan a
-        // download from a size the CDN has just told us it doesn't have.
         throw new RangeMismatchError(`the CDN answered 416 for bytes ${start}-${end}`);
       }
       if (upstream.status !== 206) {
-        // `null` means one specific thing to the caller: "this file can't be fetched in pieces", which
-        // buys a whole-file re-request from byte zero. An error status is not that answer — a 403 says
-        // the signed url expired, and a whole-file GET with the same url expires just as hard, so
-        // falling back would throw away every piece already landed and pay for a request that cannot
-        // succeed. Throwing instead keeps the pieces, skips the pointless fallback, and still reaches
-        // `saveClip`'s fresh-url retry, which is the right response to an expired signature.
         if (upstream.status >= 400) {
           await drainBody(upstream);
           throw new Error(`CDN responded ${upstream.status} to a byte range.`);
@@ -334,16 +299,10 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
         return null;
       }
 
-      // A 206 that carries no body is a CDN that said "here is a piece of the file" and sent
-      // nothing. `null` would read as "this file won't split" and quietly cost a whole clip.
       if (!upstream.body) throw new RangeMismatchError("the 206 carried no body");
 
-      // Checked before a single byte is read: a piece whose header is wrong is worthless, and a
-      // shifted window would otherwise land in the middle of the file.
       checkContentRange(upstream.headers.get("content-range"), { start, end, total });
 
-      // The header states how long the piece is, so the body can be checked against it: a CDN that
-      // closes the stream a megabyte early must not hand back a short piece.
       const wanted = end - start + 1;
       const stated = upstream.headers.get("content-length");
       if (stated !== null && /^\d{1,15}$/.test(stated.trim()) && Number(stated) !== wanted) {
@@ -354,10 +313,6 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       const chunks = [];
       let loaded = 0;
 
-      // One abort promise for the whole piece; adding a listener per read would pile
-      // thousands of them onto the same signal for a large clip. It still has to come off
-      // when this piece finishes: the signal is the batch's cancel button, and a listener
-      // kept per part means the job retains one for every part it has ever fetched.
       const aborted = new Promise((_, reject) => {
         onAbort = () => reject(new Error("aborted"));
         signal?.addEventListener("abort", onAbort, { once: true });
@@ -380,13 +335,9 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
           if (done) break;
           chunks.push(value);
           loaded += value.length;
-          // Checked as it happens rather than at the end: a CDN that sends the *next* piece's
-          // bytes as part of this one is a CDN whose windows don't mean anything, and the extra
-          // bytes would land in the wrong place in the file.
           if (loaded > wanted) throw new RangeMismatchError(`sent ${loaded} bytes for a ${wanted}-byte piece`);
         }
       } catch (error) {
-        // Whatever went wrong, tell the CDN we're done or its socket sits in TIME_WAIT.
         await reader.cancel().catch(() => {});
         throw error;
       }
@@ -404,8 +355,6 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       return bytes;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
-      // Only reached when the body was never read to the end (a refused range, or a throw before
-      // getReader()); a body that's already been drained makes this a no-op.
       await drainBody(upstream);
     }
   }, signal);

@@ -1,21 +1,4 @@
 // @ts-check
-// Starting and watching the server's fetch, from the page.
-//
-// The page used to stitch "Fetch clips" together from four requests — a profile scrape, a paste
-// lookup, a link walk and a size pass — passing each stage's output through the tab, which is what a
-// reload threw away. It moved onto the server (see ../../../src/jobs/add-jobs.js); this module is only
-// the asking and the viewing of it, the same arrangement the save already has.
-//
-// One thing follows, because it changes what the page may assume: the job writes its answers into the
-// *server's* grid as it learns them, so the page's copy is a repaint of what the job echoes, never the
-// thing the job reads. A page that closes mid-fetch loses nothing but the drawing.
-//
-// There is no ownership here. A fetch is one shared job and any tab may stop it, so the page never
-// has to work out whether a job it can see is a job it is allowed to cancel.
-//
-// Everything is injectable (`fetchImpl`, `timer`) because the interesting failures are timing
-// failures — a cancel clicked before the job id exists, a poll that answers after the tab has moved
-// on — and a test that waits for a real timer isn't a test anyone runs.
 
 import { requestJson } from "../lib/http.js";
 import { createJobPoll } from "../lib/job-poll.js";
@@ -119,8 +102,6 @@ function createAddView({
       failed: num("failed"),
       dropped: num("dropped"),
       urlsFailed: num("urlsFailed"),
-      // Which limit ended the fetch — "count" or "time" — or "" when it simply finished. A page that
-      // can't tell them apart tells the user the wrong thing about the clips that never got answered.
       stopped: typeof last?.stopped === "string" ? last.stopped : "",
       error: typeof last?.error === "string" ? last.error : "",
       cancelled: last?.state === "cancelled",
@@ -139,16 +120,11 @@ function createAddView({
       ...(timer ? { timer } : {}),
       ...(intervalMs !== undefined ? { intervalMs } : {}),
       ...(maxFailures !== undefined ? { maxFailures } : {}),
-      // The caller already holds a snapshot — the POST that started the fetch or the GET that found
-      // it — so asking again immediately would be the same answer twice.
       startNow: false,
       onEnd: (end) => {
-        // `gone` and `lost` are the poll giving up on the fetch, not the fetch ending: the job is on
-        // the server's clock and is probably fine. The page stops drawing it either way.
         finish(end.status === "finished" ? "finished" : end.status);
       },
     });
-    // A cancel that arrived before the id did is still a cancel.
     if (cancelRequested) sendCancel();
   }
 
@@ -215,8 +191,6 @@ function createAddView({
         body: JSON.stringify({ links: [], sweep: true }),
       });
       const snapshot = answer?.value;
-      // Either nothing was owed (an idle answer) or a fetch this view doesn't follow has taken the
-      // work. Both are fine: the page's own poll will show whatever comes of it.
       if (!snapshot || snapshot.idle || (jobId && snapshot.job !== jobId)) return;
       accept(snapshot);
     },
@@ -250,8 +224,6 @@ function createAddView({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(force ? { links, force: true } : { links }),
       });
-      // No answer at all, or an answer that refused: either way the links never reached a job, and the
-      // caller is the only place that knows what it already promised the user about them.
       if (!answer) return { status: "error", message: "The server didn't answer." };
       if (answer.message) return { status: "error", message: answer.message };
 
@@ -260,7 +232,6 @@ function createAddView({
         return { status: "idle", message: "The server had nothing to do with those links." };
       }
 
-      // A different id means the fetch this view followed has finished and another has taken its place.
       if (jobId && snapshot.job && snapshot.job !== jobId) return { status: "new-job", message: "" };
 
       accept(snapshot);
@@ -277,9 +248,6 @@ function createAddView({
       abandoned = true;
       poll?.stop();
       poll = null;
-      // Both promises settle. A caller that had already started `await ready` would otherwise sit on a
-      // promise that can never answer — which is a hang, not a leak, for anything that awaits the view
-      // (the boot sequence does, so a "Clear queue" mid-resume would stall the page's startup).
       attach({ status: "detached", running: false });
       settlePromise({ status: "detached", ...lastish() });
     },
@@ -312,16 +280,11 @@ export function startAdd(links, { onSnapshot, fetchImpl, timer, intervalMs, maxF
     const answer = await requestJson(doFetch, "/add", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      // Both flags ride along when both were asked for: a body that dropped `sweep` would turn
-      // "finish what the grid owes" into an empty paste, which the server refuses outright.
       body: JSON.stringify({ links, ...(force ? { force: true } : {}), ...(sweep ? { sweep: true } : {}) }),
     });
     if (!answer) return view.over("error", { message: "The server didn't answer." });
     if (answer.message) return view.over("error", { message: answer.message });
     const snapshot = answer.value;
-    // Two kinds of "nothing happened", and the page says them differently. `nothingNew` is a real
-    // answer about real links that are all already finished; a bare `idle` would be the same shape as
-    // "I have no job", which is a different sentence.
     if (!snapshot || snapshot.idle) return view.over("attached", { nothingNew: Boolean(snapshot?.nothingNew) });
     view.follow({ status: "attached", joined: Boolean(snapshot.joined) }, snapshot);
   })();
@@ -354,9 +317,6 @@ export function watchRunningAdd({ onSnapshot, fetchImpl, timer, intervalMs, maxF
     if (answer.message) return view.over("error", { message: answer.message });
     const snapshot = answer.value;
     if (!snapshot || snapshot.idle) return view.over("attached");
-    // A fetch that finished while this tab was closed goes through `follow` like any other rather than
-    // being reported as "nothing running": `follow` carries the counts, which is the only way this page
-    // can still tell the user what happened while it was away.
     view.follow({ status: "attached" }, snapshot);
   })();
 

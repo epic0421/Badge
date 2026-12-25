@@ -1,29 +1,7 @@
 // @ts-check
-// The page's half of "Fetch clips": ask, draw, stop.
-//
-// The fetch itself is the server's. One job takes the links the user pasted and does all four kinds of
-// work — reading a profile's pages, scraping the clips it yields, buying the disguised ones a clip page
-// each, and asking the CDN what each file weighs — and it writes every answer into the *server's* grid
-// the moment it pays for it (see ../../../src/jobs/add-jobs.js).
-//
-// So this module is a viewer, and a thin one. It sends the links, applies the job's own answers to its
-// own copy of the grid, keeps one status line and one progress bar honest, and hands the controls back
-// when the job ends. It never sends clips back to the server: the job has already stored them.
-//
-// What is still genuinely the page's:
-//   * placement. The job echoes the cards it inserted, in the order it inserted them, and the page lays
-//     them into its own list by the same rule (shared/grid-insert.js) so the tiles don't jump.
-//   * the controls. `fetching` and `addRunning` go to the shared store and the page decides what they
-//     mean for its buttons, so no step here has to know what a button is.
-//   * saying no. A "Clear queue" from any tab means the snapshots still on their way describe clips the
-//     user just deleted — `queueDropped` is what refuses to draw them.
-//
-// There is no job ownership here. One fetch runs at a time and any tab may stop it, which is what lets
-// the page forget the question "is this job mine to cancel?" entirely.
 
 import { state } from "./state.js";
 import { parseLinks } from "../lib/links.js";
-// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey } from "../../../shared/medal-links.js";
 import { insertAt, reorderSlots } from "../../../shared/grid-insert.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
@@ -32,11 +10,6 @@ import { isWritingPhase } from "../../../shared/boot-state.js";
 import { clipFromCard } from "./download.js";
 import { startAdd, watchRunningAdd } from "./add.js";
 
-// The phases in which the job is still putting clips on the grid, as opposed to filling in facts about
-// clips that are already there. It's the difference the controls care about: while cards are arriving, a
-// Download press would take a queue that isn't finished being written and a paste would be aimed at the
-// same half-written grid. While only sizes are outstanding, neither is true. The shared helper answers
-// it so the server's first-paint locks (src/http/boot-state.js) and this can't disagree.
 
 const READING = "Reading Medal links";
 const RESOLVING = "Looking up clip links";
@@ -102,7 +75,6 @@ const SIZING = "Checking file sizes";
  * }} deps
  */
 export function createFetchFlow({ store, ui = {}, linksBox }) {
-  // Defaults keep a flow built with no page (a test) callable.
   const {
     setStatus = () => {},
     getStatus = () => "",
@@ -117,29 +89,13 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
 
   const saveOwnsGrid = () => store.get("saving");
 
-  // ---- The page's flags ----
-  //
-  // Both are recomputed from the handle below rather than tracked alongside it, because a flag that has
-  // to be remembered at every mutation is a flag that eventually gets forgotten at one.
   function publishFlags() {
     store.set({
-      // Cards are still arriving. This is the flag that locks the bar and the add side, and it waits on
-      // `addLive` rather than the handle alone because a boot-time resume installs a handle in order to
-      // *ask* whether a fetch is running, and the ordinary answer is "no".
       fetching: fetchInFlight || (!!addHandle && addLive && isWritingPhase(phase)),
-      // There is a fetch this page can stop. Deliberately wider than `fetching`: the bar's Cancel has to
-      // stay live through the sizing tail too, or the one control the user has for a job that runs on
-      // the server's clock disappears while the job is still going.
-      //
-      // `fetchInFlight` covers the other end: between the click and the server's answer there is
-      // genuinely a fetch to stop (./add.js remembers a cancel pressed in that gap), but a Cancel the
-      // page hasn't drawn yet is a Cancel that can't be pressed. A *resume* doesn't set it, which is
-      // what keeps this from showing a Cancel for a job that turns out not to exist.
       addRunning: fetchInFlight || (!!addHandle && addLive),
     });
   }
 
-  // ---- The fetch this page is following ----
 
   /** The fetch this page is following, or null when nothing is. */
   /** @type {AddHandle | null} */
@@ -194,7 +150,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
    */
   let liveLine = "";
 
-  // ---- Drawing the job's answers ----
 
   /**
    * The clip this answer is for, or null when the page isn't showing it.
@@ -225,14 +180,8 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     if (!events.length) return;
 
     const known = new Set(state.clips.map((clip) => clipKey(clip.link)));
-    // The cards this snapshot has placed but not yet drawn. A whole run goes into the page's list in one
-    // `insertAt` behind the card the run started after, which is exactly what inserting them one at a
-    // time would produce — and turns a thousand cards into one copy of the list rather than a thousand.
     /** @type {import("./state.js").Clip[]} */
     let pending = [];
-    // Where the run currently being collected goes behind: the cursor as it was when the run started,
-    // not as it is now. The server inserts a batch behind the last card of the batch before it and only
-    // then moves its own cursor, so anchoring on the newest card would put the run behind itself.
     let anchor = cursor;
     let painted = false;
 
@@ -249,13 +198,8 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     for (const event of events) {
       if (!event || typeof event.link !== "string") continue;
 
-      // A card the job put on the grid. The job's own grid is already written; this is the page's copy,
-      // placed by the same rule so the two agree without a re-read.
       if (event.clip) {
         const key = clipKey(event.link);
-        // Every card in the event log is one the job actually inserted — a clip it already held is
-        // reported as a `duplicate` instead — so each of these moves the cursor, even one this page is
-        // already drawing. A card with no clip id gives an empty cursor: "no anchor, use `at`".
         if (!pending.length) anchor = cursor;
         cursor = key;
         if (!key || known.has(key)) continue;
@@ -266,29 +210,19 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
         continue;
       }
 
-      // Everything below answers about a card that has to be on the page to be answered about.
       flush();
 
-      // A profile read's order. A big profile is read from both ends, so its pages land out of order;
-      // the finished read reports the sorted one, and both ends lay the same keys over the same slots
-      // with the same shared rule.
       if (Array.isArray(event.order)) {
         const moved = reorderSlots(state.clips, (clip) => clipKey(clip.link), new Set(event.order), event.order);
         if (moved.moved) {
           state.clips = moved.list;
           painted = true;
         }
-        // The job moved its own cursor down to the bottom of the run it just laid out, so the page has
-        // to as well — otherwise the next batch anchors inside this profile's block here while the
-        // server puts it below the block, and the tiles jump on the next re-read.
         const present = new Set(state.clips.map((clip) => clipKey(clip.link)));
         const tail = event.order.filter((/** @type {string} */ key) => present.has(key)).at(-1);
         if (tail) cursor = tail;
-        // Not a `continue`: an order only ever rides on a profile's finished event, which is also the
-        // event carrying that profile's count. Stopping here would lay the tiles and lose the sentence.
       }
 
-      // A profile read finishing, or failing. Nothing to draw — it's a sentence for the end of the fetch.
       if (typeof event.count === "number" || typeof event.error === "string") {
         const name = event.name || "that profile";
         if (typeof event.error === "string") profileNotes.push({ kind: "error", name, error: event.error });
@@ -297,29 +231,17 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
         continue;
       }
 
-      // A size. `probed: false` means the CDN never stated one, which is not the same as a stated zero:
-      // the clip stays "still counting" so a later pass is asked again.
       if (typeof event.size === "number") {
         const clip = clipForLink(event.link);
         if (clip) setClipSize(clip, event.size, event.probed !== false);
         continue;
       }
 
-      // A link answer. Three of them, and collapsing them is the bug this guards against:
-      //   a url — the card's link goes quiet and the clip becomes worth sizing.
-      //   ""    — Medal was asked and refused. The card says so and names the time.
-      //   null  — nobody answered (the server was unreachable, or the fetch was cancelled mid-clip).
-      //           That says nothing about the clip, so it stays savable and stays chaseable.
-      // `{ failed: true }` and `{ duplicate: true }` name clips that aren't on the grid, so there's
-      // nothing to draw; the job's own counters carry them into the closing sentence.
       if ("url" in event) {
         if (event.url === null || event.skipped) continue;
         const clip = clipForLink(event.link);
         if (!clip) continue;
         setClipUrl(clip, event.url, event.at);
-        // A clip Medal refused has no url to size, so its size is closed out too — otherwise the summary
-        // keeps its "still counting" plus across every reload. The job stamps the same thing in its own
-        // grid, so the page's copy and the server's agree without a re-read.
         if (!event.url) setClipSize(clip, 0);
       }
     }
@@ -375,8 +297,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
       const left = Number(phase === "resolving" ? snapshot.urlsPending : snapshot.sizesPending) || 0;
       const done = Math.max(0, total - left);
       paintLine(`${label}…`);
-      // The caption spells the numbers out rather than writing them as `40/210`: a percentage with
-      // nothing to explain it is a number the user has to interpret before they can read it.
       linkProgress(total ? done / total : 0, `${label} ${done} of ${total} · running on the server, safe to close this tab`);
       return;
     }
@@ -391,7 +311,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     if (!saveOwnsGrid()) setProgress(null);
   }
 
-  // ---- The sentences a fetch owes ----
 
   /** @param {string[]} notes */
   function joinNotes(notes) {
@@ -410,11 +329,7 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     const counts = profileNotes.filter((note) => note.kind === "count");
     if (counts.length > 1) notes.push(counts.map((note) => `${note.count} from @${note.name}`).join(", "));
     for (const note of profileNotes) {
-      // A profile that failed has to say so. Dropping the error makes every failure — rate limit, dead
-      // profile, Medal being down — look like "@name: 0", indistinguishable from a quiet profile.
       if (note.kind === "error") notes.push(`Couldn't read @${note.name} — ${note.error}`);
-      // A profile that came back empty is worth its own sentence rather than a "0 from @name", which
-      // reads like a bug when it's just a profile with nothing public on it.
       else if (note.kind === "empty") notes.push(`@${note.name} has no public clips.`);
       else if (note.note) notes.push(`@${note.name}: ${note.note}`);
     }
@@ -437,16 +352,11 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
    * @param {{ reveal?: boolean }} [options]
    */
   function reportEnd(outcome, ready = {}, { reveal = true } = {}) {
-    // Walking away from a fetch isn't a failure and isn't news: either the other tab is still watching
-    // it or this page has been cleared. Either way the fetch is the server's and is still going.
     if (outcome.status === "detached") return;
     if (outcome.status === "error") {
       setStatus(ready.message || "Couldn't reach the server.");
       return;
     }
-    // A probe that found nothing running — which is what a load onto an idle server is — is not an
-    // outcome, and the line it would replace already says something true. Only a real job (one that ever
-    // had an id) or an explicit "those are all already queued" earns a sentence.
     if (!ready.job && !ready.nothingNew) return;
 
     resetPage();
@@ -474,28 +384,21 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     if (failed) notes.push(`${failed} link${failed === 1 ? "" : "s"} couldn't be read`);
     if (urlsFailed) notes.push(`Medal wouldn't give a link for ${urlsFailed} clip${urlsFailed === 1 ? "" : "s"}`);
     if (dropped) notes.push(`${dropped} couldn't be added — your queue is over ${MAX_CARDS.toLocaleString("en-US")} clips`);
-    // A fetch that gave up at one of its own limits has clips still outstanding, and reporting only the
-    // failures reads as "these are the bad ones" when the truth is "there are more, and it stopped".
     if (outcome.stopped === "count") {
       notes.push(`the fetch stopped at its ${MAX_LINKS_PER_JOB.toLocaleString("en-US")}-link limit`);
     } else if (outcome.stopped === "time") {
       notes.push(`the fetch stopped after its ${MAX_JOB_MS / 60_000}-minute limit`);
     }
 
-    // "Added N" leads, because that's the thing the user did. Anything else follows as its own sentence
-    // rather than being crammed in with "·" separators, which read like one run-on figure.
     const summary = added
       ? `Added ${added} clip${added === 1 ? "" : "s"} to your queue.`
       : notes.length
         ? ""
         : "Nothing new to add — those clips are already in your queue.";
     setStatus([summary, joinNotes(notes)].filter(Boolean).join(" "));
-    // The clips a fetch produces land below the fold. A sweep opts out: nothing was asked for, and
-    // stealing the scroll of a page that's just loaded is hostile.
     if (added && reveal) revealGrid();
   }
 
-  // ---- Following a fetch ----
 
   /**
    * Follows one fetch to the end, from whichever side of it this page is on.
@@ -526,20 +429,12 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     publishFlags();
 
     const ready = await handle.ready;
-    // Retiring the boot claim is not part of drawing, so it sits outside the generation guard below.
-    // The claim exists to hold the controls locked on the server's word alone until *this page* has
-    // asked for itself and been answered; once it has, the store's flags are the whole story whether or
-    // not this page still cares about the answer. Guarded along with the drawing, a clear landing
-    // inside the probe's window skipped it, and the page kept a disabled links box and a hidden
-    // Download button with nothing running — recoverable only by reloading.
     onAddAnswer(ready);
-    // A newer fetch, or a clear, has taken the page's attention; the flags are that one's to publish.
     if (followTurn === turn) {
       fetchInFlight = false;
       addLive = ready.status === "attached" && ready.running !== false;
       if (ready.status !== "attached") addHandle = null;
       publishFlags();
-      // A refusal from the server is the only answer whose reason the user hasn't already seen.
       if (status) setStatus(status);
       if (ready.status !== "attached" && ready.message) setStatus(ready.message);
     }
@@ -552,15 +447,10 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     publishFlags();
     retireBar();
     if (report === "always" || (report === "if-joined" && ready.joined)) reportEnd(outcome, ready, { reveal });
-    // The job is over, so its live sentence is out of date — and for a fetch this page doesn't report,
-    // it's the only sentence there ever was, which is how a finished sweep ends up sitting on the page
-    // claiming Medal's pages are still arriving. Withdraw it unless the closing sentence, or anything
-    // else, has spoken since.
     withdrawLiveLine();
     return outcome;
   }
 
-  // ---- The commands ----
 
   /**
    * "Fetch clips": send whatever is in the box, and follow the fetch that comes out of it.
@@ -582,8 +472,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     }
 
     fetchInFlight = true;
-    // A fetch the user asked for is a fresh start: whatever an earlier "Clear queue" refused to draw has
-    // nothing to do with this one.
     queueDropped = false;
     profileNotes = [];
     cursor = "";
@@ -605,11 +493,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
   function sweep() {
     if (addHandle) return addHandle.sweep();
     queueDropped = false;
-    // A page that starts following a job is handed its *whole* event log — it sends no `seen` cursor, so
-    // the server sends everything (see ./add.js). Replaying from the first event therefore has to start
-    // from the same empty anchor the job itself started with, or the new job's cards are placed behind
-    // the last card of whatever job this page followed last, while the server has them at the top.
-    // `cursor` and `profileNotes` are both per-job for that reason, and `onFetchClicked` resets both.
     cursor = "";
     profileNotes = [];
     return follow(startAdd([], { sweep: true, onSnapshot }), { report: "if-joined", reveal: false });
@@ -649,23 +532,11 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
       if (message) setStatus(message);
     };
 
-    // `force` is what makes this more than a local edit: the job decides whether a clip is worth a page by
-    // reading the *stored* refusal, so a page that only cleared its own copy would watch the server skip
-    // the clip anyway. Joining the fetch that's already running is what stops a re-ask from paying twice
-    // for the clips it shares with that fetch.
     if (addHandle) {
       const handle = addHandle;
       return handle.append([link], { force: true }).then((outcome) => {
         if (outcome.status === "ok") return outcome;
         if (outcome.status === "new-job") {
-          // The fetch this page followed ended between the click and the answer, and the server put the
-          // clip in whichever fetch is running now. The clip is safe; the page just has to start watching
-          // the job that actually holds it, or its bar stays dead while the clip resolves out of sight.
-          // The mark stays cleared — the ask worked, only the watching was stale.
-          //
-          // The handle is let go of first, so its poll stops asking about a job that is over. `follow`
-          // replaces the handle but doesn't stop the one it replaces, because everywhere else the old
-          // one has already ended itself; here it may still be polling.
           if (addHandle === handle) handle.abandon();
           return follow(watchRunningAdd({ onSnapshot }), { report: "never", reveal: false });
         }
@@ -677,10 +548,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
       report: "never",
       status: "Asking Medal for that clip again…",
     }).then((outcome) => {
-      // This branch starts its own fetch, so that fetch is the only thing that could carry the clip. If
-      // the server never took it — no answer, or a refusal — the clip is back where it started, and the
-      // mark has to go back with it or the card reads as working on a link nobody is chasing. `follow`
-      // already put the server's sentence on the line, so only the card is put right here.
       if (outcome && outcome.status === "error") restore();
       return outcome;
     });
@@ -695,8 +562,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
    */
   function resumeAdd() {
     if (addHandle) return addHandle.promise;
-    // Same reason as `sweep`: joining means replaying the job's whole log, and the log's first event
-    // goes where the job's own first card went — at the top, behind nothing.
     cursor = "";
     profileNotes = [];
     return follow(watchRunningAdd({ onSnapshot }), { report: "always" });
@@ -715,7 +580,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     setStatus("Stopping…");
   }
 
-  // ---- Snapshot handling ----
 
   /**
    * One snapshot, drawn: the answers it carries, then the line and the bar.
@@ -728,8 +592,6 @@ export function createFetchFlow({ store, ui = {}, linksBox }) {
     if (queueDropped) return;
     if (typeof snapshot?.phase === "string" && snapshot.phase && snapshot.phase !== phase) {
       phase = snapshot.phase;
-      // The phase is what `fetching` is computed from, so a fetch that moves off the grid-writing work
-      // has to republish or the Download button stays out for the whole sizing tail.
       publishFlags();
     }
     applyEvents(snapshot);

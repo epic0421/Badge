@@ -1,25 +1,4 @@
 // @ts-check
-// Asking the server how one of its jobs is going, on a timer, until it says the job is over.
-//
-// Both long-running jobs — a save and a profile read — run on the server's clock (see
-// src/jobs/job-store.js), so the page is only ever a *viewer* of them: fetch a snapshot, hand it to
-// the caller, repeat, stop when the snapshot says there's nothing left to watch.
-//
-// Polling rather than a pushed stream is a deliberate choice, and the reason is Firefox. A page is
-// capped at six connections per server, so a stream per tab starves ordinary requests; and worse,
-// Firefox delays a *backgrounded* tab's request for a long-lived stream by multiples of a second
-// (measured at 3s, 6.6s and 20s, against 1–2ms in the foreground), so with eight tabs open only the
-// two that happened to be foregrounded would draw anything at all. A snapshot is an ordinary short
-// request — Firefox serves those from a background tab in a couple of milliseconds — and a poll that
-// gets delayed or dropped costs nothing, because the next one is a complete answer on its own. There
-// is no state in the pipe to lose, so there is nothing to elect, relay, or reconnect.
-//
-// What that costs is latency and bytes: progress moves at the poll interval rather than instantly,
-// and a page re-asks for the clips it's missing rather than being sent only the ones that just
-// arrived. For a bar that counts clips over minutes, both are cheap.
-//
-// Everything is injectable (`fetchImpl`, `timer`, `now`) because the interesting failures are timing
-// failures, and a test that waits for a real timer isn't a test anyone runs.
 
 import { requestJson } from "./http.js";
 
@@ -108,7 +87,6 @@ export function createJobPoll({
   const url = () => {
     const params = new URLSearchParams();
     if (id) params.set("job", id);
-    // `seen` is a hint, not a contract: a poll that omits it gets the whole list back.
     const already = seen?.() ?? 0;
     if (Number.isInteger(already) && already > 0) params.set("seen", String(already));
     const query = params.toString();
@@ -131,16 +109,12 @@ export function createJobPoll({
     busy = false;
     if (stopped) return;
 
-    // `notFound` is the server saying it has no such job; `null` is a request that got no answer at
-    // all, and a message is the server refusing. Only the first is a clean end.
     if (answer?.notFound) return finish({ status: "gone" });
     const snapshot = answer?.value;
     if (snapshot) {
       failures = 0;
       if (snapshot.job) id = snapshot.job;
       onSnapshot(snapshot);
-      // The snapshot is the whole state, so "still running" is a field in it rather than something
-      // inferred from the connection staying open.
       if (snapshot.running === false) return finish({ status: "finished", snapshot });
     } else if (++failures >= maxFailures) {
       return finish({ status: "lost" });

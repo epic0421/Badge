@@ -1,24 +1,4 @@
 // @ts-check
-// One logging path for the whole server, shaped for `docker logs`.
-//
-// It exists because bare `console` calls have three problems under Docker: no timestamps of the
-// app's own (Docker stamps them, but `node server.js` has none), no levels (so a genuine failure sits
-// next to a startup banner and neither can be turned down), and no record of what the process was
-// actually *configured* with — the first thing you want when a container misbehaves and you can't see
-// its environment.
-//
-// Records are single lines of fixed-shape text rather than JSON. `docker logs` is read by a person in
-// a terminal far more often than it is parsed, and `key=value` tails and greps cleanly either way:
-//
-//   2026-12-10T00:22:01.318-08:00  info   badge   listening  port=21475  tz=America/Los_Angeles
-//   2026-12-10T00:22:04.001-08:00  warn   http    refused    host=evil.test  reason=not in ALLOWED_HOSTS
-//
-// Levels, quietest first: `quiet` < `error` < `warn` < `info` < `debug`. `info` is the default
-// and what a container should run at: startup, jobs, and every API request. `debug` adds static
-// file serving and per-clip detail, which is a lot of lines for a large batch.
-//
-// Everything is one line per record, including stacks — a multi-line record breaks `docker logs
-// | grep`, so newlines inside a value are escaped rather than emitted.
 
 /**
  * Extra facts for one record. Values are anything at all — `formatField` is what makes each one safe
@@ -104,7 +84,6 @@ export function isEnabled(level) {
  */
 /** @param {Date} [date] @returns {string} */
 function localTimestamp(date = new Date()) {
-  // getTimezoneOffset() is minutes *behind* UTC (Los Angeles in winter: +480), so flip the sign.
   const minutes = -date.getTimezoneOffset();
   const abs = Math.abs(minutes);
   const offset = `${minutes < 0 ? "-" : "+"}${String(abs / 60 | 0).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
@@ -147,12 +126,7 @@ function formatField(key, value) {
     return `${message} ${key}_stack=${quote(oneLine(value.stack))}`;
   }
   if (typeof value === "number" || typeof value === "boolean") return `${key}=${value}`;
-  // oneLine first: a caller that hands us `error.stack` as a string would otherwise emit a
-  // multi-line record, which is the one thing this file's format exists to prevent.
   if (typeof value === "string") return `${key}=${quote(oneLine(value))}`;
-  // `JSON.stringify` covers the rest, but it throws on a BigInt and on a circular structure — and a
-  // log line must never be the thing that takes a request down. Fall back to `String`, which answers
-  // for both (a BigInt's digits, `[object Object]` for the cycle) and can't itself throw on them.
   let json;
   try {
     json = JSON.stringify(value);
@@ -176,12 +150,9 @@ export function redactUrl(raw) {
   if (typeof raw !== "string" || raw === "") return String(raw ?? "");
   const cut = raw.search(/[?#]/);
   if (cut === -1) return raw;
-  // Only what's between "?" and "#" is a query. A fragment is never sent to a server, so it carries
-  // nothing a log line needs — dropping it also stops a bare `…#top` reading as one param called "top".
   const hash = raw.indexOf("#", cut);
   const query = raw.slice(cut + 1, hash === -1 ? undefined : hash);
   const params = query ? query.split("&").filter(Boolean).length : 0;
-  // A bare `#fragment` has nothing to report and shouldn't claim something was hidden.
   if (params === 0) return raw.slice(0, cut);
   return `${raw.slice(0, cut)}?<${params} param${params === 1 ? "" : "s"} redacted>`;
 }
@@ -205,8 +176,6 @@ export function createLogger(scope) {
         parts.push(formatField(key, value));
       }
     }
-    // Errors and warnings go to stderr so they can be separated from the access log by redirect
-    // alone, and stand out when a container's output is interleaved.
     if (rankOf(level) <= rankOf("warn")) console.error(parts.join("  "));
     else console.log(parts.join("  "));
   };

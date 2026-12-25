@@ -1,15 +1,4 @@
 // @ts-check
-// How a saved clip is named — one copy of the rule, loaded by the page *and* the server.
-//
-// Both ends need it, and neither can own it: the panel previews the name a clip would get, while the
-// batch writes it on the server's clock and can finish with every tab closed. So the page sends clips
-// and the server builds each name from the settings it stores, and both call this one function.
-//
-// It is deliberately pure: `buildFilename(clip, settings, timeZone)` takes everything it uses and
-// keeps nothing, so the server's answer is knowable from the request alone.
-//
-// Plain ESM with no runtime imports beyond this folder, like the rest of `shared/`, so Node and the
-// page load the same file (see docs/development.md).
 
 import { MAX_STEM_BYTES, truncateToBytes, utf8Bytes } from "./filename-limit.js";
 import { resolveTimeZone, UTC, zonedParts } from "./timezone.js";
@@ -128,8 +117,6 @@ function toValidDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-// Object.hasOwn, not `in`: `"constructor" in PARTS` is true through the prototype chain, so a
-// stray key would otherwise be accepted and then blow up when its `.build` is read.
 /** @param {unknown} part @returns {boolean} */
 export const isPart = (part) => typeof part === "string" && Object.hasOwn(PARTS, part);
 /** @param {unknown} format @returns {boolean} */
@@ -241,7 +228,7 @@ export function withMovedPart(settings, dragged, target, before) {
 export function withToggledPart(settings, part) {
   if (!isPart(part)) return null;
   const on = settings.enabled.includes(part);
-  if (on && settings.enabled.length === 1) return null; // keep at least one on
+  if (on && settings.enabled.length === 1) return null;
   return { ...settings, enabled: on ? settings.enabled.filter((p) => p !== part) : [...settings.enabled, part] };
 }
 
@@ -293,8 +280,6 @@ export function buildFilename(clip, settings = DEFAULT_SETTINGS, timeZone = UTC)
   const fixedBytes = pieces
     .filter((piece) => !PARTS[/** @type {keyof typeof PARTS} */ (piece.part)].trimmable)
     .reduce((sum, piece) => sum + utf8Bytes(piece.text), 0);
-  // Every piece costs a separator; a piece trimmed to nothing is dropped and gives its separator
-  // back, so reserving one per piece can only ever over-reserve.
   const budget = MAX_STEM_BYTES - (pieces.length - 1) - fixedBytes;
 
   const shares = shareBytes(flexible.map((piece) => utf8Bytes(piece.text)), budget);

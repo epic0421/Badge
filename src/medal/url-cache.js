@@ -1,32 +1,4 @@
 // @ts-check
-// A short-lived cache of the signed media urls Medal hands out.
-//
-// Resolving a disguised clip's real file costs a whole clip page (~285 KB) against a rate limit
-// of roughly seven a second, and 1,323 of a 1,440-clip profile are disguised — so this is the
-// most expensive per-clip request in the app. Anything that stops us paying for the same clip
-// twice is worth having: the browser re-resolves a queue after a reload, a download retries
-// a clip it already looked up, and the same link can arrive from two different passes.
-//
-// Two halves, because they stop two different wastes:
-//
-//   the cache   — a clip resolved *earlier* is free now.
-//   the dedupe  — a clip being resolved *right now* by two callers is paid for once.
-//
-// The cache can't help the second case: it's only written when a page comes back, so two passes
-// that overlap in time each buy the same page. That overlap is routine — the fetch job's link walk
-// and a download retry can land on the same rate-limited clip at once (see ../jobs/add-jobs.js).
-//
-// The expiry is not guessed. Every signed url Medal gives carries its own deadline, nested inside
-// an `auth` parameter:
-//
-//     https://cdn.medal.tv/mediac/abc.mp4?auth=exp=1796679872~data=…~hmac=…
-//
-// so an entry is dropped at the moment its url actually stops working. That matters because the
-// lifetimes are not one number: measured against the live API, a content list's `contentUrl` is
-// signed for exactly an hour, while a thumbnail, a single clip's `contentUrl`, and every url
-// obtained from a clip page are signed for about six (measured between 5.7 and 6.5 hours).
-// Reading the deadline out of the url means neither figure is hardcoded here, and a change on
-// Medal's side can't leave us serving dead links.
 
 /**
  * What `resolveVideoUrlOnce` settles to: `{ url }` when the run answered (with `""` meaning Medal
@@ -35,24 +7,16 @@
  * @typedef {{ url: string } | { error: unknown }} UrlResolution
  */
 
-// A url is only worth remembering if we can tell when it dies. An unsigned url would be a
-// permanent entry with unknown validity, which is worse than no cache at all.
 const EXPIRY = /[?&]auth=exp=(\d+)/;
 
-// Stop serving an entry slightly early: a url with two seconds of signature left is a url that
-// expires part way through the download it was fetched for.
 const SAFETY_MARGIN_MS = 60_000;
 
-// Enough for the largest profile this app reads (a profile is capped well below this), so a
-// normal session never evicts anything it still wants. At ~300 bytes an entry this is a couple
-// of megabytes at worst.
 const MAX_ENTRIES = 4000;
 
 /** When this url stops working, in ms since the epoch — or 0 if it doesn't say. */
 /** @param {string} url */
 function expiryOf(url) {
   const match = EXPIRY.exec(url);
-  // `exp` is in seconds; the cache works in milliseconds like everything else here.
   return match ? Number(match[1]) * 1000 - SAFETY_MARGIN_MS : 0;
 }
 

@@ -1,21 +1,4 @@
 // @ts-check
-// Turning one clip into a file in the output folder.
-//
-// This is the half of a save that has nothing to do with jobs: pick a safe name, make the batch's
-// folder, fetch the bytes to a temporary file, rename it into place, and give it the clip's own
-// date. It's split out of ./download-jobs.js so that half can be read — and tested — without a job,
-// a snapshot, or a page.
-//
-// Two rules run through this file and are worth stating once:
-//
-//   Nothing is ever written to its final name. Every clip lands in a `.part` file that is renamed
-//   into place only after the last byte, so a cancelled or failed clip can't leave a truncated
-//   video that looks like a saved one — and `fs.rename` overwrites, so a half-written file must
-//   never share a name with a finished one.
-//
-//   Names and folders are built from untrusted text. A clip's title comes off Medal's API, so every
-//   path this file returns is a single component with separators and control characters stripped,
-//   bounded in *bytes* rather than characters.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -44,9 +27,6 @@ import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
  * @param {Set<string>} used
  */
 export function uniqueFileName(name, used) {
-  // The `?? ""` is parenthesised, not left in the chain: `??` binds looser than a method call, so
-  // `.pop() ?? "".replace(…)` would put the rest of the chain on the *right* of the `??` and leave a
-  // real name unsanitised. `pop()` on a non-empty array can't be undefined, but the type says it can.
   let base = (String(name ?? "").replace(/\\/g, "/").split("/").pop() ?? "")
     .replace(/[\\/:*?"<>|\x00-\x1f]/g, "")
     .replace(/^\.+/, "")
@@ -82,32 +62,15 @@ const MAX_DIR_SUFFIX = 100;
 /** @param {string | null} timeZone */
 export async function batchOutputDir(timeZone) {
   const stamp = fetchStamp(new Date(), timeZone);
-  // The suffix is a tie-breaker for one second, not a way of routing around a broken OUTPUT_DIR, so
-  // it's bounded. Without a ceiling, any `EEXIST` that isn't a claimed name — see the parent `mkdir`
-  // below, which throws one when OUTPUT_DIR is a regular file — retries forever: the job never ends,
-  // the batch stays "running", and shutdown waits out its whole deadline for it.
   for (let n = 0; n <= MAX_DIR_SUFFIX; n += 1) {
     const name = n === 0 ? stamp : `${stamp}_${n}`;
     const dir = path.join(OUTPUT_DIR, name);
     try {
-      // The parent is made *outside* the retry below, because its `EEXIST` means something entirely
-      // different from the child's. `recursive: true` reports `EEXIST` when a path component is a
-      // regular file, so a `OUTPUT_DIR` that isn't a folder would look like "this name is taken",
-      // and every suffix would fail the same way.
       await ensureOutputRoot();
-      // Not `recursive: true` on the folder itself: that resolves happily when `dir` already exists,
-      // which would let a second batch in the same second share the first one's folder and rename
-      // straight over its files. Keeping this call strict about the last component is what makes
-      // `EEXIST` here mean exactly one thing — a batch already claimed this second.
       await fs.promises.mkdir(dir);
       return dir;
     } catch (/** @type {any} */ error) {
       if (error.code === "EEXIST") continue;
-      // Anything else (permissions, a file sitting where the folder should be) is a hard stop.
-      // There is deliberately no fallback that saves into OUTPUT_DIR itself: the same permissions
-      // that blocked the `mkdir` block the flat write too, so all it would do is trade a clear
-      // failure for a silent one — `fs.rename` overwrites, so a batch landing there quietly replaces
-      // the previous batch's identically-named clips.
       throw new Error(`Could not create the output folder: ${error?.message || error}`, { cause: error });
     }
   }
@@ -136,7 +99,6 @@ function ensureOutputRoot() {
       throw Object.assign(new Error(`${OUTPUT_DIR} exists but is not a folder`), { code: "ENOTDIR" });
     }
   })().catch((error) => {
-    // Don't cache a failure: a folder someone fixes while Badge runs should work without a restart.
     outputRoot = undefined;
     throw error;
   });
@@ -188,15 +150,12 @@ export function profileDirs(clips) {
     const uploader = String(clip.username ?? "").trim();
     if (uploader) uploaders.add(uploader);
   }
-  // One profile (or none): nothing to split.
   if (uploaders.size <= 1) return new Map();
 
   const used = new Set();
   /** @type {Map<string, string>} */
   const nameFor = new Map();
   for (const uploader of uploaders) {
-    // Room for the `_n` suffix below, so a name that only just fits can't be pushed over the limit by
-    // the dedup that's meant to rescue it.
     const base = truncateToBytes(clean(uploader) || "unknown", MAX_NAME_BYTES - MAX_FOLDER_SUFFIX_BYTES) || "unknown";
     let name = base;
     for (let n = 1; used.has(name.toLowerCase()); n += 1) name = `${base}_${n}`;
@@ -247,27 +206,18 @@ export function profileDirs(clips) {
 export async function saveClip(clip, { fileName, dir, index, signal, onProgress, log, context = {} }) {
   const finalPath = path.join(dir, fileName);
   const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
-  // A size the page already has is only ever a hint for the downloader's resume logic; a clip whose
-  // size was never probed arrives as 0 or undefined, and neither is a claim about the file.
   const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
 
   try {
     const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip);
     if (!target) throw new Error("Couldn't find a video link for this clip.");
 
-    // Only the *transfer* is retried. Putting the rename inside this `try` would read a filesystem
-    // failure — a name too long, a folder removed mid-batch — as a dead CDN url, and spend a fresh
-    // clip page and a whole second download to fail the same rename again.
     let bytes;
     try {
       bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, onProgress);
     } catch (/** @type {any} */ error) {
       if (signal?.aborted) throw error;
-      // The retry wants a *different* url, which is why `recoverUrl` bypasses the cache: handing
-      // back the one that just failed would re-run the same request and get the same answer.
       log?.info("clip retrying with a fresh url", { ...context, index, file: fileName, error: error.message });
-      // `target` may itself have been recovered from an empty or off-host `clip.url`; comparing
-      // against `clip.url` would miss that and retry the very same request.
       const freshUrl = await recoverUrl(clip, target);
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
@@ -292,7 +242,6 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
 async function finishFile(tmpPath, finalPath, dateValue) {
   await fs.promises.rename(tmpPath, finalPath);
   const date = toValidDate(dateValue);
-  // A clip with no usable date keeps the write time; that's a worse timestamp, not a failed save.
   if (date) await fs.promises.utimes(finalPath, date, date).catch(() => {});
 }
 
@@ -315,8 +264,6 @@ async function recoverUrl(clip, triedUrl = clip.url) {
   if (!clipId) return null;
   let freshUrl;
   try {
-    // useCache: false — the url we just failed on is still inside its signature window, so a
-    // cached answer would be that same dead url handed straight back.
     freshUrl = await realVideoUrl(clipId, { useCache: false });
   } catch {
     return null;

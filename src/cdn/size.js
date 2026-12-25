@@ -1,33 +1,7 @@
 // @ts-check
-// Asking the CDN how big a clip's file is.
-//
-// Medal's API doesn't report file sizes anywhere, so the only way to learn one is to ask the
-// CDN. A 1-byte range request is the cheapest way to get a `content-range` header back without
-// pulling the video down.
-//
-// The request itself is `fetchVideo`, the one the download path uses, so a probe can't be bounced
-// off-host by a redirect: a size learned from a host we'd refuse to download a clip from is worse
-// than no size at all.
-//
-// Probes deliberately skip the CDN socket pool: a one-byte request holds its socket for
-// milliseconds, and the fetch job runs them many-wide on purpose (see ../jobs/add-jobs.js).
-//
-// Two answers, and the difference between them is the reason they aren't both `0`:
-//
-//   a number — the CDN stated a size (0 meaning "it answered and says there's nothing here").
-//   null     — nobody stated one: a network failure, or a status that isn't a file at all.
-//
-// A size pass writes its answer into the stored grid and marks the clip settled, which is what stops
-// the next pass asking again. A 403 or 404 from an expired signed link is not "this clip is 0 bytes"
-// — its body is a few hundred bytes of error page, and a size read off that would leave the
-// queue's total permanently short with nothing left to retry it. So a probe that never got a
-// file answers `null`, and the caller leaves the clip owed.
 
 import { fetchVideo } from "./client.js";
 
-// The CDN occasionally kills a concurrent HTTP/2 probe stream ("NGHTTP2_INTERNAL_ERROR"), and a
-// swallowed failure would silently count that clip as 0 bytes and leave the queue total short.
-// Probes are one byte, so retrying is nearly free.
 const PROBE_ATTEMPTS = 3;
 
 /**
@@ -68,11 +42,7 @@ export async function probeSize(videoUrl, signal) {
   for (let attempt = 1; ; attempt++) {
     const { size, retryable } = await probeOnce(videoUrl, signal);
     if (size !== null) return size;
-    // A cancelled caller shouldn't sit through the backoff, and shouldn't pay for a probe it has
-    // stopped wanting: `fetchVideo` refuses an already-aborted signal, so without this check the
-    // loop would spin through its remaining attempts and their sleeps for nothing.
     if (!retryable || signal?.aborted || attempt >= PROBE_ATTEMPTS) return null;
-    // Back off a little; the CDN resets are usually a brief reaction to concurrent load.
     await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
   }
 }
@@ -111,33 +81,21 @@ async function probeOnce(videoUrl, signal) {
   try {
     upstream = await fetchVideo(videoUrl, "bytes=0-0", signal);
   } catch {
-    // Includes a redirect off the CDN host, which is a refusal to answer rather than an answer.
-    // Worth another try: the stream resets this catches are transient.
     return { size: null, retryable: true };
   }
 
-  // Never read the body, but do release the socket so the pool can be reused. A cleanup that fails
-  // is not worth reporting in place of the answer already in hand.
   try {
     await upstream.body?.cancel();
   } catch {
-    /* the socket goes back to the pool either way */
   }
 
   if (!SIZE_BEARING.has(upstream.status)) return { size: null, retryable: !isPermanent(upstream.status) };
 
   if (upstream.status === 206) {
-    // "bytes 0-0/43637588" — the part after the slash is the whole file.
-    //
-    // A 206 that doesn't say is *not* retried: whether the CDN echoes `content-range` is a property
-    // of how it answers, so a second attempt buys the same headers and two more requests. It's still
-    // not a size — the clip is left owed rather than settled at 0, which is the thing that matters.
     const total = byteCount(/\/(\d+)\s*$/.exec(upstream.headers.get("content-range") || "")?.[1] ?? null);
     return total === null ? { size: null, retryable: false } : { size: total };
   }
 
-  // No range support: a plain content-length still tells us the size. Absent (a chunked body) means
-  // the CDN won't state one, and for the same reason that's not worth asking twice.
   const length = byteCount(upstream.headers.get("content-length"));
   return length === null ? { size: null, retryable: false } : { size: length };
 }

@@ -1,10 +1,4 @@
 // @ts-check
-// Everything the server and the browser both need to know about Medal's link shapes.
-//
-// Plain ESM with no runtime imports, so the same module is loaded by Node and by the page. Keeping
-// the parsing in one place matters because the two ends have to agree: the browser decides which
-// links are profiles, and the server re-parses the link it is handed to find the profile name. Any
-// drift between them shows up as a profile being fetched as a clip.
 
 const MEDAL_PAGE_HOST = "medal.tv";
 export const MEDAL_CDN_HOST = "cdn.medal.tv";

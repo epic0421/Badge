@@ -1,5 +1,4 @@
 // @ts-check
-// Small helpers shared by the POST endpoints and the router.
 
 import { isIP } from "node:net";
 
@@ -59,8 +58,6 @@ export function discardRequestBody(request, { maxDiscardedBytes = MAX_DISCARDED_
     if (discarded > maxDiscardedBytes) request.destroy();
   };
   request.on("data", onData);
-  // A client that hangs up mid-drain is the common case, and it's not an error: the 413 is already
-  // written. Drop the listener so a reused stream (a test's fake request) can't double-count.
   request.once("close", () => request.removeListener("data", onData));
   request.resume();
 }
@@ -84,11 +81,6 @@ export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES
     let received = 0;
     let settled = false;
 
-    // Plain listeners rather than `for await`. An async iterator that is abandoned without `return()`
-    // keeps the stream's read state to itself, and a stream in that state delivers nothing to
-    // `resume()` or a later `data` listener — so the `discardRequestBody` below would read zero bytes,
-    // the unread remainder would keep the socket paused, and the client's *next* request on that
-    // keep-alive connection would never be parsed at all.
     /** @param {Buffer} value */
     const onData = (value) => {
       received += value.length;
@@ -96,8 +88,6 @@ export async function readRequestBody(request, maxBytes = DEFAULT_MAX_BODY_BYTES
         if (settled) return;
         settled = true;
         request.removeListener("data", onData);
-        // Only this one is ours to clean up. Any other failure means the stream died by itself, and
-        // there's nothing left to drain.
         discardRequestBody(request);
         reject(new BodyTooLargeError());
         return;
@@ -134,7 +124,7 @@ export async function readJsonBody(
     text = await readRequestBody(request, maxBytes);
   } catch (error) {
     if (error instanceof BodyTooLargeError) throw error;
-    return null; // a body that never arrived, or died part way through
+    return null;
   }
 
   try {
@@ -172,18 +162,12 @@ export function sendError(
   response.end(message);
 }
 
-// Job ids are hex from crypto.randomBytes; anything else is a typo or a probe, not a job. Both job
-// routes mint them the same way, so they test them the same way.
 export const JOB_ID = /^[0-9a-f]{24}$/;
 
-// What "is anything running?" answers when nothing is. A `200` carrying `idle`, not a `404`: a page
-// asks on a timer, and a 404 on every tick is a console error in every open tab.
 export function idleSnapshot() {
   return { idle: true, running: false };
 }
 
-// The one refusal that isn't the caller's fault and isn't permanent either, so the two job routes
-// word it identically.
 export const STOPPING_MESSAGE = "This server is stopping. Try again once it has restarted.";
 
 /**
@@ -275,15 +259,13 @@ export function hostWithoutPort(header) {
 
 /**
  * True when `host` is a literal IP address rather than a DNS name. Used to decide whether a
- * request reached us by address (a bare `http://127.0.0.1:21475/`) or through a name that can
+ * request reached us by address (a bare `http:
  * be checked against the allow-list.
  *
  * @param {string} host
  */
 export function isIpLiteral(host) {
   if (!host) return false;
-  // A bracketed IPv6 keeps its port inside the brackets, so peel the two apart separately —
-  // stripping a trailing ":digits" first would eat the last group of "::1".
   const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(host);
   if (bracketed) return isIP(bracketed[1]) === 6;
   return isIP(host) !== 0 || isIP(host.replace(/:\d+$/, "")) !== 0;

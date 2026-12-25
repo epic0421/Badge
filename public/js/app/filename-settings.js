@@ -1,25 +1,6 @@
 // @ts-check
-// The filename template, as the server holds it.
-//
-// The server holds one settings object (see ../../../src/settings/filename-settings.js), and this is
-// the page's half of it: read it at boot, send changes on a debounce, and — the part a
-// `localStorage` version never had to get right — put the panel back when the server says no. A save
-// runs on the server's clock and can finish with every tab closed, so the thing that decides what the
-// files are called has to be somewhere that's still there.
-//
-// That last part is the whole design. A panel that showed a name the server refused to store is worse
-// than a panel that visibly failed: the user would press Download and get files named by settings they
-// can see are not the ones on screen. So `known` is the last thing the server agreed to, every write
-// sends a whole object (never a patch), and a failure re-adopts `known` rather than leaving the tiles
-// where the user left them.
-//
-// Two tabs writing at once is last-write-wins, exactly as with the links box's draft: the server holds
-// one object, has no version number, and has no way to tell one tab from another. That's the right
-// answer here rather than a compromise — a template is one small thing a person sets and forgets, and
-// merging two of them would mean guessing which of two orders the user meant.
 
 import { requestJson } from "../lib/http.js";
-// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { DEFAULT_SETTINGS, normalizeSettings } from "../../../shared/filename.js";
 
 /**
@@ -95,8 +76,6 @@ export function createFilenameSettingsSync({
     if (answer.status >= 400) return false;
 
     const settings = normalizeSettings(answer.value);
-    // A reply that isn't settings is a server we don't understand. Say so rather than quietly
-    // rendering defaults over whatever the user had.
     if (!settings) {
       setStatus("The server didn't send back usable filename settings.");
       return false;
@@ -150,11 +129,9 @@ export function createFilenameSettingsSync({
    * shows what the server has, because that's what the next file will be named by.
    *
    * @param {Settings} settings
-   * @param {number} generation
+   * @param {number} [generation]
    */
   async function send(settings, generation = ++writeGeneration) {
-    // Checked here as well as there so a template the server would refuse never costs a round trip —
-    // and so the sentence appears without the panel first looking like it took the change.
     const checked = normalizeSettings(settings);
     if (!checked) {
       restore("Those filename settings aren't valid.");
@@ -166,14 +143,9 @@ export function createFilenameSettingsSync({
       headers: { "content-type": "application/json" },
       body: JSON.stringify(checked),
     });
-    // A newer edit may already have been made while this request was on the wire. Its response is
-    // stale even if it arrived last, and must not put the panel back or announce a success.
     if (generation !== writeGeneration) return false;
 
     if (!answer) {
-      // Unreachable, not refused — and the difference is what the user does next. The panel goes back
-      // to the last settings the server has, because those are the ones a download would use, and the
-      // sentence says which of the two happened.
       restore("Couldn't reach the server — your file names are still the ones it has.");
       return false;
     }
@@ -236,7 +208,6 @@ export function createFilenameSettingsSync({
    */
   async function migrate({ read, remove }) {
     let saved = read();
-    // `localStorage` holds a string; anything else the caller hands over is already an object.
     if (typeof saved === "string") {
       try {
         saved = JSON.parse(saved);
@@ -246,20 +217,15 @@ export function createFilenameSettingsSync({
     }
     const old = normalizeSettings(saved);
     if (!old) {
-      // Nothing worth carrying, or nothing readable: the key is done with either way.
       remove();
       return false;
     }
-    // The server already has a template — from this browser or another one. It wins, and the old copy
-    // goes: keeping it would mean this question comes back on every load forever.
     if (hasStoredSettings()) {
       remove();
       return false;
     }
 
     const sent = await send(old);
-    // Only delete the key once the server has it. A failed upload leaves the copy where it is, so the
-    // next load gets another chance rather than silently settling for the defaults.
     if (sent) remove();
     return sent;
   }

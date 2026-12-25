@@ -1,43 +1,5 @@
 // @ts-check
-// The queue, as the server holds it.
-//
-// The page asks the server for its clip lists (see ../../../src/queue/store.js), which means a
-// reload, a duplicated tab, and a tab opened hours later all draw the same queue and the same done
-// list without anything being copied between them — and the page stops being the place a clip list
-// can be lost.
-//
-// There is one queue per server instance: the app has no login and binds to loopback by default, so
-// whoever can reach the port is the same person.
-//
-// The page never sends the queue. It sends *operations* on it — add these clips, remove those, tick
-// these, record these sizes, put this saved clip back — and each one answers with what the server now
-// holds. That's what lets any tab write at any moment without a lock or a version number: an
-// operation can only change the fields it names, so a tab whose view is a minute out of date can't
-// undo a link a job paid for. A whole-queue write would need the server to guess whether a card it
-// didn't receive means "removed" or "hasn't heard yet".
-//
-// Two of the facts about a clip are *not* the page's to write: `savedAs`/`savedAt` (which file a save
-// wrote, and when) and `failed`/`failedMessage` (whether the last batch could write it). The save
-// records both itself, as each file lands or fails, because a batch runs on the server's clock and can
-// finish with every tab closed. So `cardForClip` below doesn't send them, and a page that has them
-// only ever got them from the server.
-//
-// Membership changes (an add, a remove, a tick) go straight away: they're small and they're what the
-// user just did. Sizes are the one thing batched, because a big profile's sizes land a hundred at a
-// time and each report is a write.
-//
-// Every function here is best-effort. A queue is a convenience: if the server is unreachable, the
-// page still shows whatever it's holding and the user can still start a save. So nothing throws — a
-// failed read means "nothing stored", and a failed write comes back as `{ ok: false, reason }` so the
-// caller can decide whether to say anything.
-//
-// `createQueueSync` at the bottom is the machinery that decides *when* those writes happen: the
-// debounced size report, the retry-and-report behaviour when a write is refused, and the guard that
-// stops the page writing back the grid it has just painted from the server. It takes its collaborators
-// (the tab bridge, the status line, whether a save owns the grid) as arguments so it can be driven
-// from a test without a page.
 
-// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipFromCard } from "./download.js";
 import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
@@ -105,14 +67,10 @@ export function cardForClip(clip) {
     selected: clip.selected !== false,
     probed: clip.sizeProbed === true,
     linkFailed: clip.linkFailed === true,
-    // When Medal refused, so a reload knows whether the refusal is still inside the wait (see
-    // ../../../shared/link-retry.js). Absent on a clip that was never refused.
     ...(clip.linkFailed && clip.linkFailedAt ? { linkFailedAt: clip.linkFailedAt } : {}),
   };
 }
 
-// The keepalive budget lives with the fetch helper (../lib/http.js) now that the links-box draft
-// flushes on the same rule the grid's writes do. Re-exported for the tests that read it from here.
 export { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 
 /**
@@ -135,8 +93,6 @@ export { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
  */
 async function sendOp(payload, { signal, keepalive = false } = {}) {
   const body = JSON.stringify(payload);
-  // `"auto"` means "keepalive if it can possibly work" — asking unconditionally would turn a write
-  // that had a chance into one that had none.
   const useKeepalive = keepalive === "auto" ? utf8Bytes(body) <= KEEPALIVE_BODY_BUDGET_BYTES : keepalive;
   let response;
   try {
@@ -194,9 +150,6 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
  * @returns {{ clips: Clip[], done: Clip[] }}
  */
 export function mergeStoredLists(queue, done, cards) {
-  // The page's objects, bucketed by clip key and by which list they're in, so a queue card prefers a
-  // queued object and a record card prefers a record object — and a clip that's in both lists keeps
-  // both of its objects rather than one being pulled sideways into the other list.
   /** @type {Map<string, Clip[]>} */
   const queued = new Map();
   /** @type {Map<string, Clip[]>} */
@@ -215,8 +168,6 @@ export function mergeStoredLists(queue, done, cards) {
     if (clip.doneId) byDoneId.set(clip.doneId, clip);
   }
 
-  // Hands out the first not-yet-claimed object in a bucket, marking it claimed so no second card can
-  // take it.
   const claimed = new Set();
   const take = (/** @type {Map<string, Clip[]>} */ map, /** @type {string} */ key) => {
     const list = map.get(key);
@@ -230,8 +181,6 @@ export function mergeStoredLists(queue, done, cards) {
     return null;
   };
 
-  // Copies the server's card onto a page object. `doneId` follows the card: a queue tile carries none,
-  // a record row carries its own.
   const adopt = (/** @type {Clip} */ clip, /** @type {Clip} */ fresh, /** @type {string} */ doneId) => {
     if (fresh.url || !clip.url) clip.url = fresh.url;
     clip.title = fresh.title;
@@ -256,8 +205,6 @@ export function mergeStoredLists(queue, done, cards) {
   const clips = (Array.isArray(cards?.clips) ? cards.clips : []).map((card) => {
     const fresh = clipFromCard(card);
     const key = clipKey(fresh.link);
-    // A queue tile prefers a queued object, then falls back to a record object — which is the move
-    // case: a "Download again" the server has already made, whose card the page still holds in `done`.
     const clip = (key && (take(queued, key) ?? take(recorded, key))) || null;
     return clip ? adopt(clip, fresh, "") : fresh;
   });
@@ -265,9 +212,6 @@ export function mergeStoredLists(queue, done, cards) {
   const mergedDone = (Array.isArray(cards?.done) ? cards.done : []).map((card) => {
     const fresh = clipFromCard(card);
     const key = clipKey(fresh.link);
-    // A record row prefers its own object by `doneId` — the only handle that survives a clip holding
-    // several rows — then any unclaimed record object for the clip, then a queued one (the save that
-    // just moved a clip out of the queue).
     const byId = card.doneId ? byDoneId.get(card.doneId) : null;
     const clip = (byId && !claimed.has(byId) && (claimed.add(byId), byId)) || take(recorded, key) || take(queued, key) || null;
     return clip ? adopt(clip, fresh, fresh.doneId ?? "") : fresh;
@@ -346,14 +290,10 @@ export function mergeSavedLists(queue, done, cards) {
       merged.push(clipFromCard(card));
       continue;
     }
-    // Only a clip this page was *queueing* leaves the queue; one it already held in the record stays
-    // there and simply gains the save's marks.
     if (inQueue.has(clip)) movedFromQueue.add(clip);
     clip.savedAs = card.savedAs ?? "";
     clip.savedAt = card.savedAt ?? "";
     clip.doneId = card.doneId ?? "";
-    // `markSaved` clears the failure server-side, so a clip that has since been written must not
-    // still be wearing the badge of a batch that couldn't write it.
     clip.failed = false;
     clip.failedAt = "";
     clip.failedMessage = "";
@@ -402,10 +342,7 @@ export async function clearStoredQueue({ signal } = {}) {
   }
 }
 
-// ---- When the writes happen ----
 
-// A write the server hasn't accepted is tried again a few times, then given up on and reported. A
-// server that's refusing the body will keep refusing it, and hammering it doesn't help anybody.
 const WRITE_MAX_ATTEMPTS = 3;
 const WRITE_RETRY_MS = 400;
 /** One update record for a clip. Keyed by link, which is what identifies a clip everywhere else. */
@@ -483,8 +420,6 @@ export function createQueueSync({
    * retaining it costs nothing: nothing is retried until the next write or a page going away.
    */
   function drain() {
-    // A drain already running owns the queue; a second caller waits for that one rather than
-    // starting a competing pass over the same operations.
     draining ??= runDrain().finally(() => {
       draining = null;
     });
@@ -498,8 +433,6 @@ export function createQueueSync({
       const answer = await sendOp(op);
       if (!answer.ok) {
         sending = false;
-        // Try again a bounded number of times, then say so and stop — the page keeps showing what the
-        // user did, and the status line is what tells them the server doesn't have it yet.
         if (++attempts < WRITE_MAX_ATTEMPTS) armOwed(WRITE_RETRY_MS);
         else {
           attempts = 0;
@@ -507,16 +440,9 @@ export function createQueueSync({
         }
         return;
       }
-      // By identity, not position. `stopPending()` (a "Clear queue" mid-send) reassigns `owed` while
-      // this `await` is on the wire, and anything the user does afterwards lands in the *new* array —
-      // so a positional shift here would drop an operation that was never sent and `announce()` as
-      // though it had been, losing a tick or a clip with nothing to show for it.
       if (owed[0] === op) owed.shift();
       attempts = 0;
       announce();
-      // The server kept only the first MAX_CARDS clips and refused the rest. Say so — a queue
-      // that quietly stops growing looks like the app is dropping clips at random. It goes in the cap
-      // notice rather than the status line so it survives whatever the page says next.
       if (op.op === "add" && answer.dropped) setCapNotice(answer.dropped);
     }
     sending = false;
@@ -552,10 +478,7 @@ export function createQueueSync({
   function send(op) {
     if (isLocked()) return;
     owed.push(op);
-    // In backoff after a refusal: a fresh operation joins the queue but doesn't cut the wait short,
-    // or every click the user makes during an outage would be an immediate retry.
     if (attempts > 0) return armOwed(WRITE_RETRY_MS);
-    // `drain` sets `sending` before its first await, so this is race-free without a lock.
     if (!sending) void drain();
   }
 
@@ -631,8 +554,6 @@ export function createQueueSync({
   const downloadAgain = (clip) => {
     const link = clip?.link ?? "";
     if (!clip || !link) return;
-    // `at: "start"` so the clip lands with the other newest clips, where a clip the user just asked for
-    // belongs — the same place a fresh fetch lands.
     send({ op: "add", at: "start", clips: [cardForClip(clip)] });
   };
 
@@ -685,10 +606,6 @@ export function createQueueSync({
       clearTimeout(owedTimer);
       owedTimer = null;
     }
-    // Everything owed goes out again, including the operation a drain may have on the wire right
-    // now: that one was sent without `keepalive`, so the browser is free to drop it mid-unload, and
-    // every operation here is idempotent — an add dedupes, a remove of a gone clip is a no-op, and a
-    // tick written twice is the same grid.
     const leaving = [...owed];
     owed = [];
     for (const op of leaving) await sendOp(op, { keepalive: "auto" });

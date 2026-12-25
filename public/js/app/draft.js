@@ -1,23 +1,4 @@
 // @ts-check
-// The links box's text, as the server holds it.
-//
-// The box is the one thing on the page that holds text nothing on the server can re-derive: the queue
-// comes back from the queue, but the paste that produced it does not. So the server holds it (see
-// ../../../src/routes/draft.js), the same way it holds the queue — one string, in memory, shared by
-// every tab that reaches this instance. A page reload or a new tab finds it; a server restart does not.
-//
-// It used to live in `localStorage`, and moving it costs a round trip per pause in typing. That's the
-// trade, and it buys the two things web storage couldn't: a second *browser* pointed at the same
-// server sees the same text, and the text is where the server can tell a user what it holds. It also
-// removes the case `localStorage` got wrong — a draft that outlived the server it was meant for.
-//
-// Writes are debounced, so a paste costs one request rather than one per line. The last edit before a
-// reload is the one a debounce loses, so `pagehide` sends it again with `keepalive`.
-//
-// Two tabs typing at once is last-write-wins: the server holds one string, has no version number, and
-// has no way to tell one tab from another. That's deliberate — merging two half-typed pastes is how a
-// draft ends up containing both of them interleaved — but it means the page has to decline to overwrite
-// a box the user is actually in, which is what `applyDraft` below is for.
 
 import { KEEPALIVE_BODY_BUDGET_BYTES, requestJson } from "../lib/http.js";
 
@@ -125,8 +106,6 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
   /** Reads the server's draft and paints it, unless the user is editing. */
   async function adopt() {
     const answer = await requestJson(fetchImpl, "/draft");
-    // No answer at all is not "the draft is empty" — it's a server we can't see, and emptying the box
-    // because of that would throw away text the user has and the server may still have.
     if (!answer || answer.notFound || typeof answer.value?.text !== "string") return null;
     return applyDraft(answer.value.text) ? answer.value.text : box?.value ?? answer.value.text;
   }
@@ -138,7 +117,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * text over the cap is refused here rather than uploaded to be refused there — the byte count is the
    * same number the server would quote, and the sentence is the same one.
    */
-  /** @param {string} text @param {number} generation @returns {Promise<boolean>} */
+  /** @param {string} text @param {number} [generation] @returns {Promise<boolean>} */
   async function send(text, generation = ++writeGeneration) {
     const bytes = utf8Bytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
@@ -159,20 +138,14 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
     } finally {
       inFlight -= 1;
     }
-    // A newer edit may already have been made while this request was on the wire. Its response is
-    // stale even if it arrived last, and must not change `known` or announce a success.
     if (generation !== writeGeneration) return false;
 
     if (!answer) {
-      // Unreachable, not refused. The box still holds what the user typed, and the next write — or the
-      // next tab to look — has a chance of landing it, so nothing is said beyond the fact.
       setStatus("Can't reach the server — your links box won't come back after a reload.");
       return false;
     }
     if (answer.notFound) return false;
     if (answer.status >= 400) {
-      // The server's own sentence, which names the byte count and the limit. It's the same shape as
-      // the one above, so a user can't tell which end said it — and they don't need to.
       setStatus(answer.message || "The server wouldn't remember that much text.");
       return false;
     }
@@ -194,8 +167,6 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      // `box` is optional in the deps, like every other read here; a sync built without one has no
-      // text to send.
       if (!box || box.value === known) return;
       void send(box.value, generation);
     }, DEBOUNCE_MS);

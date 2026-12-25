@@ -1,40 +1,4 @@
 // @ts-check
-// The queue store: the download queue, held on the server, one per instance.
-//
-// Holding the queue here rather than in the page makes the page a renderer of server state:
-// `GET /queue` answers "what's on screen", and a tab that opens, reloads, or was never there at
-// all gets the same answer. That matters because a save carries its own clip list — the server needs
-// to know it anyway, so it might as well be the place a clip list can't be lost.
-//
-// There is exactly one queue. Keying it per browser would buy one thing — Chrome and Firefox on the
-// same machine wouldn't share a list — at the cost of an identity cookie, a per-client cap, an idle
-// sweep, and a set of tests whose only job is to prove one browser can't see another's grid. The app
-// has no login and binds to loopback by default, so "whoever can reach the port" is already the
-// reach; a second browser on the same machine is the same person.
-//
-// The queue is a *queue*, which is what decides its two lists. Clips sit in it waiting to be
-// downloaded; a clip that saves leaves it and lands in `done`, the record of what this server has
-// already written. Failed clips stay in the queue, because "retry" is pressing Download again and a
-// second list of the same clips would be a thing to keep in step rather than a feature.
-//
-// Nothing here is written to disk. A queue is a few minutes of work the user is about to do, and a
-// restart that lost it costs a re-fetch — which is cheap, because a profile read is one request and
-// the clips themselves are on Medal's servers. Persisting it meant a file, an atomic write, a
-// corrupt-file rescue, a flush at shutdown and rules about half-saved grids, all to save a click. So:
-// a restart empties the queue, the done list and the links-box draft with it; files on disk are
-// untouched.
-//
-// What's stored is deliberately the *display* state (title, thumbnail, size, whether it's ticked)
-// and not the *work* state. Sizes and links are expensive to obtain, so they're worth keeping; a
-// running scrape or save is a job with its own store and its own rules, and this module knows
-// nothing about either.
-//
-// The queue is changed by *operations* — add these clips, remove those, tick these, record these
-// sizes — and never by a page handing over a whole queue. That's what lets any tab write at any time:
-// an operation only ever touches the fields it's named for, so a tab whose view is a minute out of
-// date can't undo a link a job paid for by writing its own blank card over the stored one. A
-// whole-queue write would have to be merged to be safe, and a merge has to guess whether a card it
-// didn't receive means "removed" or "hasn't heard yet".
 
 import { randomUUID } from "node:crypto";
 
@@ -45,8 +9,6 @@ import { sanitizeCard } from "./cards.js";
 
 /** @typedef {import("./cards.js").Card} Card */
 
-// The cap lives in shared/ so the page that explains a dropped tail can quote the same number the
-// server enforces. Re-exported here for importers that already read it off the store.
 export { MAX_CARDS };
 
 /**
@@ -164,7 +126,6 @@ export function createQueueStore() {
    */
   function addClips(incoming, { at = "end", after = "" } = {}) {
     const known = byClipKey(queue);
-    // The record's newest card per clip, for seeding a re-asked clip's fresh card.
     /** @type {Map<string, Card>} */
     const recorded = new Map();
     for (const card of done) {
@@ -177,12 +138,9 @@ export function createQueueStore() {
       const clean = sanitizeCard(raw);
       if (!clean) continue;
       const key = clipKey(clean.link);
-      // A card with nothing to identify it can't be matched against anything, so it can only be new.
       if (key && known.has(key)) continue;
       const saved = key ? recorded.get(key) : null;
       if (saved) {
-        // Only the two things that cost money to rediscover, and the refusal that goes with them. Not
-        // `savedAs`/`savedAt`/`doneId` — those belong to the row, and a queue card isn't a row.
         if (!clean.url && saved.url) clean.url = saved.url;
         if (!clean.size && saved.size) clean.size = saved.size;
         clean.probed = clean.probed || saved.probed;
@@ -196,10 +154,6 @@ export function createQueueStore() {
     }
     if (!fresh.length) return { cards: queue, added: 0, dropped: 0, inserted: [] };
 
-    // The cap counts both lists. A queue capped on its own would let a session that saved 5 000 clips
-    // accept 5 000 more, and the page's notice ("the newest N weren't saved") would be describing a
-    // total the server never agreed to hold. A re-asked clip is a *new* card beside the record's row,
-    // so it needs a slot of its own.
     let slots = Math.max(0, MAX_CARDS - queue.length - done.length);
     /** @type {Card[]} */
     const kept = [];
@@ -212,8 +166,6 @@ export function createQueueStore() {
     const dropped = fresh.length - kept.length;
     if (!kept.length) return { cards: queue, added: 0, dropped, inserted: [] };
 
-    // The same rule the page applies to its own copy of the queue, so a paste that arrives in runs
-    // lands in the same order in both places. See shared/grid-insert.js.
     queue = insertAt(queue, (/** @type {Card} */ card) => clipKey(card.link), kept, { at, after: clipKey(after) });
     return { cards: queue, added: kept.length, dropped, inserted: kept };
   }
@@ -331,7 +283,6 @@ export function createQueueStore() {
   function stampSizes(updates) {
     const byKey = everyByClipKey([...queue, ...done]);
     let stamped = 0;
-    // `size` is declared as a number only so the guard below reads; the guard is what actually decides.
     for (const update of /** @type {{ link?: unknown, size?: number, probed?: unknown }[]} */ (Array.isArray(updates) ? updates : [])) {
       const cards = update?.link ? byKey.get(clipKey(update.link)) : null;
       if (!cards) continue;
@@ -339,9 +290,6 @@ export function createQueueStore() {
       const size = Number.isFinite(claimed) && claimed > 0 ? Math.floor(claimed) : 0;
       const probed = update.probed === true;
       if (!probed && !size) continue;
-      // Every row that names this clip, not the first: the queue tile and the "Done this session" row
-      // are the same clip, and stamping only the queue one leaves the record saying "still counting"
-      // for the rest of the session while the tile beside it shows a size.
       for (const card of cards) {
         if (card.size === size && card.probed === probed) continue;
         card.size = size;
@@ -379,17 +327,9 @@ export function createQueueStore() {
     if (index < 0) return null;
 
     const [card] = queue.splice(index, 1);
-    // The name the server actually wrote, and the moment it wrote it. `savedAs` can't be re-derived
-    // from the page's template — a batch de-dups collisions with `_2` suffixes that only the writer
-    // saw.
     card.savedAs = savedAs;
     card.savedAt = savedAt;
-    // A clip that just saved isn't also a clip that failed, and leaving the old mark beside the new
-    // badge would tell the user two things that can't both be true.
     clearFailure(card);
-    // Minted here rather than accepted from a page because the record is the server's, and a page that
-    // made up an id could collide two rows or delete one it never earned. The same clip can save again
-    // and land a second row, and each row has to be addressable on its own.
     card.doneId = randomUUID();
     done.push(card);
     return card;
@@ -490,8 +430,6 @@ export function createQueueStore() {
     let stamped = 0;
     for (const card of [...queue, ...done]) {
       if (clipIdFrom(card.link) !== id) continue;
-      // A card that has a url was never refused; a refusal arriving after one is a stale answer from
-      // a walk that started before the url landed.
       if (card.url) continue;
       card.linkFailed = true;
       card.linkFailedAt = when;
@@ -550,7 +488,7 @@ export function createQueueStore() {
     /** @type {{ link: string, url: string }[]} */
     const found = [];
     for (const card of [...queue, ...done]) {
-      if (!card.url || card.probed) continue;
+      if (!card.url || card.probed || card.size > 0) continue;
       if (wanted && !wanted.has(clipKey(card.link))) continue;
       found.push({ link: card.link, url: card.url });
     }
@@ -573,9 +511,6 @@ export function createQueueStore() {
     if (!wanted.size) return found;
     for (const card of [...queue, ...done]) {
       const id = clipIdFrom(card.link);
-      // Copies, not the cards themselves. `size`/`probed` travel too so a caller can tell "this card
-      // has a url and is measured" from one that has a url and never got measured — the difference
-      // between a clip that's finished and one a previous job ran out of time on.
       if (id && wanted.has(id)) {
         found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed });
       }
@@ -603,7 +538,7 @@ export function createQueueStore() {
     const sizes = [];
     for (const card of queue) {
       if (card.url) {
-        if (!card.probed) sizes.push({ link: card.link, url: card.url });
+        if (!card.probed && card.size === 0) sizes.push({ link: card.link, url: card.url });
         continue;
       }
       urls.push({ link: card.link, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt });
@@ -635,14 +570,14 @@ export function createQueueStore() {
    * The stored cards for `links`, one per link, in the order asked for, for the download job to write.
    *
    * The page names a batch by link alone (see ../routes/download.js); the url, the size and the
-   * fields a file's name is built from are all read back from the queue here. That's what lets the
+   * fields a file's name is built from are all read back from the queue and record here. That's what lets the
    * page send a few hundred bytes instead of a copy of the grid, and what lets a batch be started by
    * a tab that never held the clips.
    *
    * The answer is total: `cards.length + missing.length === links.length`, in the caller's order, with
    * nothing dropped in silence. That matters because the batch numbers its clips by position and the
    * page matches a row to its byte count by that number — so a card quietly dropped here would shift
-   * every clip after it onto the wrong row. A link that isn't text, and one the queue no longer holds,
+   * every clip after it onto the wrong row. A link that isn't text, and one neither list holds,
    * both come back in `missing` for the route to refuse.
    *
    * Two links that name the same clip (a bare `…/clips/abc` beside a `…/games/x/clips/abc`) both
@@ -660,7 +595,6 @@ export function createQueueStore() {
     const wantKeys = new Set(asked.map((link) => (typeof link === "string" ? clipKey(link) : "")).filter(Boolean));
     /** @type {Map<string, Card>} */
     const found = new Map();
-    // done first, then queue, so a clip's fresh queue card overwrites its record row for a clip in both.
     for (const card of [...done, ...queue]) {
       const key = clipKey(card.link);
       if (key && wantKeys.has(key)) found.set(key, card);

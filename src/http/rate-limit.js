@@ -1,22 +1,4 @@
 // @ts-check
-// A token bucket, so a page that loops can't take the server with it.
-//
-// Why this exists: Badge has no login and no per-user identity, so the only thing standing between a
-// runaway client and a server that can't answer is a ceiling on how fast anyone may ask. The realistic
-// failure isn't an attacker — it's the page's own poll loop. `resumeRunningJobs` re-attaches on load,
-// a tab that fails to notice its job ended polls forever, and a second tab doubles it. Multiply that by
-// a few dozen tabs and a loop that should have been invisible becomes the only thing the server does.
-//
-// A token bucket rather than a fixed window: a window lets a client spend its whole allowance in the
-// first second and then again the moment it rolls over, so the worst burst is twice the limit. A bucket
-// refills continuously, so the allowance is genuinely "N a minute, smoothed", and a page that polls
-// once a second never notices it's there. The bucket also permits a burst up to its capacity, which is
-// what lets a normal page load (roughly 40 requests at once) through untouched.
-//
-// In memory and per process, which is the right scope here: one container, one process, and the thing
-// being bounded is that process's own sockets. It is deliberately not shared or persisted — a restart
-// refills every bucket, and a limiter that survived restarts would let a page that was throttled
-// yesterday be throttled before it had done anything today.
 
 /**
  * @typedef {object} RateLimitDecision
@@ -50,9 +32,6 @@ export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.
   /** @type {Map<string, { tokens: number, at: number }>} */
   const buckets = new Map();
 
-  // Buckets are keyed by whoever asked, and a server that runs for months is handed an unbounded number
-  // of those. A bucket that has been full and idle for a whole capacity's worth of time is
-  // indistinguishable from one that has never been used, so it's dropped rather than remembered.
   const IDLE_MS = (capacity / refillPerSecond) * 1000;
   let lastSweep = now();
 
@@ -97,14 +76,10 @@ export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.
     sweep(at);
 
     const existing = buckets.get(key);
-    // A new client starts full, not empty: the first request of a page load is not evidence of anything.
     const bucket = existing ?? { tokens: capacity, at };
 
     const tokens = refill(bucket, at);
     if (tokens < cost) {
-      // Recorded even on a refusal, so the refill is measured from this moment rather than from the
-      // last time the client was allowed — otherwise a client that keeps asking would be credited for
-      // the whole time it spent hammering and get a burst the instant it was let back in.
       buckets.set(key, { tokens, at });
       const needed = cost - tokens;
       return { allowed: false, retryAfterMs: Math.ceil((needed / refillPerSecond) * 1000), remaining: Math.floor(tokens) };

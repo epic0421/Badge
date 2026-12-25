@@ -134,7 +134,7 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderChips(")), /downloadLabel/);
   // A fetch gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
-  assert.match(RENDER, /function setFetchButtonMode\(mode\) \{\n\s*\/\/[^\n]*\n\s*fetchActive = mode === "cancel";/);
+  assert.match(RENDER, /function setFetchButtonMode\(mode\) \{[\s\S]*fetchActive = mode === "cancel";/);
   // …and while it runs, Download leaves the bar rather than sitting there greyed. A disabled primary
   // button still reads as the bar's action and still can't be pressed, so a fetch left a dead button
   // beside a live "Cancel fetch". One rule drives it now (`syncDownloadVisibility`), keyed on the
@@ -333,7 +333,7 @@ test("the page numbers fold, and never fold the front of the run", () => {
 
 test("a narrower view resets to the first page", () => {
   // The page you were on may not exist any more once the list has shrunk.
-  assert.match(RENDER, /function onFilterChanged\(\) \{[\s\S]*page = 0; \/\/ a narrower list means the page you were on may not exist any more/);
+  assert.match(RENDER, /function onFilterChanged\(\) \{[\s\S]*page = 0;/);
   assert.match(RENDER, /button\.onclick = \(\) => \{\n\s*chip = key;\n\s*page = 0;/);
 });
 

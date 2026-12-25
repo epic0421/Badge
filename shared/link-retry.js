@@ -1,18 +1,5 @@
 // @ts-check
-// The rule for whether a clip whose link Medal refused is worth asking about again.
-//
-// A disguised clip's link costs a whole clip page (~285 KB) to obtain, so "Medal wouldn't give me
-// this one" is an expensive verdict — expensive enough that it's worth remembering rather than
-// rediscovering. But a refusal isn't always permanent: a clip can be re-encoded, a rate limit can
-// lift, Medal can have been briefly broken. So the verdict is stored with the time it was last paid
-// for, and this file decides when enough time has passed to be worth another clip page.
-//
-// It lives in shared/ because both ends ask the question. The walk asks it before spending a page on
-// a clip; the page asks it before handing the walk a list that would be filtered straight back out.
 
-// A refused clip is left alone for a day. Long enough that a reload, a second tab, and a whole
-// afternoon of browsing never re-pay for the same refusal, and short enough that a clip which was
-// only briefly broken is picked up by the next day's fetch without the user doing anything.
 export const LINK_RETRY_AFTER_MS = 24 * 60 * 60_000;
 
 /**

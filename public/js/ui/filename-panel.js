@@ -1,18 +1,4 @@
 // @ts-check
-// The drawer's file-name section: which parts a saved file's name is built from, in what order, and
-// what the date looks like.
-//
-// This section renders and edits the settings the *server* holds (see ../../../src/settings/
-// filename-settings.js and ../app/filename-settings.js). It holds no settings of its own: every row,
-// the dropdown and the preview are drawn from `settings.get()`, and every edit goes through
-// `settings.change()` — which is what makes a failed write able to put the section back.
-//
-// The name itself is built by shared/filename.js, the same module the batch uses, so the preview is
-// the name rather than an approximation of it.
-//
-// The parts are rows with a tick box and two move buttons rather than draggable tiles, because a tile
-// you drag is the one control a keyboard and a thumb are both bad at; and the whole thing lives in a
-// dialog that's closed until you ask for it, because a template is set once and forgotten.
 
 import {
   DATE_FORMATS,
@@ -26,15 +12,7 @@ import {
 } from "../../../shared/filename.js";
 import { localTimeZone } from "../../../shared/timezone.js";
 import { sampleClip } from "../../../shared/boot-state.js";
-// Relative, not the "@shared/" import-map specifier, for the same reason as ../app/filename-settings.js:
-// this module is loaded directly by `node --test`, which has no import map. Both spellings resolve to
-// /shared/<name>.js in the browser and to shared/<name>.js on disk.
 
-// `getElementById` answers `HTMLElement | null` and knows nothing about the markup, so each element is
-// cast to the tag index.html actually uses for that id — `select` needs `value`, `button` needs
-// `disabled`, and neither is on `HTMLElement`. The null is dropped as well, which is the assumption the
-// module already made: these five ids are in index.html, the only page that loads this file, and the
-// `node --test` that imports it mounts the ones its tests drive.
 const list = /** @type {HTMLDivElement} */ (document.getElementById("filename-list"));
 const preview = /** @type {HTMLParagraphElement} */ (document.getElementById("filename-preview"));
 const resetButton = /** @type {HTMLButtonElement} */ (document.getElementById("filename-reset"));
@@ -55,12 +33,8 @@ const savedNote = /** @type {HTMLSpanElement} */ (document.getElementById("drawe
 /** @type {FilenameSync | null} */
 let settings = null;
 
-// Locked while a bulk save runs.
 let locked = false;
 
-// The clip the preview is built from lives in shared/boot-state.js, so the server can paint the
-// "Files are named like …" sentence with the same name this drawer previews. Its date is the moment
-// the page was served, not the moment it's asked for — see `loadInstant` below.
 
 /**
  * The instant the page was served, as a `Date`, or `null` when the page doesn't say.
@@ -81,8 +55,6 @@ function loadInstantDate() {
     const meta = document.querySelector('meta[name="badge:load-instant"]');
     const content = meta?.getAttribute("content");
     const parsed = content ? new Date(content) : null;
-    // A page served without a boot state ships the meta empty; a malformed value should not poison
-    // the preview. Either way the caller falls back to the clock.
     loadInstant = parsed && !Number.isNaN(parsed.getTime()) ? parsed : null;
   }
   return loadInstant;
@@ -115,8 +87,6 @@ function arrow(direction) {
 function renderList() {
   if (!settings) return;
   const sync = settings;
-  // `order` is `readonly string[]` in the shared settings type, because the server stores JSON; the
-  // five values in it are the five keys of `PARTS`, and this is where that's pinned.
   const { order, enabled } = /** @type {{ order: readonly PartName[], enabled: readonly string[] }} */ (sync.get());
   const on = new Set(enabled);
 
@@ -137,17 +107,11 @@ function renderList() {
       checkbox.setAttribute("aria-label", `Include the ${PARTS[part].label.toLowerCase()} in the file name`);
       checkbox.onchange = () => {
         const next = withToggledPart(sync.get(), part);
-        // Null means "that was the last one on": a name with no parts in it isn't a name, so the box
-        // goes back where it was rather than showing a state the server would refuse to store.
         if (!next) {
           checkbox.checked = true;
           return;
         }
         sync.change(next);
-        // `change` repaints from the settings it just took, and the repaint throws every row away, so
-        // the box that was pressed is gone and focus has fallen back to the body. A mouse user doesn't
-        // notice; a keyboard user finds their next Space scrolling the page. Found by id rather than
-        // kept on the node, because the node no longer exists.
         document.getElementById(`filename-part-${part}`)?.focus();
       };
 
@@ -183,16 +147,9 @@ function moveButton(direction, part, disabled) {
     const to = direction === "up" ? index - 1 : index + 1;
     if (to < 0 || to >= order.length) return;
     settings.change(withMovedPart(settings.get(), part, order[to], direction === "up"));
-    // The repaint rebuilds the rows, so focus has to be found again by what the button *is* rather
-    // than left on the node that was just thrown away. A template-literal selector gets no element
-    // type out of `querySelector`, so the tag is named here.
     const again = /** @type {HTMLButtonElement | null} */ (
       list.querySelector(`.part-move[data-part="${part}"][data-direction="${direction}"]`)
     );
-    // A part moved to the top has its "up" arrow rebuilt disabled (and to the bottom, its "down"),
-    // and `focus()` on a disabled control is a no-op that leaves focus on `<body>` — from there the
-    // drawer's focus trap throws the next Tab out of the list entirely. The other arrow on the same
-    // row is always usable: a part sitting at one end can always move away from it.
     const target = again && !again.disabled
       ? again
       : /** @type {HTMLElement | null} */ (list.querySelector(`.part-move[data-part="${part}"]:not([disabled])`));
@@ -205,20 +162,14 @@ function renderFormat() {
   if (!settings) return;
   const { dateFormat, enabled } = settings.get();
   formatSelect.value = dateFormat;
-  // The date format only matters while the date part is in the name, so freeze the dropdown
-  // when the date is excluded — otherwise it looks live but changing it does nothing.
   formatSelect.disabled = locked || !enabled.includes("date");
 }
 
 function renderPreview() {
   if (!settings) return;
   const current = settings.get();
-  // The zone the server will name files in — ours, since the batch carries it in `x-badge-tz`. Same
-  // module and same zone as the writer, which is the whole reason the preview can be trusted.
   preview.textContent = `${buildFilename(previewClip(), current, localTimeZone())}.mp4`;
 
-  // Reset is dead weight when the section is already showing the defaults — and before the first read
-  // lands, because "is this mine or the server's?" isn't a question this tab can answer yet.
   const isDefault =
     settings.isLoaded() &&
     current.order.join() === DEFAULT_ORDER.join() &&
@@ -233,8 +184,6 @@ function commit() {
   renderPreview();
 }
 
-// Fill the date-format dropdown once from the available formats, so the options are the module's
-// rather than a second copy of them in the markup.
 formatSelect.replaceChildren(
   ...Object.entries(DATE_FORMATS).map(([key, format]) => {
     const option = document.createElement("option");
@@ -251,7 +200,6 @@ formatSelect.onchange = () => {
 };
 resetButton.onclick = () => {
   if (!settings) return;
-  // Immediate rather than debounced — see `set` in ../app/filename-settings.js.
   void settings.set({ ...DEFAULT_SETTINGS, order: [...DEFAULT_ORDER], enabled: [...DEFAULT_ORDER] });
 };
 
@@ -304,7 +252,6 @@ export function setFilenameLock(value) {
   if (locked === value) return;
   locked = value;
   list?.classList.toggle("locked", locked);
-  // Before the sync arrives there's nothing to draw, and the markup is already the defaults.
   if (!settings) return;
   renderList();
   renderFormat();

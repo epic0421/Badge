@@ -1,25 +1,4 @@
 // @ts-check
-// The shutdown mechanics every long-running job shares.
-//
-// A job runs on the server's clock rather than on the request that started it, so nothing about an
-// HTTP connection ending says it's finished. When the process is asked to stop, each job type has to
-// do the same three things in the same order: refuse anything new, tell what's running to stop, and
-// wait for it to have actually stopped. Getting the last one wrong is what let `docker stop` kill a
-// save between a clip's last byte and its rename, leaving a hidden `.part` file and a clip nobody
-// was told about.
-//
-// That sequence is identical across the job types; only *how* a job is cancelled differs, and that
-// stays with the job — a batch aborts a controller, a fetch flips a flag its pumps notice between
-// items. What lives here is the bookkeeping around it, so a new job type gets the shutdown rules
-// right by construction rather than by copying them.
-//
-// Two rules:
-//
-//   - The gate is one-way. A second SIGTERM must not restart a wait that's already been paid for,
-//     and a job started after the signal would be cancelled before it could report anything, so it
-//     is refused instead — the caller gets a refusal it can explain rather than work that dies.
-//   - Cancelling is not enough. The job's own promise has to be awaited, because that's what lets
-//     its cleanup run. `settled` is the handle each job keeps on it.
 
 /** @typedef {import("./job-store.js").Job} Job */
 
@@ -60,8 +39,6 @@ export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
 
     log.info(`stopping ${noun} for shutdown`, { jobs: running.length });
     for (const job of running) cancel(job);
-    // Each job's runner swallows its own errors; the catch only keeps a future change that lets one
-    // throw from stranding the shutdown in an unhandled rejection.
     await Promise.all(running.map((job) => job.settled?.catch(() => {})));
   }
 

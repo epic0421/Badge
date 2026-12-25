@@ -1,14 +1,4 @@
 // @ts-check
-// One way to ask "what does this instant look like on that zone's wall clock?", used by both ends.
-//
-// A zone is named, never measured. A UTC *offset* is a fact about one moment, not about a place:
-// America/Los_Angeles is −8 in January and −7 in July, so a clip recorded in July and named in
-// December comes out an hour out. An IANA name is the only thing that carries the whole rule,
-// including the daylight-saving switch, so it's what travels between the page and the server and what
-// `Intl` is asked to apply.
-//
-// Plain ESM with no runtime imports, like the rest of this folder, so Node and the page load the
-// same module (see docs/development.md).
 
 /** The zone every fallback lands on. */
 export const UTC = "UTC";
@@ -93,8 +83,6 @@ export function zonedParts(date, timeZone) {
   const found = {};
   for (const part of parts) if (part.type !== "literal") found[part.type] = part.value;
 
-  // A year is padded to four rather than trusted: `numeric` gives "2026" today, but a date far
-  // enough in the past or future would come back shorter and mis-align every format that reads it.
   return {
     year: (found.year ?? "").padStart(4, "0"),
     month: (found.month ?? "").padStart(2, "0"),

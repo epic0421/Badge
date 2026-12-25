@@ -1,16 +1,4 @@
 // @ts-check
-// The two folders the app needs before it can do anything, checked once at startup.
-//
-// Both are bind mounts under Docker, and a bind mount that hasn't been made yet is made *by Docker, as
-// root*, while the app runs as uid 1000 — so the container comes up healthy, the page loads, and the
-// first save fails with EACCES several minutes later. That gap is the whole reason this file exists:
-// the failure is real either way, and saying so in one line at startup is a lot quicker to read than
-// a failed clip in the queue's failure column.
-//
-// It warns rather than exits. A server that can't write its clips can still show its page, still let
-// you fix the mount, and still answer a healthcheck; a process that refuses to start turns a fixable
-// misconfiguration into a container that restart-loops. The warning is written so it reads the same
-// whoever wrote the `.env` — no stack, no errno, just the folder and what to do about it.
 
 import fs from "node:fs";
 import { DATA_DIR, OUTPUT_DIR } from "./config.js";

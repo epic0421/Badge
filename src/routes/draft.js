@@ -1,25 +1,4 @@
 // @ts-check
-// GET /draft          -> the links box's text
-// PUT /draft {text}   -> replace it
-//
-// The links box is the one thing on the page that holds text nothing on the server can re-derive: the
-// clips come back from the server, but the paste that produced them does not. So the server holds it,
-// the same way it holds the queue — one string, in memory, shared by every tab that reaches this
-// instance.
-//
-// In memory, deliberately. A draft is a few lines someone means to paste in a minute, and the cost of
-// losing it is retyping them; the cost of persisting it is a second file in the user's data folder and
-// the write-and-rescue machinery that goes with it. A server restart empties it; a page reload or a
-// new tab does not.
-//
-// There is no identity, exactly as with the queue: whoever can reach the port is the same person (see
-// ../queue/store.js). Two tabs both typing is last-write-wins, and the page is what keeps that
-// from being a surprise — it declines to overwrite a box the user is actually in (see `adoptDraft` in
-// public/js/app/draft.js).
-//
-// `PUT` rather than `POST` because it replaces the whole thing: there's no merging, no appending, and
-// no way to ask for part of it. That's also what makes the write idempotent, which matters because the
-// page sends it on a debounce and again as it's torn down.
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 
@@ -85,8 +64,6 @@ export async function handleDraft(request, response) {
 
   const bytes = Buffer.byteLength(body.text, "utf8");
   if (bytes > MAX_DRAFT_BYTES) {
-    // Named in bytes rather than characters because that's what the cap is, and because the message
-    // goes in the page's status line verbatim — someone has to be able to work out how much to cut.
     return sendError(
       response,
       413,
@@ -95,7 +72,5 @@ export async function handleDraft(request, response) {
   }
 
   draft = body.text;
-  // Echoes the length rather than the text: the caller already has the text, and a page that wrote a
-  // megabyte doesn't need it handed back. `bytes` is what lets the page say how much it stored.
   return sendJson(response, { ok: true, bytes });
 }

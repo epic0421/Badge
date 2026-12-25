@@ -1,11 +1,5 @@
 // @ts-check
-// Cleaning up whatever the user pasted into the box.
-//
-// The rules for what counts as a clip link vs a profile link live in shared/medal-links.js,
-// which the server imports too — the browser decides which links are profiles, and the server
-// re-parses the link it's handed to find the profile name, so the two ends have to agree.
 
-// Relative, not the "@shared/" import-map specifier: this module is loaded directly by `node --test`.
 import { clipKey, looksLikeMedalLink, profileNameFrom, separateMedalLinks, stripTracking } from "../../../shared/medal-links.js";
 
 /**
@@ -36,10 +30,9 @@ export function parseLinks(text) {
       continue;
     }
 
-    // Keyed by name, so "/u/exampleuser" and "/en/u/exampleuser" count as the same profile.
     const name = profileNameFrom(line);
     const key = name ? `profile:${name.toLowerCase()}` : clipKey(line);
-    if (seen.has(key)) continue; // duplicate
+    if (seen.has(key)) continue;
     seen.add(key);
 
     (name ? profiles : clips).push(stripTracking(line));

@@ -1,20 +1,4 @@
 // @ts-check
-// Medal's guest sessions: how an anonymous visitor gets an API token, and how we keep one
-// usable when Medal starts rate limiting.
-//
-// A profile page draws its clip grid in the browser, so the clips aren't in the HTML — they
-// come from Medal's content API, which wants an auth token. Medal hands one out to anonymous
-// visitors: POST /api/users makes a throwaway "guest" account and returns a key we replay as
-// `x-authentication`.
-//
-// Medal rate limits in two ways: occasional 503s (handled by retrying with backoff) and a
-// per-guest request budget of roughly a dozen calls, after which it answers 429 for about a
-// minute. Waiting that out is unacceptable, so a throttled guest is simply replaced — a newly
-// created guest is served immediately.
-//
-// Guests are the scarce resource, so they're created one at a time and any spares sit in a pool
-// that every session draws from. Medal's guest tokens never expire, so the pool is kept in a file
-// and reloaded after a restart.
 
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,11 +8,9 @@ import { drainBody } from "../utils/response.js";
 
 export const API = "https://medal.tv/api";
 
-// Medal answers a burst of requests with 503s. Backing off briefly usually gets through.
 const TRANSIENT_STATUSES = new Set([500, 502, 503, 504]);
 const RETRY_DELAYS_MS = [500, 1500, 3000];
 
-// Sign-up is rate limited too, but recovers in seconds, so that endpoint waits out a 429.
 const SIGNUP_RETRY_STATUSES = new Set([...TRANSIENT_STATUSES, 429]);
 const SIGNUP_DELAYS_MS = [1000, 2000, 4000, 8000, 15000, 30000];
 
@@ -55,7 +37,6 @@ function sleep(ms, signal) {
   return new Promise((/** @type {(value: void) => void} */ resolve) => {
     if (signal?.aborted) return resolve();
     const timer = setTimeout(done, ms);
-    // `unref` so a pending backoff can't hold the process open past the point anyone cares.
     timer.unref?.();
     function done() {
       clearTimeout(timer);
@@ -81,7 +62,6 @@ function sleep(ms, signal) {
 function attemptSignal(callerSignal, timeoutMs) {
   const timeout = AbortSignal.timeout(timeoutMs);
   if (!callerSignal) return timeout;
-  // Already aborted: hand back the caller's signal rather than building a combination for nothing.
   if (callerSignal.aborted) return callerSignal;
   return AbortSignal.any([callerSignal, timeout]);
 }
@@ -96,8 +76,6 @@ function attemptSignal(callerSignal, timeoutMs) {
 /** @param {Response} response */
 function retryAfterSeconds(response) {
   const header = response.headers.get("retry-after");
-  // Number(null) is 0, which would read as "retry immediately" on every response that didn't
-  // send the header at all — so the header has to actually be there.
   if (header === null) return null;
   const seconds = Number(header);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
@@ -141,15 +119,12 @@ export async function fetchWithRetry(url, options = {}) {
   } = options;
 
   for (let attempt = 0; ; attempt++) {
-    // Checked before the request rather than relying on the signal to interrupt it: a caller that
-    // gave up while we were waiting between attempts shouldn't pay for another request at all.
     if (signal?.aborted) throw abortError(signal);
 
     try {
       const response = await fetch(url, { ...init, signal: attemptSignal(signal, timeoutMs) });
       if (!retryStatuses.has(response.status) || attempt === retryDelays.length) return response;
 
-      // Honour `retry-after` when it's there; the response is drained so its socket returns to the pool.
       const asked = honorRetryAfter ? retryAfterSeconds(response) : null;
       await drainBody(response);
       if (signal?.aborted) throw abortError(signal);
@@ -158,8 +133,6 @@ export async function fetchWithRetry(url, options = {}) {
         continue;
       }
     } catch (error) {
-      // A cancellation is not a transient failure: retrying it would be a request the caller has
-      // explicitly asked us not to make, and it would hide the real reason the job stopped.
       if (signal?.aborted) throw abortError(signal);
       if (attempt === retryDelays.length) throw error;
     }
@@ -189,22 +162,14 @@ export function apiHeaders(extra = {}) {
   return {
     "user-agent": USER_AGENT,
     accept: "application/json",
-    // Sent by Medal's own web client; some of their endpoints reject requests without it.
     "medal-user-agent": "Medal-Nextjs/1.0 (simplified_signup)",
     ...extra,
   };
 }
 
-// ---- The guest pool ------------------------------------------------------
 
-// The pool lives in DATA_DIR, next to `settings.json`, because that's the one folder the server is
-// guaranteed to be able to write and that survives a restart. It used to sit in `os.tmpdir()`, which
-// fails both tests: under Docker `/tmp` is a 64 MB tmpfs that is wiped when the container stops, so
-// the "survives a restart" cache never actually survived one, and on Linux `/tmp` is 1777 — world
-// readable — while the file holds live Medal API keys. DATA_DIR is the user's own folder, bind-mounted
-// and already owner-only by the file mode below.
 const GUEST_FILE = join(DATA_DIR, "badge-guest.json");
-const GUEST_POOL_SIZE = 4; // enough spares to cover a couple of concurrent scrapes
+const GUEST_POOL_SIZE = 4;
 
 /**
  * How many requests a guest will serve before Medal starts answering 429. Measured against the
@@ -215,9 +180,6 @@ const GUEST_POOL_SIZE = 4; // enough spares to cover a couple of concurrent scra
  */
 const GUEST_REQUEST_BUDGET = 12;
 
-// The file holds live API keys, so it's created owner-only. `mode` only applies when the file is
-// created, so an existing file from an older version keeps whatever mode it already had — hence the
-// explicit chmod below on every write.
 const OWNER_ONLY = { mode: 0o600 };
 
 /** One spare guest: its token, and how many requests it has already answered. */
@@ -232,14 +194,12 @@ let makingGuest = null;
 function readCachedGuests() {
   try {
     const saved = JSON.parse(readFileSync(GUEST_FILE, "utf8"));
-    // Older versions saved a single guest, and didn't track spend at all; accept either shape.
     const savedList = Array.isArray(saved) ? saved : [saved];
     return savedList
       .filter((guest) => guest?.userId && guest?.key)
       .map((guest) => ({ token: `${guest.userId},${guest.key}`, used: guest.used ?? 0 }))
       .slice(0, GUEST_POOL_SIZE);
   } catch {
-    // No usable cache yet — we'll sign up below.
   }
   return [];
 }
@@ -253,11 +213,8 @@ function writeCachedGuests(guests) {
       return { userId, key, used };
     });
     writeFileSync(GUEST_FILE, JSON.stringify(saved), OWNER_ONLY);
-    // `mode` above is only honoured when the file is created, and a cache written by an older
-    // version — or by a process with a different umask — is already there. Cheap to insist on.
     chmodSync(GUEST_FILE, 0o600);
   } catch {
-    // A missing cache only costs a fresh sign-up next restart.
   }
 }
 
@@ -273,9 +230,6 @@ async function createGuest(signal) {
     signal,
   });
   if (!response.ok) {
-    // Rejected without being read, this response holds its socket until the body times out. A walk
-    // rotates through up to MAX_GUEST_ROTATIONS guests and every rotation signs one up, so a sign-up
-    // endpoint that answers 4xx would park that many sockets — see the note on apiGet.
     await drainBody(response);
     throw new Error(`guest sign-up was rejected (HTTP ${response.status})`);
   }
@@ -320,9 +274,6 @@ async function takeGuest(signal) {
     if (signal?.aborted) throw abortError(signal);
 
     if (!makingGuest) {
-      // The shared promise is deliberately *not* wired to any one caller's signal: whoever is
-      // second in line still wants the guest the first is paying for, and a cancellation that
-      // rejected the shared promise would fail them for someone else's decision.
       makingGuest = (async () => {
         try {
           guestPool.push({ token: await createGuest(), used: 0 });
@@ -366,7 +317,6 @@ function raceAbort(promise, signal) {
   });
 }
 
-// ---- Sessions ------------------------------------------------------------
 
 /**
  * A walk's handle on one guest. Walks that run in parallel each hold their own session, so
@@ -475,6 +425,6 @@ export async function apiGet(path, session = createSession(), { signal } = {}) {
     if (!throttled || rotation === MAX_GUEST_ROTATIONS) return response;
 
     await drainBody(response);
-    session.used = GUEST_REQUEST_BUDGET; // this guest answered its last thing
+    session.used = GUEST_REQUEST_BUDGET;
   }
 }

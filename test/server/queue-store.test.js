@@ -237,6 +237,14 @@ test("what the queue still owes splits into the clips owed a link and the ones o
   assert.equal(urls[0].linkFailed, false, "the refusal marks travel so the caller can apply the retry rule");
 });
 
+test("a nonzero size is final even when the probed flag is false", () => {
+  const store = createQueueStore();
+  store.addClips([card("https://medal.tv/clips/sized", { url: "https://cdn/x.mp4", size: 100, probed: false })]);
+
+  assert.deepEqual(store.sizeTargets(), [], "a known size must not be probed again");
+  assert.deepEqual(store.outstandingTargets().sizes, [], "the sweep must agree with the stored finality rule");
+});
+
 test("outstandingTargets ignores the done list, because a saved clip's size and url are final", () => {
   const store = createQueueStore();
   store.addClips([card("https://medal.tv/clips/a", { url: "https://cdn/a.mp4" })]);
