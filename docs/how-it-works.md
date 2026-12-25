@@ -48,8 +48,8 @@ after completion; cancellation leaves completed files and cleans up in-flight te
 Jobs answer complete JSON snapshots through `GET`; there is no push channel. `GET /add` and
 `GET /download` return the most recently registered running job, or an idle snapshot when none is
 running. An add job can briefly overlap its replacement while the older job winds down. A finished
-`done` phase is treated as idle during boot, and a pure sweep does not restart the latest explicitly
-cancelled fetch.
+`done` phase is treated as idle during boot, closed jobs that are winding down are excluded from the
+no-id lookup, and a pure sweep does not restart the latest explicitly cancelled fetch.
 
 The queue and done list are memory-only and disappear on restart. Filename settings are written
 atomically to `settings.json`; a failed write returns an error and leaves the previous settings in

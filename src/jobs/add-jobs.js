@@ -132,7 +132,7 @@ const lifecycle = createJobLifecycle({
 
 /** Whichever add job is running right now, for a `GET /add` with no job id. */
 export function runningJob() {
-  return store.running();
+  return [...store.all()].filter((job) => job.state === "running" && !job.closed).at(-1) ?? null;
 }
 
 /**

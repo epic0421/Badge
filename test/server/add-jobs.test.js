@@ -1229,3 +1229,37 @@ test("cancelling a job aborts the clip-page lookups it had already paid for", as
     medal.restore();
   }
 });
+
+test("a finished replacement does not leave a closed job looking running", async () => {
+  reset();
+  queueStore.addClips(Array.from({ length: 5 }, (_, i) => ({ link: link(`boom${i}`), title: `clip ${i}` })));
+  const medal = fakeMedal({
+    pageUrl: () => "",
+    delay: (id) => (id === "boom1" ? 2000 : 0),
+  });
+  const real = queueStore.stampLinkFailed;
+  let calls = 0;
+  queueStore.stampLinkFailed = (link_, at) => {
+    calls += 1;
+    if (calls === 1) throw new Error("store exploded");
+    return real(link_, at);
+  };
+  const first = startAddJob([], { sweep: true });
+  try {
+    assert.equal(first.ok, true);
+    const { job } = first;
+    await waitFor(() => job.error === "store exploded", "the worker's throw to land");
+    const late = startAddJob([link("late")]);
+    assert.equal(late.ok, true);
+    assert.equal(late.joined, false);
+    await settle(late.job);
+    assert.ok(job.active > 0, "the old job is still winding down");
+    assert.equal(job.state, "running");
+    assert.equal(job.closed, true);
+    assert.equal(runningJob(), null, "a closed job must not be returned as a running fetch");
+  } finally {
+    queueStore.stampLinkFailed = real;
+    medal.restore();
+    if (first.ok) await settle(first.job);
+  }
+});

@@ -53,8 +53,8 @@ with `idle: true` and optionally `nothingNew: true`. Invalid input returns `400`
 
 `GET /add?job=<id>&seen=<n>` returns the snapshot and only events after `seen`. The response's
 `seen` field is the total event count, so it can be used as the next cursor. Omit `seen` to get the
-whole event log. `GET /add` without an id returns the most recently registered running fetch, or
-`{ "idle": true, "running": false }`. A named job that has been forgotten returns `404`.
+whole event log. `GET /add` without an id returns the most recently registered running fetch that has
+not closed, or `{ "idle": true, "running": false }`. A named job that has been forgotten returns `404`.
 `DELETE /add?job=<id>` requires the id and requests cancellation; the final snapshot arrives through
 polling.
 
