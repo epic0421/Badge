@@ -473,7 +473,6 @@ async function readProfile(job, link) {
   if (!mayWrite(job)) return;
 
   job.read += 1;
-  if (job.discard) return;
 
   // The order the finished read reports, sent with the "finished" event so a page can lay its own
   // copy of the grid over the same slots. The server's grid is already reordered above; a page that
@@ -684,9 +683,6 @@ function recordUrl(job, link, url, skipped = false) {
 /** @param {AddJob} job @param {SizeTarget} target */
 async function probeOne(job, target) {
   const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
-  // A probe this job cancelled answers null, and recording that as "asked, and there's no answer"
-  // would settle the clip for good: the next pass would skip it, and it would never be measured.
-  if (job.aborted && answer === null) return;
   // A probe that lands after the job stopped is not an answer the job owes: writing it would both
   // settle the clip and tell every polling tab about a size for a clip the user stopped at.
   if (!mayWrite(job)) return;
