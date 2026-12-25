@@ -41,6 +41,7 @@
 import { clipFromCard } from "./download.js";
 import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
+import { utf8Bytes } from "../../../shared/filename-limit.js";
 
 /** @typedef {import("./state.js").Clip} Clip */
 
@@ -136,7 +137,7 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
   const body = JSON.stringify(payload);
   // `"auto"` means "keepalive if it can possibly work" — asking unconditionally would turn a write
   // that had a chance into one that had none.
-  const useKeepalive = keepalive === "auto" ? body.length <= KEEPALIVE_BODY_BUDGET_BYTES : keepalive;
+  const useKeepalive = keepalive === "auto" ? utf8Bytes(body) <= KEEPALIVE_BODY_BUDGET_BYTES : keepalive;
   let response;
   try {
     response = await fetch("/queue", {

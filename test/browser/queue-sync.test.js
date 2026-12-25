@@ -37,7 +37,7 @@ function stubFetch({ respond = () => ({ ok: true, json: async () => ({ clips: []
       url,
       method: options.method ?? "GET",
       keepalive: options.keepalive === true,
-      bodyBytes: typeof options.body === "string" ? options.body.length : 0,
+      bodyBytes: typeof options.body === "string" ? new TextEncoder().encode(options.body).length : 0,
       body: options.body ? JSON.parse(options.body) : null,
     };
     calls.push(call);
@@ -549,6 +549,22 @@ test("nothing at all is sent on the way out when the server is already up to dat
 
   await sync.flushOnLeave();
   assert.deepEqual(http.calls, []);
+});
+
+test("a non-ASCII leave-time write over the byte budget is sent without the flag", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({ respond: () => ({ ok: false, status: 503, json: async () => ({}) }) });
+  t.after(http.restore);
+  const target = clip({ title: "é".repeat(40_000) });
+  const { sync } = harness([target]);
+
+  sync.addClips([target], "end");
+  await settle();
+  assert.equal(http.calls.length, 1);
+  assert.ok(http.calls[0].bodyBytes > KEEPALIVE_BODY_BUDGET_BYTES, "the UTF-8 body really is over the budget");
+
+  await sync.flushOnLeave();
+  assert.equal(http.calls[1].keepalive, false, "character count must not be used as the byte budget");
 });
 
 test("a leave-time write over the keepalive budget is sent without the flag", async (t) => {
