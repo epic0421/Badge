@@ -66,7 +66,7 @@ interval, 5-second timeout, 10-second start period, and three retries. The probe
 avoids the host and origin gates that could make a healthy container look unhealthy. This is an HTTP
 liveness check only; it does not verify Medal/CDN connectivity or volume writability.
 
-On `SIGTERM` or `SIGINT`, Badge stops accepting new jobs, cancels running jobs, and waits for cleanup
-before closing the HTTP server. The application has a 12-second shutdown deadline; Compose allows 15
-seconds before sending `SIGKILL`. The queue, done list, and draft are memory-only, while settings,
-guest tokens, and downloaded clips persist in their respective folders.
+On `SIGTERM` or `SIGINT`, Badge closes the HTTP listener first, then cancels running jobs and waits for
+cleanup before exiting. The application has a 12-second shutdown deadline; Compose allows 15 seconds
+before sending `SIGKILL`. The queue, done list, and draft are memory-only, while settings, guest tokens,
+and downloaded clips persist in their respective folders.

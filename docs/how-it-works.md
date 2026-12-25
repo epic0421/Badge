@@ -44,7 +44,9 @@ the URL actually attempted.
 
 Only one download batch can run at a time. Its worker pool is bounded by `SAVE_CONCURRENCY`, while
 `CDN_CONNECTIONS` caps CDN sockets. Each clip is written to a temporary `.part` file and renamed only
-after completion; cancellation leaves completed files and cleans up in-flight temporary files.
+after completion; cancellation leaves completed files and cleans up in-flight temporary files. If the
+output folder cannot be created, every task is marked failed with the batch reason so the queue offers
+retry after the folder is fixed.
 
 ## State and polling
 

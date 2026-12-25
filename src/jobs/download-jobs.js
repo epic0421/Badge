@@ -378,7 +378,13 @@ function text(value, max) {
  * @param {string} message
  */
 function failBatch(job, message) {
+  const at = new Date().toISOString();
   job.failed = job.tasks.length;
+  for (const task of job.tasks) {
+    task.failedAt = at;
+    task.failedMessage = message;
+    queueStore.markFailed(task.clip.link, message, at);
+  }
   finish(job, "done", message);
 }
 

@@ -95,6 +95,8 @@ test("a batch whose output folder can't be made fails the batch and says why", a
     assert.equal(snapshot.cancelled, false);
     assert.match(String(snapshot.error), /Could not create the output folder/, "the snapshot must name the reason");
     assert.deepEqual(snapshot.active, [], "a batch that never ran must not pretend to have started a clip");
+    assert.equal(queueStore.get().filter((card) => card.failed).length, 2, "every clip must remain visibly failed and retryable");
+    assert.ok(queueStore.get().every((card) => card.failedMessage.includes("Could not create the output folder")), "the queue must carry the batch-level reason");
   } finally {
     globalThis.fetch = original;
     await server.close();

@@ -330,7 +330,8 @@ server.listen(PORT, HOST, logStartup);
  * Closing the HTTP server is only half the job. A save or a scrape runs on the server's clock, not
  * the request's, so it keeps going after every viewer has gone — and if the process dies between a
  * clip's last byte and its rename, the user loses that clip *and* inherits a hidden `.part` file.
- * So the jobs are cancelled first and awaited, which is what lets `runTask`'s cleanup run.
+ * So the HTTP server is closed first to refuse new connections, then the jobs are cancelled and
+ * awaited, which is what lets `runTask`'s cleanup run.
  *
  * Cancelling rather than finishing is deliberate: a clip mid-write can't be completed inside the stop
  * grace period anyway, and a half-written file renamed into place is worse than one never started.
@@ -347,12 +348,19 @@ async function shutdown(signal) {
   }, FORCE_EXIT_MS);
   deadline.unref();
 
-  await shutdownAllJobs();
-
-
-  server.close((error) => {
-    if (error) log.error("error while closing", { error });
-    process.exit(0);
+  const closed = new Promise((/** @type {(value: void) => void} */ resolve) => {
+    server.close((error) => {
+      if (error) log.error("error while closing", { error });
+      resolve();
+    });
+    server.closeIdleConnections();
   });
-  server.closeIdleConnections();
+
+  try {
+    await shutdownAllJobs();
+  } catch (error) {
+    log.error("error while stopping jobs", { error });
+  }
+  await closed;
+  process.exit(0);
 }
