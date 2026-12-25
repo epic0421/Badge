@@ -211,6 +211,19 @@ test("a refusal nobody answered is not drawn as a refusal", async () => {
   }
 });
 
+test("cancel without a job handle looks up and stops the running fetch", async () => {
+  const pages = stubFetch(json(running()), json({ job: "a1", cancelled: true }));
+  const { flow } = buildFlow();
+
+  try {
+    await flow.stopFetch();
+    assert.deepEqual(pages.asked.map((request) => request.method), ["GET", "DELETE"]);
+    assert.equal(pages.asked[1].url, "/add?job=a1");
+  } finally {
+    pages.restore();
+  }
+});
+
 test("\"ask again\" clears the mark and tells the server it was the user who asked", async () => {
   const target = refused("recent");
   setup([target, refused("other")]);

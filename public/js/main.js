@@ -461,7 +461,7 @@ addButton.onclick = () => {
   fetchFlow.onFetchClicked();
 };
 downloadButton.onclick = save.onSaveClicked;
-cancelFetchButton.onclick = () => fetchFlow.stopFetch();
+cancelFetchButton.onclick = () => void fetchFlow.stopFetch();
 clearTextButton.onclick = onClearTextClicked;
 elements.clearQueueButton.onclick = () => void onClearQueueClicked();
 elements.bulkRetry.onclick = () => retryFailed();

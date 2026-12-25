@@ -8,6 +8,7 @@ import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.
 import { MAX_CARDS } from "../../../shared/queue-limit.js";
 import { isWritingPhase } from "../../../shared/boot-state.js";
 import { clipFromCard } from "./download.js";
+import { requestJson } from "../lib/http.js";
 import { startAdd, watchRunningAdd } from "./add.js";
 
 
@@ -573,9 +574,16 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * the click and sends it the moment there is. Dropping it would leave the fetch running, the button
    * stuck on "Stopping…", and a page that looks like it's still working when the user has asked it not to.
    */
-  function stopFetch() {
-    if (!addHandle) return;
-    addHandle.cancel();
+  async function stopFetch() {
+    if (addHandle) {
+      addHandle.cancel();
+      setStatus("Stopping…");
+      return;
+    }
+    const answer = await requestJson(fetch, "/add");
+    const job = answer?.value;
+    if (!job?.job) return;
+    await requestJson(fetch, `/add?job=${encodeURIComponent(job.job)}`, { method: "DELETE" });
     setStatus("Stopping…");
   }
 
