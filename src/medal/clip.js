@@ -49,7 +49,7 @@ async function fromApi(clipId, signal) {
   const data = await response.json();
   if (!data?.contentUrl) return null;
 
-  const url = isStandInUrl(data.contentUrl) ? await realVideoUrl(clipId) : data.contentUrl;
+  const url = isStandInUrl(data.contentUrl) ? await realVideoUrl(clipId, { signal }) : data.contentUrl;
   if (!url) return null;
 
   return {

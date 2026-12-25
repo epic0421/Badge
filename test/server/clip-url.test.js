@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { isUsableVideoUrl, clipPageUrl } from "../../src/medal/clip-url.js";
+import { scrapeClip } from "../../src/medal/clip.js";
+import { clearUrlCache } from "../../src/medal/url-cache.js";
 
 test("isUsableVideoUrl accepts a real clip file on the CDN", () => {
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=x"), true);
@@ -47,5 +49,49 @@ test("a clip page that answers with a bad status releases its socket instead of 
     assert.equal(cancelled, 1, "the refused response's body must be cancelled exactly once");
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test("a cancelled stand-in lookup does not finish its fallback request", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let redirectCompleted = false;
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.includes("/socialVideoUrl")) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 80);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+      redirectCompleted = true;
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://cdn.medal.tv/mediac/real.mp4?auth=exp=9999999999~hmac=abc" },
+      });
+    }
+    if (href.includes("/api/content/")) {
+      return new Response(JSON.stringify({
+        contentUrl: "https://cdn.medal.tv/assets/video/privacy-protected-guest-1080p.mp4",
+        contentTitle: "stand-in",
+        poster: { displayName: "tester" },
+        category: { categoryName: "game" },
+        created: 1700000000,
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("not stubbed", { status: 404 });
+  };
+  const abortTimer = setTimeout(() => controller.abort(), 10);
+  try {
+    const result = await scrapeClip("https://medal.tv/clips/cancel-stand-in", { signal: controller.signal });
+    assert.equal(result.url, "", "a cancelled scrape must not return a fallback URL");
+    assert.equal(redirectCompleted, false, "the fallback request must be aborted, not allowed to finish");
+  } finally {
+    clearTimeout(abortTimer);
+    globalThis.fetch = original;
+    clearUrlCache();
   }
 });

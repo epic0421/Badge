@@ -27,12 +27,13 @@ export function isUsableVideoUrl(url) {
 }
 
 /** The redirect's target if it's a real clip file, else "". */
-/** @param {string} clipId */
-async function fromRedirect(clipId) {
+/** @param {string} clipId @param {{ signal?: AbortSignal }} [options] */
+async function fromRedirect(clipId, { signal } = {}) {
   try {
     const response = await fetchWithRetry(`${API}/content/${encodeURIComponent(clipId)}/socialVideoUrl`, {
       headers: apiHeaders(),
       redirect: "manual",
+      signal,
     });
     const url = response.headers.get("location") ?? "";
     await drainBody(response);
@@ -98,16 +99,18 @@ async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
  */
 /**
  * @param {string} clipId
- * @param {{ preferRedirect?: boolean, useCache?: boolean }} [options]
+ * @param {{ preferRedirect?: boolean, useCache?: boolean, signal?: AbortSignal }} [options]
  * @returns {Promise<string>}
  */
-export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true } = {}) {
-  if (!clipId) return "";
+export async function realVideoUrl(clipId, { preferRedirect = true, useCache = true, signal } = {}) {
+  if (!clipId || signal?.aborted) return "";
 
   const ask = async () => {
+    if (signal?.aborted) return "";
     const url = preferRedirect
-      ? (await fromRedirect(clipId)) || (await fromClipPage(clipId, { rethrow: true }))
-      : await fromClipPage(clipId, { rethrow: true });
+      ? (await fromRedirect(clipId, { signal })) || (await fromClipPage(clipId, { rethrow: true, signal }))
+      : await fromClipPage(clipId, { rethrow: true, signal });
+    if (signal?.aborted) return "";
     rememberVideoUrl(clipId, url);
     return url;
   };
@@ -121,7 +124,7 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
   }
 
   const result = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
-  if ("error" in result) return "";
+  if ("error" in result || signal?.aborted) return "";
   return result.url;
 }
 
