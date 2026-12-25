@@ -11,7 +11,7 @@ const shortDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "
  * @returns {string}
  */
 export function formatDate(value) {
-  if (!value) return "";
+  if (value == null || value === "") return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return shortDate.format(date);

@@ -16,7 +16,8 @@ import { watchServerJobs } from "../lib/job-watch.js";
  * reach for itself:
  *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes* `saving`
  *                         and reads `fetching` (the idle watch stands down if a fetch is busy).
- *   `grid`              — the grid's write scheduler (see ./queue.js)
+ *   `grid`              — the grid's write scheduler (see ./queue.js); flushPending reports whether
+ *                         every pending write landed
  *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
  *                         `setProgress`, `setClipSize`, `setSaveButtonMode`, `setSaveState`, `render`,
  *                         `resetPage`. One object because they're one module's exports and always
@@ -69,7 +70,7 @@ import { watchServerJobs } from "../lib/job-watch.js";
  *
  * @param {{
  *   store: SaveStore,
- *   grid: { flushPending: () => Promise<void> },
+ *   grid: { flushPending: () => Promise<boolean | void> },
  *   ui?: SaveUi,
  *   selectedClips: () => import("./state.js").Clip[],
  *   adoptStoredQueue?: () => Promise<void>,
@@ -115,6 +116,7 @@ const {
  * the count we last reconciled against — so one read per saved clip, rather than one per poll.
  */
 let savedSeen = 0;
+let savedJob = "";
 
 /** True while a re-read is in flight, so a fast batch doesn't start four of them at once. */
 let savedReading = false;
@@ -151,6 +153,10 @@ async function pullSavedCards() {
 
 /** @param {SaveProgress} progress @returns {(snapshot: Record<string, any>) => void} */
 const paintSnapshot = (progress) => (snapshot) => {
+  if (snapshot.job && snapshot.job !== savedJob) {
+    savedJob = snapshot.job;
+    savedSeen = 0;
+  }
   progress.onSnapshot(snapshot);
   setSaveState(snapshot);
   const done = Number(snapshot.done) || 0;
@@ -309,7 +315,14 @@ async function startSave(clips = selectedClips()) {
   saveStarting = true;
 
   try {
-    await grid.flushPending();
+    const flushed = await grid.flushPending();
+    if (flushed === false) {
+      setStatus("The queue changes couldn't be saved. Try again when the server is reachable.");
+      return;
+    }
+  } catch {
+    setStatus("The queue changes couldn't be saved. Try again when the server is reachable.");
+    return;
   } finally {
     saveStarting = false;
   }

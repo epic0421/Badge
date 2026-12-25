@@ -16,6 +16,33 @@ const PAGE_RETRY_DELAYS_MS = [1000, 3000, 8000, 12000];
 const PAGE_MAX_RETRY_WAIT_MS = 15_000;
 
 /**
+ * Wait for a shared lookup without letting one caller's cancellation cancel the shared request.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal | null | undefined} signal
+ * @returns {Promise<T>}
+ */
+function withAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+/**
  * A url worth handing to the downloader: on the CDN the fetcher accepts, and neither Medal's
  * stand-in nor its share render. This is the only gate a `location` header passes on its way to
  * being downloaded, so it's what stops a redirect from making the server an open proxy.
@@ -123,9 +150,13 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
     }
   }
 
-  const result = await resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask()));
-  if ("error" in result || signal?.aborted) return "";
-  return result.url;
+  try {
+    const result = await withAbort(resolveVideoUrlOnce(clipId, async () => cachedVideoUrl(clipId) || (await ask())), signal);
+    if ("error" in result || signal?.aborted) return "";
+    return result.url;
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -148,15 +179,17 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  */
 export async function clipPageUrl(clipId, { signal } = {}) {
   if (!clipId) return "";
+  signal?.throwIfAborted();
 
-  const result = await resolveVideoUrlOnce(clipId, async () => {
+  const result = await withAbort(resolveVideoUrlOnce(clipId, async () => {
     const cached = cachedVideoUrl(clipId);
     if (cached) return cached;
 
     const fresh = await fromClipPage(clipId, { rethrow: true, signal });
     rememberVideoUrl(clipId, fresh);
     return fresh;
-  });
+  }), signal);
+  signal?.throwIfAborted();
 
   if ("error" in result) throw result.error;
   return result.url;

@@ -27,6 +27,8 @@ pages or 30 minutes and reports which limit ended it.
 The pumps overlap rather than run sequentially: the implementation uses one profile pump, up to 20
 clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
 and worker failure set guards that prevent late responses from writing cards, events, or counters.
+Cancellation signals reach profile, clip-page, redirect, and URL-recovery requests; a cancelled caller
+cannot consume a shared late result.
 
 ## Downloads
 

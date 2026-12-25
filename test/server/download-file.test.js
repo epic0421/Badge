@@ -333,3 +333,44 @@ test("two long uploader names that truncate to the same folder still get distinc
     assert.ok(Buffer.byteLength(name, "utf8") <= 255, `folder is ${Buffer.byteLength(name, "utf8")} bytes`);
   }
 });
+
+test("cancelling a download aborts its URL recovery lookup", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let lookupSignal;
+  let lookupCompleted = false;
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes("/clips/recover-cancel")) {
+      lookupSignal = options?.signal;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 80);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+      lookupCompleted = true;
+      return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: clipUrl })}</script>`, { status: 200 });
+    }
+    return new Response("not stubbed", { status: 404 });
+  };
+  const abortTimer = setTimeout(() => controller.abort(), 10);
+  try {
+    await assert.rejects(() => saveClip(clip({ url: "", link: "https://medal.tv/clips/recover-cancel" }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: controller.signal,
+    }));
+    assert.equal(lookupCompleted, false, "the recovery request must not finish after cancellation");
+    assert.equal(lookupSignal?.aborted, true, "the recovery request must receive the caller's signal");
+    assert.deepEqual(fs.readdirSync(dir), [], "cancellation leaves no partial file");
+  } finally {
+    clearTimeout(abortTimer);
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

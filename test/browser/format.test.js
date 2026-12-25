@@ -10,6 +10,11 @@ test("a missing or unparseable date renders as an empty string", () => {
   assert.equal(formatDate("not a date"), "");
 });
 
+test("a zero timestamp is a valid date", () => {
+  const expected = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric" }).format(new Date(0));
+  assert.equal(formatDate(0), expected);
+});
+
 test("a valid date renders in the viewer's own locale, not a fixed format", () => {
   const iso = "2024-03-05T10:11:12Z";
   // The helper promises Intl's short date for the runtime locale, so compare against that

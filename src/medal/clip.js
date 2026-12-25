@@ -108,7 +108,8 @@ export async function scrapeClip(link, { signal } = {}) {
     const response = await fetchPage(pageUrl, signal);
     const html = await response.text();
 
-    const clip = await extractClip(html);
+    const clip = await extractClip(html, { signal });
+    if (signal?.aborted) return NOT_FOUND;
     if (clip) return { ...clip, link: pageUrl };
 
     log.error("no clip data in page", { link });

@@ -121,15 +121,17 @@ function readMeta(html, name) {
  * Every hop that isn't the answer is drained: an unread response holds its socket open until it
  * times out, and a chain of them parks a socket per hop.
  */
-/** @param {string} url */
-async function resolveToCdn(url) {
+/** @param {string} url @param {{ signal?: AbortSignal }} [options] */
+async function resolveToCdn(url, { signal } = {}) {
   let current = url;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
-    if (!isMedalFetchUrl(current)) return null;
+    if (signal?.aborted || !isMedalFetchUrl(current)) return null;
     const response = await fetch(current, {
       headers: { "user-agent": USER_AGENT },
       redirect: "manual",
-      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(PAGE_TIMEOUT_MS)])
+        : AbortSignal.timeout(PAGE_TIMEOUT_MS),
     });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
@@ -144,7 +146,7 @@ async function resolveToCdn(url) {
     await drainBody(response);
     break;
   }
-  return isCdnUrl(current) && isMedalFetchUrl(current) ? current : null;
+  return !signal?.aborted && isCdnUrl(current) && isMedalFetchUrl(current) ? current : null;
 }
 
 /**
@@ -153,13 +155,14 @@ async function resolveToCdn(url) {
  */
 /**
  * @param {string} html
+ * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<PageClip | null>}
  */
-async function fromMetaTags(html) {
+async function fromMetaTags(html, { signal } = {}) {
   const raw = readMeta(html, "og:video:secure_url") || readMeta(html, "og:video:url") || readMeta(html, "og:video");
-  if (!raw) return null;
+  if (!raw || signal?.aborted) return null;
 
-  const url = (isCdnUrl(raw) && isMedalFetchUrl(raw)) ? raw : await resolveToCdn(raw);
+  const url = (isCdnUrl(raw) && isMedalFetchUrl(raw)) ? raw : await resolveToCdn(raw, { signal });
   if (!url) return null;
 
   return {
@@ -175,12 +178,15 @@ async function fromMetaTags(html) {
 /** Try each page strategy in turn; the first that produces a video url wins. */
 /**
  * @param {string} html
+ * @param {{ signal?: AbortSignal }} [options]
  * @returns {Promise<PageClip | null>}
  */
-export async function extractClip(html) {
+export async function extractClip(html, { signal } = {}) {
   for (const strategy of [fromJsonLd, fromMetaTags]) {
+    if (signal?.aborted) return null;
     try {
-      const clip = await strategy(html);
+      const clip = await strategy(html, { signal });
+      if (signal?.aborted) return null;
       if (clip?.url) return clip;
     } catch {
     }

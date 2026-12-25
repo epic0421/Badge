@@ -32,8 +32,8 @@ function userIdFrom(html) {
 }
 
 /** The numeric id Medal has for this profile, or "" if there's no such page. */
-/** @param {string} name */
-async function resolveUserId(name) {
+/** @param {string} name @param {{ signal?: AbortSignal | null }} [options] */
+async function resolveUserId(name, { signal } = {}) {
   const response = await fetchWithRetry(`https://medal.tv/u/${encodeURIComponent(name)}`, {
     headers: { "user-agent": USER_AGENT },
     redirect: "follow",
@@ -41,6 +41,7 @@ async function resolveUserId(name) {
     retryDelays: PAGE_RETRY_DELAYS_MS,
     honorRetryAfter: true,
     maxRetryWaitMs: PAGE_MAX_RETRY_WAIT_MS,
+    signal,
   });
   if (response.status === 404) {
     await drainBody(response);
@@ -283,7 +284,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
   }
 
   let stopReason = worse(newest.stopReason, oldest.stopReason);
-  const followed = await followedCategories(userId);
+  const followed = await followedCategories(userId, { signal });
   const categories = categoriesFrom([...newest.pages, ...oldest.pages], followed);
   const session = createSession();
 
@@ -322,11 +323,11 @@ function sortNewest(clips) {
  * misses games the user posted in once without following, which is why the feed's own
  * categories are unioned in as well. Best-effort — an empty list only costs us a walk.
  */
-/** @param {string} userId */
-async function followedCategories(userId) {
+/** @param {string} userId @param {{ signal?: AbortSignal | null }} [options] */
+async function followedCategories(userId, { signal } = {}) {
   const session = createSession();
   try {
-    const response = await apiGet(`users/${userId}/categories`, session);
+    const response = await apiGet(`users/${userId}/categories`, session, { signal });
     if (!response.ok) {
       await drainBody(response);
       return [];
@@ -360,7 +361,7 @@ export async function scrapeProfile(link, options = {}) {
   if (!name) return { ...empty, error: "That isn't a profile link." };
 
   try {
-    const userId = await resolveUserId(name);
+    const userId = await resolveUserId(name, { signal: options.signal });
     if (!userId) return { ...empty, error: "Couldn't find that profile." };
 
     const { clips, stopReason } = await fetchClips(userId, options);

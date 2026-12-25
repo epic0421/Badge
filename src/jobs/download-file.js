@@ -209,7 +209,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
   const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
 
   try {
-    const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip);
+    const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip, clip.url, signal);
     if (!target) throw new Error("Couldn't find a video link for this clip.");
 
     let bytes;
@@ -218,7 +218,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
     } catch (/** @type {any} */ error) {
       if (signal?.aborted) throw error;
       log?.info("clip retrying with a fresh url", { ...context, index, file: fileName, error: error.message });
-      const freshUrl = await recoverUrl(clip, target);
+      const freshUrl = await recoverUrl(clip, target, signal);
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
     }
@@ -258,15 +258,17 @@ function toValidDate(value) {
  * lookup itself fails, or the URL is unchanged — in which case the original error stands.
  */
 /** @param {any} clip
-* @param {string} [triedUrl=clip.url] */
-async function recoverUrl(clip, triedUrl = clip.url) {
+* @param {string} [triedUrl=clip.url]
+* @param {AbortSignal} [signal] */
+async function recoverUrl(clip, triedUrl = clip.url, signal) {
   const clipId = clip.link ? clipIdFrom(clip.link) : "";
-  if (!clipId) return null;
+  if (!clipId || signal?.aborted) return null;
   let freshUrl;
   try {
-    freshUrl = await realVideoUrl(clipId, { useCache: false });
+    freshUrl = await realVideoUrl(clipId, { useCache: false, signal });
   } catch {
     return null;
   }
+  if (signal?.aborted) return null;
   return freshUrl && freshUrl !== triedUrl && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
 }

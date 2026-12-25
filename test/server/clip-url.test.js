@@ -95,3 +95,70 @@ test("a cancelled stand-in lookup does not finish its fallback request", async (
     clearUrlCache();
   }
 });
+
+test("a cancelled caller does not receive a shared clip URL", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  const real = "https://cdn.medal.tv/mediac/shared.mp4?auth=exp=9999999999~hmac=abc";
+  globalThis.fetch = async () => {
+    await gate;
+    return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: real })}</script>`, { status: 200 });
+  };
+  try {
+    const first = clipPageUrl("shared-cancel");
+    const second = clipPageUrl("shared-cancel", { signal: controller.signal });
+    controller.abort();
+    release();
+    assert.equal(await first, real, "the other caller still gets the shared answer");
+    await assert.rejects(second, { name: "AbortError" }, "a cancelled caller must not receive the late URL");
+  } finally {
+    release();
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});
+
+test("a cancelled meta redirect cannot return a clip", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let redirectSignal;
+  let redirectCompleted = false;
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.includes("/api/content/")) return new Response("not found", { status: 404 });
+    if (href === "https://medal.tv/clips/cancel-meta") {
+      return new Response('<meta property="og:video:secure_url" content="https://medal.tv/redirect/cancel-meta">', { status: 200 });
+    }
+    if (href === "https://medal.tv/redirect/cancel-meta") {
+      redirectSignal = options?.signal;
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 80);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        }, { once: true });
+      });
+      redirectCompleted = true;
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://cdn.medal.tv/mediac/late.mp4?auth=exp=9999999999~hmac=abc" },
+      });
+    }
+    return new Response("not stubbed", { status: 404 });
+  };
+  const abortTimer = setTimeout(() => controller.abort(), 10);
+  try {
+    const result = await scrapeClip("https://medal.tv/clips/cancel-meta", { signal: controller.signal });
+    assert.equal(result.url, "", "a cancelled scrape must not return a late clip");
+    assert.equal(redirectCompleted, false, "the redirect request must be aborted");
+    assert.equal(redirectSignal?.aborted, true, "the caller's signal must reach the redirect");
+  } finally {
+    clearTimeout(abortTimer);
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});

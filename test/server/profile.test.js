@@ -39,3 +39,31 @@ test("a rate-limited profile page waits out the retry-after it was given", async
     globalThis.fetch = original;
   }
 });
+
+test("cancelling a profile read aborts the profile page request", async () => {
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let pageSignal;
+  let pageCompleted = false;
+  globalThis.fetch = async (url, options = {}) => {
+    pageSignal = options?.signal;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 80);
+      options?.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new Error("aborted"));
+      }, { once: true });
+    });
+    pageCompleted = true;
+    return new Response("<html><body>no id here</body></html>", { status: 200 });
+  };
+  const abortTimer = setTimeout(() => controller.abort(), 10);
+  try {
+    await scrapeProfile("https://medal.tv/u/exampleuser", { signal: controller.signal });
+    assert.equal(pageCompleted, false, "the profile page must not finish after cancellation");
+    assert.equal(pageSignal?.aborted, true, "the profile page must receive the caller's signal");
+  } finally {
+    clearTimeout(abortTimer);
+    globalThis.fetch = original;
+  }
+});

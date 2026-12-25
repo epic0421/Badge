@@ -32,8 +32,9 @@ does not restart an explicitly cancelled fetch, and a later automatic sweep will
 Tick clips to choose a download, or use **Select all**. The title filter and state chips only change
 what is visible; they do not change the selection. Both lists have independent pagination.
 
-**Download** saves the selected clips. Failed clips remain in the queue and can be retried individually
-or as a group. **Remove all failed** removes those queue rows in one operation.
+**Download** saves the selected clips. If a pending queue write cannot be saved, Download stops and
+asks you to retry rather than starting over a stale queue. Failed clips remain in the queue and can be
+retried individually or as a group. **Remove all failed** removes those queue rows in one operation.
 
 ## Downloads and the done list
 

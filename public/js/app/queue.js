@@ -574,10 +574,12 @@ export function createQueueSync({
    * Writes now whatever is waiting, otherwise does nothing.
    *
    * Called just before a save starts: the save locks the grid from here on, so a clip added or a tick
-   * made seconds before pressing Download would otherwise never reach the server.
+   * made seconds before pressing Download would otherwise never reach the server. Returns whether
+   * every pending write landed, so the caller can refuse to start a batch over a stale grid.
    */
   async function flushPending() {
     await drainNow();
+    return owed.length === 0;
   }
 
   /** Forgets everything waiting. Called by "Clear queue", so a queued add can't resurrect it. */

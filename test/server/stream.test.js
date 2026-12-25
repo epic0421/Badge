@@ -241,6 +241,32 @@ test("a cancelled save cancels the pieces it had already launched", async () => 
   }
 });
 
+test("a cancellation between the size probe and range launch starts no pieces", async () => {
+  const real = 9 << 20;
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let pieces = 0;
+  globalThis.fetch = async (url, options) => {
+    if (options?.headers?.range === "bytes=0-0") {
+      controller.abort();
+      return new Response(new Uint8Array([0]), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${real}` },
+      });
+    }
+    pieces += 1;
+    return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+  };
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, real, controller.signal, filePath));
+    assert.equal(pieces, 0, "an already-cancelled range walk must not launch requests");
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
 // The single-request path used to accept any status under 400 and write whatever body came with
 // it. A CDN answering 204 wrote a zero-byte file; a 403 wrote its error page; a 404 off an expired
 // signed link wrote "Not Found". All three were then renamed into place, stamped with the clip's

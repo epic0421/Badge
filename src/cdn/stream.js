@@ -64,6 +64,7 @@ export async function probeTotal(target, signal) {
  * @returns {AsyncGenerator<Uint8Array>}
  */
 async function* rangeParts(target, total, signal) {
+  if (signal?.aborted) throw new Error("aborted");
   const partSize = Math.min(MAX_CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, Math.ceil(total / TARGET_PARTS)));
   const partCount = Math.ceil(total / partSize);
   /** index -> { bytes } or { error } */

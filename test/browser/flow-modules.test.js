@@ -5,6 +5,7 @@ import { createFetchFlow } from "../../public/js/app/fetch-flow.js";
 import { createSaveFlow } from "../../public/js/app/save-flow.js";
 import { state } from "../../public/js/app/state.js";
 import { createStore } from "../../public/js/lib/store.js";
+import { createQueueSync } from "../../public/js/app/queue.js";
 
 // The fetch and save flows were moved out of main.js so they can be driven from a test with no page.
 // That only holds if importing the modules costs nothing but the module graph itself — no `document`,
@@ -371,6 +372,105 @@ test("a saved-card read that lands after the batch ended does not shrink the rec
     assert.equal(state.done.length, 3, "a stale read must not replace the record with a shorter one");
   } finally {
     save?.stopJobWatch();
+    state.clips = savedClips;
+    state.done = savedDone;
+    globalThis.fetch = previous;
+  }
+});
+
+test("a new batch resets the saved-card read cursor", async () => {
+  const store = freshStore();
+  const clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  const previous = globalThis.fetch;
+  const savedClips = state.clips;
+  const savedDone = state.done;
+  const response = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+  let snapshot = { job: "j1", total: 1, done: 1, failed: 0, running: true, active: [], clips: [] };
+  let queueReads = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method ?? "GET").toUpperCase();
+    if (method === "POST" && url === "/download") return response(snapshot);
+    if (method === "GET" && String(url).startsWith("/download?job=")) return response({ ...snapshot, running: false });
+    if (url === "/queue") {
+      queueReads += 1;
+      return response({ clips: [], done: [] });
+    }
+    return response({ idle: true, running: false });
+  };
+  const save = createSaveFlow({
+    store,
+    grid: { flushPending: async () => {} },
+    selectedClips: () => clips,
+    adoptStoredQueue: async () => {},
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  state.clips = clips;
+  state.done = [];
+  try {
+    const first = save.startSave(clips);
+    await settle();
+    await settle();
+    save.refreshJobWatches();
+    await first;
+    await settle();
+    const afterFirst = queueReads;
+
+    snapshot = { job: "j2", total: 1, done: 1, failed: 0, running: true, active: [], clips: [] };
+    const second = save.startSave(clips);
+    await settle();
+    await settle();
+    save.refreshJobWatches();
+    await second;
+    await settle();
+    assert.ok(queueReads > afterFirst, "the second batch must read saved cards even when its done count matches the first");
+  } finally {
+    save.stopJobWatch();
+    state.clips = savedClips;
+    state.done = savedDone;
+    globalThis.fetch = previous;
+  }
+});
+
+test("a refused queue flush prevents the download", async () => {
+  const store = freshStore();
+  const clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  const previous = globalThis.fetch;
+  const savedClips = state.clips;
+  const savedDone = state.done;
+  let downloads = 0;
+  let status = "";
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method ?? "GET").toUpperCase();
+    if (url === "/queue") return new Response("unavailable", { status: 503 });
+    if (method === "POST" && url === "/download") {
+      downloads += 1;
+      return new Response(JSON.stringify({ job: "j1", total: 1, done: 0, failed: 0, running: false, active: [], clips: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({ idle: true, running: false }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const sync = createQueueSync();
+  const save = createSaveFlow({
+    store,
+    grid: sync,
+    selectedClips: () => clips,
+    ui: { setStatus: (message) => { status = message; } },
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  state.clips = clips;
+  state.done = [];
+  try {
+    sync.addClips(clips);
+    await settle();
+    await settle();
+    await save.startSave(clips);
+    assert.equal(downloads, 0, "an unsaved queue change must not be followed by a batch");
+    assert.match(status, /couldn't be saved/i);
+  } finally {
+    sync.stopPending();
+    save.stopJobWatch();
     state.clips = savedClips;
     state.done = savedDone;
     globalThis.fetch = previous;
