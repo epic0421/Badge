@@ -1,8 +1,7 @@
 // @ts-check
 
 /**
- * Runs `worker` in at most `limit` concurrent async loops. The worker closes over whatever
- * shared cursor it pulls work from, so it can stop early (a cancelled request, say).
+ * Run workers with at most `limit` concurrent async loops.
  *
  * @param {number} taskCount
  * @param {number} limit

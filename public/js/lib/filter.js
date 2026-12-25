@@ -1,8 +1,7 @@
 // @ts-check
 
 /**
- * The typed filter, split into the words that all have to appear. Empty input means no filter,
- * which matches everything.
+ * Split a filter into lowercase terms.
  *
  * @param {unknown} value
  * @returns {string[]}
@@ -12,10 +11,7 @@ export function parseFilter(value) {
 }
 
 /**
- * True when every word in `terms` appears in the clip's title, in any order.
- *
- * Titles only: the box is for finding a clip you remember the name of. Matching the game or
- * uploader too would mean typing a game name and getting half the queue back.
+ * Match every term against the clip title.
  *
  * @param {{ title?: string } | null | undefined} clip
  * @param {string[]} terms

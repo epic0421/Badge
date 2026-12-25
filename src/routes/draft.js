@@ -2,43 +2,27 @@
 
 import { readJsonBody, sendError, sendJson } from "../http/helpers.js";
 
-/**
- * The ceiling on the draft, in bytes.
- *
- * A paste of a few thousand links is a real thing, so the cap is generous; it exists only so a
- * scripted client can't grow a string the server will hold for the lifetime of the process. Past it
- * the write is refused outright rather than truncated — half a paste is worse than none, because the
- * user can't tell which half.
- */
+/** Maximum draft text size in UTF-8 bytes. */
 export const MAX_DRAFT_BYTES = 1_000_000;
 
-/**
- * The ceiling on the *wire* body, which is looser than the ceiling on the text.
- *
- * The body is `{"text":"…"}`, and JSON escaping grows it: a control character becomes `\u0000` (six
- * bytes for one), a newline or quote becomes two. So a draft whose raw text is exactly at the cap can
- * arrive as a body up to six times larger, and the transport guard must let all of that through —
- * otherwise a box the semantic check below would happily accept is refused first, by the generic
- * "body too large" rather than the sentence that says how much to cut. Six is the worst case, not an
- * estimate: it's what `JSON.stringify` emits for a run of control characters.
- */
+/** Wire-body limit allowing for JSON escaping. */
 const MAX_DRAFT_WIRE_BYTES = MAX_DRAFT_BYTES * 6 + 4096;
 
-/** The one draft this instance holds. A module-level string, not a store: there is exactly one. */
+/** Current draft text. */
 let draft = "";
 
-/** The draft, as the page wants it: `{ text }`, and `""` when there's nothing. */
+/** Return the current draft. */
 export function getDraft() {
   return draft;
 }
 
-/** Test hook: forget the draft. */
+/** Clear the draft for tests. */
 export function resetDraft() {
   draft = "";
 }
 
 /**
- * Handles `GET /draft`.
+ * Return the current draft.
  *
  * @param {import("node:http").IncomingMessage} _request
  * @param {import("node:http").ServerResponse} response
@@ -48,10 +32,7 @@ export async function handleDraftStatus(_request, response) {
 }
 
 /**
- * Handles `PUT /draft`.
- *
- * The body is `{"text":"…"}`. Anything that isn't a string is refused rather than coerced: a page
- * that sent `null` and was told "ok" would believe it had cleared the box when it hadn't.
+ * Replace the draft after validating its type and byte limit.
  *
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response

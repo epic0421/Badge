@@ -1,12 +1,6 @@
 // @ts-check
 
-/**
- * The Content-Security-Policy, minus the `script-src` directive.
- *
- * `script-src` is filled in per response because index.html has one inline tag — the import map the
- * module files need for their `@shared/` and `@app/` specifiers. A nonce is what lets it run without
- * `'unsafe-inline'`, which would license every inline script a future injection could add.
- */
+/** Base CSP; script-src is added per response. */
 const CSP_BASE = [
   "default-src 'self'",
   "style-src 'self'",
@@ -19,10 +13,7 @@ const CSP_BASE = [
 ];
 
 /**
- * The CSP for a response that carries `nonce`, or for one that carries no inline script at all.
- *
- * With no nonce, `script-src` is `'self'` alone: a CSS or JSON file served out of public/ gets a
- * policy that forbids every inline script, which is strictly better than the page's.
+ * Build a CSP, allowing a nonce only when supplied.
  *
  * @param {string | null} [nonce]
  * @returns {string}
@@ -32,11 +23,7 @@ export function contentSecurityPolicy(nonce) {
   return [CSP_BASE[0], scriptSrc, ...CSP_BASE.slice(1)].join("; ");
 }
 
-/**
- * The headers that never vary. `content-security-policy` is deliberately absent — the caller must
- * add it with contentSecurityPolicy(), because a fixed value here would reintroduce 'unsafe-inline'
- * for the one file that needs a nonce, or forbid the page's own import map everywhere else.
- */
+/** Headers shared by every response. */
 export const SECURITY_HEADERS_BASE = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -45,12 +32,7 @@ export const SECURITY_HEADERS_BASE = {
   "cross-origin-opener-policy": "same-origin",
 };
 
-/**
- * The base set plus the strictest CSP the app can state (`script-src 'self'`, no nonce) — every
- * response that carries no inline script. server.js applies these to every request before any
- * handler runs, and static.js uses them for everything except the one nonce'd page, so both ends
- * agree on what "strict" means without either recomputing it.
- */
+/** Strict headers for responses without inline scripts. */
 export const STRICT_SECURITY_HEADERS = {
   "content-security-policy": contentSecurityPolicy(null),
   ...SECURITY_HEADERS_BASE,

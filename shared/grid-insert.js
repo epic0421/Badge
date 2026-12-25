@@ -1,15 +1,7 @@
 // @ts-check
 
 /**
- * Returns a new list with `items` placed in it.
- *
- * `after` is a key, and it wins when it's present: the new items go immediately behind that one. That's
- * what lets a job add a paste in runs and keep the runs in order — each run goes behind the last clip
- * of the run before it, instead of above it, which would put the whole paste in reverse.
- *
- * A key that isn't in the list falls back to `at`, which is the honest answer: the thing the caller
- * wanted to sit behind is gone (the user removed it), and guessing where it *used* to be would be
- * inventing a position.
+ * Insert items after an anchor key, or at the requested end.
  *
  * @template T
  * @param {T[]} list
@@ -27,21 +19,7 @@ export function insertAt(list, keyOf, items, { at = "end", after = "" } = {}) {
 }
 
 /**
- * Returns a new list with the cards named by `keys` shuffled into the order `orderedKeys` gives, and
- * how many actually moved.
- *
- * Only the named cards move, and only into the slots they already occupy: everything else in the list
- * stays exactly where it is. That's what makes it safe to apply to a grid the user has been working
- * in — a reorder can't steal a tile from somewhere else, and a card this caller didn't add can't be
- * dragged along with the ones it did.
- *
- * A key in `keys` that isn't in the list is simply not one of the slots, and a slot whose card isn't
- * in `orderedKeys` sorts to the front of the group (`?? 0`) rather than vanishing. Both are the
- * ordinary case rather than an error.
- *
- * Copy-on-write, like `insertAt`: `list` is never mutated, and is handed straight back when nothing
- * moved, so a caller can assign the result unconditionally and a caller that skipped a no-op reorder
- * can tell it did.
+ * Reorder selected cards within their existing slots.
  *
  * @template T
  * @param {T[]} list

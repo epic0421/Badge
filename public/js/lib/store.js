@@ -1,10 +1,6 @@
 // @ts-check
 
 /**
- * What `createStore` hands back, named so a flow can say which flags it reads and writes without
- * importing the store instance: `Store<{ fetching: boolean }>` is a store that only answers for
- * `fetching`, which is what a caller that touches one flag should be held to.
- *
  * @template {Record<string, unknown>} T
  * @typedef {{
  *   get: (key: keyof T) => T[keyof T],
@@ -15,6 +11,8 @@
  */
 
 /**
+ * Create a small observable store.
+ *
  * @template {Record<string, unknown>} T
  * @param {T} initial
  * @returns {Store<T>}
@@ -28,9 +26,8 @@ export function createStore(initial) {
   return {
     /** @param {keyof T} key */
     get: (key) => current[key],
-    /** The whole snapshot, for a subscriber that reads several flags at once. */
+    /** Return the whole snapshot. */
     all: () => current,
-    /** Shallow-merges `patch` and notifies, but only if something actually changed. */
     /** @param {Partial<T>} patch */
     set(patch) {
       let changed = false;
@@ -42,7 +39,6 @@ export function createStore(initial) {
       }
       if (changed) for (const listener of listeners) listener(current);
     },
-    /** Runs `listener` now and on every change; returns an unsubscribe. */
     /** @param {(s: T) => void} listener @returns {() => boolean} */
     subscribe(listener) {
       listener(current);

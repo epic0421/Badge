@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * Settles `response`'s body, ignoring a cleanup that fails. Safe on a missing response or body.
+ * Cancel a response body, ignoring cleanup failures.
  *
  * @param {Response | null | undefined} response
  * @returns {Promise<void>}

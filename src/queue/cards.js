@@ -6,21 +6,11 @@ export const MAX_DATE_CHARS = 64;
 export const MAX_FILENAME_CHARS = 300;
 export const MAX_FAILURE_CHARS = 200;
 
-/**
- * The ceiling a card carrying real Medal data occupies once serialised.
- *
- * The routes that accept a whole queue derive their body limit from this, so the cap on *cards* and
- * the cap on *bytes* can't drift apart — if they drift the wrong way the store accepts cards the
- * route refuses to receive, and the page loses a queue with nothing to show for it. Measured: a real
- * profile's card is 761 bytes, and the widest a genuine clip produces (a 500-char CJK title at three
- * bytes a character, a signed CDN url, a name at the 255-byte path-component limit, a stamp and a
- * failure mark) is under 2 650. A scripted client can push one past 9 KB by filling every url field,
- * but that isn't what a page sends.
- */
+/** Maximum serialized card size used to derive route body limits. */
 export const MAX_CARD_BYTES = 2_816;
 
 /**
- * Truncates rather than rejects: a title over the cap is a long title, not an attack.
+ * Truncate text to a maximum length.
  *
  * @param {unknown} value
  * @param {number} max
@@ -32,13 +22,6 @@ export function text(value, max) {
 }
 
 /**
- * What `sanitizeCard` produces, and what the queue holds. Declared as a typedef rather than left to
- * inference because the store keeps these in two typed lists, and an inferred anonymous shape can't
- * be named there.
- *
- * `doneId` is the one field the sanitiser never writes: the store mints it when a clip moves to the
- * done list, so a record row is addressable on its own.
- *
  * @typedef {{
  *   title: string,
  *   game: string,
@@ -62,12 +45,7 @@ export function text(value, max) {
  */
 
 /**
- * One card, sanitised: the fields a page is allowed to store, each inside its cap, plus the three
- * booleans that describe the clip's *state* rather than its content.
- *
- * Returns null for anything that isn't clip-shaped. A card with neither a `link` nor a `url` is
- * rejected here — it can't be opened, saved or sized, so storing it would only be a tile that does
- * nothing when clicked.
+ * Sanitize a card and enforce field limits.
  *
  * @param {unknown} raw
  * @returns {Card | null}

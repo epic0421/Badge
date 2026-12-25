@@ -3,14 +3,7 @@
 /** @typedef {import("./job-store.js").Job} Job */
 
 /**
- * Builds the shutdown gate for one job type.
- *
- * `store` is the job registry (./job-store.js), `isRunning` says which of its jobs are still working,
- * `cancel` stops one job (and is the job's own cancellation, whatever that costs), and `log`/`noun`
- * only shape the one line it writes.
- *
- * Generic over the payload type the registry holds, so a job module hands over its own job type and
- * `cancel` receives that rather than the base `Job` it would have to cast back.
+ * Build a shutdown gate for a job registry.
  *
  * @template {Job} J
  * @param {{
@@ -24,12 +17,7 @@
 export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
   let shuttingDown = false;
 
-  /**
-   * Stops every running job and resolves once they have let go of their work.
-   *
-   * Idempotent, so a second signal is free. A job that ignores the cancel is still bounded by the
-   * caller's shutdown deadline (see `FORCE_EXIT_MS` in ../server.js).
-   */
+  /** Stop running jobs and wait for their cleanup. */
   async function shutdownJobs() {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -43,7 +31,7 @@ export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
   }
 
   return {
-    /** True once the process has been asked to stop. A caller that would start a job checks this. */
+    /** Whether shutdown has started. */
     isShuttingDown: () => shuttingDown,
     shutdownJobs,
   };
