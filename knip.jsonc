@@ -16,7 +16,7 @@
 // imported by test files, so they read as used and need no exception. The `badge-*` and `chip-*` CSS
 // classes are built at runtime from state names; knip never inspects CSS, so they can't trip it.
 {
-  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "$schema": "https://unpkg.com/knip@6.57.0/schema.json",
   "entry": ["public/js/main.js", "test/**/*.test.js"],
   "project": ["src/**/*.js", "shared/**/*.js", "public/js/**/*.js", "test/**/*.js", "test/**/*.mjs"],
   "ignoreExportsUsedInFile": true
