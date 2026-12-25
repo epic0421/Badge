@@ -854,13 +854,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Says, on the buttons a running job has taken away, why they can't be pressed.
    *
    * A disabled control is a mystery when the screen never states the reason: "Clear queue" going grey
-   * beside a live "Cancel fetch" reads as a broken button, not as a queue that's still being written.
+   * beside a live "Cancel fetch" reads as a broken button, not as a job that's still running.
    * The reason goes on `aria-description`, which a screen reader announces after the label — a disabled
    * button is skipped by tab, so it has to be spoken to be heard at all. Cleared whenever nothing is
    * running.
    */
   function explainBarLocks() {
-    const why = fetching ? "Stop the fetch first" : busy ? "Stop the download first" : "";
+    const fetchLocked = fetching || fetchActive;
+    const why = fetchLocked ? "Stop the fetch first" : busy ? "Stop the download first" : "";
     for (const button of [elements.clearQueueButton, elements.selectAll, elements.clearDoneButton]) {
       if (why && button.disabled) {
         button.setAttribute("aria-description", why);
@@ -868,6 +869,17 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
         button.removeAttribute("aria-description");
       }
     }
+  }
+
+  /** Update bar locks without repainting the server-provided summary. */
+  function syncBarLocks() {
+    const total = state.clips.length;
+    const chosen = state.clips.filter((clip) => clip.selected !== false).length;
+    const fetchLocked = fetching || fetchActive;
+    if (saveMode === "cancel") return;
+    elements.downloadButton.disabled = chosen === 0 || busy || fetchLocked;
+    elements.clearQueueButton.disabled = busy || fetchLocked || total === 0;
+    explainBarLocks();
   }
 
   /** Reflects selection in the header box and the Download button. */
@@ -881,12 +893,10 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.selectAll.checked = total > 0 && chosen.length === total;
     elements.selectAll.indeterminate = chosen.length > 0 && chosen.length < total;
     elements.selectAll.setAttribute("aria-label", `Select all ${total.toLocaleString("en-US")} clips in the queue`);
-    explainBarLocks();
+    syncBarLocks();
 
     if (saveMode === "cancel") return;
     elements.downloadLabel.textContent = downloadLabel(state.clips);
-    elements.downloadButton.disabled = chosen.length === 0 || busy || fetching;
-    elements.clearQueueButton.disabled = busy || fetching || total === 0;
     const visibleChosen = visible.filter((clip) => clip.selected !== false).length;
     const selectionMismatch = visibleChosen !== chosen.length || visible.some((clip) => clip.selected === false);
     let hint = "";
@@ -951,9 +961,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    */
   /** @param {"cancel" | "idle"} mode */
   function setFetchButtonMode(mode) {
+    const next = mode === "cancel";
+    const changed = fetchActive !== next;
     fetchActive = mode === "cancel";
     elements.cancelFetchButton.hidden = !fetchActive;
     syncDownloadVisibility();
+    if (changed) syncBarLocks();
   }
 
   /**
@@ -991,10 +1004,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   /**
    * Says whether clips are still arriving from a fetch, which is a different lock from `setBusy`.
    *
-   * A save freezes the rows because it's writing into clips the user is looking at. A fetch is
-   * *adding* clips, and the cards it brings in are the thing the user is watching — so its only effect
-   * is on the bar's buttons: the bar offers no way to start a batch over a queue that's still being
-   * written.
+   * A save freezes the rows because it's writing into clips the user is looking at. A running fetch
+   * owns the bar, including the sizing tail; the links box is frozen only while clips are arriving.
    *
    * The Download button is taken out of the bar outright rather than left there greyed: a disabled
    * button still occupies its slot and still reads as the bar's primary action, so a fetch left a dead

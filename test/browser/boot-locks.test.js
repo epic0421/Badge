@@ -81,7 +81,7 @@ test("a fetch that is still adding clips locks the links box and swaps the bar's
   });
 });
 
-test("a fetch that is only measuring sizes locks the bar but not the links box", () => {
+test("a fetch that is only measuring sizes locks the buttons but not the links box", () => {
   const doc = fakeDoc({ add: "sizing" });
   assert.equal(readBootJobFacts(doc).addFetching, false, "sizing can no longer put clips on the grid");
 
@@ -90,13 +90,15 @@ test("a fetch that is only measuring sizes locks the bar but not the links box",
   locks.apply();
 
   assert.equal(elements.linksBox.disabled, false);
-  assert.equal(elements.addButton.disabled, false);
+  assert.equal(elements.addButton.disabled, true);
+  assert.equal(elements.clearTextButton.disabled, true);
+  assert.equal(elements.clearQueueButton.disabled, true);
   assert.equal(elements.cancelFetchButton.hidden, false, "the job is still running, so Cancel is still wanted");
   assert.equal(elements.downloadButton.hidden, true);
 
   const flags = locks.effective({ fetching: false, saving: false, addRunning: false });
-  assert.equal(flags.fetching, false, "measuring sizes does not make a Download press unsafe");
-  assert.equal(flags.addRunning, true);
+  assert.equal(flags.fetching, false, "sizing does not lock the links box");
+  assert.equal(flags.addRunning, true, "the running job still owns the action buttons");
 });
 
 test("a running download locks the file name section and nothing on the add side", () => {

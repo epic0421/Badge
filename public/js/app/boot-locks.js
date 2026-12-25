@@ -30,6 +30,7 @@ export function readBootJobFacts(doc = globalThis.document) {
  *     linksBox?: HTMLTextAreaElement | null,
  *     addButton?: HTMLButtonElement | null,
  *     clearTextButton?: HTMLButtonElement | null,
+ *     clearQueueButton?: HTMLButtonElement | null,
  *     cancelFetchButton?: HTMLButtonElement | null,
  *     downloadButton?: HTMLButtonElement | null,
  *   },
@@ -46,10 +47,11 @@ export function createBootLocks({ elements = {}, filenameLock = () => {}, doc = 
   function apply() {
     if (!addClaim && !saveClaim) return;
     const fetching = addClaim && facts.addFetching;
-    const busy = fetching || saveClaim;
+    const busy = addClaim || saveClaim;
     if (elements.linksBox) elements.linksBox.disabled = fetching;
     if (elements.addButton) elements.addButton.disabled = busy;
     if (elements.clearTextButton) elements.clearTextButton.disabled = busy;
+    if (elements.clearQueueButton) elements.clearQueueButton.disabled = busy;
     if (addClaim && elements.cancelFetchButton) {
       elements.cancelFetchButton.hidden = false;
       if (elements.downloadButton) elements.downloadButton.hidden = true;

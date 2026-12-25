@@ -434,15 +434,14 @@ test("a bar button disabled by a running job explains itself", () => {
   // "Cancel fetch" reads as a broken button, not as a queue still being written. The reason is spoken,
   // not hovered: `aria-description` is what a screen reader says after the label, and it's the only
   // channel that works at all, because a disabled button is skipped by tab.
-  assert.match(RENDER, /const why = fetching \? "Stop the fetch first" : busy \? "Stop the download first" : "";/);
+  assert.match(RENDER, /const fetchLocked = fetching \|\| fetchActive;[\s\S]*const why = fetchLocked \? "Stop the fetch first" : busy \? "Stop the download first" : "";/);
   assert.match(RENDER, /button\.setAttribute\("aria-description", why\);/);
   // Only a button that's actually disabled gets the reason — "Select all" is locked by a save but not a
   // fetch, so a blanket sentence would have it claim a job that isn't running.
   assert.match(RENDER, /if \(why && button\.disabled\) \{/);
   // And it's cleared when nothing runs, so a pressable button doesn't keep saying it isn't.
   assert.match(RENDER, /\} else \{\n\s*button\.removeAttribute\("aria-description"\);\n\s*\}/);
-  // It's called from `syncSelection`, the one place every render passes through, so the reason can't go
-  // stale behind a state change.
+  // `syncSelection` routes through `syncBarLocks`, so the reason can't go stale behind a state change.
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
-  assert.match(sync, /explainBarLocks\(\);/);
+  assert.match(sync, /syncBarLocks\(\);/);
 });

@@ -264,16 +264,16 @@ function paintBootJobFlags() {
  * The add button, and the bar's "Cancel".
  *
  * The add button is never the cancel control: the bar owns cancelling, because the bar is where the
- * count the fetch is changing is shown. So the button is simply disabled while clips are arriving or
- * there's nothing typed.
+ * count the fetch is changing is shown. So the button is disabled while a fetch or save is running,
+ * or there's nothing typed.
  *
  * `addRunning` is passed in rather than read from the store because the subscriber already holds the
- * snapshot — and because the two flags answer different questions: the add side freezes while cards are
- * still landing, but the bar's Cancel is live for as long as there's a fetch to stop.
+ * snapshot — and because the two flags answer different questions: the links box freezes only while
+ * cards are landing, but the action buttons stay locked for the whole job and Cancel stays live.
  */
 function syncFetchButton(addRunning = bootLocks.effective(store.all()).addRunning) {
   const { fetching, saving } = bootLocks.effective(store.all());
-  const running = fetching || saving;
+  const running = addRunning || saving;
   addButton.disabled = running || linksBox.value.trim() === "";
   clearTextButton.disabled = running || linksBox.value.trim() === "";
   linksBox.disabled = fetching;

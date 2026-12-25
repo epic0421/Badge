@@ -155,9 +155,9 @@ test("the bar's buttons are the actions for the state the page is in", () => {
     RENDER,
     /function setSaveButtonMode\(mode\) \{[\s\S]*?syncDownloadVisibility\(\);\n\s*syncSelection\(\);/,
   );
-  // Clear queue is locked by the same things that lock Download: a save owns the grid, and a fetch is
-  // still writing into it. It's also disabled on an empty queue, where there's nothing to clear.
-  assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetching \|\| total === 0;/);
+  // Clear queue is locked by the same things that lock Download: a save owns the grid, and any
+  // running fetch owns it too, including the sizing tail. It's also disabled on an empty queue.
+  assert.match(RENDER, /elements\.clearQueueButton\.disabled = busy \|\| fetchLocked \|\| total === 0;/);
 });
 
 // ---- the rows ----
