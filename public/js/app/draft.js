@@ -90,13 +90,14 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
   /**
    * True when the server's text must not be painted into the box.
    *
-   * Two cases, and they're different: the user is *in* the box right now (a caret sitting in it, or a
-   * selection they're about to replace), and the user has typed in it recently enough that this tab's
-   * own write may not have landed yet. The first is about not yanking the caret; the second is about
-   * not losing a character to a round trip.
+   * Three cases, and they're different: the user is *in* the box right now (a caret sitting in it, or a
+   * selection they're about to replace), the user has typed recently enough that this tab's own write
+   * may not have landed yet, and a write is still on the wire. The first is about not yanking the
+   * caret; the other two are about not losing a character or an immediate clear to a round trip.
    */
   function isEditing() {
     if (box && document.activeElement === box) return true;
+    if (inFlight > 0) return true;
     return lastTypedAt !== null && Date.now() - lastTypedAt < TYPING_GRACE_MS;
   }
 

@@ -167,6 +167,25 @@ test("a slower older write cannot make the next flush send a duplicate", async (
   assert.deepEqual(calls, ["old", "new"], "the newest response must be the one `known` records");
 });
 
+test("a server read cannot overwrite an immediate write in flight", async () => {
+  let resolveWrite;
+  const fetchImpl = (url, options = {}) => {
+    if (options.method === "PUT") {
+      return new Promise((resolve) => {
+        resolveWrite = () => resolve(jsonResponse(200, { ok: true }));
+      });
+    }
+    return Promise.resolve(jsonResponse(200, { text: "old" }));
+  };
+  const { draft, textarea } = harness("old", { fetchImpl });
+
+  const clearing = draft.setText("");
+  assert.equal(draft.applyDraft("old"), false, "the in-flight clear owns the box");
+  resolveWrite();
+  await clearing;
+  assert.equal(textarea.value, "");
+});
+
 test("a write that didn't land isn't announced", async () => {
   // Announcing a change the server refused would have the sibling tabs re-read a draft that never
   // changed, and — worse — tell this tab's user nothing had gone wrong.
@@ -303,8 +322,10 @@ test("a tab that typed a moment ago is not painted over either", async (t) => {
   assert.equal(draft.applyDraft("the other tab's text"), false, "the grace period covers the write in flight");
   assert.equal(textarea.value, "https://medal.tv/clips/");
 
-  // Past the grace, a tab left open while someone else works does catch up.
+  // Past the grace, a tab left open while someone else works does catch up. Let the debounced
+  // request finish first; advancing a mocked timer does not drain its promise chain.
   t.mock.timers.tick(6_000);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(draft.applyDraft("the other tab's text"), true);
   assert.equal(textarea.value, "the other tab's text");
 });
