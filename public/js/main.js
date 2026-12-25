@@ -158,6 +158,7 @@ async function adoptStoredQueue() {
 
   adoptStoredLists(lists);
   resetPage();
+  paintBootJobFlags();
   render();
 
   fetchFlow.sweep();
