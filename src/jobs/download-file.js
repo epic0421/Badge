@@ -266,7 +266,9 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
       // The retry wants a *different* url, which is why `recoverUrl` bypasses the cache: handing
       // back the one that just failed would re-run the same request and get the same answer.
       log?.info("clip retrying with a fresh url", { ...context, index, file: fileName, error: error.message });
-      const freshUrl = await recoverUrl(clip);
+      // `target` may itself have been recovered from an empty or off-host `clip.url`; comparing
+      // against `clip.url` would miss that and retry the very same request.
+      const freshUrl = await recoverUrl(clip, target);
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
     }
@@ -306,8 +308,9 @@ function toValidDate(value) {
  * from the one we tried and is still an allowed host. Returns null if the clip id is unknown, the
  * lookup itself fails, or the URL is unchanged — in which case the original error stands.
  */
-/** @param {any} clip */
-async function recoverUrl(clip) {
+/** @param {any} clip
+* @param {string} [triedUrl=clip.url] */
+async function recoverUrl(clip, triedUrl = clip.url) {
   const clipId = clip.link ? clipIdFrom(clip.link) : "";
   if (!clipId) return null;
   let freshUrl;
@@ -318,5 +321,5 @@ async function recoverUrl(clip) {
   } catch {
     return null;
   }
-  return freshUrl && freshUrl !== clip.url && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
+  return freshUrl && freshUrl !== triedUrl && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
 }

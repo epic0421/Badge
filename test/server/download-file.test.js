@@ -216,6 +216,40 @@ test("a stale signed url is retried once with a fresh one, and the clip is saved
   }
 });
 
+test("a recovered url is not retried unchanged", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const recovered = "https://cdn.medal.tv/mediac/retryable.mp4?auth=exp=9999999999~hmac=abc";
+  let cdnCalls = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes("/socialVideoUrl")) return new Response(null, { status: 307, headers: { location: recovered } });
+    if (href.includes("/clips/retryable")) {
+      return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: recovered })}</script>`, { status: 200 });
+    }
+    if (href === recovered) {
+      cdnCalls += 1;
+      return new Response("expired", { status: 403 });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    await assert.rejects(() => saveClip(clip({ url: "", link: "https://medal.tv/clips/retryable", size: 4 }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: null,
+    }));
+    assert.equal(cdnCalls, 1, "the retry must not fetch the same recovered url again");
+    assert.deepEqual(fs.readdirSync(dir), [], "the failed attempt leaves no partial file");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("two clips sharing a title get different names", () => {
   const used = new Set();
   const first = uniqueFileName("Best clip", used);
