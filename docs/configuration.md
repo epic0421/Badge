@@ -1,7 +1,8 @@
 # Configuration
 
 Badge reads environment variables. Docker also requires `docker/.env`; copy `docker/.env.example` to
-`docker/.env` before running Compose.
+`docker/.env` before running Compose. The local `.env` is ignored by Git, so keep credentials and
+machine-specific values out of commits.
 
 Omitting a variable selects its default. Leaving `PORT`, `HOST`, `ALLOWED_HOSTS`, or `TZ` explicitly
 empty is a startup error. A blank `USER_AGENT` instead selects the default user agent.
@@ -25,8 +26,14 @@ empty is a startup error. A blank `USER_AGENT` instead selects the default user 
 | `TZ` | Machine timezone | Timezone for server dates and batch folder stamps |
 | `USER_AGENT` | Desktop Chrome | User agent sent to Medal |
 
-`BIND_ADDRESS`, `PUID`, and `PGID` are Docker/Compose settings rather than application settings.
-`BIND_ADDRESS` controls the published host interface; `PUID` and `PGID` adjust the container user.
+## Docker defaults
+
+The image sets `HOST=0.0.0.0`, `OUTPUT_DIR=/data/downloads`, and `DATA_DIR=/data/state`. Compose maps
+`BIND_ADDRESS` and `PORT` to the published port; a missing `BIND_ADDRESS` publishes on every interface,
+while a missing `PORT` fails. `PUID` and `PGID` are build-time arguments that renumber the container's
+`node` user, so changing them requires a rebuild. The example timezone is `America/Los_Angeles`; if it
+is omitted, the container uses its own zone, normally UTC. `DEBUG_DIR` must remain under `/tmp` because
+the root filesystem is read-only.
 
 ## Download tuning
 
@@ -39,4 +46,5 @@ hard socket ceiling.
 
 The default limiter allows 30 requests per second with a burst of 200 per remote address. It returns
 `429` with `Retry-After` when exhausted. Set `RATE_LIMIT_PER_SECOND=0` or `off` to disable it. The
-health probe is exempt.
+health probe is exempt. A reverse proxy can make clients share one bucket because limiting is keyed by
+the socket address.

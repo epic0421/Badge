@@ -1,42 +1,68 @@
 # Deployment
 
-Docker is the primary deployment method. The image contains Node and the source; there are no runtime
-dependencies to install.
+Docker is the primary deployment method. The image contains Node 26 and the source; there are no
+runtime dependencies to install.
 
-## Images
+## Images and tags
 
-Published images use `ghcr.io/epic0421/badge` (lowercase `badge`). Tags include:
+Published images use `ghcr.io/epic0421/badge` (lowercase `badge`). The workflow publishes multi-arch
+images and these tags:
 
 - `latest`: the tip of `main`.
 - `<short-sha>`: one commit on `main`.
 - `<short-sha>-amd64` and `<short-sha>-arm64`: one architecture.
 - Semantic version tags for releases.
 
-The publish workflow retains the last ten `main` builds and prunes older image versions. Release tags
-are retained. Pin a release or digest when you need an image to remain available.
+By default, the cleanup job keeps the newest ten rolling `main` pushes and retains release tags separately. The
+per-architecture tags are re-tagged in place rather than uploaded as new package versions. GitHub's
+package listing can lag behind a raw tag write, but pulling by the tag works immediately. Pin a release
+or digest when you need an image to remain available.
 
 ## Run with Compose
 
+From the `docker` directory:
+
 ```bash
-cd docker
 cp .env.example .env
 mkdir -p downloads state
 docker compose up -d
 ```
 
-Use `docker/compose.build.yml` to build from the current checkout instead of pulling the published
-image. `docker/compose.yml` runs the published image.
+`docker/compose.yml` runs the published image. To build from the current checkout instead, run this
+from the repository root:
 
-The Compose files bind-mount `docker/downloads` to `/data/downloads` and `docker/state` to
-`/data/state`. Create those folders with ownership that allows the container user to write them.
-Docker-created root-owned folders can cause save failures. `PUID` and `PGID` can adjust the container
-user, and `BIND_ADDRESS` controls the published interface.
+```bash
+docker compose -f docker/compose.build.yml up --build
+```
 
-## State and shutdown
+The local `.env` is ignored by Git; use `.env.example` as the template and do not commit local
+credentials. `BIND_ADDRESS` and `PORT` are both used by the Compose `ports:` mapping. A missing
+`BIND_ADDRESS` publishes on every interface, while a missing `PORT` fails. Keep `BIND_ADDRESS=127.0.0.1`
+unless you deliberately expose the service through an authenticating proxy.
 
-`settings.json` and `badge-guest.json` live in the state directory and survive restarts. The queue,
-done list, and draft are memory-only. Downloaded clips live in the output directory.
+## Volumes, identity, and hardening
 
-On `SIGTERM` or `SIGINT`, Badge stops accepting new jobs, cancels running jobs, and waits for their
-cleanup before closing the HTTP server. A bounded shutdown deadline prevents an unresponsive job from
-holding the container indefinitely. `GET /healthz` provides the container liveness probe.
+The Compose files mount:
+
+- `docker/downloads` at `/data/downloads` for clips.
+- `docker/state` at `/data/state` for `settings.json` and `badge-guest.json`.
+
+Create those folders with ownership that lets the container user write them. Docker-created
+root-owned folders can cause `EACCES` save failures. `PUID` and `PGID` are build-time arguments that
+renumber the image's `node` user; changing them requires a rebuild, not just a restart.
+
+The image sets `HOST=0.0.0.0`, `OUTPUT_DIR=/data/downloads`, and `DATA_DIR=/data/state`. The Compose
+service also uses a read-only root filesystem, a 64 MB `/tmp` tmpfs, dropped capabilities,
+`no-new-privileges`, a 1 GB memory limit, bounded JSON-file logging, and a 15-second stop grace period.
+`DEBUG_DIR` must remain under `/tmp`, because the rest of the root filesystem is read-only.
+
+## Health checks and shutdown
+
+Both the Dockerfile and Compose health check call `/healthz` with Node's `fetch`, using a 30-second
+interval, 5-second timeout, 10-second start period, and three retries. The probe respects `PORT` and
+avoids the host and origin gates that could make a healthy container look unhealthy.
+
+On `SIGTERM` or `SIGINT`, Badge stops accepting new jobs, cancels running jobs, and waits for cleanup
+before closing the HTTP server. The application has a 12-second shutdown deadline; Compose allows 15
+seconds before sending `SIGKILL`. The queue, done list, and draft are memory-only, while settings,
+guest tokens, and downloaded clips persist in their respective folders.

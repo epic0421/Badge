@@ -36,8 +36,9 @@ public-secret
 # them into an image.
 downloads/
 
-# The server's own state folder, which holds one file: `settings.json`, the filename template. The
-# clip queue is *not* in it — that's memory only, and a restart empties it (see
-# src/queue/store.js). Only the outside-Docker default needs listing: inside Docker the folder is
+# The server's own state folder, which holds `settings.json` for the filename template and
+# `badge-guest.json` for the Medal guest-token pool. The clip queue is *not* in it — that's memory
+# only, and a restart empties it (see src/queue/store.js). Only the outside-Docker default needs
+# listing: inside Docker the folder is
 # ./docker/state, which `docker/` above already covers. Runtime data, never part of the image.
 data/

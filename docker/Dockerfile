@@ -42,8 +42,9 @@ ENV HOST=0.0.0.0
 # repository's ./downloads folder here.
 ENV OUTPUT_DIR=/data/downloads
 
-# Where the server keeps its own files — today just `settings.json`, the filename template. The clip
-# queue is *not* there; it's held in memory, and a restart empties it (see src/queue/store.js).
+# Where the server keeps its own files — `settings.json` for the filename template and
+# `badge-guest.json` for the Medal guest-token pool. The clip queue is *not* there; it's held in
+# memory, and a restart empties it (see src/queue/store.js).
 # Separate from OUTPUT_DIR so clearing your clips doesn't change what new ones are called, or vice
 # versa. The root is read-only, so the Compose files bind-mount ./state here; it must be writable by
 # the same uid as OUTPUT_DIR.
@@ -53,7 +54,7 @@ ENV DATA_DIR=/data/state
 USER node
 EXPOSE 21475
 
-# The app drains in-flight downloads on SIGTERM, so `docker stop` can send it directly.
+# The app cancels and cleans up in-flight jobs on SIGTERM, so `docker stop` can send it directly.
 STOPSIGNAL SIGTERM
 
 # Baked into the image so every run method gets a healthcheck, `docker run` included, not just
