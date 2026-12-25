@@ -518,6 +518,13 @@ async function resumeSave() {
 }
 
 async function lookForRunningSave() {
+  // A local Download press may have started while this probe was in flight. Do not attach a second
+  // view to the batch; the local flow already owns the controls and the poll.
+  if (saveController || saveStarting) {
+    onSaveAnswer({ status: "detached" });
+    return;
+  }
+
   // The first snapshot arrives before `ready` is handled, so whether the bar may be drawn has to be
   // a question the progress tracker asks, not a decision taken once up front.
   let painting = false;
@@ -526,6 +533,15 @@ async function lookForRunningSave() {
   saveHandle = download;
 
   const ready = await download.ready;
+  // The local press may have landed while the probe was on the wire. Abandon this view without
+  // touching the local handle, and spend the boot claim so it cannot leave the page locked.
+  if (saveController || saveStarting) {
+    download.abandon();
+    if (saveHandle === download) saveHandle = null;
+    onSaveAnswer({ status: "detached" });
+    return;
+  }
+
   // "idle" (nothing was running) and "gone" (it ended before we got here) both mean there's nothing
   // to resume, and an ordinary load is the common case — so neither is worth a status message. The
   // handle has to go either way: `refreshJobWatches` would otherwise poke a watch that has ended.

@@ -249,6 +249,60 @@ test("a second Download press while a batch is running does not unlock the page"
   }
 });
 
+test("a boot resume cannot attach over a local save", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const clips = [{ link: "https://medal.tv/clips/a", title: "A" }];
+  const store = createStore({ fetching: false, saving: false, addRunning: false });
+  const snapshot = { job: "j1", total: 1, done: 0, failed: 0, running: true, active: [], clips: [] };
+  const response = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+  const requests = [];
+  let running = true;
+  let resumeAnswered = false;
+  let releaseResume;
+  const resumeGate = new Promise((resolve) => { releaseResume = resolve; });
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method ?? "GET").toUpperCase();
+    requests.push(`${method} ${url}`);
+    if (method === "POST" && url === "/download") return response(snapshot);
+    if (method === "GET" && url === "/download") {
+      if (!resumeAnswered) return resumeGate.then(() => response(snapshot));
+      return response({ idle: true, running: false });
+    }
+    if (method === "GET" && url.startsWith("/download?job=")) return response({ ...snapshot, running });
+    if (url === "/queue") return response({ clips: [], done: [] });
+    return response({ idle: true, running: false });
+  };
+  const save = createSaveFlow({
+    store,
+    grid: { flushPending: async () => {} },
+    selectedClips: () => clips,
+    adoptStoredQueue: async () => {},
+  });
+  state.clips = clips;
+  state.done = [];
+  try {
+    const resuming = save.resumeSave();
+    const starting = save.startSave(clips);
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    resumeAnswered = true;
+    releaseResume();
+    await resuming;
+
+    running = false;
+    t.mock.timers.tick(1_500);
+    await starting;
+    assert.equal(requests.filter((request) => request.startsWith("GET /download?job=")).length, 1, "only the local save may poll the batch");
+  } finally {
+    running = false;
+    save.stopJobWatch();
+    globalThis.fetch = previous;
+    state.clips = [];
+    state.done = [];
+  }
+});
+
 test("a saved-card read that lands after the batch ended does not shrink the record", async () => {
   // Mid-batch the snapshot only says *how many* clips have landed, so the page re-reads `GET /queue`
   // to get the cards themselves. `mergeSavedLists` rebuilds the record from exactly the cards it was
