@@ -767,6 +767,22 @@ test("a done row repaints when its size changes without membership changing", { 
   assert.equal(size, "100 B", "the row must repaint even though the done list still has one row");
 });
 
+test("the selection hint appears when a filter shows a different clip with the same count", { skip: NO_BROWSER }, async () => {
+  await queue([card(0), card(1)]);
+  const updated = await fetch(`${origin}/queue`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ op: "select", updates: [{ link: link(1), selected: false }] }),
+  });
+  assert.equal(updated.status, 200);
+  await page.reload();
+  await page.waitForSelector("#clips .row");
+  await page.type("#filter", "Clip 1");
+
+  const status = await page.evaluate(`return document.getElementById("status")?.textContent || "";`);
+  assert.match(status, /Download will take the 1 ticked clips/, "the hidden selected clip must be named, even though the visible count is unchanged");
+});
+
 test("an open drawer locks the page behind it", { skip: NO_BROWSER }, async () => {
   // `settings-drawer.js` puts `drawer-open` on `<html>` when it opens and takes it off when it closes,
   // and its comment says why: the page behind is dimmed and unreachable, so scrolling it moves content

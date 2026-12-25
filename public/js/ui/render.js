@@ -1008,10 +1008,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     // Two standing hints about the gap between what's ticked and what a press would take: nothing is
     // ticked at all, or a filter is hiding some of what is. Both are derived from the current selection
     // every pass, so they refresh when it changes and disappear when they stop applying.
+    const visibleChosen = visible.filter((clip) => clip.selected !== false).length;
+    const selectionMismatch = visibleChosen !== chosen.length || visible.some((clip) => clip.selected === false);
     let hint = "";
     if (chosen.length === 0 && total) {
       hint = "Tick at least one clip to download.";
-    } else if (chosen.length && visible.length !== chosen.length) {
+    } else if (chosen.length && selectionMismatch) {
       const shown = visible.length.toLocaleString("en-US");
       // Two different mismatches, and they want different sentences: everything is ticked but the view
       // is narrowed (a press takes *more* than the screen shows), or the user has unticked clips (a
