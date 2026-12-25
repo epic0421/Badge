@@ -1568,7 +1568,12 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       doneDirty = true;
       return;
     }
-    if (!doneDirty) return;
+    if (!doneDirty) {
+      // A server read can update a card without changing the list's length. Repaint the existing
+      // rows so a size, URL, or failure mark cannot remain stale while the count changes.
+      for (const [clip, entry] of rows) if (entry.mode === "done") paintRow(clip, entry);
+      return;
+    }
     doneDirty = false;
     doneDrawn = total;
 

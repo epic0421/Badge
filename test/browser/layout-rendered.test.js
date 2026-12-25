@@ -734,6 +734,39 @@ test("the clip id the fake Medal serves is the one the page put in the queue", {
   assert.deepEqual(served.clips.map((clip) => clipIdOf(clip.link)), ["1aaaaaaaaaaaaa0", "1aaaaaaaaaaaaa1"]);
 });
 
+test("a done row repaints when its size changes without membership changing", { skip: NO_BROWSER }, async () => {
+  await fetch(`${origin}/queue`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ op: "clearDone" }),
+  });
+  await queue([unprobed(0)]);
+  await saveQueued();
+  await page.reload();
+  await openDone();
+
+  const clipLink = link(0);
+  const updated = await fetch(`${origin}/queue`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ op: "sizes", updates: [{ link: clipLink, size: 100, probed: true }] }),
+  });
+  assert.equal(updated.status, 200);
+  await page.evaluate(`{
+    const channel = new BroadcastChannel("badge.tabs");
+    channel.postMessage({ type: "queue" });
+    channel.close();
+  }`);
+
+  let size = "";
+  for (let i = 0; i < 100; i += 1) {
+    size = await page.evaluate(`return document.querySelector("#done-list .row .row-size")?.textContent || "";`);
+    if (size === "100 B") break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(size, "100 B", "the row must repaint even though the done list still has one row");
+});
+
 test("an open drawer locks the page behind it", { skip: NO_BROWSER }, async () => {
   // `settings-drawer.js` puts `drawer-open` on `<html>` when it opens and takes it off when it closes,
   // and its comment says why: the page behind is dimmed and unreachable, so scrolling it moves content
