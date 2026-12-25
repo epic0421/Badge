@@ -1,24 +1,14 @@
-# Ignore patterns are relative to the build context, which is the repository root — not to this
-# file's folder. So everything below is spelled from the root, and the Docker folder is `docker/`.
-#
-# BuildKit looks for this file as `<dockerfile>.dockerignore` beside the Dockerfile, i.e.
-# docker/Dockerfile.dockerignore for docker/Dockerfile. A root-level `.dockerignore` would be
-# ignored in favour of it.
-
+# Patterns are relative to the repository root; BuildKit uses this file beside the Dockerfile.
 node_modules
 npm-debug.log*
 .git
 .gitignore
 .github
 
-# The whole Docker folder: the Dockerfile, this file, both Compose files, and the `.env` holding
-# local settings. Compose reads that `.env` and injects the settings the app needs, so the
-# image never wants the file itself — and Compose requires it to exist, which means `COPY . .` would
-# otherwise bake it in.
+# Exclude the Docker folder, including local .env and Compose files.
 docker/
 
-# None of these are read at runtime: the app has no build step, so the editor's type-checking config,
-# the CI-only lockfile, and the project's prose and tests have nothing to do in the image.
+# Exclude development-only files and test artifacts.
 README.md
 docs
 jsconfig.json
@@ -26,19 +16,9 @@ package-lock.json
 test
 *.log
 .DS_Store
-
-# Test artifacts: static.test.js plants a __test-link-* symlink in public/ and a public-secret/
-# sibling dir. They're normally cleaned up, but ignore them so a stray one never ships in an image.
 public/__test-*
 public-secret
 
-# Saved clips land in ./downloads (bind-mounted into the container as /data/downloads). Never bake
-# them into an image.
+# Never bake downloaded clips or server state into the image.
 downloads/
-
-# The server's own state folder, which holds `settings.json` for the filename template and
-# `badge-guest.json` for the Medal guest-token pool. The clip queue is *not* in it — that's memory
-# only, and a restart empties it (see src/queue/store.js). Only the outside-Docker default needs
-# listing: inside Docker the folder is
-# ./docker/state, which `docker/` above already covers. Runtime data, never part of the image.
 data/

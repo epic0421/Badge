@@ -1,6 +1,4 @@
-# Runs Badge from the published image. `docker compose up` in this folder picks this file;
-# compose.build.yml extends it to build from source, sharing the hardening below.
-# Pinned so the project (and its network) stays `badge` rather than taking the folder's name.
+# Published image; compose.build.yml extends this file for a local source build.
 name: badge
 
 services:
@@ -10,43 +8,24 @@ services:
     init: true
     restart: unless-stopped
 
-    # The app force-exits 12s after SIGTERM, so allow a little more before SIGKILL.
+    # Allow the app's 12-second shutdown deadline before SIGKILL.
     stop_grace_period: 15s
 
-    # `cp .env.example .env` first — everything comes from that file, so there's no `environment`
-    # block duplicating it. `.env` overrides the image's defaults, which is why OUTPUT_DIR stays out:
-    # the image sets it, and a second copy could drift from the mount below. Compose reads `.env` from
-    # this folder, not the repo root, so that's where it lives.
+    # Compose reads .env from this directory; it is required and ignored by Git.
     env_file:
       - path: .env
         required: true
 
-    # One PORT value moves both sides. Set it in .env, not the shell: Compose prefers the shell when
-    # interpolating here but reads .env for env_file, so `PORT=8080 docker compose up` would publish
-    # 8080 while the container kept listening on the port in .env.
-    #
-    # BIND_ADDRESS is the host interface the port is published on and PORT the port itself; both come
-    # from `.env` with no fallback here. A missing PORT fails outright (`no port specified`), but a
-    # missing BIND_ADDRESS publishes on every interface — the server has no login, so keep it set
-    # (127.0.0.1 keeps Badge to this machine). Widen it only behind an authenticating proxy.
+    # PORT is used for both sides; BIND_ADDRESS controls only the host publish address.
     ports:
       - "${BIND_ADDRESS}:${PORT}:${PORT}"
 
-    # The only writable places besides /tmp. Relative to this file, so clips land in `docker/downloads`
-    # and the server's own state in `docker/state`. Both folders ship with the repository (each holds a
-    # `.gitkeep` and nothing else), which matters: if one is missing, Compose creates it as root, and the
-    # app runs as uid 1000 (unless you passed PUID/PGID) — a root-owned folder is one the server can't
-    # write into, and the first save fails with EACCES. The clip queue is memory only and is *not* in
-    # `state`; `settings.json` (the filename template) and `badge-guest.json` (Medal's guest tokens) are.
-    # See docs/deployment.md.
+    # Persistent clips and state; the queue and draft remain in memory.
     volumes:
       - ./state:/data/state
       - ./downloads:/data/downloads
 
-    # No `user:` line: the identity is baked into the image (PUID/PGID build args renumber the `node`
-    # user), so a plain `docker run` gets it too. PUID/PGID are build settings, so setting them here
-    # does nothing for `docker compose up` — build with compose.build.yml to change them.
-
+    # No user: override; the image owns the identity.
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
@@ -55,23 +34,11 @@ services:
     security_opt:
       - no-new-privileges:true
 
-    # The only resource limit worth setting. Clips stream to disk in bounded pieces, so this caps a
-    # single clip's slice, not the size of the save. No CPU/PID caps — one thread, no subprocesses.
+    # Bound memory; downloads are streamed in bounded pieces.
     mem_limit: 1g
     memswap_limit: 1g
 
-    # Liveness, aimed at the probe rather than at the page.
-    #
-    # The image declares the same HEALTHCHECK (see docker/Dockerfile); this repeats it so the check is
-    # visible next to the service definition too. `/healthz` is the fixed liveness endpoint, exempt
-    # from the Host, origin, and rate-limit gates. The probe uses `127.0.0.1` and reads `PORT`, so
-    # hostname and port changes do not break it. Health means "the process is serving", not that
-    # Medal/CDN access or the mounted volumes are ready.
-    #
-    # `wget`/`curl` aren't in the image (it's Alpine plus Node, and the app has no dependencies), so the
-    # probe is asked with Node's own `fetch`. `PORT` is read rather than hardcoded so the check stays
-    # correct when it's overridden in `.env`. `--timeout` is needed because `fetch` has no timeout of
-    # its own: a request that hangs would otherwise hang the check, and Docker counts that as a failure.
+    # Liveness only; /healthz bypasses host, origin, and rate-limit gates.
     healthcheck:
       test:
         - CMD
@@ -80,12 +47,10 @@ services:
         - "fetch('http://127.0.0.1:'+(process.env.PORT||21475)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
       interval: 30s
       timeout: 5s
-      # The server binds almost immediately, but a first check that races the bind would log a failure
-      # on every `docker compose up`.
       start_period: 10s
       retries: 3
 
-    # Logging is bounded so a long-lived container can't fill the host disk.
+    # Bound container logs.
     logging:
       driver: json-file
       options:

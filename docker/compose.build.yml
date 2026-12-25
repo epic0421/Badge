@@ -1,12 +1,4 @@
-# Builds the image from this repository and runs that, instead of pulling the published one.
-#
-# Everything except the two blocks below is inherited from `compose.yml` via `extends`, so the
-# hardening has exactly one definition and can't drift between the two ways of running it. Compose
-# only auto-loads `compose.yml`, so this one needs naming:
-# `docker compose -f docker/compose.build.yml up --build`.
-#
-# Repeated from `compose.yml` because the project name comes from the file you name on the command
-# line, not from the one you extend.
+# Local source build; extends compose.yml for the shared service hardening.
 name: badge
 
 services:
@@ -15,13 +7,7 @@ services:
       file: compose.yml
       service: badge
 
-    # Build from the repository root, not from this folder: the Dockerfile's `COPY . .` wants the
-    # app's source, and the ignore file that governs it is `docker/Dockerfile.dockerignore` relative
-    # to that root.
-    #
-    # PUID/PGID come from `.env` and renumber the image's `node` user at build time. Match the host
-    # mount ownership; changing either value requires a rebuild. The `:-1000` fallbacks are Compose's
-    # own syntax, so leaving them out of `.env` uses the published image's default identity.
+    # Build from the repository root; PUID/PGID are build-time identity settings.
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -29,6 +15,5 @@ services:
         PUID: ${PUID:-1000}
         PGID: ${PGID:-1000}
 
-    # Tag the build locally rather than reusing the ghcr.io name, so building can neither overwrite
-    # the published image's local copy nor be satisfied by pulling it.
+    # Local tag avoids pulling or overwriting the published image.
     image: badge
