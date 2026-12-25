@@ -4,8 +4,10 @@ Badge reads environment variables. Docker also requires `docker/.env`; copy `doc
 `docker/.env` before running Compose. The local `.env` is ignored by Git, so keep credentials and
 machine-specific values out of commits.
 
-Omitting a variable selects its default. Leaving `PORT`, `HOST`, `ALLOWED_HOSTS`, or `TZ` explicitly
-empty is a startup error. A blank `USER_AGENT` instead selects the default user agent.
+For application settings, omitting a variable selects its default. Compose separately interpolates
+`BIND_ADDRESS` and `PORT`: a missing `PORT` fails, while a missing `BIND_ADDRESS` publishes on every
+interface. Leaving `PORT`, `HOST`, `ALLOWED_HOSTS`, or `TZ` explicitly empty is a startup error. A
+blank `USER_AGENT` instead selects the default user agent.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -21,7 +23,7 @@ empty is a startup error. A blank `USER_AGENT` instead selects the default user 
 | `OUTPUT_DIR` | `<app>/downloads` | Download destination; Docker uses `/data/downloads` |
 | `PORT` | `21475` | TCP port, from 1 through 65535 |
 | `RATE_LIMIT_BURST` | `200` | Initial request burst allowed per client |
-| `RATE_LIMIT_PER_SECOND` | `30` | Sustained requests per second; `0` or `off` disables limiting |
+| `RATE_LIMIT_PER_SECOND` | `30` | Sustained requests per second; `0`, `off`, or `disabled` disables limiting |
 | `SAVE_CONCURRENCY` | `4` | Maximum clips written concurrently, still bounded by CDN sockets |
 | `TZ` | Machine timezone | Timezone for server dates and batch folder stamps |
 | `USER_AGENT` | Desktop Chrome | User agent sent to Medal |
@@ -58,6 +60,6 @@ hard socket ceiling.
 ## Rate limiting
 
 The default limiter allows 30 requests per second with a burst of 200 per remote address. It returns
-`429` with `Retry-After` when exhausted. Set `RATE_LIMIT_PER_SECOND=0` or `off` to disable it. The
-health probe is exempt. A reverse proxy can make clients share one bucket because limiting is keyed by
-the socket address.
+`429` with `Retry-After` when exhausted. Set `RATE_LIMIT_PER_SECOND=0`, `off`, or `disabled` to
+disable it. The exact `GET /healthz` probe is exempt. A reverse proxy can make clients share one
+bucket because limiting is keyed by the socket address.

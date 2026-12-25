@@ -27,6 +27,7 @@ an ordinary user, and the first save fails. Clone the repository to get them, th
 git clone https://github.com/epic0421/Badge.git
 cd Badge/docker
 cp .env.example .env
+mkdir -p downloads state
 docker compose up
 ```
 
@@ -38,7 +39,9 @@ it — the container says so in one line as it starts, and [Deployment](docs/dep
 fix.
 
 Then open <http://localhost:21475> in your browser and start pasting links. The `.env` file is
-required and every value in it can be left at its default.
+required and ignored by Git; copy the example and keep its defaults unless you need a different port,
+timezone, or host binding. `BIND_ADDRESS` controls the host publish address, while `PORT` is used for
+both the container listener and host port.
 
 That's the whole install. If you'd rather run exactly the source in front of you than a published
 image, `docker compose -f compose.build.yml up --build` builds it instead — same service, same
@@ -53,8 +56,9 @@ batch keeps naming files the way you set it even after you close the tab.
 
 What you've queued, what you've saved this session, and what you've typed in the links box are held in
 the server's memory — so a page reload or a second tab keeps them, and a server restart empties them.
-Nothing about those three is written to disk. The filename template is the one thing that is: it
-survives a restart in `docker/state/settings.json`.
+Nothing about those three is written to disk. The filename template survives a restart in
+`docker/state/settings.json`, and Medal guest tokens are persisted separately in
+`docker/state/badge-guest.json`.
 
 That's it. The container runs locked-down and starts again automatically when your machine reboots.
 If you'd rather not use Docker, Badge also runs on plain [Node.js](https://nodejs.org) (version 26

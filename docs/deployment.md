@@ -36,9 +36,11 @@ docker compose -f docker/compose.build.yml up --build
 ```
 
 The local `.env` is ignored by Git; use `.env.example` as the template and do not commit local
-credentials. `BIND_ADDRESS` and `PORT` are both used by the Compose `ports:` mapping. A missing
-`BIND_ADDRESS` publishes on every interface, while a missing `PORT` fails. Keep `BIND_ADDRESS=127.0.0.1`
-unless you deliberately expose the service through an authenticating proxy.
+credentials. `BIND_ADDRESS` controls only the host-side publish address; `PORT` is used for both the
+container listener and host port. Set `PORT` in `.env`, not only on the `docker compose` command line,
+so the two sides cannot diverge. A missing `BIND_ADDRESS` publishes on every interface, while a
+missing `PORT` fails. Keep `BIND_ADDRESS=127.0.0.1` unless you deliberately expose the service through
+an authenticating proxy.
 
 ## Volumes, identity, and hardening
 
@@ -48,8 +50,9 @@ The Compose files mount:
 - `docker/state` at `/data/state` for `settings.json` and `badge-guest.json`.
 
 Create those folders with ownership that lets the container user write them. Docker-created
-root-owned folders can cause `EACCES` save failures. `PUID` and `PGID` are build-time arguments that
-renumber the image's `node` user; changing them requires a rebuild, not just a restart.
+root-owned folders can cause `EACCES` save failures. The published image uses uid/gid 1000 by default.
+For a source build, set `PUID` and `PGID` in `docker/.env` and align the host mount ownership; changing
+either requires a rebuild, not just a restart.
 
 The image sets `HOST=0.0.0.0`, `OUTPUT_DIR=/data/downloads`, and `DATA_DIR=/data/state`. The Compose
 service also uses a read-only root filesystem, a 64 MB `/tmp` tmpfs, dropped capabilities,

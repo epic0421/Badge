@@ -50,7 +50,7 @@ ENV OUTPUT_DIR=/data/downloads
 # the same uid as OUTPUT_DIR.
 ENV DATA_DIR=/data/state
 
-# Run as the image's built-in unprivileged `node` user (uid/gid 1000).
+# Run as the image's unprivileged `node` user (uid/gid 1000 by default).
 USER node
 EXPOSE 21475
 
@@ -59,10 +59,8 @@ STOPSIGNAL SIGTERM
 
 # Baked into the image so every run method gets a healthcheck, `docker run` included, not just
 # Compose. Uses Node's own fetch (no wget dependency) and reads PORT so it stays correct if overridden.
-# It asks `/healthz`, not `/`: `/healthz` is the only endpoint that answers without the Host allow-list
-# or the cross-site gate, so an install that sets `ALLOWED_HOSTS` to a real hostname can't make a
-# *healthy* container report itself unhealthy and get restarted forever. `GET /` is behind that gate, so
-# probing it would break exactly those installs. `docker/compose.yml` repeats this same probe.
+# `/healthz` is the fixed liveness endpoint and is exempt from the Host, origin, and rate-limit gates.
+# The probe uses 127.0.0.1, so hostname changes do not break it. `docker/compose.yml` repeats this probe.
 # fetch has no timeout of its own, but --timeout below kills a request that hangs.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||21475)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

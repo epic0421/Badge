@@ -19,10 +19,9 @@ services:
     # app's source, and the ignore file that governs it is `docker/Dockerfile.dockerignore` relative
     # to that root.
     #
-    # PUID/PGID come from `.env` and renumber the image's `node` user at build time, so the
-    # container runs as your own account and the bind-mounted downloads folder needs no chown.
-    # The `:-1000` fallbacks are Compose's own syntax, so leaving them out of `.env` builds the
-    # same image the published one is.
+    # PUID/PGID come from `.env` and renumber the image's `node` user at build time. Match the host
+    # mount ownership; changing either value requires a rebuild. The `:-1000` fallbacks are Compose's
+    # own syntax, so leaving them out of `.env` uses the published image's default identity.
     build:
       context: ..
       dockerfile: docker/Dockerfile
