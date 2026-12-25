@@ -1158,6 +1158,11 @@ test("a link pasted while a failed job is winding down starts a new job rather t
     assert.equal(late.ok, true);
     assert.equal(late.joined, false, "a winding-down job must not answer a join for links it will never read");
     assert.notEqual(late.job.id, job.id, "and the link has to land in a job that will work it");
+    assert.equal(runningJob().id, late.job.id, "a bare poll must find the new job, not the winding-down one");
+
+    const joined = startAddJob([link("another")]);
+    assert.equal(joined.joined, true, "a later link joins the new job rather than starting another");
+    assert.equal(joined.job.id, late.job.id);
 
     await settle(job);
     await settle(late.job);

@@ -57,10 +57,11 @@ export function createJobStore({ isRunning }) {
     return count;
   }
 
-  /** The one job that's still working, if any. */
+  /** The most recently registered job that's still working, if any. */
   function running() {
-    for (const job of jobs.values()) if (isRunning(job)) return job;
-    return null;
+    let current = null;
+    for (const job of jobs.values()) if (isRunning(job)) current = job;
+    return current;
   }
 
   /** @param {string} id */
