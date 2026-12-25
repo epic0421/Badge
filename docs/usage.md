@@ -16,7 +16,7 @@ queue or done list.
 
 ## Add clips
 
-Paste one Medal clip or profile link per line and press **Fetch clips**. The server accepts profile
+Paste one Medal clip or profile link per line and press **Add to queue**. The server accepts profile
 links, clip links, missing schemes, locale prefixes, and common tracking parameters. Run-together
 links are split, and different spellings of one clip are deduplicated.
 
@@ -24,8 +24,8 @@ Fetching tidies the box without changing it while you type. New clips appear at 
 profile blocks stay together and pasted clip links retain their order. Re-fetching skips clips already
 queued, while a previously saved clip can be queued again beside its done-list row.
 
-**Cancel fetch** stops the shared server job. Clips already written remain queued, and reopening the
-page resumes the snapshot.
+**Cancel fetch** stops the shared server job. Clips already written remain queued. Refreshing the page
+does not restart an explicitly cancelled fetch, and a later automatic sweep will not resurrect it.
 
 ## Queue and selection
 

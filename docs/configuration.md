@@ -55,7 +55,8 @@ the root filesystem is read-only.
 `CDN_CONNECTIONS`, `LOOKAHEAD`, and `BUFFER_BYTES` control CDN concurrency and memory use. The defaults
 are intended to respect Medal's aggregate throttling; increasing them does not guarantee more speed.
 `SAVE_CONCURRENCY` controls how many clips a batch writes at once, while `CDN_CONNECTIONS` remains the
-hard socket ceiling.
+hard socket ceiling. Temporary `.badge-*.part` files are ignored by Git, including when `OUTPUT_DIR`
+is customized.
 
 ## Rate limiting
 
