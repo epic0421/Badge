@@ -847,6 +847,12 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
     return { ok: true, job: existing, joined: true, added: added + swept };
   }
 
+  // A pure sweep must not resurrect work the user explicitly cancelled.
+  const latest = [...store.all()].at(-1);
+  if (sweep && !wanted.length && latest?.state === "cancelled") {
+    return { ok: false, reason: "nothing-new" };
+  }
+
   const job = newJob();
   const { added: queued, usable } = appendLinks(job, wanted, { force });
   job.profiles.reverse();

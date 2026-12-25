@@ -1180,6 +1180,25 @@ test("a link pasted while a failed job is winding down starts a new job rather t
   }
 });
 
+test("a pure sweep does not restart a cancelled job", () => {
+  reset();
+  queueStore.addClips([{ link: "https://medal.tv/clips/abc", title: "clip", url: "", selected: true }]);
+  const previous = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {});
+  try {
+    const first = startAddJob([], { sweep: true });
+    assert.equal(first.ok, true);
+    cancelAddJob(first.job.id);
+
+    const swept = startAddJob([], { sweep: true });
+    assert.equal(swept.ok, false);
+    assert.equal(swept.reason, "nothing-new");
+    assert.equal(runningJob(), null);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});
+
 test("cancelling a job aborts the clip-page lookups it had already paid for", async () => {
   // A cancelled job has to let go, not merely stop starting new work. Before the signal reached
   // `clipPageUrl`, a throttled Medal (429 + `retry-after`) kept a cancelled job — and the shutdown
