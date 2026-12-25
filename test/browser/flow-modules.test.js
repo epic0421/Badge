@@ -476,3 +476,77 @@ test("a refused queue flush prevents the download", async () => {
     globalThis.fetch = previous;
   }
 });
+
+test("a saved-card read requested during another read is not dropped", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const store = freshStore();
+  const clips = [
+    { link: "https://medal.tv/clips/a", title: "A" },
+    { link: "https://medal.tv/clips/b", title: "B" },
+  ];
+  const previous = globalThis.fetch;
+  const savedClips = state.clips;
+  const savedDone = state.done;
+  const response = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+  const card = (name) => ({ link: `https://medal.tv/clips/${name}`, title: name, savedAs: `${name}.mp4`, doneId: `done-${name}` });
+  let snapshot = { job: "j1", total: 2, done: 1, failed: 0, running: true, active: [], clips: [] };
+  let queueReads = 0;
+  let secondApplied = false;
+  let releaseFirst = () => {};
+  const firstRead = new Promise((resolve) => { releaseFirst = resolve; });
+  globalThis.fetch = async (url, init = {}) => {
+    const method = String(init.method ?? "GET").toUpperCase();
+    if (method === "POST" && url === "/download") return response(snapshot);
+    if (method === "GET" && String(url).startsWith("/download?job=")) return response(snapshot);
+    if (url === "/queue") {
+      queueReads += 1;
+      if (queueReads === 1) await firstRead;
+      return response({ clips: [], done: queueReads === 1 ? [card("a")] : [card("a"), card("b")] });
+    }
+    return response({ idle: true, running: false });
+  };
+  const save = createSaveFlow({
+    store,
+    grid: { flushPending: async () => {} },
+    selectedClips: () => clips,
+    adoptStoredQueue: async () => {},
+    ui: { setSaveState: (snapshot) => { if (snapshot.done === 2) secondApplied = true; } },
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  state.clips = clips;
+  state.done = [];
+  try {
+    const finished = save.startSave(clips);
+    await settle();
+    await settle();
+    assert.equal(queueReads, 1);
+
+    snapshot = { ...snapshot, done: 2 };
+    for (let i = 0; i < 5 && !secondApplied; i += 1) {
+      save.refreshJobWatches();
+      t.mock.timers.tick(1_500);
+      await settle();
+    }
+    const overlapped = secondApplied;
+    releaseFirst();
+    await settle();
+    await settle();
+
+    snapshot = { ...snapshot, running: false };
+    for (let i = 0; i < 5; i += 1) {
+      save.refreshJobWatches();
+      t.mock.timers.tick(1_500);
+      await settle();
+    }
+    await finished;
+    assert.equal(overlapped, true, "the second snapshot must be applied while the first read is held");
+    assert.equal(queueReads, 2, "the newer saved-card count must trigger a follow-up read");
+    assert.equal(state.done.length, 2, "both saved cards must reach the page");
+  } finally {
+    releaseFirst();
+    save.stopJobWatch();
+    state.clips = savedClips;
+    state.done = savedDone;
+    globalThis.fetch = previous;
+  }
+});

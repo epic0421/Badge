@@ -328,10 +328,10 @@ function raceAbort(promise, signal) {
 /**
  * A walk's handle on one guest.
  *
- * @typedef {{ token: string, used: number, signingUp: Promise<string> | null }} GuestSession
+ * @typedef {{ token: string, used: number, signingUp: Promise<string> | null, released: boolean }} GuestSession
  */
 export function createSession() {
-  return { token: "", used: 0, signingUp: null };
+  return { token: "", used: 0, signingUp: null, released: false };
 }
 
 /**
@@ -352,9 +352,15 @@ function newGuest(session, signal) {
   if (!session.signingUp) {
     session.signingUp = takeGuest().then(
       (guest) => {
+        session.signingUp = null;
+        if (session.released) {
+          recycleGuest(guest);
+          const error = new Error("Cancelled.");
+          error.name = "AbortError";
+          throw error;
+        }
         session.token = guest.token;
         session.used = guest.used;
-        session.signingUp = null;
         return guest.token;
       },
       (error) => {
@@ -375,14 +381,19 @@ function newGuest(session, signal) {
  * accepted by nothing; handing it back only moves the wall of 429s to whoever draws it next,
  * which is the single most expensive thing this pool can do.
  */
-/** @param {GuestSession} session */
-export function releaseSession(session) {
-  const spendable = session.used < GUEST_REQUEST_BUDGET;
-  const duplicate = guestPool.some((guest) => guest.token === session.token);
-  if (session.token && spendable && !duplicate && guestPool.length < GUEST_POOL_SIZE) {
-    guestPool.push({ token: session.token, used: session.used });
+/** @param {Guest} guest */
+function recycleGuest(guest) {
+  const duplicate = guestPool.some((candidate) => candidate.token === guest.token);
+  if (guest.used < GUEST_REQUEST_BUDGET && !duplicate && guestPool.length < GUEST_POOL_SIZE) {
+    guestPool.push({ token: guest.token, used: guest.used });
     persistPool();
   }
+}
+
+/** @param {GuestSession} session */
+export function releaseSession(session) {
+  session.released = true;
+  if (session.token) recycleGuest({ token: session.token, used: session.used });
   session.token = "";
   session.used = 0;
 }

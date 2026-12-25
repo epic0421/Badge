@@ -1342,9 +1342,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * reach the flag — so membership has to be checked by counting.
    */
   let doneDrawn = -1;
+  let doneSource = state.done;
 
   function renderDone() {
     const total = state.done.length;
+    if (doneSource !== state.done) {
+      doneSource = state.done;
+      doneDirty = true;
+    }
     if (doneDrawn !== total) doneDirty = true;
     const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
     elements.doneCount.textContent = total

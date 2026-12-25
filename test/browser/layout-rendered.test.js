@@ -816,3 +816,19 @@ test("an open drawer locks the page behind it", { skip: NO_BROWSER }, async () =
   const closed = await page.styleOf("html", ["overflowY"]);
   assert.equal(closed.overflowY, shut.overflowY, "closing gives the page its scroll back");
 });
+
+test("a same-size done-list replacement rebuilds its rows", { skip: NO_BROWSER }, async () => {
+  await queue([card(0)]);
+  await saveQueued();
+  await page.reload();
+  await openDone();
+  assert.equal(await page.evaluate(`return document.querySelector("#done-list .row-title").textContent`), "Clip 0");
+
+  await page.evaluate(`
+    const { state } = await import("/js/app/state.js");
+    state.done = [{ ...state.done[0], link: "https://medal.tv/clips/replacement", title: "Replacement", savedAs: "replacement.mp4", doneId: "replacement" }];
+    document.getElementById("filter").dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  `);
+  assert.equal(await page.evaluate(`return document.querySelector("#done-list .row-title").textContent`), "Replacement");
+});

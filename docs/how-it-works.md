@@ -28,7 +28,8 @@ The pumps overlap rather than run sequentially: the implementation uses one prof
 clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
 and worker failure set guards that prevent late responses from writing cards, events, or counters.
 Cancellation signals reach profile, clip-page, redirect, and URL-recovery requests; a cancelled caller
-cannot consume a shared late result.
+cannot consume a shared late result. Guest sessions are marked released when a walk ends, and a sign-up
+that finishes later is returned to the pool instead of being retained by the old session.
 
 ## Downloads
 
@@ -53,7 +54,9 @@ running. An add job can briefly overlap its replacement while the older job wind
 `done` phase is treated as idle during boot, closed jobs that are winding down are excluded from the
 no-id lookup, and a pure sweep does not restart the latest explicitly cancelled fetch.
 
-The queue and done list are memory-only and disappear on restart. Filename settings are written
+The queue and done list are memory-only and disappear on restart. Done-list rendering tracks the state
+array as well as its length, and a saved-card read requested during another read schedules a follow-up,
+so same-size replacements and overlapping counts cannot leave stale rows. Filename settings are written
 atomically to `settings.json`; a failed write returns an error and leaves the previous settings in
 use.
 

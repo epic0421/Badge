@@ -17,7 +17,7 @@ import path from "node:path";
 // below is forced to sign one up rather than drawing a saved token.
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-signup-data-"));
 
-const { apiGet } = await import("../../src/medal/guest-session.js");
+const { apiGet, createSession, releaseSession } = await import("../../src/medal/guest-session.js");
 
 test("a rejected guest sign-up releases its socket instead of parking it", async () => {
   let cancelled = 0;
@@ -39,6 +39,44 @@ test("a rejected guest sign-up releases its socket instead of parking it", async
     await assert.rejects(() => apiGet("content?userId=1"), /guest sign-up was rejected \(HTTP 403\)/);
     assert.equal(cancelled, 1, "the rejected sign-up's body was cancelled, not left holding its socket");
   } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a cancelled sign-up is recycled when its session is released", async () => {
+  const original = globalThis.fetch;
+  let releaseSignup = () => {};
+  const gate = new Promise((resolve) => { releaseSignup = resolve; });
+  let signups = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/users")) {
+      signups += 1;
+      await gate;
+      return new Response(JSON.stringify({ auth: { userId: "guest", key: "key" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("ok", { status: 200 });
+  };
+  const session = createSession();
+  const controller = new AbortController();
+  try {
+    const request = apiGet("content", session, { signal: controller.signal });
+    controller.abort();
+    releaseSession(session);
+    releaseSignup();
+    await assert.rejects(request);
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+
+    const next = createSession();
+    const response = await apiGet("content", next);
+    assert.equal(response.status, 200);
+    assert.equal(session.token, "", "a released session must not retain a late guest");
+    assert.equal(signups, 1, "the recycled guest must be reused instead of signing up again");
+    releaseSession(next);
+  } finally {
+    releaseSignup();
     globalThis.fetch = original;
   }
 });

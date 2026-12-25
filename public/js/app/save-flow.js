@@ -120,6 +120,7 @@ let savedJob = "";
 
 /** True while a re-read is in flight, so a fast batch doesn't start four of them at once. */
 let savedReading = false;
+let savedAgain = false;
 
 let batchEpoch = 0;
 
@@ -135,17 +136,28 @@ let batchEpoch = 0;
  * and the progress bar is counting it.
  */
 async function pullSavedCards() {
-  if (savedReading) return;
+  if (savedReading) {
+    savedAgain = true;
+    return;
+  }
   savedReading = true;
-  const epoch = batchEpoch;
   try {
-    const lists = await loadQueue();
-    if (!lists || epoch !== batchEpoch) return;
-    const merged = mergeSavedLists(state.clips, state.done, lists.done);
-    const changed = merged.done.length !== state.done.length || merged.clips.length !== state.clips.length;
-    state.clips = merged.clips;
-    state.done = merged.done;
-    if (changed) render();
+    for (;;) {
+      savedAgain = false;
+      const epoch = batchEpoch;
+      const lists = await loadQueue();
+      if (!lists) return;
+      if (epoch !== batchEpoch) {
+        if (savedAgain) continue;
+        return;
+      }
+      const merged = mergeSavedLists(state.clips, state.done, lists.done);
+      const changed = merged.done.length !== state.done.length || merged.clips.length !== state.clips.length;
+      state.clips = merged.clips;
+      state.done = merged.done;
+      if (changed) render();
+      if (!savedAgain) return;
+    }
   } finally {
     savedReading = false;
   }
