@@ -80,6 +80,16 @@ test("an escaped ampersand doesn't re-escape the text after it", async () => {
   assert.equal(clip.title, "literal &#39; stays");
 });
 
+test("a meta title preserves apostrophes and greater-than signs in either attribute order", async () => {
+  for (const meta of [
+    `<meta property="og:title" content="Player's clutch > the rest">`,
+    `<meta content="Player's clutch > the rest" property="og:title">`,
+  ]) {
+    const clip = await extractClip(`<meta property="og:video:secure_url" content="${REAL}">${meta}`);
+    assert.equal(clip.title, "Player's clutch > the rest");
+  }
+});
+
 test("an og:video that redirects off the Medal hosts is never fetched", async () => {
   // `og:video` is text from a page, so it isn't trusted: without a per-hop check, a hostile or
   // compromised clip page could name any host and Badge would fetch from it and follow its redirects

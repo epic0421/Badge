@@ -97,12 +97,21 @@ function decodeHtmlEntities(text) {
  * @param {string} name
  */
 function readMeta(html, name) {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const nameFirst = new RegExp(`<meta[^>]*(?:property|name)=["']${escaped}["'][^>]*content=["']([^"']*)["']`, "i");
-  const contentFirst = new RegExp(`<meta[^>]*content=["']([^"']*)["'][^>]*(?:property|name)=["']${escaped}["']`, "i");
-
-  const match = html.match(nameFirst) || html.match(contentFirst);
-  return match ? decodeHtmlEntities(match[1]) : "";
+  // Quoted values can contain the other quote character and `>`, so keep each complete tag intact.
+  const tags = html.match(/<meta\b(?:[^>"']+|"[^"]*"|'[^']*')*>/gi) ?? [];
+  for (const tag of tags) {
+    let matches = false;
+    let content = "";
+    for (const attribute of tag.matchAll(/([^\s=/>]+)\s*=\s*(["'])([\s\S]*?)\2/g)) {
+      const key = attribute[1].toLowerCase();
+      if ((key === "property" || key === "name") && attribute[3].toLowerCase() === name.toLowerCase()) {
+        matches = true;
+      }
+      if (key === "content") content = attribute[3];
+    }
+    if (matches) return decodeHtmlEntities(content);
+  }
+  return "";
 }
 
 /**
