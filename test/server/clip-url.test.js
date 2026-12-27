@@ -121,6 +121,76 @@ test("a cancelled caller does not receive a shared clip URL", async () => {
   }
 });
 
+test("cancelling the caller that started a shared lookup leaves the other caller waiting", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  const real = "https://cdn.medal.tv/mediac/shared-first-cancel.mp4?auth=exp=9999999999~hmac=abc";
+  let sharedSignal;
+  globalThis.fetch = async (url, options = {}) => {
+    sharedSignal = options?.signal;
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, 50);
+      options?.signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new DOMException("aborted", "AbortError"));
+      }, { once: true });
+    });
+    await gate;
+    return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: real })}</script>`, { status: 200 });
+  };
+  try {
+    const first = clipPageUrl("shared-first-cancel", { signal: controller.signal });
+    const second = clipPageUrl("shared-first-cancel");
+    controller.abort();
+    await assert.rejects(first, { name: "AbortError" });
+    release();
+    assert.equal(await second, real);
+    assert.equal(sharedSignal?.aborted, false, "the shared request must stay alive for the second caller");
+  } finally {
+    release();
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});
+
+test("a caller arriving after the last cancellation starts a fresh lookup", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  const real = "https://cdn.medal.tv/mediac/fresh-after-cancel.mp4?auth=exp=9999999999~hmac=abc";
+  let requests = 0;
+  let markStarted = () => {};
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  globalThis.fetch = async (url, options = {}) => {
+    requests += 1;
+    markStarted();
+    if (requests === 1) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 50);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+      });
+    }
+    return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: real })}</script>`, { status: 200 });
+  };
+  try {
+    const first = clipPageUrl("fresh-after-cancel", { signal: controller.signal });
+    await started;
+    controller.abort();
+    await assert.rejects(first, { name: "AbortError" });
+    assert.equal(await clipPageUrl("fresh-after-cancel"), real);
+    assert.equal(requests, 2, "the aborted entry must not be reused by the new caller");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});
+
 test("a cancelled meta redirect cannot return a clip", async () => {
   clearUrlCache();
   const controller = new AbortController();

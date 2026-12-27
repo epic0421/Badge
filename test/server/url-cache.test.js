@@ -116,6 +116,23 @@ test("two callers resolving the same clip at once pay for one page", async () =>
   }
 });
 
+test("cancelling the first best-effort caller does not cancel the shared lookup", async () => {
+  clearUrlCache();
+  const url = signed("shared-best-effort", 3600);
+  const { asked, restore } = stubClipPage(url, { delayMs: 20 });
+  const controller = new AbortController();
+  try {
+    const first = realVideoUrl("shared-best-effort", { preferRedirect: false, signal: controller.signal });
+    const second = realVideoUrl("shared-best-effort", { preferRedirect: false });
+    controller.abort();
+    assert.equal(await first, "");
+    assert.equal(await second, url);
+    assert.equal(asked.length, 1, "the surviving caller must reuse the original request");
+  } finally {
+    restore();
+  }
+});
+
 test("a download retry still pays for its own page while another resolution is in flight", async () => {
   clearUrlCache();
   const url = signed("abc", 3600);

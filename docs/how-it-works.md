@@ -28,8 +28,10 @@ The pumps overlap rather than run sequentially: the implementation uses one prof
 clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
 and worker failure set guards that prevent late responses from writing cards, events, or counters.
 Cancellation signals reach profile, clip-page, redirect, and URL-recovery requests; a cancelled caller
-cannot consume a shared late result. Guest sessions are marked released when a walk ends, and a sign-up
-that finishes later is returned to the pool instead of being retained by the old session.
+cannot consume a shared late result. Shared clip-page lookups use a separate abort signal and stop only
+when their last caller leaves, so one job's cancellation cannot fail another job's lookup. Guest sessions
+are marked released when a walk ends, and a sign-up that finishes later is returned to the pool instead
+of being retained by the old session.
 
 ## Downloads
 

@@ -89,7 +89,13 @@ const videoUrls = createUrlCache();
  * rather than a stale answer: a failure must not be remembered, and a success is already in the
  * cache by then.
  */
-/** @type {Map<string, Promise<UrlResolution>>} */
+/**
+ * One shared resolution and the callers still waiting for it. The producer gets its own signal:
+ * cancelling one caller must not abort a request another caller is still using.
+ *
+ * @typedef {{ controller: AbortController, callers: number, settled: boolean, promise: Promise<UrlResolution> }} InFlightResolution
+ */
+/** @type {Map<string, InFlightResolution>} */
 const inFlight = new Map();
 
 /**
@@ -106,19 +112,95 @@ const inFlight = new Map();
  * it threw.
  *
  * @param {string} clipId
- * @param {() => Promise<string>} produce
+ * @param {(signal: AbortSignal) => Promise<string>} produce
+ * @param {{ signal?: AbortSignal | null }} [options]
  * @returns {Promise<UrlResolution>}
  */
-export function resolveVideoUrlOnce(clipId, produce) {
+export function resolveVideoUrlOnce(clipId, produce, { signal } = {}) {
   const running = inFlight.get(clipId);
-  if (running) return running;
+  if (running) return waitForCaller(running, signal, clipId);
 
-  const settled = Promise.resolve()
-    .then(async () => ({ url: await produce() }))
+  const controller = new AbortController();
+  const entry = /** @type {InFlightResolution} */ ({
+    controller,
+    callers: 0,
+    settled: false,
+    promise: /** @type {Promise<UrlResolution>} */ (/** @type {unknown} */ (null)),
+  });
+  entry.promise = Promise.resolve()
+    .then(() => produce(controller.signal))
+    .then((url) => ({ url }))
     .catch((error) => ({ error }))
-    .finally(() => inFlight.delete(clipId));
-  inFlight.set(clipId, settled);
-  return settled;
+    .finally(() => {
+      entry.settled = true;
+      if (inFlight.get(clipId) === entry) inFlight.delete(clipId);
+    });
+  inFlight.set(clipId, entry);
+  return waitForCaller(entry, signal, clipId);
+}
+
+/**
+ * Adds one caller to a shared resolution and returns its own wait.
+ *
+ * @param {InFlightResolution} running
+ * @param {AbortSignal | null | undefined} signal
+ * @param {string} clipId
+ * @returns {Promise<UrlResolution>}
+ */
+function waitForCaller(running, signal, clipId) {
+  running.callers += 1;
+  const release = () => {
+    running.callers -= 1;
+    if (running.callers === 0 && !running.settled) {
+      if (inFlight.get(clipId) === running) inFlight.delete(clipId);
+      running.controller.abort(signal?.reason);
+    }
+  };
+
+  if (!signal) {
+    return running.promise.then(
+      (value) => {
+        release();
+        return value;
+      },
+      (error) => {
+        release();
+        throw error;
+      },
+    );
+  }
+  if (signal.aborted) {
+    release();
+    return Promise.reject(signal.reason);
+  }
+
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", onAbort);
+      release();
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    running.promise.then(
+      (value) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        release();
+        resolve(value);
+      },
+      (error) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        release();
+        reject(error);
+      },
+    );
+  });
 }
 
 /** The still-valid url already remembered for this clip, or "". */
