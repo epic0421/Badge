@@ -106,6 +106,38 @@ test("a reply that isn't settings is reported, not rendered as defaults", async 
   assert.match(statuses.join(" "), /settings/i);
 });
 
+test("a server read cannot overwrite a pending local change", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { fetchImpl } = stubFetch({ settings: DEFAULT_SETTINGS });
+  const { sync } = harness({ fetchImpl });
+
+  sync.change(CUSTOM);
+  assert.equal(await sync.adopt(), false);
+  assert.deepEqual(sync.get(), CUSTOM, "the pending edit must survive the older server answer");
+});
+
+test("a server read cannot overwrite a write already on the wire", async () => {
+  let release;
+  const fetchImpl = (url, options = {}) => {
+    if ((options.method ?? "GET").toUpperCase() === "PUT") {
+      return new Promise((resolve) => {
+        release = () => resolve(jsonResponse(200, CUSTOM));
+      });
+    }
+    return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+  };
+  const { sync } = harness({ fetchImpl });
+  sync.change(CUSTOM);
+  const writing = sync.set(CUSTOM);
+  try {
+    assert.equal(await sync.adopt(), false);
+    assert.deepEqual(sync.get(), CUSTOM, "the in-flight edit must survive the older server answer");
+  } finally {
+    release?.();
+    await writing;
+  }
+});
+
 // ---- the debounced write ----
 
 test("a burst of changes costs one request", async (t) => {

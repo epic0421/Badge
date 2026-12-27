@@ -74,8 +74,8 @@ export function createTabBridge({ channel = TAB_CHANNEL, broadcast = globalThis.
      *
      * A third type rather than a reuse of "queue", because the three are adopted by three
      * different pieces of code and a tab that heard "something changed" would have to ask which.
-     * Unlike the draft, nothing here has to be polite: the panel holds no half-finished edit, so a
-     * sibling always adopts.
+     * The settings sync refuses to adopt while its own edit or write is pending, so a sibling's read
+     * cannot erase that edit; otherwise a sibling always adopts.
      */
     announceFilename() {
       announce("filename");

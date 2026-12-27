@@ -63,7 +63,8 @@ The queue and done list are memory-only and disappear on restart. Done-list rend
 array as well as its length, and a saved-card read requested during another read schedules a follow-up,
 so same-size replacements and overlapping counts cannot leave stale rows. Filename settings are written
 atomically to `settings.json`; a failed write returns an error and leaves the previous settings in
-use.
+use. Reads are ignored while a local edit or write is pending, so an older server response cannot
+erase a debounced change.
 
 ## Source layout
 

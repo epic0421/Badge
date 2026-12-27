@@ -144,6 +144,8 @@ time. Fetch jobs may briefly overlap a replacement while the older job winds dow
   12-second forced-exit deadline; Compose allows a longer stop grace period.
 - **Queue writes:** preserve operation order and flush pending writes before starting a download.
   Done-list rendering must invalidate when the state array is replaced, not only when its length changes.
+- **Settings synchronization:** ignore server reads while a local edit or write is pending, and reject
+  responses from older write generations so they cannot erase a debounced change.
 - **Outbound requests:** fetch only from `medal.tv` and `cdn.medal.tv` over HTTPS on the default port.
   Check every redirect hop and accept video bytes only from the CDN allow-list.
 - **Static files and browser writes:** preserve path containment checks, Host allow-listing, Origin /

@@ -60,6 +60,8 @@ export function createFilenameSettingsSync({
   let timer = null;
   /** Invalidates responses from writes superseded by a newer edit. */
   let writeGeneration = 0;
+  /** Number of writes on the wire, so a read cannot overwrite one that is still pending. */
+  let inFlight = 0;
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
 
@@ -71,9 +73,12 @@ export function createFilenameSettingsSync({
    * server still has.
    */
   async function adopt() {
+    const generation = writeGeneration;
+    const writePending = inFlight > 0 || timer !== null;
     const answer = await requestJson(fetchImpl, "/filename-settings");
     if (!answer || answer.notFound) return false;
     if (answer.status >= 400) return false;
+    if (writePending || generation !== writeGeneration || timer !== null || inFlight > 0) return false;
 
     const settings = normalizeSettings(answer.value);
     if (!settings) {
@@ -138,11 +143,17 @@ export function createFilenameSettingsSync({
       return false;
     }
 
-    const answer = await requestJson(fetchImpl, "/filename-settings", {
-      method: "put",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(checked),
-    });
+    inFlight += 1;
+    let answer;
+    try {
+      answer = await requestJson(fetchImpl, "/filename-settings", {
+        method: "put",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(checked),
+      });
+    } finally {
+      inFlight -= 1;
+    }
     if (generation !== writeGeneration) return false;
 
     if (!answer) {
