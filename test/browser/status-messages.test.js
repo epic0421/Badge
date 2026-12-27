@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
+import { readRendererSource } from "../helpers/ui-source.mjs";
 import { createSaveFlow } from "../../public/js/app/save-flow.js";
 import { createStore } from "../../public/js/lib/store.js";
 import { state } from "../../public/js/app/state.js";
@@ -24,7 +25,7 @@ import { downloadLabel, summaryLine } from "../../shared/boot-state.js";
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
 // its half is checked against the source, the way ./queue-sync.test.js checks main.js.
 
-const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+const RENDER = readRendererSource();
 const SHARED = fs.readFileSync(path.join(SHARED_DIR, "boot-state.js"), "utf8");
 const MAIN = fs.readFileSync(path.join(PUBLIC_DIR, "js", "main.js"), "utf8");
 const QUEUE = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "queue.js"), "utf8");
@@ -417,7 +418,7 @@ test("the tick hint tracks the selection instead of being written once", () => {
   assert.match(RENDER, /let selectionHint = "";/, "the last hint this function wrote is tracked");
   // The untick is still armed in the two places a tick can be cleared (a row's box, and the header's
   // Select-all), so a fresh untick can outrank a passive message even when the line isn't ours.
-  assert.match(RENDER, /if \(!value\) untickJustHappened = true;/, "a row's untick arms it");
+  assert.match(RENDER, /if \(!value\) markUntick\(\);/, "a row's untick arms it");
   assert.match(RENDER, /if \(!selected && state\.clips\.length\) untickJustHappened = true;/, "the header's untick arms it");
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
   assert.match(sync, /let hint = "";/, "the hint is recomputed from scratch each pass");

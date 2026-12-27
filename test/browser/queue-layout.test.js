@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
+import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
 //
@@ -20,7 +21,7 @@ import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 // render.js can't be imported by `node --test` (it uses the `@shared/` import map and a real DOM), so
 // its half is checked against the source, the way ./queue-sync.test.js checks main.js.
 
-const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+const RENDER = readRendererSource();
 const DRAWER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "settings-drawer.js"), "utf8");
 const FETCH_FLOW = fs.readFileSync(path.join(PUBLIC_DIR, "js", "app", "fetch-flow.js"), "utf8");
 const INDEX = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
@@ -288,7 +289,8 @@ test("the failure copy maps the messages the CDN writer actually throws", () => 
 test("both lists page by twelve, each with its own counter", () => {
   assert.match(RENDER, /const PAGE_SIZE = 12;/);
   // Two counters, because turning a page in the record must not move the queue the user is working on.
-  assert.match(RENDER, /let page = 0;\n\s*let donePage = 0;/);
+  assert.match(RENDER, /let page = 0;/);
+  assert.match(RENDER, /let donePage = 0;/);
   assert.match(RENDER, /elements\.donePagerPrev\.onclick = \(\) => applyDonePage\(donePage - 1\);/);
   assert.match(RENDER, /elements\.donePagerNext\.onclick = \(\) => applyDonePage\(donePage \+ 1\);/);
   // renderDone() bails out when the rows already match state.done, so moving the page has to mark them
@@ -351,8 +353,8 @@ test("the state chips carry counts and are buttons with aria-pressed", () => {
   assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(chip === key\)\);/);
   // The counts come from the same pass that draws the badges, so a chip can't disagree with a row —
   // and no new request is involved.
-  assert.match(RENDER, /function stateCounts\(\) \{[\s\S]*for \(const clip of state\.clips\) counts\[clipState\(clip\)\] \+= 1;/);
-  assert.match(RENDER, /function matchesChip\(clip\) \{\n\s*return chip === "all" \|\| clipState\(clip\) === chip;/);
+  assert.match(RENDER, /function stateCounts\(clips, activeTasks\) \{[\s\S]*for \(const clip of clips\) counts\[clipState\(clip, activeTasks\)\] \+= 1;/);
+  assert.match(RENDER, /const matchesChip = \(clip\) => chip === "all" \|\| clipState\(clip, activeTasks\) === chip;/);
 });
 
 test("a clip the batch is fetching leads the queue", () => {
@@ -361,7 +363,7 @@ test("a clip the batch is fetching leads the queue", () => {
   // sorted: downloading first, everything else in the order the queue already had.
   assert.match(
     RENDER,
-    /function visibleClips\(\) \{[\s\S]*?const fetching = shown\.filter\(\(clip\) => clipState\(clip\) === "downloading"\);[\s\S]*?return fetching\.concat\(shown\.filter\(\(clip\) => clipState\(clip\) !== "downloading"\)\);/,
+    /function visibleClips\(clips, filterTerms, chip, activeTasks\) \{[\s\S]*?const fetching = shown\.filter\(\(clip\) => clipState\(clip, activeTasks\) === "downloading"\);[\s\S]*?return fetching\.concat\(shown\.filter\(\(clip\) => clipState\(clip, activeTasks\) !== "downloading"\)\);/,
   );
   // A snapshot that only moves a byte counter repaints in place; only one that changes *which* clips
   // are in flight pays for the rebuild that puts them in the new order. The pattern skips comment
@@ -374,7 +376,7 @@ test("a clip the batch is fetching leads the queue", () => {
 
 test("the Failed chip brings up a bulk bar that acts on every failure, not just this page", () => {
   assert.match(RENDER, /const show = chip === "failed" && failed\.length > 0;/);
-  assert.match(RENDER, /const failedClips = \(\) => state\.clips\.filter\(\(clip\) => clip\.failed === true\);/);
+  assert.match(RENDER, /export function failedClips\(clips\) \{[\s\S]*return clips\.filter\(\(clip\) => clip\.failed === true\);/);
   assert.match(INDEX, /<div id="bulk-bar" class="bulk-bar" hidden>\s*<p id="bulk-text" class="bulk-text"><\/p>/);
   // The page can't tell a failure that would succeed on a retry from one that never will, so the
   // sentence says only what it knows. See the note in renderBulkBar.

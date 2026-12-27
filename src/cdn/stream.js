@@ -1,9 +1,11 @@
 // @ts-check
 
 import fs from "node:fs";
+import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { LOOKAHEAD_PARTS, MAX_BUFFERED_BYTES } from "../config.js";
+import { LOOKAHEAD_PARTS } from "../config.js";
 import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchError } from "./client.js";
+import { downloadMemory } from "./memory-budget.js";
 import { drainBody } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
 
@@ -53,29 +55,35 @@ export async function probeTotal(target, signal) {
  *
  * Pieces are launched as soon as they can be — not as soon as the browser has swallowed the
  * previous one — otherwise the pipeline starves: writing an 8 MB piece to a slow reader takes
- * seconds, and every CDN socket sits idle meanwhile. Memory is bounded instead by
- * MAX_BUFFERED_BYTES, so a browser that reads slowly slows the CDN down rather than making us
- * hold the whole clip.
+ * seconds, and every CDN socket sits idle meanwhile. The process-wide byte budget includes both
+ * in-flight pieces and buffered pieces, so simultaneous clips share the same memory ceiling.
  */
 /**
  * @param {string} target
  * @param {number} total
  * @param {AbortSignal | null | undefined} signal
- * @returns {AsyncGenerator<Uint8Array>}
+ * @returns {AsyncGenerator<{ bytes: Uint8Array, reservation: import("./memory-budget.js").Reservation }>}
  */
 async function* rangeParts(target, total, signal) {
   if (signal?.aborted) throw new Error("aborted");
-  const partSize = Math.min(MAX_CHUNK_BYTES, Math.max(MIN_CHUNK_BYTES, Math.ceil(total / TARGET_PARTS)));
+  // A budget smaller than the usual minimum part size must still be able to make progress.
+  const partSize = Math.min(
+    MAX_CHUNK_BYTES,
+    Math.max(Math.min(MIN_CHUNK_BYTES, downloadMemory.limit), Math.ceil(total / TARGET_PARTS)),
+  );
   const partCount = Math.ceil(total / partSize);
-  /** index -> { bytes } or { error } */
-  /** @type {Map<number, { bytes?: Uint8Array | null, error?: unknown }>} */
+  /** index -> { bytes, reservation } or { error } */
+  /** @type {Map<number, { bytes?: Uint8Array | null, reservation?: import("./memory-budget.js").Reservation, error?: unknown }>} */
   const settled = new Map();
+  /** @type {Set<import("./memory-budget.js").Reservation>} */
+  const reservations = new Set();
   /** @type {(() => void) | null} */
   let wake = null;
   let next = 0;
   let inFlight = 0;
-  let buffered = 0;
+  let closed = false;
   /** The first error, which is the one worth reporting — everything after it is its knock-on. */
+  /** @type {unknown} */
   let failure = null;
 
   const parts = new AbortController();
@@ -88,6 +96,12 @@ async function* rangeParts(target, total, signal) {
     if (resolve) resolve();
   };
 
+  /** @param {import("./memory-budget.js").Reservation} reservation */
+  const releaseReservation = (reservation) => {
+    if (!reservations.delete(reservation)) return;
+    downloadMemory.release(reservation);
+  };
+
   /** @param {unknown} error */
   const fail = (error) => {
     failure ??= error;
@@ -95,25 +109,46 @@ async function* rangeParts(target, total, signal) {
     notify();
   };
 
+  /**
+   * @param {number} index
+   * @param {number} start
+   * @param {number} last
+   */
+  const launch = async (index, start, last) => {
+    let reservation;
+    try {
+      reservation = await downloadMemory.acquire(last - start + 1, parts.signal);
+      reservations.add(reservation);
+      if (closed) {
+        releaseReservation(reservation);
+        return;
+      }
+      const bytes = await fetchRange(target, start, last, parts.signal, { total });
+      if (closed) {
+        releaseReservation(reservation);
+        return;
+      }
+      if (!bytes) releaseReservation(reservation);
+      settled.set(index, bytes ? { bytes, reservation } : { bytes: null });
+    } catch (error) {
+      if (reservation) releaseReservation(reservation);
+      if (!closed) {
+        settled.set(index, { error });
+        fail(error);
+      }
+    } finally {
+      inFlight--;
+      notify();
+    }
+  };
+
   const maybeLaunch = () => {
-    while (next < partCount && inFlight < LOOKAHEAD_PARTS && buffered < MAX_BUFFERED_BYTES) {
+    while (!closed && !failure && next < partCount && inFlight < LOOKAHEAD_PARTS) {
       const index = next++;
       const start = index * partSize;
       const last = Math.min(total - 1, start + partSize - 1);
       inFlight++;
-      fetchRange(target, start, last, parts.signal, { total }).then(
-        (bytes) => {
-          inFlight--;
-          buffered += bytes?.length || 0;
-          settled.set(index, { bytes });
-          notify();
-        },
-        (error) => {
-          inFlight--;
-          settled.set(index, { error });
-          fail(error);
-        },
-      );
+      void launch(index, start, last);
     }
   };
 
@@ -129,19 +164,24 @@ async function* rangeParts(target, total, signal) {
         });
       }
 
-      const result = /** @type {{ bytes?: Uint8Array | null, error?: unknown }} */ (settled.get(index));
+      const result = /** @type {{ bytes?: Uint8Array | null, reservation?: import("./memory-budget.js").Reservation, error?: unknown }} */ (settled.get(index));
       settled.delete(index);
       if (result.error) throw result.error;
-      if (!result.bytes) {
+      if (!result.bytes || !result.reservation) {
         throw new RangeMismatchError(`the CDN stopped honouring Range at piece ${index}`);
       }
-      buffered -= result.bytes.length;
       maybeLaunch();
-      yield result.bytes;
+      // The writer owns this reservation from here on. The generator only cleans up reservations
+      // that have not yet been handed to it when the stream closes.
+      reservations.delete(result.reservation);
+      yield { bytes: result.bytes, reservation: result.reservation };
     }
   } finally {
+    closed = true;
     abort();
     signal?.removeEventListener("abort", abort);
+    for (const reservation of [...reservations]) releaseReservation(reservation);
+    notify();
   }
 }
 
@@ -197,7 +237,7 @@ async function* bodyChunks(response, signal) {
  * destroys the file stream) and rejects if the write itself fails.
  */
 /**
- * @param {AsyncIterable<Uint8Array>} chunks
+ * @param {AsyncIterable<Uint8Array | { bytes: Uint8Array, reservation?: import("./memory-budget.js").Reservation }>} chunks
  * @param {string} filePath
  * @param {AbortSignal | null | undefined} signal
  * @param {((bytes: number, total: number | null) => void) | undefined} onProgress
@@ -206,15 +246,66 @@ async function* bodyChunks(response, signal) {
  */
 async function writeChunksToFile(chunks, filePath, signal, onProgress, total = null) {
   let written = 0;
+  /** @type {Set<import("./memory-budget.js").Reservation>} */
+  const pending = new Set();
+  /** @param {import("./memory-budget.js").Reservation} reservation */
+  const release = (reservation) => {
+    if (!pending.delete(reservation)) return;
+    downloadMemory.release(reservation);
+  };
+
   async function* counted() {
     for await (const chunk of chunks) {
-      if (signal?.aborted) throw new Error("aborted");
-      written += chunk.length;
-      onProgress?.(written, total);
-      yield chunk;
+      const writeChunk = chunk instanceof Uint8Array ? { bytes: chunk } : chunk;
+      if (writeChunk.reservation) pending.add(writeChunk.reservation);
+      try {
+        if (signal?.aborted) throw new Error("aborted");
+        written += writeChunk.bytes.length;
+        onProgress?.(written, total);
+      } catch (error) {
+        if (writeChunk.reservation) release(writeChunk.reservation);
+        throw error;
+      }
+      yield writeChunk;
     }
   }
-  await pipeline(counted(), fs.createWriteStream(filePath));
+
+  const output = fs.createWriteStream(filePath);
+  const destination = new Writable({
+    objectMode: true,
+    write(chunk, _encoding, callback) {
+      const reservation = chunk.reservation;
+      /** @param {any} error */
+      const done = (error) => {
+        if (reservation) release(reservation);
+        callback(error);
+      };
+      try {
+        output.write(chunk.bytes, done);
+      } catch (error) {
+        done(error);
+      }
+    },
+    final(callback) {
+      output.end(callback);
+    },
+    destroy(error, callback) {
+      for (const reservation of [...pending]) release(reservation);
+      output.destroy();
+      callback(error);
+    },
+  });
+  output.on("error", (error) => destination.destroy(error));
+  const onAbort = () => destination.destroy(new Error("aborted"));
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    await pipeline(counted(), destination);
+  } finally {
+    if (signal) signal.removeEventListener("abort", onAbort);
+    for (const reservation of [...pending]) release(reservation);
+    output.destroy();
+  }
   return written;
 }
 

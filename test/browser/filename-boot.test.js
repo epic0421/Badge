@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PUBLIC_DIR } from "../../src/config.js";
+import { readRendererSource } from "../helpers/ui-source.mjs";
 import { NONCE_MARKER } from "../../src/http/static.js";
 import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT, DEFAULT_SETTINGS } from "../../shared/filename.js";
 
@@ -84,7 +85,7 @@ test("the Done fold is the only thing restored before first paint", () => {
 
   // Both read one key, and that key is named in exactly one other place: the renderer that writes it.
   assert.equal(HTML.split("medal.doneOpen").length - 1, 2, "the fold's key is named once per restoring script");
-  const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+  const RENDER = readRendererSource();
   assert.match(RENDER, /const DONE_OPEN_KEY = "medal\.doneOpen";/);
 });
 
@@ -151,7 +152,7 @@ test("the line spells a file name, extension and all", () => {
   // The sentence is a file name, and the thing on disk it's compared against has the extension. The
   // old wording ended in a full stop that did the separating between the name and the link beside it;
   // a name can't end in one, so the separator is markup now.
-  const RENDER = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "render.js"), "utf8");
+  const RENDER = readRendererSource();
   assert.match(RENDER, /elements\.templateText\.textContent = text \? `Files are named like \$\{text\}\.mp4` : "";/);
   assert.match(HTML, /<span id="template-text"><\/span><span class="template-sep" aria-hidden="true"> · <\/span>/);
 });

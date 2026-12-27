@@ -12,7 +12,7 @@ blank `USER_AGENT` instead selects the default user agent.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ALLOWED_HOSTS` | `localhost` | Comma-separated hostnames accepted in the `Host` header; localhost and IP literals are always accepted |
-| `BUFFER_BYTES` | `50331648` (48 MB) | Maximum bytes of downloaded pieces buffered ahead of disk writes |
+| `BUFFER_BYTES` | `50331648` (48 MB) | Process-wide bytes reserved for in-flight and buffered CDN range pieces |
 | `CDN_CONNECTIONS` | `8` | Maximum simultaneous CDN sockets |
 | `DATA_DIR` | `<app>/data` | Persistent settings and guest-token storage; Docker uses `/data/state` |
 | `DEBUG_DIR` | `<tmpdir>/badge-debug` | Directory for failed Medal page dumps |
@@ -54,9 +54,10 @@ the root filesystem is read-only.
 
 `CDN_CONNECTIONS`, `LOOKAHEAD`, and `BUFFER_BYTES` control CDN concurrency and memory use. The defaults
 are intended to respect Medal's aggregate throttling; increasing them does not guarantee more speed.
-`SAVE_CONCURRENCY` controls how many clips a batch writes at once, while `CDN_CONNECTIONS` remains the
-hard socket ceiling. Temporary `.badge-*.part` files are ignored by Git, including when `OUTPUT_DIR`
-is customized.
+`BUFFER_BYTES` is shared by all downloads in the process: each range reserves its bytes before the
+request starts and keeps the reservation until the writer finishes with those bytes. `SAVE_CONCURRENCY`
+controls how many clips a batch writes at once, while `CDN_CONNECTIONS` remains the hard socket ceiling.
+Temporary `.badge-*.part` files are ignored by Git, including when `OUTPUT_DIR` is customized.
 
 ## Rate limiting
 

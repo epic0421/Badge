@@ -4,12 +4,8 @@ import { randomBytes } from "node:crypto";
 
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
+import { createAddJobPhases } from "./add-job-phases.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
-import { scrapeProfile } from "../medal/profile.js";
-import { scrapeClip } from "../medal/clip.js";
-import { clipPageUrl } from "../medal/clip-url.js";
-import { probeSize } from "../cdn/size.js";
-import { isAllowedVideoUrl } from "../cdn/client.js";
 import { MAX_PARALLEL_URL_LOOKUPS } from "../medal/records.js";
 import { canonicalizeMedalLink, clipIdFrom, clipKey, looksLikeMedalLink, profileNameFrom } from "../../shared/medal-links.js";
 import { linkIsChasable } from "../../shared/link-retry.js";
@@ -115,9 +111,9 @@ const store = createJobStore({ isRunning });
  * writing into a grid the user has emptied, so any answer at all is a deleted clip put back.
  *
  * A limit or worker failure can leave `state` running while the other workers wind down, so the
- * stopped and aborted flags are checked as well as the state. Every write goes through one of the
- * four guarded functions below — `insertCards`, `recordUrl`, `probeOne` and the buffer flush — so
- * this is asked there rather than at each call site.
+ * stopped and aborted flags are checked as well as the state. Every write goes through a guarded
+ * helper — `insertCards`, `recordUrl`, the buffer flush, or the phase module's `probeOne` — so this
+ * is asked there rather than at each call site.
  */
 const mayWrite = (/** @type {AddJob} */ job) =>
   job.state === "running" && !job.stopped && !job.aborted && !job.discard;
@@ -347,25 +343,26 @@ function runPump(job, queue, cursorKey, { limit, worker, maxCount = Infinity, ph
  */
 /** @param {AddJob} job */
 async function runAdd(job) {
+  const phases = createAddJobPhases({ job, mayWrite, insertCards, flushClipBuffer, recordUrl, pushEvent });
   await Promise.all([
     runPump(job, job.profiles, "profileCursor", {
       limit: MAX_PARALLEL_PROFILES,
-      worker: (_index, link) => readProfile(job, link),
+      worker: (_index, link) => phases.readProfile(link),
     }),
     runPump(job, job.clips, "clipCursor", {
       limit: MAX_PARALLEL_SCRAPES,
-      worker: (index, link) => readClip(job, link, index),
+      worker: (index, link) => phases.readClip(link, index),
       maxCount: MAX_CARDS,
     }),
     runPump(job, job.urls, "urlCursor", {
       limit: MAX_PARALLEL_URL_LOOKUPS,
-      worker: (_index, link) => resolveUrl(job, link),
+      worker: (_index, link) => phases.resolveUrl(link),
       maxCount: MAX_LINKS_PER_JOB,
       phase: "resolving",
     }),
     runPump(job, job.sizes, "sizeCursor", {
       limit: MAX_PARALLEL_PROBES,
-      worker: (_index, target) => probeOne(job, target),
+      worker: (_index, target) => phases.probeOne(target),
       phase: "sizing",
     }),
   ]);
@@ -377,81 +374,6 @@ async function runAdd(job) {
   else finish(job);
 }
 
-
-/**
- * Reads one profile, streaming its clips onto the grid as each page arrives.
- *
- * The streaming is the point: a thousand-clip profile is a thousand clips the user can start working
- * with before the walk is over.
- *
- * What the walk leaves behind is the order. A big profile is read from both ends of the feed and then
- * game by game, so its pages land out of order; the finished list is the sorted one, so the slots
- * this profile's clips occupy are refilled from it once it's over.
- */
-/** @param {AddJob} job @param {string} link */
-async function readProfile(job, link) {
-  const name = profileNameFrom(link) || link;
-  /** @type {Set<string>} */
-  const contributed = new Set();
-
-  const result = await scrapeProfile(link, {
-    signal: job.controller.signal,
-    onProgress: (fresh) => {
-      if (!mayWrite(job)) return;
-      insertCards(job, fresh, contributed);
-    },
-  });
-  if (!mayWrite(job)) return;
-
-  job.read += 1;
-
-  /** @type {string[] | null} */
-  let order = null;
-  if (Array.isArray(result.clips) && result.clips.length > 1 && contributed.size > 1) {
-    const readOrder = result.clips.map((clip) => clipKey(clip.link));
-    if (queueStore.reorderSlots(contributed, readOrder)) {
-      order = readOrder.filter((key) => contributed.has(key));
-      const tail = result.clips.findLast((clip) => contributed.has(clipKey(clip.link)));
-      if (tail) job.lastLink = tail.link;
-    }
-  }
-
-  if (result.error) {
-    job.failed += 1;
-    pushEvent(job, { link, name, error: result.error });
-    return;
-  }
-
-  pushEvent(job, {
-    link,
-    name,
-    count: Array.isArray(result.clips) ? result.clips.length : 0,
-    note: result.note || undefined,
-    ...(order ? { order } : {}),
-  });
-}
-
-/**
- * Scrapes one pasted link and hands the answer to the reorder buffer.
- *
- * `scrapeClip` never throws — a link it can't read comes back blank — so there's no error path here
- * beyond counting. A blank record is still an answer: it advances the buffer, which is what stops one
- * unreadable link at the head of a paste from holding up every clip behind it.
- */
-/** @param {AddJob} job @param {string} link @param {number} index */
-async function readClip(job, link, index) {
-  const record = await scrapeClip(link, { signal: job.controller.signal });
-  if (!mayWrite(job)) return;
-
-  job.read += 1;
-  if (record.url) {
-    job.clipBuffer.set(index, record);
-  } else {
-    job.failed += 1;
-    job.clipBuffer.set(index, { link, failed: true });
-  }
-  flushClipBuffer(job, false);
-}
 
 /**
  * Reports and stores the longest run of scrape answers that has arrived in the order the links were
@@ -488,43 +410,6 @@ function flushClipBuffer(job, force) {
 }
 
 /**
- * One clip page, answered three ways, because the three mean different things downstream:
- *
- *   a url   — here it is; it goes into the grid.
- *   `""`    — Medal was asked and refused. Permanent for a while; the card is marked "unavailable".
- *   `null`  — nobody answered (Medal unreachable, the fetch threw). That says nothing about the
- *             clip, so a page that marked it unavailable would refuse to retry a clip that was fine
- *             all along — which is what a server restart mid-profile would do to the tail of a
- *             thousand-clip list.
- */
-/** @param {AddJob} job @param {string} link */
-async function resolveUrl(job, link) {
-  const known = job.gridState.get(clipIdFrom(link));
-  if (known?.url) {
-    recordUrl(job, link, known.url);
-    return;
-  }
-  if (known && !linkIsChasable(known)) {
-    recordUrl(job, link, null, true);
-    return;
-  }
-
-  const url = await askForUrl(link, job.controller.signal);
-  recordUrl(job, link, url);
-}
-
-/** @param {string} link @param {AbortSignal} signal @returns {Promise<string | null>} */
-async function askForUrl(link, signal) {
-  const id = clipIdFrom(link);
-  if (!id) return "";
-  try {
-    return await clipPageUrl(id, { signal });
-  } catch {
-    return null;
-  }
-}
-
-/**
  * One url answer, in one place: counted, echoed to pages, and written into the grid.
  *
  * Both grid writes are stamps, not inserts: `stampUrl` and `stampLinkFailed` only touch a card that
@@ -554,30 +439,6 @@ function recordUrl(job, link, url, skipped = false) {
   }
   pushEvent(job, skipped ? { link, url: null, skipped: true } : { link, url: null });
 }
-
-/**
- * Asks the CDN for one clip's size and stores the answer.
- *
- * A url that isn't Medal's CDN is answered 0 without a request: the grid holds whatever the user
- * pasted, and a third-party link is not something to go probing. `probeSize` never throws either.
- *
- * `probed` says whether the size is *final*, and it's only true when the CDN actually stated one —
- * including a 0 it stated, because "asked, and there's nothing there" is a settled answer and it's
- * what stops the summary's "still counting" sign coming back for the same clip on every reload. A
- * probe that never got a file is reported with `probed: false` and written nowhere, so the next pass
- * — which may hold a fresher url — asks again.
- */
-/** @param {AddJob} job @param {SizeTarget} target */
-async function probeOne(job, target) {
-  const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
-  if (!mayWrite(job)) return;
-
-  const settled = answer !== null;
-  const update = { link: target.link, size: settled ? answer : 0, probed: settled };
-  queueStore.stampSizes([update]);
-  if (!job.discard) pushEvent(job, update);
-}
-
 
 /**
  * Stores a batch of answers and reports each one, in the order the caller had them.

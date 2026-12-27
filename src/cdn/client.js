@@ -310,7 +310,9 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       }
 
       const reader = upstream.body.getReader();
-      const chunks = [];
+      // Fill one allocation as the response arrives instead of retaining every chunk and copying
+      // them into a second buffer when the piece is complete.
+      const bytes = new Uint8Array(wanted);
       let loaded = 0;
 
       const aborted = new Promise((_, reject) => {
@@ -333,9 +335,11 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
 
           const { done, value } = result;
           if (done) break;
-          chunks.push(value);
+          if (loaded + value.length > wanted) {
+            throw new RangeMismatchError(`sent ${loaded + value.length} bytes for a ${wanted}-byte piece`);
+          }
+          bytes.set(value, loaded);
           loaded += value.length;
-          if (loaded > wanted) throw new RangeMismatchError(`sent ${loaded} bytes for a ${wanted}-byte piece`);
         }
       } catch (error) {
         await reader.cancel().catch(() => {});
@@ -346,12 +350,6 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
         throw new RangeMismatchError(`sent ${loaded} of the ${wanted} bytes asked for`);
       }
 
-      const bytes = new Uint8Array(loaded);
-      let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
-      }
       return bytes;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);

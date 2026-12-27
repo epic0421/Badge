@@ -1,11 +1,17 @@
 // @ts-check
 
-import { titleCase } from "@shared/filename.js";
-import { matchesFilter, parseFilter } from "../lib/filter.js";
-import { medalPageUrl } from "@shared/medal-links.js";
+import { parseFilter } from "../lib/filter.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
 import { downloadLabel, summaryLine } from "@shared/boot-state.js";
-import { formatBytes, formatDate } from "../lib/format.js";
+import { formatBytes } from "../lib/format.js";
+import { makeElement } from "./dom.js";
+import { createStatusIndicators, failureSentence } from "./status-indicators.js";
+import { createPagination, PAGE_SIZE } from "./pagination.js";
+import { createRowRenderer } from "./row-rendering.js";
+import { visibleClips as visibleClipsForState, stateCounts as stateCountsForState, failedClips as failedClipsForState } from "./queue-rendering.js";
+import { createCompletedRenderer } from "./completed-downloads.js";
+
+export { failureSentence };
 
 /** @typedef {import("../app/state.js").Clip} Clip */
 
@@ -29,43 +35,14 @@ import { formatBytes, formatDate } from "../lib/format.js";
  */
 
 /**
- * One row the page is holding: the row itself plus the handful of parts a poll repaints, so a byte
- * counter doesn't have to find its way back to them by class name.
- *
- * @typedef {object} RowEntry
- * @property {HTMLDivElement} row
- * @property {"queue" | "done"} mode Which list the row belongs to; it decides the first and last cells.
- * @property {HTMLInputElement | null} checkbox Null for a done row, which has no tick box.
- * @property {HTMLSpanElement} sub
- * @property {HTMLSpanElement} reason
- * @property {HTMLSpanElement} sizeEl
- * @property {HTMLSpanElement} badge
- * @property {HTMLSpanElement} inlineBadge
- * @property {HTMLSpanElement} inlineSize
- * @property {HTMLDivElement} progress
- * @property {HTMLSpanElement} progressFill
- * @property {HTMLButtonElement} remove
- * @property {HTMLButtonElement} retryLink
- * @property {HTMLButtonElement} retryDownload
- * @property {HTMLSpanElement} title
- */
-
-/**
  * What the running batch has in flight for one clip. `bytes` and `total` are absent from a `start`
  * event, so `setSaveState` fills them with 0 on the way in: a bar with no numbers is a bar at zero.
  *
  * @typedef {{ bytes: number, total: number }} ActiveTask
  */
 
-/** Rows per page, in both lists. */
-const PAGE_SIZE = 12;
-
-/** The `sessionStorage` key holding whether the done section was left open. */
-const DONE_OPEN_KEY = "medal.doneOpen";
-/** The `sessionStorage` key holding whether the finished card was dismissed. */
-const FINISHED_DISMISSED_KEY = "medal.finishedDismissed";
-
 /** The state chips, in the order they're shown. */
+/** @type {{ key: ClipState | "all", label: string }[]} */
 const CHIPS = [
   { key: "all", label: "All" },
   { key: "queued", label: "Queued" },
@@ -73,31 +50,6 @@ const CHIPS = [
   { key: "failed", label: "Failed" },
   { key: "waiting", label: "Waiting for link" },
 ];
-
-/**
- * Turns a server failure message into one plain sentence.
- *
- * The patterns match what the CDN or the fetch actually throws (see the `throw new Error` sites in
- * src/cdn/stream.js and src/jobs/download-jobs.js); anything unrecognised passes through untouched,
- * because the raw message is usually the thing worth reading.
- */
-const FAILURE_COPY = [
-  { test: /404|not found|expired|signature|no longer on/i, text: "Link expired. Retry later." },
-  { test: /403|401|unauthor|forbidden|login|auth/i, text: "Needs a Medal login." },
-  { test: /stall|timeout|timed out|network|socket|ECONN|fetch failed|aborted/i, text: "Network timeout. Retry." },
-  { test: /no video link|couldn.t find a video/i, text: "Medal wouldn't give a video link. Retry later." },
-  { test: /removed|deleted|private/i, text: "Clip removed by its owner. Retrying will not help." },
-  { test: /output folder|EACCES|EPERM|ENOENT|mkdir/i, text: "The downloads folder couldn't be written to." },
-  { test: /bytes for this clip|byte range|honouring Range|ignored the Range/i, text: "The download stopped part way through. Retry." },
-];
-
-/** @param {unknown} message */
-export function failureSentence(message) {
-  const text = String(message ?? "").trim();
-  if (!text) return "";
-  for (const { test, text: copy } of FAILURE_COPY) if (test.test(text)) return copy;
-  return text;
-}
 
 /**
  * The page's controls, by the type the markup gives them.
@@ -259,176 +211,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }));
 
 
-  /** @param {string | null | undefined} message */
-  function setStatus(message) {
-    elements.statusText.textContent = message ?? "";
-  }
+  const { setStatus, getStatus, reportProblem, resolveProblem, setCapNotice, setProgress } = createStatusIndicators(elements);
+  const { renderPager } = createPagination({ onPageChosen });
 
-  /**
-   * What the line currently says.
-   *
-   * The line is shared — a job's progress, a one-off result, and a standing hint about the selection
-   * all write it — so a writer that wants to *withdraw* its own sentence has to be able to tell whether
-   * the line is still its own. Only the exact string counts: anything else is somebody else's message
-   * and none of this writer's business.
-   */
-  const getStatus = () => elements.statusText.textContent ?? "";
-
-
-  /** @type {Map<string, string>} */
-  const problems = new Map();
-  let dismissed = false;
-
-  /**
-   * @param {string} key
-   * @param {string} message
-   */
-  function reportProblem(key, message) {
-    if (problems.get(key) === message) return;
-    problems.set(key, message);
-    dismissed = false;
-    paintProblems();
-  }
-
-  /** @param {string} key */
-  function resolveProblem(key) {
-    if (!problems.delete(key)) return;
-    paintProblems();
-  }
-
-  function paintProblems() {
-    const first = problems.values().next().value;
-    if (!first || dismissed) {
-      elements.errorBanner.hidden = true;
-      elements.errorBannerText.textContent = "";
-      return;
-    }
-    elements.errorBannerText.textContent = first;
-    elements.errorBanner.hidden = false;
-  }
-
-  elements.errorBannerDismiss.onclick = () => {
-    dismissed = true;
-    paintProblems();
-  };
-
-  /**
-   * Shows or hides the line saying the queue hit its ceiling.
-   *
-   * `dropped` is how many clips the server refused to keep; anything falsy resolves it. It lives in the
-   * banner rather than the status line because "you lost clips" must not vanish because a size probe
-   * finished. `updateSummary` resolves it on every pass once the grid is back under the cap.
-   */
-  /** @param {number} dropped */
-  function setCapNotice(dropped) {
-    if (!dropped) {
-      resolveProblem("cap");
-      return;
-    }
-    reportProblem(
-      "cap",
-      `Your queue is over ${MAX_CARDS.toLocaleString("en-US")} clips — the newest ${dropped.toLocaleString("en-US")} weren't saved. Remove some to make room.`,
-    );
-  }
-
-  /**
-   * Shows the progress bar, and says what it's measuring.
-   *
-   * `fraction` is 0..1 for a determinate bar, the string "indeterminate" for a bar that slides on its
-   * own (a phase with no known total), or null to hide it.
-   *
-   * `caption` is the sentence the bar belongs to — "Reading @exampleuser… 312 clips so far", "Looking up
-   * links 40 of 210". It has its own line because the status line above is a running commentary that a
-   * finished size probe or a filter hint overwrites, which would leave a percentage with nothing to
-   * explain it. Only whoever holds the bar writes it.
-   */
-  /**
-   * @param {number | "indeterminate" | null} fraction
-   * @param {string} [caption]
-   */
-  function setProgress(fraction, caption = "") {
-    if (fraction === null) {
-      elements.progressBar.hidden = true;
-      elements.progressCaption.textContent = "";
-      elements.progressFill.classList.remove("progress-fill--indeterminate");
-      elements.progressFill.style.width = "0%";
-      elements.progressFill.setAttribute("aria-valuenow", "0");
-      elements.progressPercent.textContent = "";
-      return;
-    }
-
-    elements.progressBar.hidden = false;
-    elements.progressCaption.textContent = caption ?? "";
-    if (fraction === "indeterminate") {
-      elements.progressFill.classList.add("progress-fill--indeterminate");
-      elements.progressFill.style.width = "";
-      elements.progressFill.setAttribute("aria-valuenow", "0");
-      elements.progressPercent.textContent = "";
-      return;
-    }
-    const percent = Math.round(Math.min(Math.max(fraction, 0), 1) * 100);
-    elements.progressFill.classList.remove("progress-fill--indeterminate");
-    elements.progressFill.style.width = `${(Math.min(Math.max(fraction, 0), 1) * 100).toFixed(2)}%`;
-    elements.progressFill.setAttribute("aria-valuenow", String(percent));
-    elements.progressPercent.textContent = `${percent}%`;
-  }
-
-
-  /**
-   * @template {keyof HTMLElementTagNameMap} T
-   * @param {T} tag
-   * @param {string | null} [className]
-   * @param {string} [text]
-   * @returns {HTMLElementTagNameMap[T]}
-   */
-  function makeElement(tag, className, text) {
-    const element = document.createElement(tag);
-    if (className) element.className = className;
-    if (text !== undefined) element.textContent = text;
-    return element;
-  }
-
-  /** An inline stroke icon. Icons are decoration, so they're hidden from assistive tech. */
-  /** @param {string[]} pathData @param {number} [size] */
-  function makeIcon(pathData, size = 16) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", String(size));
-    svg.setAttribute("height", String(size));
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    svg.setAttribute("aria-hidden", "true");
-    for (const d of pathData) {
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", d);
-      svg.append(path);
-    }
-    return svg;
-  }
-
-  /**
-   * A thumbnail url we're willing to put in an <img src>. `thumbnail` comes from Medal's API, so it's
-   * untrusted: only an absolute http(s) url is used, anything else (a javascript: url, a data: url
-   * that could carry script, or junk) gets no image at all.
-   */
-  /** @param {unknown} url */
-  function thumbnailUrl(url) {
-    if (typeof url !== "string" || !url) return "";
-    try {
-      const parsed = new URL(url);
-      return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
-    } catch {
-      return "";
-    }
-  }
 
 
   /** Indices the running batch has in flight, as `index -> { bytes, total }`, filled by setSaveState. */
   /** @type {Map<number, ActiveTask>} */
-  let activeTasks = new Map();
+  const activeTasks = new Map();
 
   /**
    * The downloading clips the last snapshot left on screen, as a sorted index key.
@@ -440,32 +230,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * for a rebuild.
    */
   let downloadingKey = "";
-
-  /** @param {Clip} clip @returns {ClipState} */
-  function clipState(clip) {
-    if (clip.failed === true) return "failed";
-    if (typeof clip.index === "number" && activeTasks.has(clip.index)) return "downloading";
-    if (clip.savedAs) return "done";
-    if (!clip.url) return "waiting";
-    return "queued";
-  }
-
-  /** The badge's text. Every state carries words, so colour is never the only signal. */
-  /** @param {Clip} clip @param {ClipState} state */
-  function badgeText(clip, state) {
-    if (state === "downloading") {
-      const task = clip.index === undefined ? undefined : activeTasks.get(clip.index);
-      const percent = task && task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : null;
-      return percent === null ? "Downloading" : `Downloading ${percent}%`;
-    }
-    if (state === "failed") return "Failed";
-    if (state === "done") return "Done";
-    if (state === "waiting") return "Waiting for link";
-    return "Queued";
-  }
-
-  /** @type {Map<Clip, RowEntry>} */
-  const rows = new Map();
 
   /** Called whenever the *user* changes the grid — a tick, a removal, select-all. */
   /** @type {QueueChangeListener} */
@@ -507,274 +271,27 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   let fetchActive = false;
 
   let page = 0;
-  let donePage = 0;
 
-  /**
-   * Builds one row, for either list.
-   *
-   * `mode` is "queue" or "done", and it changes exactly two things: the first cell (a tick box, or
-   * nothing — the column stays so the two lists line up) and the last (a remove button, or "Download
-   * again" plus one). Everything else is the same clip and the same cells.
-   */
-  /**
-   * @param {Clip} clip
-   * @param {"queue" | "done"} mode
-   * @returns {HTMLDivElement}
-   */
-  function renderRow(clip, mode) {
-    const row = makeElement("div", "row");
-    row.dataset.state = clipState(clip);
-
-    const checkbox = mode === "queue" ? makeCheck(clip, row) : null;
-    const selectCell = makeElement("span", "cell cell-select");
-    if (checkbox) selectCell.append(checkbox);
-
-    const thumbCell = makeElement("span", "cell cell-thumb");
-    thumbCell.append(makeThumb(clip));
-
-    const textCell = makeElement("span", "cell cell-text");
-    const title = makeTitle(clip);
-    const sub = makeElement("span", "row-sub");
-    const reason = makeElement("span", "row-reason");
-    reason.hidden = true;
-    const inline = makeElement("span", "row-inline");
-    const inlineBadge = makeElement("span", "badge");
-    const inlineSize = makeElement("span", "row-size");
-    inline.append(inlineBadge, inlineSize);
-    textCell.append(title, sub, inline, reason);
-
-    const sizeCell = makeElement("span", "cell cell-size");
-    const sizeEl = makeElement("span", "row-size");
-    sizeCell.append(sizeEl);
-
-    const stateCell = makeElement("span", "cell cell-state");
-    const badge = makeElement("span", "badge");
-    stateCell.append(badge);
-
-    const actionCell = makeElement("span", "cell cell-action");
-    const actions = makeElement("span", "row-actions");
-    if (mode === "done") {
-      const again = makeElement("button", "btn-plain row-again", "Download again");
-      again.type = "button";
-      again.disabled = busy;
-      again.setAttribute("aria-label", `Download ${clip.title || "this clip"} again`);
-      again.onclick = () => doneAction("download-again", clip);
-      actions.append(again);
-    }
-    const retryLink = makeElement("button", "btn-plain row-again", "Ask again");
-    retryLink.type = "button";
-    retryLink.disabled = busy;
-    retryLink.hidden = true;
-    retryLink.setAttribute("aria-label", `Ask for ${clip.title || "this clip"}'s link again`);
-    retryLink.onclick = () => askAgain(clip);
-    actions.append(retryLink);
-
-    const retryDownloadBtn = makeElement("button", "btn-plain row-again", "Try again");
-    retryDownloadBtn.type = "button";
-    retryDownloadBtn.disabled = busy;
-    retryDownloadBtn.hidden = true;
-    retryDownloadBtn.setAttribute("aria-label", `Try downloading ${clip.title || "this clip"} again`);
-    retryDownloadBtn.onclick = () => retryDownload(clip);
-    actions.append(retryDownloadBtn);
-
-    const remove = makeIconButton("Remove", ["M18 6 6 18", "m6 6 12 12"]);
-    remove.classList.add("btn-plain", "row-action");
-    remove.disabled = busy;
-    remove.setAttribute(
-      "aria-label",
-      mode === "done" ? `Remove ${clip.title || "this clip"} from the done list` : `Remove ${clip.title || "this clip"} from the queue`,
-    );
-    remove.onclick = () => {
-      if (mode === "queue") {
-        state.clips = state.clips.filter((other) => other !== clip);
-        render();
-        queueChanged("remove", clip);
-        return;
-      }
-      doneAction("remove", clip);
-    };
-    actions.append(remove);
-    actionCell.append(actions);
-
-    const progress = makeElement("div", "row-progress");
-    const progressFill = makeElement("span");
-    progress.append(progressFill);
-    progress.hidden = true;
-    row.append(selectCell, thumbCell, textCell, sizeCell, stateCell, actionCell, progress);
-
-    /** @type {RowEntry} */
-    const entry = { row, mode, checkbox, sub, reason, sizeEl, badge, inlineBadge, inlineSize, progress, progressFill, remove, retryLink, retryDownload: retryDownloadBtn, title };
-    rows.set(clip, entry);
-    paintRow(clip, entry);
-    return row;
-  }
-
-  /**
-   * @param {Clip} clip
-   * @param {HTMLDivElement} row
-   * @returns {HTMLInputElement}
-   */
-  function makeCheck(clip, row) {
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "check";
-    checkbox.checked = clip.selected !== false;
-    checkbox.disabled = busy;
-    checkbox.setAttribute("aria-label", `Include ${clip.title || "this clip"}`);
-    /** @param {boolean} value */
-    const setSelected = (value) => {
-      clip.selected = value;
-      checkbox.checked = value;
-      row.classList.toggle("selected", value);
-      if (!value) untickJustHappened = true;
-      syncSelection();
-      queueChanged("selection", [clip]);
-    };
-    checkbox.onchange = () => setSelected(checkbox.checked);
-    return checkbox;
-  }
-
-  /** @param {Clip} clip @returns {HTMLSpanElement} */
-  function makeThumb(clip) {
-    const box = makeElement("span", "thumb-box");
-    const image = thumbnailUrl(clip.thumbnail);
-    if (image) {
-      const img = document.createElement("img");
-      img.src = image;
-      img.alt = "";
-      img.loading = "lazy";
-      box.append(img);
-      return box;
-    }
-    box.append(makeIcon(["m8 5 12 7-12 7z"], 16));
-    return box;
-  }
-
-  /**
-   * @param {string} label
-   * @param {string[]} pathData
-   */
-  function makeIconButton(label, pathData) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.append(makeIcon(pathData, 16));
-    button.setAttribute("aria-label", label);
-    return button;
-  }
-
-  /**
-   * The title, linking to its Medal page when we have a usable one. The text is always set through
-   * `textContent`, so a title containing markup renders as the markup it is.
-   */
-  /** @param {Clip} clip @returns {HTMLSpanElement} */
-  function makeTitle(clip) {
-    const title = makeElement("span", "row-title");
-    const pageUrl = medalPageUrl(clip.link);
-    if (!pageUrl) {
-      title.textContent = clip.title || clip.link || "Untitled clip";
-      title.setAttribute("title", clip.title || clip.link || "");
-      return title;
-    }
-    const link = makeElement("a", null, clip.title || clip.link || "Untitled clip");
-    link.href = pageUrl;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.title = clip.title || clip.link || "";
-    title.append(link);
-    title.setAttribute("title", clip.title || clip.link || "");
-    return title;
-  }
-
-  /** The dim second line: game · uploader · date, or the saved filename in the done list. */
-  /** @param {Clip} clip @param {"queue" | "done"} mode */
-  function subLine(clip, mode) {
-    if (mode === "done") return clip.savedAs || "";
-    return [clip.game ? titleCase(clip.game) : "", clip.username || "", formatDate(clip.date)].filter(Boolean).join(" · ");
-  }
-
-  /** Repaints the parts of a row a poll can change, without rebuilding it. */
-  /** @param {Clip} clip @param {RowEntry | undefined} [entry] */
-  function paintRow(clip, entry = rows.get(clip)) {
-    if (!entry) return;
-    const state = clipState(clip);
-    entry.row.dataset.state = state;
-    entry.row.classList.toggle("failed", state === "failed");
-    entry.row.classList.toggle("selected", entry.mode === "queue" && clip.selected !== false);
-
-    const text = badgeText(clip, state);
-    entry.badge.textContent = text;
-    entry.badge.className = `badge badge-${state}`;
-    entry.inlineBadge.textContent = text;
-    entry.inlineBadge.className = `badge badge-${state}`;
-
-    const size = clip.sizeBytes ? formatBytes(clip.sizeBytes) : "";
-    const counting = !clip.sizeBytes && !clip.sizeProbed;
-    const sizeText = size || (counting ? "calculating" : "");
-    entry.sizeEl.textContent = sizeText;
-    entry.sizeEl.classList.toggle("calculating", counting && !size);
-    entry.inlineSize.textContent = sizeText;
-    entry.inlineSize.classList.toggle("calculating", counting && !size);
-
-    const sub = subLine(clip, entry.mode);
-    entry.sub.textContent = sub;
-    entry.sub.hidden = !sub;
-    entry.sub.setAttribute("title", sub);
-
-    const reason = state === "failed" ? failureSentence(clip.failedMessage) : "";
-    entry.reason.textContent = reason;
-    entry.reason.hidden = !reason;
-    entry.reason.setAttribute("title", clip.failedMessage || reason);
-
-    const task = state === "downloading" && clip.index !== undefined ? activeTasks.get(clip.index) : null;
-    entry.progress.hidden = !task;
-    if (task) {
-      const percent = task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : 0;
-      entry.progressFill.style.width = `${percent}%`;
-    }
-
-    if (entry.checkbox) entry.checkbox.disabled = busy;
-    entry.remove.disabled = busy;
-    const askable = entry.mode === "queue" && !clip.url && clip.linkFailed === true;
-    const retryable = entry.mode === "queue" && clip.failed === true;
-    entry.retryLink.hidden = !askable || retryable;
-    entry.retryLink.disabled = busy;
-    entry.retryDownload.hidden = !retryable;
-    entry.retryDownload.disabled = busy;
-    if (entry.row.isConnected) syncActionColumns();
-  }
-
-  /** Repaints every row the page is holding. Cheap: it's twelve rows, not the whole queue. */
-  function repaintRows() {
-    for (const [clip, entry] of rows) paintRow(clip, entry);
-    syncActionColumns();
-  }
-
-  /**
-   * Gives the action column the width the buttons it's actually holding need.
-   *
-   * The column is a fixed width rather than `auto` so Size and State sit under the header's labels
-   * whatever a row happens to be showing. But a row carrying a word — "Ask again", "Try again",
-   * "Download again" — genuinely needs the room, and the only flexible column is the title, so a
-   * per-row width would slide that row's numbers left of the labels above them. Hence the class on the
-   * head and the whole list at once, and hence this call after anything that shows or hides one.
-   */
-  /** @param {HTMLDivElement | null} head @param {HTMLDivElement | null} list */
-  function syncActionColumn(head, list) {
-    if (!head || !list) return;
-    const wide = Boolean(list.querySelector(".row-again:not([hidden])"));
-    head.classList.toggle("actions-wide", wide);
-    list.classList.toggle("actions-wide", wide);
-  }
-
-  function syncActionColumns() {
-    syncActionColumn(elements.listHead, elements.clipsList);
-    syncActionColumn(elements.doneHead, elements.doneList);
-  }
-
+  const { rows, renderRow, paintRow, repaintRows, syncActionColumns } = createRowRenderer({
+    state,
+    elements,
+    activeTasks,
+    getBusy: () => busy,
+    markUntick: () => {
+      untickJustHappened = true;
+    },
+    render: () => render(),
+    syncSelection: () => syncSelection(),
+    queueChanged: (kind, changed) => queueChanged(kind, changed),
+    askAgain: (clip) => askAgain(clip),
+    retryDownload: (clip) => retryDownload(clip),
+    doneAction: (action, clip) => doneAction(action, clip),
+  });
 
   /** The clips the list should show: the chip's state, and the search box's words. */
   /** @type {string[]} */
   let filterTerms = [];
+  /** @type {ClipState | "all"} */
   let chip = "all";
 
   let gridRefreshQueued = false;
@@ -787,23 +304,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     });
   }
 
-  /** @param {Clip} clip */
-  function matchesChip(clip) {
-    return chip === "all" || clipState(clip) === chip;
-  }
-
   function visibleClips() {
-    const shown = state.clips.filter((clip) => matchesChip(clip) && matchesFilter(clip, filterTerms));
-    const fetching = shown.filter((clip) => clipState(clip) === "downloading");
-    if (fetching.length === 0) return shown;
-    return fetching.concat(shown.filter((clip) => clipState(clip) !== "downloading"));
+    return visibleClipsForState(state.clips, filterTerms, chip, activeTasks);
   }
 
   /** @returns {Record<ClipState | "all", number>} */
   function stateCounts() {
-    const counts = /** @type {Record<ClipState | "all", number>} */ ({ all: state.clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 });
-    for (const clip of state.clips) counts[clipState(clip)] += 1;
-    return counts;
+    return stateCountsForState(state.clips, activeTasks);
   }
 
   /**
@@ -989,7 +496,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * @param {{ total?: number, done?: number, failed?: number, active?: { index: number, bytes?: number | null, total?: number | null }[], bytesDone?: number, bytesTotal?: number }} [snapshot]
    */
   function setSaveState({ total = 0, done = 0, failed = 0, active = [], bytesDone = 0, bytesTotal = 0 } = {}) {
-    activeTasks = new Map(active.map((task) => [task.index, { bytes: task.bytes ?? 0, total: task.total ?? 0 }]));
+    activeTasks.clear();
+    for (const task of active) activeTasks.set(task.index, { bytes: task.bytes ?? 0, total: task.total ?? 0 });
     const key = [...activeTasks.keys()].sort((a, b) => a - b).join(",");
     if (key !== downloadingKey) {
       downloadingKey = key;
@@ -1046,7 +554,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     busy = value;
     repaintRows();
     syncSelection();
-    doneDirty = true;
+    markDoneDirty();
     renderDone();
     renderBulkBar();
     renderFinished();
@@ -1140,7 +648,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
 
-  const failedClips = () => state.clips.filter((clip) => clip.failed === true);
+  const failedClips = () => failedClipsForState(state.clips);
 
   /**
    * The bar over the rows while the Failed chip is active.
@@ -1159,143 +667,20 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.bulkRemove.disabled = busy;
   }
 
-  /**
-   * Whether the closing card owns the empty space below the toolbar.
-   *
-   * Extracted because the empty-queue panel has to ask the same question: "Done this session" outlives
-   * the queue, and the card and the paste-a-profile panel must not stack up both explaining that
-   * nothing is queued. The card is the more specific of the two, so it wins.
-   */
-  function finishedIsVisible() {
-    const chosen = state.clips.filter((clip) => clip.selected !== false);
-    return state.done.length > 0 && chosen.length === 0;
-  }
+  const completed = createCompletedRenderer({
+    elements,
+    state,
+    storage,
+    getBusy: () => busy,
+    rows,
+    renderRow,
+    paintRow,
+    syncActionColumns,
+    renderPager,
+    explainBarLocks,
+  });
+  const { dismissFinished, finishedIsVisible, renderFinished, renderDone, setDoneOpen, onClearDone, clearDoneSettled, applyDonePage, markDoneDirty } = completed;
 
-  let finishedDismissed = readFinishedDismissed();
-  function readFinishedDismissed() {
-    try {
-      return storage.getItem(FINISHED_DISMISSED_KEY) === "1";
-    } catch {
-      return false;
-    }
-  }
-  /** @param {boolean} value */
-  function writeFinishedDismissed(value) {
-    try {
-      if (value) storage.setItem(FINISHED_DISMISSED_KEY, "1");
-      else storage.removeItem(FINISHED_DISMISSED_KEY);
-    } catch {
-    }
-  }
-
-  function dismissFinished() {
-    finishedDismissed = true;
-    writeFinishedDismissed(true);
-    renderFinished();
-  }
-
-  /**
-   * The card that closes out a session: everything saved, nothing left to do.
-   *
-   * "Nothing left to do" means nothing *ticked*, not an empty queue — a queue of clips the user has
-   * unticked, or of failures they haven't taken back, is a queue a Download press wouldn't act on, and
-   * that's the moment the card is worth showing. It's the same surface as every other panel rather than
-   * a green success card, because this is a state, not a celebration.
-   *
-   * Only the numbers the page actually has are printed: a queue whose sizes are still being probed has
-   * no total, and a card that guessed at one would be corrected a second later.
-   */
-  function renderFinished() {
-    const failed = failedClips();
-    const show = finishedIsVisible();
-    if (!show) {
-      if (finishedDismissed) {
-        finishedDismissed = false;
-        writeFinishedDismissed(false);
-      }
-    }
-    elements.finished.hidden = !show || finishedDismissed;
-    if (elements.finished.hidden) return;
-
-    const saved = state.done.length;
-    const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const parts = [`${saved.toLocaleString("en-US")} clip${saved === 1 ? "" : "s"} saved`];
-    if (failed.length) parts.push(`${failed.length} failed`);
-    if (size) parts.push(`${formatBytes(size)} in total`);
-    elements.finishedSummary.textContent = parts.join(" · ");
-    elements.finishedDir.textContent = "They're in this server's downloads folder, in a folder stamped with the time the batch ran.";
-    elements.finishedRetry.hidden = failed.length === 0;
-    if (failed.length) {
-      elements.finishedRetry.textContent = `Retry ${failed.length} failed`;
-      elements.finishedRetry.disabled = busy;
-    }
-  }
-
-
-  /**
-   * Which page numbers to show, with `null` standing for an ellipsis.
-   *
-   * Always the first, the last, and the current page's two neighbours; the rest is folded. A thousand-
-   * clip queue is 84 pages, and a control that listed them all is a wall of numbers you scan rather
-   * than read — but "Page 7 of 84" with only Prev and Next means 7 presses to get anywhere.
-   */
-  /**
-   * @param {number} current
-   * @param {number} pageCount
-   * @returns {(number | null)[]}
-   */
-  function pageSlots(current, pageCount) {
-    const wanted = new Set([0, pageCount - 1, current - 2, current - 1, current, current + 1, current + 2]);
-    /** @type {(number | null)[]} */
-    const slots = [];
-    let previous = -2;
-    for (let index = 0; index < pageCount; index += 1) {
-      if (!wanted.has(index)) continue;
-      if (slots.length && index - previous > 1) slots.push(null);
-      slots.push(index);
-      previous = index;
-    }
-    return slots;
-  }
-
-  /**
-   * @param {HTMLElement} nav
-   * @param {HTMLParagraphElement} info
-   * @param {HTMLButtonElement} prev
-   * @param {HTMLButtonElement} next
-   * @param {HTMLDivElement} pages
-   * @param {number} shown
-   * @param {number} total
-   * @param {number} current
-   */
-  function renderPager(nav, info, prev, next, pages, shown, total, current) {
-    const show = total > PAGE_SIZE;
-    nav.hidden = !show;
-    if (!show) return;
-    const from = current * PAGE_SIZE;
-    const pageCount = Math.ceil(total / PAGE_SIZE);
-    info.textContent = `Page ${current + 1} of ${pageCount.toLocaleString("en-US")} · showing ${from + 1}\u2013${from + shown} of ${total.toLocaleString("en-US")}`;
-    prev.disabled = current === 0;
-    next.disabled = current >= pageCount - 1;
-
-    pages.replaceChildren(
-      ...pageSlots(current, pageCount).map((index) => {
-        if (index === null) {
-          const gap = makeElement("span", "pager-gap");
-          gap.textContent = "\u2026";
-          gap.setAttribute("aria-hidden", "true");
-          return gap;
-        }
-        const button = makeElement("button", "btn-plain pager-page");
-        button.type = "button";
-        button.textContent = String(index + 1);
-        button.setAttribute("aria-label", `Go to page ${index + 1}`);
-        if (index === current) button.setAttribute("aria-current", "page");
-        else button.onclick = () => onPageChosen(pages, index);
-        return button;
-      }),
-    );
-  }
 
   /**
    * Which pager a page button belongs to, and the move it asks for.
@@ -1313,145 +698,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     else applyDonePage(index);
   }
 
-
-
-  let doneOpen = readDoneOpen();
-  function readDoneOpen() {
-    try {
-      return storage.getItem(DONE_OPEN_KEY) === "1";
-    } catch {
-      return false;
-    }
-  }
-
-  /** Puts `doneOpen` on the controls. `renderDone` fills the rows; this only moves the fold. */
-  function paintDoneOpen() {
-    document.documentElement.classList.toggle("done-open", doneOpen);
-    elements.doneToggle.setAttribute("aria-expanded", String(doneOpen));
-    elements.doneBody.hidden = !doneOpen;
-  }
-  paintDoneOpen();
-
-  /** True when the rows no longer match `state.done`. Cheap to set, so every change sets it. */
-  let doneDirty = true;
-  /**
-   * How many saved clips the rows were last built from.
-   *
-   * The dirty flag catches a clip whose *contents* changed; this catches one whose *membership* did.
-   * A clip moving from the queue to the record mid-batch is done by the save flow, which has no way to
-   * reach the flag — so membership has to be checked by counting.
-   */
-  let doneDrawn = -1;
-  let doneSource = state.done;
-
-  function renderDone() {
-    const total = state.done.length;
-    if (doneSource !== state.done) {
-      doneSource = state.done;
-      doneDirty = true;
-    }
-    if (doneDrawn !== total) doneDirty = true;
-    const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    elements.doneCount.textContent = total
-      ? `(${total.toLocaleString("en-US")}${size ? ` · ${formatBytes(size)}` : ""})`
-      : "";
-    elements.clearDoneButton.hidden = !doneOpen || total === 0;
-    elements.clearDoneButton.disabled = busy;
-    explainBarLocks();
-
-    elements.doneEmpty.hidden = total !== 0;
-    elements.doneHint.hidden = total === 0;
-    elements.doneHead.hidden = total === 0;
-    elements.doneList.hidden = total === 0;
-    if (total === 0) {
-      rows.forEach((entry, clip) => {
-        if (entry.mode === "done") rows.delete(clip);
-      });
-      renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, 0, 0, 0);
-      doneDirty = true;
-      doneDrawn = 0;
-      return;
-    }
-    if (!doneOpen) {
-      doneDirty = true;
-      return;
-    }
-    if (!doneDirty) {
-      for (const [clip, entry] of rows) if (entry.mode === "done") paintRow(clip, entry);
-      return;
-    }
-    doneDirty = false;
-    doneDrawn = total;
-
-    const ordered = [...state.done].reverse();
-    const pageCount = Math.max(1, Math.ceil(ordered.length / PAGE_SIZE));
-    if (donePage > pageCount - 1) donePage = pageCount - 1;
-    if (donePage < 0) donePage = 0;
-    const start = donePage * PAGE_SIZE;
-    const pageClips = ordered.slice(start, start + PAGE_SIZE);
-
-    rows.forEach((entry, clip) => {
-      if (entry.mode === "done") rows.delete(clip);
-    });
-    elements.doneList.replaceChildren(...pageClips.map((clip) => renderRow(clip, "done")));
-    syncActionColumns();
-    renderPager(elements.donePager, elements.donePagerInfo, elements.donePagerPrev, elements.donePagerNext, elements.donePagerPages, pageClips.length, ordered.length, donePage);
-  }
-
-  /** @param {boolean} open */
-  function setDoneOpen(open) {
-    doneOpen = open;
-    try {
-      storage.setItem(DONE_OPEN_KEY, open ? "1" : "0");
-    } catch {}
-    paintDoneOpen();
-    renderDone();
-  }
-
-  elements.doneToggle.onclick = () => setDoneOpen(!doneOpen);
-
-  /** Called when the button is pressed. The page does the actual clearing. */
-  /** @type {() => void | Promise<void>} */
-  let clearDoneAsked = () => {};
-  /** @param {() => void | Promise<void>} listener */
-  function onClearDone(listener) {
-    clearDoneAsked = listener;
-  }
-  elements.clearDoneButton.onclick = () => {
-    elements.clearDoneButton.disabled = true;
-    void clearDoneAsked();
-  };
-
-  /**
-   * Puts the button back, and puts focus in `focus` if one is given.
-   *
-   * The focus argument exists because the two outcomes want different places: a refused clear leaves
-   * the record on screen and focus stays on the button, but a successful one empties it, and the button
-   * goes away with an empty record — focus can't sit on a hidden control, so the page passes the links
-   * box instead.
-   */
-  /** @param {HTMLElement | null} [focus] */
-  function clearDoneSettled(focus) {
-    elements.clearDoneButton.disabled = busy;
-    if (focus) focus.focus();
-    else if (!elements.clearDoneButton.hidden) elements.clearDoneButton.focus();
-  }
-
-  /**
-   * Moves the done list to page `n`, within its own bounds.
-   *
-   * The list is only repainted when its rows are stale, so a page change has to say so itself.
-   */
-  /** @param {number} n */
-  function applyDonePage(n) {
-    const pageCount = Math.max(1, Math.ceil(state.done.length / PAGE_SIZE));
-    donePage = Math.min(Math.max(n, 0), pageCount - 1);
-    doneDirty = true;
-    renderDone();
-  }
-
-  elements.donePagerPrev.onclick = () => applyDonePage(donePage - 1);
-  elements.donePagerNext.onclick = () => applyDonePage(donePage + 1);
 
 
   /** Redraw the current page of the queue from state. */
