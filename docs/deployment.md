@@ -18,6 +18,9 @@ per-architecture tags are re-tagged in place rather than uploaded as new package
 package listing can lag behind a raw tag write, but pulling by the tag works immediately. Pin a release
 or digest when you need an image to remain available.
 
+The cleanup script requires `KEEP` to be an integer of at least 1; an invalid value stops before any
+delete request. Set `DRY_RUN=1` to print the planned deletions without calling the delete endpoint.
+
 ## Run with Compose
 
 From the `docker` directory:
@@ -67,6 +70,8 @@ avoids the host and origin gates that could make a healthy container look unheal
 liveness check only; it does not verify Medal/CDN connectivity or volume writability.
 
 On `SIGTERM` or `SIGINT`, Badge closes the HTTP listener first, then cancels running jobs and waits for
-cleanup before exiting. The application has a 12-second shutdown deadline; Compose allows 15 seconds
-before sending `SIGKILL`. The queue, done list, and draft are memory-only, while settings, guest tokens,
-and downloaded clips persist in their respective folders.
+cleanup before exiting. During that window new connections are refused, so a page polling while jobs
+unwind can see a connection error rather than the 503 stopping response; this is expected. The
+application has a 12-second shutdown deadline; Compose allows 15 seconds before sending `SIGKILL`. The
+queue, done list, and draft are memory-only, while settings, guest tokens, and downloaded clips persist
+in their respective folders.

@@ -7,6 +7,7 @@
 #   PKG    package name, e.g. "badge"
 #   KEEP   how many rolling pushes to keep (the job reads vars.PACKAGE_KEEP_PUSHES, default 10)
 #   GAP    seconds apart that marks two versions as belonging to different pushes
+#   DRY_RUN 1 prints the deletions without calling the delete endpoint (default 0)
 #   GH_TOKEN a token with `packages: write`
 #
 # "Last KEEP pushes" is measured in pushes, not versions, because one push is several versions:
@@ -25,6 +26,17 @@
 # Deleting a version garbage-collects manifest content that no other version entry references, so
 # this only ever drops whole pushes: the index and the platform manifests it points at go together.
 set -euo pipefail
+
+# Validate before calling gh: a bad value must not become a silent no-op.
+if ! [[ "${KEEP:-}" =~ ^[1-9][0-9]*$ ]]; then
+  printf 'KEEP must be an integer of at least 1 (got "%s").\n' "${KEEP:-}" >&2
+  exit 2
+fi
+DRY_RUN=${DRY_RUN:-0}
+case "$DRY_RUN" in
+  0|1) ;;
+  *) printf 'DRY_RUN must be 0 or 1 (got "%s").\n' "$DRY_RUN" >&2; exit 2 ;;
+esac
 
 # Page through the version list into "created_at id tags" lines, where tags is the
 # comma-joined tag list (empty for the untagged platform manifests).
@@ -69,6 +81,14 @@ done
 flush
 echo "versions: $total, rolling pushes: $rolling, keeping newest $KEEP + all releases, deleting: ${#del[@]}"
 for id in "${del[@]}"; do
-  gh api -X DELETE "users/${OWNER}/packages/container/${PKG}/versions/${id}" >/dev/null
+  if [ "$DRY_RUN" = 1 ]; then
+    printf 'would delete %s\n' "$id"
+  else
+    gh api -X DELETE "users/${OWNER}/packages/container/${PKG}/versions/${id}" >/dev/null
+  fi
 done
-echo "deleted ${#del[@]} versions"
+if [ "$DRY_RUN" = 1 ]; then
+  printf 'dry run: %s versions would be deleted\n' "${#del[@]}"
+else
+  echo "deleted ${#del[@]} versions"
+fi
