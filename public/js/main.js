@@ -15,6 +15,9 @@ import { linkRows } from "../../shared/boot-state.js";
 import { normalizeLinks } from "./lib/links.js";
 import { createBootLocks } from "./app/boot-locks.js";
 
+// Only boot reads get a deadline. Polling and later writes keep their existing retry behavior.
+const BOOT_REQUEST_TIMEOUT_MS = 10_000;
+
 const renderer = createRenderer({ state });
 
 const {
@@ -109,6 +112,7 @@ function reportWriteFailure(message) {
 
 const draft = createDraftSync({
   box: linksBox,
+  requestTimeoutMs: BOOT_REQUEST_TIMEOUT_MS,
   announce: () => tabBridge.announceDraft(),
   onChanged: () => {
     autoGrowLinks();
@@ -121,6 +125,7 @@ const draft = createDraftSync({
 });
 
 const filenameSettings = createFilenameSettingsSync({
+  requestTimeoutMs: BOOT_REQUEST_TIMEOUT_MS,
   announce: () => tabBridge.announceFilename(),
   onChanged: () => {
     initFilenamePanel(filenameSettings);
@@ -150,9 +155,9 @@ onQueueChange((kind, changed) => {
  * them would throw away work in progress. The check is repeated after the request for the same
  * reason — a fetch can start while we're waiting for the answer.
  */
-async function adoptStoredQueue() {
+async function adoptStoredQueue({ timeoutMs = 0 } = {}) {
   if (store.get("saving") || store.get("fetching")) return;
-  const lists = await loadQueue();
+  const lists = await loadQueue({ timeoutMs });
   if (!lists || store.get("saving") || store.get("fetching")) return;
   resolveProblem("writes");
 
@@ -523,15 +528,29 @@ window.addEventListener("pageshow", (event) => {
 boot();
 
 async function boot() {
-  await draft.adopt();
-  await loadFilenameSettings();
-  autoGrowLinks();
-  syncFetchButton();
-  await adoptStoredQueue();
-  paintBootJobFlags();
-  render();
-  resumeRunningJobs();
-  document.documentElement.classList.remove("booting");
+  try {
+    // The served markup already holds the last draft and template. A failed nonessential read must
+    // not keep the queue and the rest of the page locked until another request finishes.
+    try {
+      await draft.adopt();
+    } catch {
+    }
+    try {
+      await loadFilenameSettings();
+    } catch {
+    }
+    autoGrowLinks();
+    syncFetchButton();
+    try {
+      await adoptStoredQueue({ timeoutMs: BOOT_REQUEST_TIMEOUT_MS });
+    } catch {
+    }
+    paintBootJobFlags();
+    render();
+    resumeRunningJobs();
+  } finally {
+    document.documentElement.classList.remove("booting");
+  }
 }
 
 /**

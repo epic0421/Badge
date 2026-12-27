@@ -32,6 +32,11 @@ const TARGETS = [
   ['<span id="template-text"></span>', "an empty template sentence"],
   ['<p id="summary" class="summary-line"></p>', "an empty summary line"],
   ['<span id="download-label">Download</span>', "a bare Download label"],
+  ['<div id="finished" class="finished" hidden>', "the hidden finished card"],
+  ['<p id="finished-summary" class="finished-summary"></p>', "the empty finished summary"],
+  ['<p id="finished-dir" class="finished-dir"></p>', "the empty finished directory line"],
+  ['<button id="finished-retry" class="btn ghost" type="button" hidden></button>', "the hidden finished retry button"],
+  ['<div id="empty" class="empty">', "the initially visible empty queue"],
   ['<p id="status" class="status" role="status" aria-live="polite"></p>', "the empty status line"],
   ['<div id="progress" class="progress" hidden>', "the hidden progress block"],
   ['<p id="progress-caption" class="progress-caption"></p>', "the empty progress caption"],
@@ -77,6 +82,26 @@ test("a populated server paints every answer", () => {
 
   // The template line's own `hidden` is the only one that goes away.
   assert.equal(out.split('class="template-line" hidden>').length - 1, 0);
+});
+
+test("a finished queue paints the completed card instead of the empty panel", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "Nothing queued",
+    label: "Download",
+    hasDone: true,
+    finished: {
+      summary: "1 clip saved · 2 failed · 16 B in total",
+      directory: "They're in this server's downloads folder.",
+      failed: 2,
+    },
+  });
+
+  assert.match(out, /<div id="finished" class="finished">/);
+  assert.match(out, /<div id="empty" class="empty" hidden>/);
+  assert.match(out, /<p id="finished-summary" class="finished-summary">1 clip saved · 2 failed · 16 B in total<\/p>/);
+  assert.match(out, /<button id="finished-retry" class="btn ghost" type="button">Retry 2 failed<\/button>/);
 });
 
 test("a running fetch paints status and progress in the first HTML", () => {

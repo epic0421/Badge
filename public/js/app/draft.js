@@ -42,9 +42,10 @@ export const utf8Bytes = (/** @type {string} */ text) => new TextEncoder().encod
  *   onChanged?: () => void,
  *   setStatus?: (message: string) => void,
  *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ *   requestTimeoutMs?: number
  * }} [deps]
  */
-export function createDraftSync({ box, announce = () => {}, onChanged = () => {}, setStatus = () => {}, fetchImpl = (url, init) => fetch(url, init) } = {}) {
+export function createDraftSync({ box, announce = () => {}, onChanged = () => {}, setStatus = () => {}, fetchImpl = (url, init) => fetch(url, init), requestTimeoutMs = 0 } = {}) {
   /** The pending debounced write, or null. */
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
@@ -105,7 +106,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
 
   /** Reads the server's draft and paints it, unless the user is editing. */
   async function adopt() {
-    const answer = await requestJson(fetchImpl, "/draft");
+    const answer = await requestJson(fetchImpl, "/draft", undefined, { timeoutMs: requestTimeoutMs });
     if (!answer || answer.notFound || typeof answer.value?.text !== "string") return null;
     return applyDraft(answer.value.text) ? answer.value.text : box?.value ?? answer.value.text;
   }

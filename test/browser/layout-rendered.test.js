@@ -832,3 +832,36 @@ test("a same-size done-list replacement rebuilds its rows", { skip: NO_BROWSER }
   `);
   assert.equal(await page.evaluate(`return document.querySelector("#done-list .row-title").textContent`), "Replacement");
 });
+
+test("a refresh with a finished queue keeps the first-frame layout stable", { skip: NO_BROWSER }, async () => {
+  await queue([card(0)]);
+  await saveQueued();
+  await page.addInitScript(`
+    window.__layoutFrames = [];
+    let previous = "";
+    const sample = () => {
+      if (!document.querySelector("#done-section")) {
+        requestAnimationFrame(sample);
+        return;
+      }
+      const box = (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) return null;
+        const rect = element.getBoundingClientRect();
+        return [Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height), element.hidden];
+      };
+      const key = JSON.stringify([box("#empty"), box("#finished"), box("#action-bar")]);
+      if (key !== previous) {
+        previous = key;
+        window.__layoutFrames.push(key);
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  `);
+  await page.goto(`${origin}/`);
+  await page.waitForSelector("#finished:not([hidden])");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const frames = await page.evaluate("return window.__layoutFrames");
+  assert.equal(frames.length, 1, `the first paint moved when JavaScript initialized: ${JSON.stringify(frames)}`);
+});

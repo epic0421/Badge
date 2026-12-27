@@ -143,6 +143,25 @@ export function formatBytes(bytes) {
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
 
+export const FINISHED_DIRECTORY_MESSAGE = "They're in this server's downloads folder, in a folder stamped with the time the batch ran.";
+
+/**
+ * The completed card's summary, shared by the server's first paint and the live renderer.
+ *
+ * @param {BootCard[] | null | undefined} done
+ * @param {number} [failed]
+ * @returns {string}
+ */
+export function finishedSummary(done, failed = 0) {
+  const list = Array.isArray(done) ? done : [];
+  const saved = list.length;
+  const size = list.reduce((sum, clip) => sum + (clip?.sizeBytes ?? clip?.size ?? 0), 0);
+  const parts = [`${saved.toLocaleString("en-US")} clip${saved === 1 ? "" : "s"} saved`];
+  if (failed > 0) parts.push(`${failed} failed`);
+  if (size) parts.push(`${formatBytes(size)} in total`);
+  return parts.join(" · ");
+}
+
 /**
  * Label a download's progress, including the current file when one is active.
  *

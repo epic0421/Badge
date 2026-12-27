@@ -1,7 +1,7 @@
 // @ts-check
 
 import { clipFromCard } from "./download.js";
-import { KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
+import { fetchWithTimeout, KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
 import { utf8Bytes } from "../../../shared/filename-limit.js";
 
@@ -307,11 +307,11 @@ export function mergeSavedLists(queue, done, cards) {
  * refused to draw a queue it had been handed would be a worse outcome than a done list that looks
  * empty for a reload.
  */
-/** @param {{ signal?: AbortSignal }} [options] @returns {Promise<{ clips: any[], done: any[] } | null>} */
-export async function loadQueue({ signal } = {}) {
+/** @param {{ signal?: AbortSignal, timeoutMs?: number }} [options] @returns {Promise<{ clips: any[], done: any[] } | null>} */
+export async function loadQueue({ signal, timeoutMs = 0 } = {}) {
   try {
-    const response = await fetch("/queue", { signal });
-    if (!response.ok) return null;
+    const response = await fetchWithTimeout(fetch, "/queue", { signal }, timeoutMs);
+    if (!response?.ok) return null;
     const body = await response.json();
     if (!Array.isArray(body.clips)) return null;
     return { clips: body.clips, done: Array.isArray(body.done) ? body.done : [] };

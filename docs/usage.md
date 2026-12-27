@@ -57,3 +57,5 @@ uses the same filename rules as the server.
 
 The status line reports job progress and one-off results. Persistent problems, such as failed queue
 writes or a full queue, appear in the error banner. A failed clip stays queued so it can be retried.
+When a profile crawl stops partway through, clips already discovered stay queued and the result names
+the reason the remaining pages could not be read.

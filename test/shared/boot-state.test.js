@@ -7,6 +7,7 @@ import {
   sampleClip,
   downloadLabel,
   formatBytes,
+  finishedSummary,
   linkRows,
   summaryLine,
   templateExample,
@@ -97,6 +98,14 @@ test("the summary line counts clips, and only adds a size once every clip is cou
     "3 clips · about 12 MB · 1 failed",
     "all three clauses, in the order the renderer puts them",
   );
+});
+
+test("the finished card uses the same summary for server cards and browser clips", () => {
+  assert.equal(
+    finishedSummary([{ size: 1024 }, { sizeBytes: 1536 }], 2),
+    "2 clips saved · 2 failed · 2.5 KB in total",
+  );
+  assert.equal(finishedSummary([], 0), "0 clips saved");
 });
 
 test("the Download label describes the selection, not the queue", () => {

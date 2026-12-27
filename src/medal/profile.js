@@ -60,12 +60,43 @@ async function resolveUserId(name, { signal } = {}) {
  *   cap       — we stopped at MAX_CLIPS_PER_PROFILE
  *   ceiling   — a single game still had more clips than one window can hold
  *   throttled — Medal kept rate limiting, even while replacing guest accounts
+ *   network   — the request or its body failed before a response could be read
+ *   server    — Medal returned an HTTP 5xx response
+ *   invalid   — Medal returned JSON that was not a clip-page array
+ *   error     — another HTTP or processing error
  */
 const STOP_REASONS = {
   cap: `capped at ${MAX_CLIPS_PER_PROFILE}`,
   ceiling: "Medal hides some clips from us, so the list may be incomplete",
   throttled: "Medal rate limited us, so some clips are missing",
+  network: "Medal couldn't be reached, so some clips are missing",
+  server: "Medal returned a server error, so some clips are missing",
+  invalid: "Medal returned an invalid response, so some clips are missing",
+  error: "Medal's response couldn't be read, so some clips are missing",
 };
+
+/** @param {number} status */
+function reasonForStatus(status) {
+  if (status === 429) return "throttled";
+  if (status >= 500) return "server";
+  return "error";
+}
+
+/** @param {any} error */
+function reasonForError(error) {
+  const message = String(error?.message ?? "");
+  const status = Number(error?.status) || Number(/HTTP (\d+)/.exec(message)?.[1]);
+  if (status) return reasonForStatus(status);
+  if (error instanceof TypeError || error?.name === "TimeoutError") return "network";
+  return "error";
+}
+
+/** A JSON body can fail because the connection died or because Medal sent invalid JSON. */
+/** @param {any} error */
+function reasonForInvalidBody(error) {
+  if (error instanceof TypeError || error?.name === "TimeoutError") return "network";
+  return "invalid";
+}
 
 /**
  * Page through one query (a whole profile, or one game on it) up to Medal's offset ceiling.
@@ -74,9 +105,9 @@ const STOP_REASONS = {
  * re-read clips the other walk already has.
  *
  * Returns the clips it saw and why it stopped: "" (the query is fully read — a short page, or
- * `onPage` said so), "ceiling" (Medal rejected the offset, so there may be more), or
- * "throttled" (rate limits we couldn't rotate away). Only these three values come back, so
- * callers can rank them against each other.
+ * `onPage` said so), "ceiling" (Medal rejected the offset, so there may be more), or a failure
+ * reason such as "throttled", "network", "server", "invalid", or "error". Callers can rank them
+ * against each other.
  */
 /**
  * @typedef {{ filter?: string, onPage?: ((page: any[]) => boolean) | undefined, signal?: AbortSignal | null }} WalkOptions
@@ -104,17 +135,24 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
       );
       if (!response.ok) {
         await drainBody(response);
-        return { response, page: null };
+        return { response, page: null, failure: reasonForStatus(response.status) };
       }
-      const page = await response.json();
-      return { response, page: Array.isArray(page) ? page : null };
+      let page;
+      try {
+        page = await response.json();
+      } catch (error) {
+        if (requestSignal.aborted) throw error;
+        return { response, page: null, failure: reasonForInvalidBody(error) };
+      }
+      if (!Array.isArray(page)) return { response, page: null, failure: "invalid" };
+      return { response, page };
     } catch (error) {
       if (requestSignal.aborted) throw error;
-      return { response: { status: 0, ok: false }, page: null };
+      return { response: { status: 0, ok: false }, page: null, failure: reasonForError(error) };
     }
   };
 
-  /** @type {Promise<{ response: any, page: any[] | null }>[]} */
+  /** @type {Promise<{ response: any, page: any[] | null, failure?: string }>[]} */
   const inflight = [];
   let nextOffset = 0;
 
@@ -150,10 +188,17 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
       if (!next) return { pages, stopReason: "ceiling" };
 
       if (next.response.status === 400) return { pages, stopReason: "ceiling" };
-      if (!next.response.ok || next.page === null) return { pages, stopReason: "throttled" };
+      if (next.failure) return { pages, stopReason: next.failure };
+      if (!next.response.ok || next.page === null) return { pages, stopReason: "error" };
 
       pages.push(next.page);
-      const met = onPage(next.page);
+      let met;
+      try {
+        met = onPage(next.page);
+      } catch (error) {
+        if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
+        return { pages, stopReason: reasonForError(error) };
+      }
       if (next.page.length < PAGE_SIZE || met) return { pages, stopReason: "" };
 
       fillWindow();
@@ -197,7 +242,7 @@ function categoriesFrom(pages, followed) {
 }
 
 /** @type {Record<string, number>} */
-const REASON_SEVERITY = { "": 0, ceiling: 1, throttled: 2 };
+const REASON_SEVERITY = { "": 0, ceiling: 1, throttled: 2, network: 2, server: 2, invalid: 2, error: 2 };
 /** @param {string} a @param {string} b */
 const worse = (a, b) => (REASON_SEVERITY[a] >= REASON_SEVERITY[b] ? a : b);
 
@@ -276,7 +321,7 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
         oldestWalk = walkAndRelease(createSession(), userId, "ASC", {
           signal,
           onPage: (older) => covered || crossed(ascIds, descIds, older),
-        }).catch(() => ({ pages: [], stopReason: "throttled" }));
+        }).catch((error) => ({ pages: [], stopReason: reasonForError(error) }));
       }
 
       const met = crossed(descIds, ascIds, page);
@@ -287,7 +332,10 @@ async function fetchClips(userId, { signal, onProgress } = {}) {
   if (newest.cancelled || signal?.aborted) {
     return { clips: sortNewest(clips), stopReason: "", cancelled: true };
   }
-  if (!newest.pages.length) throw new Error("clip lookup failed");
+  if (!newest.pages.length) {
+    if (newest.stopReason === "") throw new Error("clip lookup failed");
+    return { clips: sortNewest(clips), stopReason: newest.stopReason };
+  }
 
   const oldest = oldestWalk ? await oldestWalk : { pages: [], stopReason: "ceiling" };
   if (newest.stopReason === "" || oldest.stopReason === "") {
@@ -371,17 +419,38 @@ export async function scrapeProfile(link, options = {}) {
   const name = profileNameFrom(link);
   if (!name) return { ...empty, error: "That isn't a profile link." };
 
+  /** Clips handed to the job before a later failure; a thrown error must not discard them. */
+  /** @type {any[]} */
+  const discovered = [];
+  /** @param {string} reason */
+  const failureMessage = (reason) =>
+    STOP_REASONS[/** @type {keyof typeof STOP_REASONS} */ (reason)] ?? "Couldn't reach Medal — please try again.";
+
   try {
     const userId = await resolveUserId(name, { signal: options.signal });
     if (!userId) return { ...empty, error: "Couldn't find that profile." };
 
-    const { clips, stopReason } = await fetchClips(userId, options);
+    const { clips, stopReason } = await fetchClips(userId, {
+      ...options,
+      onProgress: (fresh) => {
+        discovered.push(...fresh);
+        options.onProgress?.(fresh);
+      },
+    });
 
-    if (!clips.length) return { ...empty, username: name, note: "no public clips", error: "" };
+    if (!clips.length) {
+      if (stopReason) return { ...empty, username: name, error: failureMessage(stopReason) };
+      return { ...empty, username: name, note: "no public clips", error: "" };
+    }
 
     return { username: clips[0].username, clips, note: STOP_REASONS[/** @type {keyof typeof STOP_REASONS} */ (stopReason)] ?? "", error: "" };
   } catch (/** @type {any} */ error) {
     log.error("could not read profile", { link, error: error.message });
-    return { ...empty, username: name, error: "Couldn't reach Medal — please try again." };
+    const reason = reasonForError(error);
+    if (discovered.length) {
+      const clips = sortNewest(discovered);
+      return { username: clips[0].username, clips, note: STOP_REASONS[reason] ?? "", error: "" };
+    }
+    return { ...empty, username: name, error: failureMessage(reason) };
   }
 }

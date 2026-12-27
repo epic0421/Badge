@@ -1,6 +1,7 @@
 // @ts-check
 
 import { formatBytes } from "../lib/format.js";
+import { FINISHED_DIRECTORY_MESSAGE, finishedSummary } from "../../../shared/boot-state.js";
 import { failedClips } from "./queue-rendering.js";
 import { PAGE_SIZE } from "./pagination.js";
 
@@ -115,13 +116,8 @@ export function createCompletedRenderer({
     elements.finished.hidden = !show || finishedDismissed;
     if (elements.finished.hidden) return;
 
-    const saved = state.done.length;
-    const size = state.done.reduce((sum, clip) => sum + (clip.sizeBytes || 0), 0);
-    const parts = [`${saved.toLocaleString("en-US")} clip${saved === 1 ? "" : "s"} saved`];
-    if (failed.length) parts.push(`${failed.length} failed`);
-    if (size) parts.push(`${formatBytes(size)} in total`);
-    elements.finishedSummary.textContent = parts.join(" · ");
-    elements.finishedDir.textContent = "They're in this server's downloads folder, in a folder stamped with the time the batch ran.";
+    elements.finishedSummary.textContent = finishedSummary(state.done, failed.length);
+    elements.finishedDir.textContent = FINISHED_DIRECTORY_MESSAGE;
     elements.finishedRetry.hidden = failed.length === 0;
     if (failed.length) {
       const busy = getBusy();

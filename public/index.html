@@ -411,10 +411,10 @@
     </section>
 
     <!--
-      The record's fold is the one piece of the page's shape this tab remembers for itself, and
-      `sessionStorage` is only readable by JavaScript — so it's the one fact the server can't write
-      into the markup above (see src/http/boot-state.js, which does the same job for the draft, the
-      template line, the summary and the Download label).
+      The record's fold and the finished card's dismissal are pieces of the page's shape this tab
+      remembers for itself, and `sessionStorage` is only readable by JavaScript — so they're facts the
+      server can't write into the markup above (see src/http/boot-state.js, which does the same job for
+      the draft, the template line, the summary and the Download label).
 
       It runs here, after the section it acts on has been parsed and before the browser has painted,
       because a fold restored by the module script is a fold that opens in front of you: measured on a
@@ -426,16 +426,20 @@
       the response's nonce, like the two other inline scripts on the page (the import map and the head
       script that turns the chevron).
 
-      It only ever *opens* the fold. Everything else about the fold — the rows, the count, the clear
-      button — is the renderer's, and `paintDoneOpen` in ui/render.js re-applies the same attributes
-      from the same key a moment later. The chevron is not here: it is handled by the script in the
-      head, which marks `<html>` before this section is parsed so the arrow never flashes.
+      It only ever *opens* the fold and hides a previously dismissed finished card. Everything else
+      about the fold — the rows, the count, the clear button — is the renderer's, and `paintDoneOpen`
+      in ui/render.js re-applies the same attributes from the same key a moment later. The chevron is
+      not here: it is handled by the script in the head, which marks `<html>` before this section is
+      parsed so the arrow never flashes.
     -->
     <script nonce="%%CSP_NONCE%%">
       try {
         if (sessionStorage.getItem("medal.doneOpen") === "1") {
           document.getElementById("done-toggle").setAttribute("aria-expanded", "true");
           document.getElementById("done-body").hidden = false;
+        }
+        if (sessionStorage.getItem("medal.finishedDismissed") === "1") {
+          document.getElementById("finished").hidden = true;
         }
       } catch (error) {
         // A storage area that throws (private mode) means the default: closed.

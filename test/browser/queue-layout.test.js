@@ -397,9 +397,9 @@ test("the finished card is a state, not a celebration", () => {
   // The empty-queue panel stands down when the card is up. "Done this session" outlives the queue, so
   // clearing it used to stack two panels that both said "nothing queued".
   assert.match(RENDER, /elements\.emptyState\.hidden = filtered \? false : total > 0 \|\| finishedIsVisible\(\);/);
-  // Only the numbers the page actually has.
-  assert.match(RENDER, /if \(failed\.length\) parts\.push\(`\$\{failed\.length\} failed`\);/);
-  assert.match(RENDER, /if \(size\) parts\.push\(`\$\{formatBytes\(size\)\} in total`\);/);
+  // Only the numbers the page actually has, through the same builder the server uses for its first paint.
+  assert.match(RENDER, /elements\.finishedSummary\.textContent = finishedSummary\(state\.done, failed\.length\);/);
+  assert.match(RENDER, /elements\.finishedDir\.textContent = FINISHED_DIRECTORY_MESSAGE;/);
 });
 
 test("the finished card is dismissed, not answered with a queue-clearing button", () => {

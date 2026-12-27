@@ -43,6 +43,7 @@ const same = (/** @type {Settings} */ a, /** @type {Settings} */ b) =>
  *                 separate from `onChanged` because a repaint also happens when a write is refused,
  *                 and congratulating the user for that would be the worst possible timing.
  *   `setStatus` — put a sentence in the status line when the server refuses
+ *   `requestTimeoutMs` — deadline for server reads and the boot migration write
  */
 export function createFilenameSettingsSync({
   announce = () => {},
@@ -50,6 +51,7 @@ export function createFilenameSettingsSync({
   onSaved = () => {},
   setStatus = (/** @type {string} */ _message) => {},
   fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
+  requestTimeoutMs = 0,
 } = {}) {
   /** @type {Settings} */
   let current = copy(DEFAULT_SETTINGS);
@@ -75,7 +77,7 @@ export function createFilenameSettingsSync({
   async function adopt() {
     const generation = writeGeneration;
     const writePending = inFlight > 0 || timer !== null;
-    const answer = await requestJson(fetchImpl, "/filename-settings");
+    const answer = await requestJson(fetchImpl, "/filename-settings", undefined, { timeoutMs: requestTimeoutMs });
     if (!answer || answer.notFound) return false;
     if (answer.status >= 400) return false;
     if (writePending || generation !== writeGeneration || timer !== null || inFlight > 0) return false;
@@ -150,7 +152,7 @@ export function createFilenameSettingsSync({
         method: "put",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(checked),
-      });
+      }, { timeoutMs: requestTimeoutMs });
     } finally {
       inFlight -= 1;
     }

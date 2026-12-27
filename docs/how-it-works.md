@@ -32,7 +32,13 @@ cannot consume a shared late result. Shared clip-page lookups use a separate abo
 when their last caller leaves, so one job's cancellation cannot fail another job's lookup. Profile walks
 also abort and drain unused prefetch pages when a walk ends, and release their guest session on every
 exit. Guest sessions are marked released when a walk ends, and a sign-up that finishes later is returned
-to the pool instead of being retained by the old session.
+to the pool instead of being retained by the old session. A walk that stops partway keeps the clips
+from its completed pages and reports the actual failure: rate limiting, an unreachable Medal, an HTTP
+5xx response, an invalid response, or another read error.
+
+Browser boot reads for the draft, filename settings, and stored queue have a 10-second deadline.
+Failure of a nonessential read leaves the server-rendered values in place and does not keep the rest of
+the page boot-locked.
 
 ## Downloads
 

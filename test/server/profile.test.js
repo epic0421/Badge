@@ -120,3 +120,59 @@ test("cancelling a profile read aborts the profile page request", async () => {
     globalThis.fetch = original;
   }
 });
+
+function profileJson(value, status = 200) {
+  return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+}
+
+/** A profile whose first page is full and whose second page has the requested failure. */
+function failedProfileFetch(failure) {
+  return async (url) => {
+    const href = String(url);
+    if (href === "https://medal.tv/u/exampleuser") {
+      return new Response('<script>"profileId":"123"</script>', { status: 200 });
+    }
+    if (href === "https://medal.tv/api/users") {
+      return profileJson({ auth: { userId: "guest", key: "key" } });
+    }
+    if (href === "https://medal.tv/api/users/123/categories") return profileJson([]);
+    if (href.startsWith("https://medal.tv/api/content?")) {
+      const offset = new URL(href).searchParams.get("offset");
+      if (offset === "0") {
+        return profileJson(Array.from({ length: 60 }, (_, i) => ({
+          contentId: `clip-${i}`,
+          contentTitle: `Clip ${i}`,
+          contentUrl: `https://cdn.medal.tv/mediac/clip-${i}.mp4`,
+          contentShareUrl: `https://medal.tv/clips/clip-${i}`,
+          created: 1700000000 + i,
+        })));
+      }
+      if (offset === "60") return failure();
+      return profileJson([]);
+    }
+    return new Response("not found", { status: 404 });
+  };
+}
+
+const crawlFailures = [
+  { label: "HTTP 429 rate limiting", pattern: /rate limited/, response: () => new Response("slow down", { status: 429 }) },
+  { label: "a network failure", pattern: /couldn't be reached/, response: () => { throw new TypeError("fetch failed"); } },
+  { label: "an HTTP 5xx response", pattern: /server error/, response: () => new Response("unavailable", { status: 503 }) },
+  { label: "an invalid response", pattern: /invalid response/, response: () => new Response("not json", { status: 200 }) },
+  { label: "another HTTP error", pattern: /response couldn't be read/, response: () => new Response("missing", { status: 404 }) },
+];
+
+for (const failure of crawlFailures) {
+  test(`a profile crawl reports ${failure.label} and keeps discovered clips`, async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = failedProfileFetch(failure.response);
+    try {
+      const result = await scrapeProfile("https://medal.tv/u/exampleuser");
+      assert.equal(result.clips.length, 60, "the first page must survive the later failure");
+      assert.equal(result.error, "", "a partial profile is not reported as a whole-profile failure");
+      assert.match(result.note, failure.pattern);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+}

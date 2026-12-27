@@ -58,10 +58,9 @@ test("every inline script carries the nonce marker", () => {
   assert.equal(HTML.split(NONCE_MARKER).length - 1, 3, "the marker must appear once per inline script, nowhere else");
 });
 
-test("the Done fold is the only thing restored before first paint", () => {
-  // It's per-tab, it's invisible to the server, and it changes the height of a section — which is
-  // exactly the shape of thing that must not be corrected after the paint. Everything else the page
-  // needs to know before it paints comes from src/http/boot-state.js instead.
+test("the fold and finished-card dismissal are restored before first paint", () => {
+  // These per-tab preferences are invisible to the server and change the page's height. Everything
+  // else the page needs to know before it paints comes from src/http/boot-state.js instead.
   const [head, fold] = inlineScripts().slice(1);
 
   // The chevron turns off a class on <html>, set before the section is parsed. It used to be a class
@@ -78,15 +77,19 @@ test("the Done fold is the only thing restored before first paint", () => {
   assert.doesNotMatch(fold.body, /done-section/, "the section's own class is no longer restored here");
 
   // Neither script ever *closes* the fold. The renderer owns the fold's contents, and a second writer
-  // that could close it is a fight with `paintDoneOpen` in ui/render.js.
-  for (const { body } of [head, fold]) {
-    assert.doesNotMatch(body, /classList\.remove|hidden = true|aria-expanded", "false"/);
-  }
+  // that could close it is a fight with `paintDoneOpen` in ui/render.js. The finished card, however,
+  // is hidden here when this tab previously dismissed it, before the browser paints it.
+  assert.doesNotMatch(head.body, /classList\.remove|aria-expanded", "false"/);
+  assert.doesNotMatch(fold.body, /classList\.remove|aria-expanded", "false"/);
+  assert.match(fold.body, /sessionStorage\.getItem\("medal\.finishedDismissed"\) === "1"/);
+  assert.match(fold.body, /document\.getElementById\("finished"\)\.hidden = true;/);
 
-  // Both read one key, and that key is named in exactly one other place: the renderer that writes it.
+  // Each key is named once per restoring script and once in the renderer that writes it.
   assert.equal(HTML.split("medal.doneOpen").length - 1, 2, "the fold's key is named once per restoring script");
+  assert.equal(HTML.split("medal.finishedDismissed").length - 1, 1, "the dismissal key has one inline reader");
   const RENDER = readRendererSource();
   assert.match(RENDER, /const DONE_OPEN_KEY = "medal\.doneOpen";/);
+  assert.match(RENDER, /const FINISHED_DISMISSED_KEY = "medal\.finishedDismissed";/);
 });
 
 test("nothing is restored from localStorage before first paint", () => {

@@ -7,8 +7,10 @@ import { queueStore } from "../queue/store.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
 import { runningJob as runningSaveJob } from "../jobs/download-jobs.js";
 import {
+  FINISHED_DIRECTORY_MESSAGE,
   MIN_LINK_ROWS,
   downloadLabel,
+  finishedSummary,
   isWritingPhase,
   linkRows,
   progressLabel,
@@ -22,10 +24,10 @@ const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&
 /**
  * Makes `value` safe to put between tags.
  *
- * None of the four injected strings can hold markup today — the template sentence is built from a
- * fixed sample clip and a validated settings shape, and the rest are numbers and unit names — but
- * they are all derived from things a user can edit, and this is the one place they reach the page as
- * HTML rather than as `textContent`.
+ * None of the injected strings can hold markup today — the template sentence is built from a fixed
+ * sample clip and a validated settings shape, and the rest are numbers, unit names, or fixed copy —
+ * but they are all derived from things a user can edit, and this is the one place they reach the page
+ * as HTML rather than as `textContent`.
  *
  * @param {unknown} value
  */
@@ -50,6 +52,9 @@ export function bootState(now = new Date()) {
   const addJob = runningAddJob();
   const saveJob = runningSaveJob();
   const jobProgress = saveJob ? saveProgress(saveJob) : addProgress(addJob);
+  const failed = cards.filter((clip) => clip?.failed === true).length;
+  const chosen = cards.filter((clip) => clip?.selected !== false).length;
+  const finished = done.length > 0 && chosen === 0;
   return {
     now: now.toISOString(),
     draft: getDraft(),
@@ -58,6 +63,9 @@ export function bootState(now = new Date()) {
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
     hasDone: done.length > 0,
+    finished: finished
+      ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
+      : null,
     addPhase: phaseOfOrNull(addJob),
     saveRunning: Boolean(saveJob),
     status: jobProgress?.status ?? "",
@@ -208,6 +216,21 @@ export function applyBootState(html, state = bootState()) {
       '<span id="progress-percent" class="progress-percent"></span>',
       `<span id="progress-percent" class="progress-percent">${percent}</span>`,
     );
+  }
+
+  if (state.finished) {
+    const { summary, directory, failed } = state.finished;
+    out = swap(out, '<div id="finished" class="finished" hidden>', '<div id="finished" class="finished">');
+    out = swap(out, '<p id="finished-summary" class="finished-summary"></p>', `<p id="finished-summary" class="finished-summary">${escapeHtml(summary)}</p>`);
+    out = swap(out, '<p id="finished-dir" class="finished-dir"></p>', `<p id="finished-dir" class="finished-dir">${escapeHtml(directory)}</p>`);
+    out = swap(out, '<div id="empty" class="empty">', '<div id="empty" class="empty" hidden>');
+    if (failed) {
+      out = swap(
+        out,
+        '<button id="finished-retry" class="btn ghost" type="button" hidden></button>',
+        `<button id="finished-retry" class="btn ghost" type="button">Retry ${failed} failed</button>`,
+      );
+    }
   }
 
   if (state.hasDone) {
