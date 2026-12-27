@@ -40,6 +40,59 @@ test("a rate-limited profile page waits out the retry-after it was given", async
   }
 });
 
+test("a short profile page aborts its unused prefetch requests", async () => {
+  const original = globalThis.fetch;
+  let aborted = 0;
+  const pending = [];
+  const clip = {
+    contentId: "one",
+    contentTitle: "One",
+    contentUrl: "https://cdn.medal.tv/mediac/one.mp4",
+    contentShareUrl: "https://medal.tv/clips/one",
+    created: 1700000000,
+  };
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href === "https://medal.tv/u/exampleuser") {
+      return new Response('<script>"profileId":"123"</script>', { status: 200 });
+    }
+    if (href === "https://medal.tv/api/users") {
+      return new Response(JSON.stringify({ auth: { userId: "guest", key: "key" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (href.startsWith("https://medal.tv/api/content?")) {
+      const offset = new URL(href).searchParams.get("offset");
+      if (offset === "0") {
+        return new Response(JSON.stringify([clip]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener("abort", () => {
+          aborted += 1;
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+        pending.push(() => resolve(new Response("[]", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })));
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const result = await scrapeProfile("https://medal.tv/u/exampleuser");
+    assert.equal(result.clips.length, 1);
+    assert.equal(aborted, 3, "the three unused prefetch requests must be aborted before the walk returns");
+  } finally {
+    for (const release of pending) release();
+    globalThis.fetch = original;
+  }
+});
+
 test("cancelling a profile read aborts the profile page request", async () => {
   const controller = new AbortController();
   const original = globalThis.fetch;

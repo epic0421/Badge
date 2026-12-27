@@ -91,6 +91,8 @@ const STOP_REASONS = {
 async function walkQuery(session, userId, sortDirection, { filter = "", onPage = () => false, signal } = {}) {
   /** @type {any[]} */
   const pages = [];
+  const controller = new AbortController();
+  const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
 
   /** @param {number} offset */
   const fetchPage = async (offset) => {
@@ -98,7 +100,7 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
       const response = await apiGet(
         `content?userId=${userId}&privacy=0&limit=${PAGE_SIZE}&offset=${offset}&sortDirection=${sortDirection}${filter}`,
         session,
-        { signal },
+        { signal: requestSignal },
       );
       if (!response.ok) {
         await drainBody(response);
@@ -107,7 +109,7 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
       const page = await response.json();
       return { response, page: Array.isArray(page) ? page : null };
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (requestSignal.aborted) throw error;
       return { response: { status: 0, ok: false }, page: null };
     }
   };
@@ -133,27 +135,33 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
     }
   };
 
-  fillWindow();
-  for (;;) {
-    if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
-
-    let next;
-    try {
-      next = await inflight.shift();
-    } catch (error) {
-      if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
-      throw error;
-    }
-    if (!next) return { pages, stopReason: "ceiling" };
-
-    if (next.response.status === 400) return { pages, stopReason: "ceiling" };
-    if (!next.response.ok || next.page === null) return { pages, stopReason: "throttled" };
-
-    pages.push(next.page);
-    const met = onPage(next.page);
-    if (next.page.length < PAGE_SIZE || met) return { pages, stopReason: "" };
-
+  try {
     fillWindow();
+    for (;;) {
+      if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
+
+      let next;
+      try {
+        next = await inflight.shift();
+      } catch (error) {
+        if (signal?.aborted) return { pages, stopReason: "", cancelled: true };
+        throw error;
+      }
+      if (!next) return { pages, stopReason: "ceiling" };
+
+      if (next.response.status === 400) return { pages, stopReason: "ceiling" };
+      if (!next.response.ok || next.page === null) return { pages, stopReason: "throttled" };
+
+      pages.push(next.page);
+      const met = onPage(next.page);
+      if (next.page.length < PAGE_SIZE || met) return { pages, stopReason: "" };
+
+      fillWindow();
+    }
+  } finally {
+    // A short page or a crossed walk can leave prefetch requests in flight.
+    controller.abort();
+    await Promise.allSettled(inflight);
   }
 }
 
@@ -167,10 +175,13 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
  * @param {WalkOptions} options
  */
 async function walkAndRelease(session, userId, sortDirection, options) {
-  const result = await walkQuery(session, userId, sortDirection, options);
-  if (result.stopReason !== "throttled") releaseSession(session);
-  else session.token = "";
-  return result;
+  try {
+    const result = await walkQuery(session, userId, sortDirection, options);
+    if (result.stopReason === "throttled") session.token = "";
+    return result;
+  } finally {
+    releaseSession(session);
+  }
 }
 /** The games a profile has clips in, from its follow list plus whatever the feed showed. */
 /**

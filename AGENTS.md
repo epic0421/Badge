@@ -136,6 +136,7 @@ time. Fetch jobs may briefly overlap a replacement while the older job winds dow
 - **Cancellation:** late responses must not write cards, events, counters, or stale browser state.
   Shared clip-page lookups use a separate producer abort signal. The producer stops when its last
   caller leaves; a new caller after that must start a fresh lookup rather than inherit an aborted entry.
+  Profile walks also abort and drain unused prefetch requests and release their guest session on every exit.
 - **Downloads:** completed files are renamed only after a complete write. Cancellation cleans up
   in-flight temporary files. If the output folder cannot be created, every task and its stored queue
   card are marked failed with the batch reason so the clips remain retryable.
