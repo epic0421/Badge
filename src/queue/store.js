@@ -509,7 +509,9 @@ export function createQueueStore() {
     /** @type {Map<string, { url: string, linkFailed: boolean, linkFailedAt: string, size: number, probed: boolean }>} */
     const found = new Map();
     if (!wanted.size) return found;
-    for (const card of [...queue, ...done]) {
+    // A clip can be queued again beside its old record row. The fresh queue card must win here too,
+    // or the walk would resolve and probe the record's stale URL instead of the one the user just added.
+    for (const card of [...done, ...queue]) {
       const id = clipIdFrom(card.link);
       if (id && wanted.has(id)) {
         found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed });

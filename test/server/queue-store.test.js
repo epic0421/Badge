@@ -996,6 +996,17 @@ test("what the walk is handed is a copy, not the card itself", () => {
   assert.equal(store.get()[0].url, "", "the grid never saw the write");
 });
 
+test("the walk uses the queue's fresh card over the record's row", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link, { url: "https://cdn.medal.tv/old.mp4", title: "old" })]);
+  store.markSaved(link, "old.mp4", "2026-01-01T00:00:00.000Z");
+  store.addClips([card(link, { url: "https://cdn.medal.tv/new.mp4", title: "again" })]);
+
+  const known = store.linkStateById([link]);
+  assert.equal(known.get("abc").url, "https://cdn.medal.tv/new.mp4");
+});
+
 // ---- downloadCards ----
 
 test("the cards a batch is asked for come back in the order it asked", () => {
