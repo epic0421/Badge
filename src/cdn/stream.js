@@ -69,6 +69,7 @@ async function* rangeParts(target, total, signal) {
   // A budget smaller than the usual minimum part size must still be able to make progress.
   const partSize = Math.min(
     MAX_CHUNK_BYTES,
+    downloadMemory.limit,
     Math.max(Math.min(MIN_CHUNK_BYTES, downloadMemory.limit), Math.ceil(total / TARGET_PARTS)),
   );
   const partCount = Math.ceil(total / partSize);
