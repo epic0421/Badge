@@ -28,6 +28,19 @@ test("a probe reads the size from the content-range header", async () => {
   }
 });
 
+test("a probe rejects a shifted content-range instead of trusting its total", async () => {
+  const cdn = stubCdn(() => new Response(new Uint8Array(1), {
+    status: 206,
+    headers: { "content-range": "bytes 1-1/100" },
+  }));
+  try {
+    assert.equal(await probeSize(CDN), null);
+    assert.equal(cdn.asked.length, 1, "a malformed range is not a retryable size answer");
+  } finally {
+    cdn.restore();
+  }
+});
+
 test("a probe falls back to content-length when the CDN ignores the range", async () => {
   const cdn = stubCdn(() => new Response(null, { status: 200, headers: { "content-length": "1234" } }));
   try {

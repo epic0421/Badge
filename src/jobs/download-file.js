@@ -3,9 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { OUTPUT_DIR, TIMEZONE } from "../config.js";
-import { isAllowedVideoUrl } from "../cdn/client.js";
 import { writeClipToDisk } from "../cdn/stream.js";
-import { realVideoUrl } from "../medal/clip-url.js";
+import { realVideoUrl, isUsableVideoUrl } from "../medal/clip-url.js";
 import { clean } from "../../shared/filename.js";
 import { MAX_NAME_BYTES, MAX_STEM_BYTES, MAX_FOLDER_SUFFIX_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
@@ -209,7 +208,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
   const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
 
   try {
-    const target = isAllowedVideoUrl(clip.url) ? clip.url : await recoverUrl(clip, clip.url, signal);
+    const target = isUsableVideoUrl(clip.url) ? clip.url : await recoverUrl(clip, clip.url, signal);
     if (!target) throw new Error("Couldn't find a video link for this clip.");
 
     let bytes;
@@ -270,5 +269,5 @@ async function recoverUrl(clip, triedUrl = clip.url, signal) {
     return null;
   }
   if (signal?.aborted) return null;
-  return freshUrl && freshUrl !== triedUrl && isAllowedVideoUrl(freshUrl) ? freshUrl : null;
+  return freshUrl && freshUrl !== triedUrl && isUsableVideoUrl(freshUrl) ? freshUrl : null;
 }

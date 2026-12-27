@@ -1,6 +1,6 @@
 // @ts-check
 
-import { fetchVideo } from "./client.js";
+import { fetchVideo, checkContentRange, RangeMismatchError } from "./client.js";
 
 const PROBE_ATTEMPTS = 3;
 
@@ -69,8 +69,12 @@ async function probeOnce(videoUrl, signal) {
   if (!SIZE_BEARING.has(upstream.status)) return { size: null, retryable: !isPermanent(upstream.status) };
 
   if (upstream.status === 206) {
-    const total = byteCount(/\/(\d+)\s*$/.exec(upstream.headers.get("content-range") || "")?.[1] ?? null);
-    return total === null ? { size: null, retryable: false } : { size: total };
+    try {
+      return { size: checkContentRange(upstream.headers.get("content-range"), { start: 0, end: 0 }) };
+    } catch (error) {
+      if (error instanceof RangeMismatchError) return { size: null, retryable: false };
+      throw error;
+    }
   }
 
   const length = byteCount(upstream.headers.get("content-length"));

@@ -250,6 +250,28 @@ test("a recovered url is not retried unchanged", async () => {
   }
 });
 
+test("a share re-encode is recovered instead of downloaded", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const share = "https://cdn.medal.tv/ugcc/content-social/share.mp4?auth=exp=9999999999~hmac=abc";
+  const stub = medalStub();
+  try {
+    const written = await saveClip(clip({ url: share, link: "https://medal.tv/clips/share-render", size: 2 }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: null,
+    });
+    assert.equal(written, 2);
+    assert.deepEqual(stub.asked.filter((url) => url.includes("cdn.medal.tv")), [clipUrl]);
+    assert.deepEqual(fs.readdirSync(dir), ["one.mp4"]);
+  } finally {
+    stub.restore();
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("two clips sharing a title get different names", () => {
   const used = new Set();
   const first = uniqueFileName("Best clip", used);
