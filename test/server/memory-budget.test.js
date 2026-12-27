@@ -174,6 +174,78 @@ test("a cancelled ranged attempt releases its reservations", async () => {
   }
 });
 
+test("cancellation while a download waits for memory releases its waiter", async () => {
+  const real = 9 << 20;
+  const file = new Uint8Array(real).fill(6);
+  const restoreFetch = stubCdn(file);
+  const originalCreateWriteStream = fs.createWriteStream;
+  const originalLimit = downloadMemory.limit;
+  const { dir, filePath } = tempFile("clip.mp4");
+  const controller = new AbortController();
+
+  downloadMemory.limit = 2 << 20;
+  fs.createWriteStream = () =>
+    new Writable({
+      write(chunk, encoding, callback) {
+        setTimeout(callback, 20);
+      },
+    });
+
+  try {
+    const saving = writeClipToDisk(URL, null, controller.signal, filePath);
+    for (let attempt = 0; attempt < 100 && downloadMemory.waiters.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.ok(downloadMemory.waiters.length > 0, "the test should cancel a queued memory waiter");
+    controller.abort();
+    await assert.rejects(saving, /aborted/);
+    assert.equal(downloadMemory.reserved, 0);
+    assert.equal(downloadMemory.waiters.length, 0);
+  } finally {
+    fs.createWriteStream = originalCreateWriteStream;
+    downloadMemory.limit = originalLimit;
+    restoreFetch();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed ranged request releases reservations and waiters", async () => {
+  const real = 9 << 20;
+  const originalFetch = globalThis.fetch;
+  const originalLimit = downloadMemory.limit;
+  const { dir, filePath } = tempFile("clip.mp4");
+  let pieces = 0;
+
+  downloadMemory.limit = 2 << 20;
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array([0]), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${real}` },
+      });
+    }
+    if (!range) {
+      return new Response(new Uint8Array(real), { status: 200, headers: { "content-length": String(real) } });
+    }
+    pieces += 1;
+    if (pieces === 1) throw new Error("socket hung up");
+    return new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    });
+  };
+
+  try {
+    await assert.rejects(writeClipToDisk(URL, null, new AbortController().signal, filePath), /socket hung up/);
+    assert.equal(downloadMemory.reserved, 0);
+    assert.equal(downloadMemory.waiters.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    downloadMemory.limit = originalLimit;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a ranged retry releases reservations before the whole-file fallback", async () => {
   const real = 9 << 20;
   const file = new Uint8Array(real).fill(4);

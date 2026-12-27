@@ -4,10 +4,11 @@ Badge reads environment variables. Docker also requires `docker/.env`; copy `doc
 `docker/.env` before running Compose. The local `.env` is ignored by Git, so keep credentials and
 machine-specific values out of commits.
 
-For application settings, omitting a variable selects its default. Compose separately interpolates
-`BIND_ADDRESS` and `PORT`: a missing `PORT` fails, while a missing `BIND_ADDRESS` publishes on every
-interface. Leaving `PORT`, `HOST`, `ALLOWED_HOSTS`, or `TZ` explicitly empty is a startup error. A
-blank `USER_AGENT` instead selects the default user agent.
+For application settings, omitting a variable selects its default. Optional settings also select
+their default when explicitly blank, including whitespace-only values; `USER_AGENT` follows that same
+rule. Compose separately interpolates `BIND_ADDRESS` and `PORT`: a missing `PORT` fails, while a
+missing `BIND_ADDRESS` publishes on every interface. Leaving `PORT`, `HOST`, `ALLOWED_HOSTS`, or `TZ`
+explicitly empty is a startup error.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -39,7 +40,8 @@ blank `USER_AGENT` instead selects the default user agent.
   limiting; other invalid values also fall back to the default.
 - A nonempty `TZ` is checked with `Intl`. An unrecognized name logs a warning and falls back to the
   default timezone, with `UTC` as the final fallback. Explicitly empty `PORT`, `HOST`, `ALLOWED_HOSTS`,
-  or `TZ` values are startup errors; a blank `USER_AGENT` selects the default user agent.
+  or `TZ` values are startup errors; a blank or whitespace-only `USER_AGENT` selects the default user
+  agent, matching the other optional settings.
 
 ## Docker defaults
 

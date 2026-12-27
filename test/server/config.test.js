@@ -92,11 +92,12 @@ test("every config refusal is a ConfigError, which is how the launcher recognise
 });
 
 test("a declared-but-empty USER_AGENT falls back to the default rather than refusing to start", async () => {
-  // Unlike the settings above, a blank UA has a working default, so emptying the line is a
-  // deliberate "use the default" and must not abort the server.
-  const { config, error } = await loadConfig({ USER_AGENT: "" });
-  assert.equal(error, null);
-  assert.equal(config.USER_AGENT, config.DEFAULT_USER_AGENT);
+  // Optional settings use the same blank-to-default path, including whitespace-only values.
+  for (const value of ["", "   "]) {
+    const { config, error } = await loadConfig({ USER_AGENT: value });
+    assert.equal(error, null);
+    assert.equal(config.USER_AGENT, config.DEFAULT_USER_AGENT);
+  }
 });
 
 test("whitespace-only counts as empty, and a padded real value is trimmed", async () => {

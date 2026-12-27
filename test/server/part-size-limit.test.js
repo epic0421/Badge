@@ -13,7 +13,7 @@ const { writeClipToDisk } = await import("../../src/cdn/stream.js");
 const URL = "https://cdn.medal.tv/mediac/abc.mp4?auth=x";
 
 test("a ranged part never exceeds a 1 MiB process-wide budget", async () => {
-  const real = 17 << 20;
+  const real = 32 << 20;
   const file = new Uint8Array(real).fill(7);
   const originalFetch = globalThis.fetch;
   const originalAcquire = downloadMemory.acquire;
