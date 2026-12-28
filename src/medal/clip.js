@@ -103,6 +103,7 @@ export async function scrapeClip(link, { signal } = {}) {
       viaApi = await fromApi(clipIdFrom(pageUrl), signal);
     } catch {
     }
+    if (signal?.aborted) return NOT_FOUND;
     if (viaApi?.url) return { ...viaApi, link: pageUrl };
 
     const response = await fetchPage(pageUrl, signal);

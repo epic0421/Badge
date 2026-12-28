@@ -1,6 +1,6 @@
 // @ts-check
 
-import { fetchVideo, checkContentRange, RangeMismatchError } from "./client.js";
+import { fetchVideo, withCdnSlot, checkContentRange, RangeMismatchError } from "./client.js";
 
 const PROBE_ATTEMPTS = 3;
 
@@ -26,7 +26,14 @@ function isPermanent(status) {
  */
 export async function probeSize(videoUrl, signal) {
   for (let attempt = 1; ; attempt++) {
-    const { size, retryable } = await probeOnce(videoUrl, signal);
+    let result;
+    try {
+      result = await withCdnSlot(() => probeOnce(videoUrl, signal), signal);
+    } catch (error) {
+      if (signal?.aborted) return null;
+      throw error;
+    }
+    const { size, retryable } = result;
     if (size !== null) return size;
     if (!retryable || signal?.aborted || attempt >= PROBE_ATTEMPTS) return null;
     await new Promise((resolve) => setTimeout(resolve, 250 * attempt));

@@ -295,6 +295,22 @@ test("the migration leaves the key alone if the upload fails", async () => {
   assert.equal(removed, 0);
 });
 
+test("a failed settings read never migrates over existing server settings", async () => {
+  const { fetchImpl, state } = stubFetch({ settings: CUSTOM, throwOn: "GET" });
+  const { sync } = harness({ fetchImpl });
+  let removed = 0;
+
+  assert.equal(await sync.adopt(), false);
+  const carried = await sync.migrate({
+    read: () => JSON.stringify({ ...CUSTOM, dateFormat: "mdy" }),
+    remove: () => (removed += 1),
+  });
+
+  assert.equal(carried, false, "an unreadable server is not an empty server");
+  assert.equal(removed, 0, "the legacy key remains available for a later retry");
+  assert.deepEqual(state.settings, CUSTOM, "migration cannot overwrite the unknown server value");
+});
+
 test("the server wins when both it and localStorage hold a template", async () => {
   // localStorage is per browser; the whole point of the move is that two browsers on one machine get
   // one template. So the old copy is dropped, not uploaded.

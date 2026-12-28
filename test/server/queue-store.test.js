@@ -1053,6 +1053,20 @@ test("the queue's fresh card wins over the record's row", () => {
   assert.equal(cards[0].url, "https://cdn.medal.tv/new.mp4");
 });
 
+test("an old batch cannot mark a newly requeued card", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  const { cards: [batchCard] } = store.downloadCards([link]);
+  store.removeClips([link], []);
+  store.addClips([card(link)]);
+
+  assert.equal(store.markSaved(link, "old.mp4", "t", batchCard), null);
+  assert.equal(store.markFailed(link, "old failure", "t", batchCard), 0);
+  assert.equal(store.get()[0].failed, false, "the fresh retry card is untouched");
+  assert.equal(store.getDone().length, 0, "the old batch cannot resurrect a card");
+});
+
 test("what a batch is handed is a copy, not the card itself", () => {
   // The job holds its work list for the whole save; a write through it would rewrite the grid behind
   // every operation in this file.

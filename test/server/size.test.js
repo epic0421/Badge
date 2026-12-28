@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { probeSize } from "../../src/cdn/size.js";
+import { CDN_CONNECTIONS } from "../../src/config.js";
 
 const CDN = "https://cdn.medal.tv/mediac/abc.mp4";
 
@@ -152,6 +153,25 @@ test("a probe that succeeds after a transient failure reports the size", async (
     assert.equal(calls, 2);
   } finally {
     cdn.restore();
+  }
+});
+
+test("size probes share the CDN socket ceiling", async () => {
+  const original = globalThis.fetch;
+  let active = 0;
+  let maximum = 0;
+  globalThis.fetch = async () => {
+    active += 1;
+    maximum = Math.max(maximum, active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active -= 1;
+    return new Response(null, { status: 206, headers: { "content-range": "bytes 0-0/100" } });
+  };
+  try {
+    await Promise.all(Array.from({ length: CDN_CONNECTIONS + 1 }, () => probeSize(CDN)));
+    assert.equal(maximum, CDN_CONNECTIONS, "probes must wait for a shared CDN slot");
+  } finally {
+    globalThis.fetch = original;
   }
 });
 

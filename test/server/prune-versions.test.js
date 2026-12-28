@@ -19,7 +19,7 @@ const versions = `2026-01-03T00:00:00Z id3 latest,abc1234
 2025-01-01T00:00:00Z release v1.0.0
 `;
 
-function runPrune(keep, dryRun = false) {
+function runPrune(keep, dryRun = false, versionList = versions) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-prune-test-"));
   try {
     const gh = path.join(dir, "gh");
@@ -31,7 +31,7 @@ else
 fi
 `);
     fs.chmodSync(gh, 0o755);
-    fs.writeFileSync(path.join(dir, "versions"), versions);
+    fs.writeFileSync(path.join(dir, "versions"), versionList);
     const result = spawnSync("bash", [script], {
       env: {
         ...process.env,
@@ -79,4 +79,12 @@ test("a real run keeps the newest rolling push and every release", () => {
   const ids = deleted.trim().split("\n").filter(Boolean).map((line) => line.split("/").at(-1)).sort();
   assert.deepEqual(ids, ["id1", "id1b", "id1c", "id2", "id2b", "id2c"].sort());
   assert.ok(!deleted.includes("release"), "a release push is retained");
+});
+
+test("an empty package version list is a successful no-op", () => {
+  const { result, deleted } = runPrune("1", false, "");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(deleted, "");
+  assert.match(result.stdout, /versions: 0, rolling pushes: 0/);
+  assert.match(result.stdout, /deleted 0 versions/);
 });

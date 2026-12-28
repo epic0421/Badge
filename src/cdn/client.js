@@ -241,6 +241,10 @@ export async function fetchVideo(url, range, signal) {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
+    if (signal?.aborted) {
+      await drainBody(upstream);
+      throw new Error("aborted");
+    }
 
     const location = upstream.headers.get("location");
     const isRedirect = upstream.status >= 300 && upstream.status < 400 && location;
@@ -288,6 +292,10 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
     let onAbort;
     try {
       upstream = await fetchVideo(target, `bytes=${start}-${end}`, signal);
+      if (signal?.aborted) {
+        await drainBody(upstream);
+        throw new Error("aborted");
+      }
       if (upstream.status === 416) {
         throw new RangeMismatchError(`the CDN answered 416 for bytes ${start}-${end}`);
       }

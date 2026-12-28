@@ -29,6 +29,10 @@ export function createQueueStore() {
   /** @type {Card[]} */
   let done = [];
 
+  /** Original cards behind the copies handed to a batch, for generation-safe outcome writes. */
+  /** @type {WeakMap<Card, Card>} */
+  const downloadSources = new WeakMap();
+
   /** The queue, or [] when nothing is waiting. */
   function get() {
     return queue;
@@ -318,12 +322,14 @@ export function createQueueStore() {
    * @param {string} link
    * @param {string} savedAs
    * @param {string} savedAt
+   * @param {Card} [source] The copied card this batch started from
    */
-  function markSaved(link, savedAs, savedAt) {
+  function markSaved(link, savedAs, savedAt, source) {
     const id = clipIdFrom(link);
     if (!id) return null;
 
-    const index = queue.findIndex((card) => clipIdFrom(card.link) === id);
+    const original = source ? downloadSources.get(source) : null;
+    const index = queue.findIndex((card) => clipIdFrom(card.link) === id && (!source || card === original));
     if (index < 0) return null;
 
     const [card] = queue.splice(index, 1);
@@ -350,14 +356,16 @@ export function createQueueStore() {
    * @param {string} link
    * @param {string} message
    * @param {string} when
+   * @param {Card} [source] The copied card this batch started from
    */
-  function markFailed(link, message, when) {
+  function markFailed(link, message, when, source) {
     const id = clipIdFrom(link);
     if (!id) return 0;
 
+    const original = source ? downloadSources.get(source) : null;
     let marked = 0;
     for (const card of queue) {
-      if (clipIdFrom(card.link) !== id) continue;
+      if (clipIdFrom(card.link) !== id || (source && card !== original)) continue;
       card.failed = true;
       card.failedAt = when;
       card.failedMessage = message;
@@ -608,8 +616,11 @@ export function createQueueStore() {
     const missing = [];
     for (const link of asked) {
       const card = typeof link === "string" ? found.get(clipKey(link)) : undefined;
-      if (card) cards.push({ ...card });
-      else missing.push(link);
+      if (card) {
+        const copy = { ...card };
+        downloadSources.set(copy, card);
+        cards.push(copy);
+      } else missing.push(link);
     }
     return { cards, missing };
   }

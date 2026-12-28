@@ -2,6 +2,8 @@
 
 /** Maximum keepalive body budget; oversized writes omit the flag. */
 export const KEEPALIVE_BODY_BUDGET_BYTES = 60_000;
+/** Default deadline for JSON polls and watches; callers can override it. */
+export const DEFAULT_JSON_TIMEOUT_MS = 10_000;
 
 /**
  * @typedef {{ status: number, value?: any, notFound?: boolean, message?: string }} JsonAnswer

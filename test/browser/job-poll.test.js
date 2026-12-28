@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createJobPoll, MAX_FAILURES } from "../../public/js/lib/job-poll.js";
+import { watchServerJobs } from "../../public/js/lib/job-watch.js";
 
 // The whole contract of polling: a snapshot is a complete answer, so a poll that is delayed, dropped
 // or never sent costs nothing — the next one draws the same bar. These tests are about the loop that
@@ -221,6 +222,40 @@ test("a slow answer can't overlap with the next poll", async () => {
 
   assert.equal(asked, 1, "two refreshes while one is in flight ask once");
   release();
+});
+
+test("a hung poll reaches the failure budget instead of waiting forever", async () => {
+  const timer = fakeTimer();
+  const ended = [];
+  createJobPoll({
+    fetchImpl: () => new Promise(() => {}),
+    timer,
+    maxFailures: 1,
+    requestTimeoutMs: 20,
+    onEnd: (event) => ended.push(event.status),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(ended, ["lost"]);
+});
+
+test("a hung idle watch times out and schedules another look", async () => {
+  const timer = fakeTimer();
+  let calls = 0;
+  watchServerJobs({
+    fetchImpl: () => {
+      calls += 1;
+      return new Promise(() => {});
+    },
+    timer,
+    requestTimeoutMs: 20,
+    intervalMs: 1,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(calls, 1);
+  assert.equal(timer.pending(), 1);
+  await timer.fire();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(calls, 2, "the next look happens after the deadline");
 });
 
 test("the default failure budget is long enough to ride out a restart", () => {

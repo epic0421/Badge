@@ -62,6 +62,23 @@ test("fetchRange leaves no abort listener behind on the caller's signal", async 
   }
 });
 
+test("a range response that arrives after cancellation is refused", async () => {
+  const original = globalThis.fetch;
+  const controller = new AbortController();
+  globalThis.fetch = async () => {
+    controller.abort();
+    return new Response(new Uint8Array([1, 2, 3, 4]), {
+      status: 206,
+      headers: { "content-range": "bytes 0-3/4" },
+    });
+  };
+  try {
+    await assert.rejects(fetchRange("https://cdn.medal.tv/a.mp4", 0, 3, controller.signal), /aborted/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("a piece cancelled while queued for a socket never fetches", async () => {
   const original = globalThis.fetch;
   const url = "https://cdn.medal.tv/mediac/abc.mp4";

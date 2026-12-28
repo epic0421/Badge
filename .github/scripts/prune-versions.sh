@@ -44,14 +44,20 @@ versions=$(
   gh api --paginate "users/${OWNER}/packages/container/${PKG}/versions?per_page=100" \
     --jq '.[] | "\(.created_at) \(.id) \(.metadata.container.tags | join(","))"'
 )
-total=$(printf '%s\n' "$versions" | grep -c .)
+total=0
+if [ -n "$versions" ]; then
+  total=$(printf '%s\n' "$versions" | grep -c .)
+fi
 # Sort newest-first and group into pushes: a gap larger than GAP seconds to the previous
 # (newer) version starts a new push. Each push is buffered as it is read; when the next
 # push begins the buffered one is decided. A push is kept if it carries a release tag (any
 # tag that is not a rolling one — i.e. a semver release), or if it is among the newest KEEP
 # rolling pushes. Only rolling pushes count toward KEEP, so releases are kept on top of the
 # KEEP window rather than eating into it.
-mapfile -t lines < <(printf '%s\n' "$versions" | sort -r)
+lines=()
+if [ -n "$versions" ]; then
+  mapfile -t lines < <(printf '%s\n' "$versions" | sort -r)
+fi
 rolling=0; prev=""; cur_ids=(); cur_release=0; declare -a del=()
 flush() {
   if [ "${#cur_ids[@]}" -eq 0 ]; then return; fi

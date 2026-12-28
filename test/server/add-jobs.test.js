@@ -521,6 +521,30 @@ test("a clip page that never answers is not recorded as a refusal", async () => 
   }
 });
 
+test("an exhausted clip-page rate limit remains retryable instead of becoming a refusal", async () => {
+  reset();
+  const medal = fakeMedal({ profile: { total: 1, disguised: 1 } });
+  const through = globalThis.fetch;
+  globalThis.fetch = (url, options) => {
+    if (/^https:\/\/medal\.tv\/clips\//.test(String(url))) {
+      return new Response("slow down", { status: 429, headers: { "retry-after": "0.01" } });
+    }
+    return through(url, options);
+  };
+  try {
+    const { job } = startAddJob([PROFILE]);
+    await settle(job);
+
+    const card = queueStore.get()[0];
+    assert.equal(card.linkFailed, false, "a temporary HTTP failure must not suppress the next lookup");
+    assert.equal(snapshotPayload(findJob(job.id)).urlsFailed, 0);
+    const answer = eventsOfType(snapshotPayload(findJob(job.id)), (event) => "url" in event && event.link === link("clip-0"))[0];
+    assert.equal(answer?.url, null, "the caller receives an unanswered lookup, not a refusal");
+  } finally {
+    medal.restore();
+  }
+});
+
 test("a clip Medal refused is marked, and asking again pays for the page a second time", async () => {
   reset();
   let refuse = true;

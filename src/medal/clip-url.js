@@ -68,6 +68,9 @@ async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
     });
     if (!response.ok) {
       await drainBody(response);
+      if (PAGE_RETRY_STATUSES.has(response.status)) {
+        throw Object.assign(new Error(`clip page returned HTTP ${response.status}`), { status: response.status });
+      }
       return "";
     }
 
@@ -163,6 +166,7 @@ export async function clipPageUrl(clipId, { signal } = {}) {
     if (cached) return cached;
 
     const fresh = await fromClipPage(clipId, { rethrow: true, signal: sharedSignal });
+    if (sharedSignal.aborted) return "";
     rememberVideoUrl(clipId, fresh);
     return fresh;
   }, { signal });

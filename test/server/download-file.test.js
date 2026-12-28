@@ -356,6 +356,31 @@ test("two long uploader names that truncate to the same folder still get distinc
   }
 });
 
+test("a single response that arrives after cancellation is not saved", async () => {
+  const dir = tempDir();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    controller.abort();
+    return new Response(new Uint8Array([1, 2, 3, 4]), {
+      status: 200,
+      headers: { "content-length": "4" },
+    });
+  };
+  try {
+    await assert.rejects(() => saveClip(clip({ size: 4 }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: controller.signal,
+    }), /aborted/);
+    assert.deepEqual(fs.readdirSync(dir), [], "cancellation leaves no partial file");
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("cancelling a download aborts its URL recovery lookup", async () => {
   clearUrlCache();
   const dir = tempDir();

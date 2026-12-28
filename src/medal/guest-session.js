@@ -426,16 +426,28 @@ export async function apiGet(path, session = createSession(), { signal } = {}) {
     if (signal?.aborted) throw abortError(signal);
     if (!session.token || session.used >= GUEST_REQUEST_BUDGET) await newGuest(session, signal);
 
+    const token = session.token;
     session.used++;
     const response = await fetchWithRetry(`${API}/${path}`, {
-      headers: apiHeaders({ "x-authentication": session.token }),
+      headers: apiHeaders({ "x-authentication": token }),
       signal,
     });
 
     const throttled = response.status === 401 || response.status === 429;
+    if (throttled) {
+      // A rejected token must never be handed back to another walk, including a late release.
+      if (session.token === token) {
+        session.token = "";
+        session.used = GUEST_REQUEST_BUDGET;
+      }
+      const pooled = guestPool.findIndex((guest) => guest.token === token);
+      if (pooled !== -1) {
+        guestPool.splice(pooled, 1);
+        persistPool();
+      }
+    }
     if (!throttled || rotation === MAX_GUEST_ROTATIONS) return response;
 
     await drainBody(response);
-    session.used = GUEST_REQUEST_BUDGET;
   }
 }

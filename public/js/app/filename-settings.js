@@ -66,6 +66,8 @@ export function createFilenameSettingsSync({
   let inFlight = 0;
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
+  /** A failed or unusable read must not be mistaken for an empty server settings object. */
+  let readFailed = false;
 
   /**
    * Reads the server's settings and adopts them.
@@ -78,16 +80,24 @@ export function createFilenameSettingsSync({
     const generation = writeGeneration;
     const writePending = inFlight > 0 || timer !== null;
     const answer = await requestJson(fetchImpl, "/filename-settings", undefined, { timeoutMs: requestTimeoutMs });
-    if (!answer || answer.notFound) return false;
-    if (answer.status >= 400) return false;
+    if (!answer || answer.notFound) {
+      readFailed = true;
+      return false;
+    }
+    if (answer.status >= 400) {
+      readFailed = true;
+      return false;
+    }
     if (writePending || generation !== writeGeneration || timer !== null || inFlight > 0) return false;
 
     const settings = normalizeSettings(answer.value);
     if (!settings) {
+      readFailed = true;
       setStatus("The server didn't send back usable filename settings.");
       return false;
     }
 
+    readFailed = false;
     loaded = true;
     known = copy(settings);
     if (same(current, settings)) return false;
@@ -233,6 +243,7 @@ export function createFilenameSettingsSync({
       remove();
       return false;
     }
+    if (readFailed) return false;
     if (hasStoredSettings()) {
       remove();
       return false;

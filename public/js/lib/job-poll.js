@@ -1,6 +1,6 @@
 // @ts-check
 
-import { requestJson } from "./http.js";
+import { DEFAULT_JSON_TIMEOUT_MS, requestJson } from "./http.js";
 
 /**
  * How often a watching page asks.
@@ -53,6 +53,7 @@ export const MAX_FAILURES = 8;
  *   timer?: Timer,
  *   intervalMs?: number,
  *   maxFailures?: number,
+ *   requestTimeoutMs?: number,
  *   startNow?: boolean,
  * }} [options]
  */
@@ -66,6 +67,7 @@ export function createJobPoll({
   timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => /** @type {number} */ (/** @type {unknown} */ (setTimeout(fn, ms))), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = POLL_INTERVAL_MS,
   maxFailures = MAX_FAILURES,
+  requestTimeoutMs = DEFAULT_JSON_TIMEOUT_MS,
   /**
    * Whether to ask immediately or wait one interval first.
    *
@@ -105,7 +107,7 @@ export function createJobPoll({
   async function ask() {
     if (stopped || busy) return;
     busy = true;
-    const answer = await requestJson(fetchImpl, url());
+    const answer = await requestJson(fetchImpl, url(), undefined, { timeoutMs: requestTimeoutMs });
     busy = false;
     if (stopped) return;
 

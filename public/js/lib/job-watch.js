@@ -1,6 +1,6 @@
 // @ts-check
 
-import { requestJson } from "./http.js";
+import { DEFAULT_JSON_TIMEOUT_MS, requestJson } from "./http.js";
 
 /** How often an idle page asks whether a save has started. */
 export const WATCH_INTERVAL_MS = 5_000;
@@ -25,6 +25,7 @@ export const WATCH_INTERVAL_MS = 5_000;
  *   isIdle?: () => boolean,
  *   onLook?: () => void | Promise<void>,
  *   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>,
+ *   requestTimeoutMs?: number,
  *   timer?: Timer,
  *   intervalMs?: number,
  * }} [options]
@@ -35,6 +36,7 @@ export function watchServerJobs({
   isIdle = () => true,
   onLook = () => {},
   fetchImpl = (/** @type {string} */ url, /** @type {RequestInit | undefined} */ init) => fetch(url, init),
+  requestTimeoutMs = DEFAULT_JSON_TIMEOUT_MS,
   timer = { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => /** @type {number} */ (/** @type {unknown} */ (setTimeout(fn, ms))), clear: (/** @type {number | null} */ handle) => { if (handle !== null) clearTimeout(handle); } },
   intervalMs = WATCH_INTERVAL_MS,
 } = {}) {
@@ -46,7 +48,7 @@ export function watchServerJobs({
   async function ask() {
     if (stopped || busy) return;
     busy = true;
-    const answer = await requestJson(fetchImpl, path);
+    const answer = await requestJson(fetchImpl, path, undefined, { timeoutMs: requestTimeoutMs });
     busy = false;
     if (stopped) return;
 

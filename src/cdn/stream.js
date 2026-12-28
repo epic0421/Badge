@@ -200,6 +200,10 @@ const CHUNK_IDLE_TIMEOUT_MS = 30_000;
  * @returns {AsyncGenerator<Uint8Array>}
  */
 async function* bodyChunks(response, signal) {
+  if (signal?.aborted) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("aborted");
+  }
   if (!response.body) return;
   const reader = response.body.getReader();
 

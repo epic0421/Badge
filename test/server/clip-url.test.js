@@ -191,6 +191,83 @@ test("a caller arriving after the last cancellation starts a fresh lookup", asyn
   }
 });
 
+test("a late successful shared lookup is not cached after the last caller cancels", async () => {
+  clearUrlCache();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  let markStarted = () => {};
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  let markBodyRead = () => {};
+  const bodyRead = new Promise((resolve) => { markBodyRead = resolve; });
+  let requests = 0;
+  const firstUrl = "https://cdn.medal.tv/mediac/late-first.mp4?auth=exp=9999999999~hmac=abc";
+  const secondUrl = "https://cdn.medal.tv/mediac/late-second.mp4?auth=exp=9999999999~hmac=abc";
+  const html = (url) => `<script type="application/ld+json">${JSON.stringify({ contentUrl: url })}</script>`;
+  globalThis.fetch = async () => {
+    requests += 1;
+    markStarted();
+    if (requests === 1) {
+      await gate;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => {
+          markBodyRead();
+          return html(firstUrl);
+        },
+      };
+    }
+    return new Response(html(secondUrl), { status: 200 });
+  };
+  try {
+    const first = clipPageUrl("late-shared-cache", { signal: controller.signal });
+    await started;
+    controller.abort();
+    await assert.rejects(first, { name: "AbortError" });
+    release();
+    await bodyRead;
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(await clipPageUrl("late-shared-cache"), secondUrl);
+    assert.equal(requests, 2, "the cancelled producer must not supply the next lookup");
+  } finally {
+    release();
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});
+
+test("a direct API answer cannot return after cancellation", async () => {
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = resolve; });
+  let markStarted = () => {};
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/content/")) {
+      markStarted();
+      await gate;
+      return new Response(JSON.stringify({
+        contentUrl: "https://cdn.medal.tv/mediac/late-api.mp4?auth=exp=9999999999~hmac=abc",
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const resultPromise = scrapeClip("https://medal.tv/clips/late-api", { signal: controller.signal });
+    await started;
+    controller.abort();
+    release();
+    assert.equal((await resultPromise).url, "");
+  } finally {
+    release();
+    globalThis.fetch = original;
+  }
+});
+
 test("a cancelled meta redirect cannot return a clip", async () => {
   clearUrlCache();
   const controller = new AbortController();

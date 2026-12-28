@@ -301,7 +301,7 @@ async function runTask(job, task, dir) {
     job.done += 1;
     task.savedAs = fileName;
     task.savedAt = new Date().toISOString();
-    queueStore.markSaved(clip.link, task.savedAs, task.savedAt);
+    queueStore.markSaved(clip.link, task.savedAs, task.savedAt, clip);
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
   } catch (/** @type {any} */ error) {
@@ -309,7 +309,7 @@ async function runTask(job, task, dir) {
       job.failed += 1;
       task.failedAt = new Date().toISOString();
       task.failedMessage = error.message;
-      queueStore.markFailed(clip.link, error.message, task.failedAt);
+      queueStore.markFailed(clip.link, error.message, task.failedAt, clip);
       log.warn("clip failed", {
         job: job.id,
         index,
@@ -383,7 +383,7 @@ function failBatch(job, message) {
   for (const task of job.tasks) {
     task.failedAt = at;
     task.failedMessage = message;
-    queueStore.markFailed(task.clip.link, message, at);
+    queueStore.markFailed(task.clip.link, message, at, task.clip);
   }
   finish(job, "done", message);
 }
