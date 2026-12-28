@@ -61,8 +61,8 @@ Install development dependencies only when needed, then run the same static chec
 
 ```bash
 npm ci
-npx --no-install tsc --project jsconfig.json --noUnusedLocals --noUnusedParameters
-npx --no-install knip
+npx --no-install tsc --project jsconfig.json --noEmit --noUnusedLocals --noUnusedParameters
+npx --no-install knip --config knip.jsonc
 ```
 
 For a focused change, run the smallest relevant test file first, then the full suite and static checks.
@@ -148,6 +148,12 @@ time. Fetch jobs may briefly overlap a replacement while the older job winds dow
   responses from older write generations so they cannot erase a debounced change.
 - **Outbound requests:** fetch only from `medal.tv` and `cdn.medal.tv` over HTTPS on the default port.
   Check every redirect hop and accept video bytes only from the CDN allow-list.
+- **Profile failures:** distinguish HTTP 429, network or timeout failures, HTTP 5xx responses, malformed
+  responses, and other errors. Keep clips from completed pages and report the actual reason the walk
+  stopped.
+- **Startup and first paint:** draft, filename-settings, and stored-queue boot reads have bounded
+  deadlines; failed nonessential reads must not keep unrelated UI boot-locked. Render the finished
+  queue state in the initial HTML instead of replacing an empty panel after JavaScript initializes.
 - **Static files and browser writes:** preserve path containment checks, Host allow-listing, Origin /
   `Sec-Fetch-Site` gates, JSON content-type requirements, and the exact `GET /healthz` exemption.
 
@@ -158,8 +164,8 @@ Medal fixtures and headless Chrome through the DevTools protocol; cases are skip
 unavailable. Add focused regression tests for behavior introduced or fixed by a change, especially
 races, cancellation, state replacement, and boundary conditions.
 
-For manual UI validation, use an integrated browser rather than relying only on headless tests. For
-example, VS Code's integrated browser can be used.
+For manual UI validation, use a browser available in your environment rather than relying only on
+headless tests.
 
 A temporary server can be started with isolated state and output folders:
 
@@ -171,8 +177,8 @@ env DATA_DIR=/tmp/badge-agent-data \
 ```
 
 Verify readiness with `curl --fail http://localhost:21476/healthz`, then open
-<http://localhost:21476/> in the integrated browser. Stop the server and remove the temporary folders
-when finished.
+<http://localhost:21476/> in a browser available in your environment. Stop the server and remove the
+temporary folders when finished.
 
 For real Medal testing, use a small profile and download only a handful of clips. Do not add personal
 profile names, downloaded media, or other test data to the repository. A useful refresh check is to
