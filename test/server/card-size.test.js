@@ -48,6 +48,13 @@ test("a card at every field cap fits the per-card budget", () => {
   assert.ok(wireBytes(widest) <= MAX_CARD_BYTES, `${wireBytes(widest)} bytes exceeds the ${MAX_CARD_BYTES} budget`);
 });
 
+test("JSON escaping cannot push a sanitized card over the wire budget", () => {
+  const escaped = cardWith("\u0001".repeat(MAX_TITLE_CHARS));
+  assert.ok(escaped, "ordinary essential fields should survive optional metadata trimming");
+  assert.ok(wireBytes(escaped) <= MAX_CARD_BYTES, `${wireBytes(escaped)} bytes exceeds the budget`);
+  assert.ok(MAX_CARDS * wireBytes(escaped) <= MAX_CARDS * MAX_CARD_BYTES);
+});
+
 test("the per-card budget is not so loose that it swallows the field caps", () => {
   // A budget far above what the fields can produce would let a scripted client grow a queue
   // past the point the routes were sized for. Two field caps' worth of slack is the most that's

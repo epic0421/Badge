@@ -27,7 +27,7 @@ export function preflightWarnings() {
 export function folderWarnings(folders) {
   const warnings = [];
   for (const [label, dir] of folders) {
-    const problem = inspectDir(dir);
+    const problem = inspectDir(dir, label === "state folder" ? "DATA_DIR" : "OUTPUT_DIR");
     if (problem) warnings.push(`${label} ${dir} ${problem}`);
   }
   return warnings;
@@ -36,14 +36,16 @@ export function folderWarnings(folders) {
 /**
  * What's wrong with `dir`, or null when it's a folder this process can write into.
  *
- * `access` with `W_OK` is the check, not a write test: creating and deleting a probe file in the
- * user's clip folder to find out whether it's writable is a side effect nobody asked for, and `access`
- * answers the same question.
+ * `access` with `W_OK | X_OK` is the check, not a write test: creating and deleting a probe file in
+ * the user's clip folder to find out whether it's writable is a side effect nobody asked for. Both
+ * bits matter on POSIX: a directory without search permission cannot be entered even when it is
+ * writable, so `W_OK` alone can report a folder that file creation will actually refuse.
  *
  * @param {string} dir
+ * @param {string} setting
  * @returns {string|null}
  */
-function inspectDir(dir) {
+function inspectDir(dir, setting) {
   try {
     fs.mkdirSync(dir, { recursive: true });
   } catch (/** @type {any} */ error) {
@@ -51,13 +53,13 @@ function inspectDir(dir) {
   }
 
   try {
-    if (!fs.statSync(dir).isDirectory()) return "is a file, not a folder — remove it or point OUTPUT_DIR somewhere else";
+    if (!fs.statSync(dir).isDirectory()) return `is a file, not a folder — remove it or point ${setting} somewhere else`;
   } catch (/** @type {any} */ error) {
     return `could not be read (${error?.code || error?.message || error})`;
   }
 
   try {
-    fs.accessSync(dir, fs.constants.W_OK);
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
   } catch {
     return `is not writable by this process (uid ${process.getuid?.() ?? "?"}) — give the folder to that user, or set PUID/PGID to yours and rebuild`;
   }

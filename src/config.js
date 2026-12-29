@@ -54,6 +54,16 @@ function numberFromEnv(name, fallback) {
 }
 
 /**
+ * Read a positive whole-number setting, falling back for invalid values.
+ * @param {string} name
+ * @param {number} fallback
+ */
+function positiveIntegerFromEnv(name, fallback) {
+  const value = Number(readSetting(name, fallback));
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+/**
  * Read a bounded integer or throw a configuration error.
  *
  * @param {string} name
@@ -112,7 +122,7 @@ export const SAVE_CONCURRENCY_CLIPS = intFromEnv("SAVE_CONCURRENCY", 4, { min: 1
 export const RATE_LIMIT_PER_SECOND = rateLimitFromEnv("RATE_LIMIT_PER_SECOND", 30);
 
 /** Request burst capacity. */
-export const RATE_LIMIT_BURST = numberFromEnv("RATE_LIMIT_BURST", 200);
+export const RATE_LIMIT_BURST = positiveIntegerFromEnv("RATE_LIMIT_BURST", 200);
 
 /**
  * Read a rate that permits zero to disable limiting.

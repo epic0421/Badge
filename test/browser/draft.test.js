@@ -140,31 +140,35 @@ test("a write is announced to the other tabs", async () => {
   assert.deepEqual(announced, ["draft"]);
 });
 
-test("a slower older write cannot make the next flush send a duplicate", async () => {
+test("writes are serialized so an older response cannot overwrite a newer edit", async () => {
   const pending = new Map();
   const calls = [];
-  let defer = true;
   const fetchImpl = (url, options = {}) => {
     const text = options.body ? JSON.parse(options.body).text : null;
     calls.push(text);
-    if (options.method !== "PUT" || !defer) return Promise.resolve(jsonResponse(200, { ok: true }));
+    if (options.method !== "PUT") return Promise.resolve(jsonResponse(200, { ok: true }));
     return new Promise((resolve) => pending.set(text, () => {
       pending.delete(text);
       resolve(jsonResponse(200, { ok: true }));
     }));
   };
   const { draft } = harness("", { fetchImpl });
+  const release = async (text) => {
+    for (let i = 0; i < 20 && !pending.has(text); i++) await new Promise((resolve) => setImmediate(resolve));
+    const fire = pending.get(text);
+    assert.equal(typeof fire, "function", `the ${text} PUT should have started`);
+    fire();
+  };
 
   const olderWrite = draft.setText("old");
   const newerWrite = draft.setText("new");
-  defer = false;
-  pending.get("new")();
-  await newerWrite;
-  pending.get("old")();
+  await release("old");
   await olderWrite;
+  await release("new");
+  await newerWrite;
   await draft.flushOnLeave();
 
-  assert.deepEqual(calls, ["old", "new"], "the newest response must be the one `known` records");
+  assert.deepEqual(calls, ["old", "new"], "the server receives edits in user order");
 });
 
 test("a server read cannot overwrite an immediate write in flight", async () => {
@@ -180,6 +184,7 @@ test("a server read cannot overwrite an immediate write in flight", async () => 
   const { draft, textarea } = harness("old", { fetchImpl });
 
   const clearing = draft.setText("");
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(draft.applyDraft("old"), false, "the in-flight clear owns the box");
   resolveWrite();
   await clearing;
@@ -347,6 +352,37 @@ test("adopting text the box already holds changes nothing and says nothing", (t)
 
   assert.equal(draft.applyDraft("the same text"), false);
   assert.deepEqual(changed, []);
+});
+
+test("a server read that started before a write cannot overwrite the newer text", async () => {
+  let release;
+  const fetchImpl = (url, options = {}) => {
+    if (options.method === "PUT") return Promise.resolve(jsonResponse(200, { ok: true }));
+    return new Promise((resolve) => {
+      release = () => resolve(jsonResponse(200, { text: "old" }));
+    });
+  };
+  const { draft, textarea } = harness("old", { fetchImpl });
+  const reading = draft.adopt();
+  await draft.setText("new");
+  release();
+  assert.equal(await reading, null);
+  assert.equal(textarea.value, "new");
+});
+
+test("a delayed debounce cannot be overwritten by an older server value", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  const { fetchImpl, calls } = stubFetch({ text: "server" });
+  const { draft, textarea, restore } = harness("server", { fetchImpl });
+  t.after(restore);
+  textarea.value = "local";
+  draft.typed();
+  t.mock.timers.tick(6_000);
+  assert.equal(draft.applyDraft("server"), false, "the pending debounce still owns the box");
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(textarea.value, "local");
+  assert.deepEqual(calls.filter((call) => call.method === "PUT").map((call) => call.body.text), ["local"]);
 });
 
 // ---- leaving the page ----

@@ -138,6 +138,23 @@ test("a server read cannot overwrite a write already on the wire", async () => {
   }
 });
 
+test("a server read that started before a newer write cannot overwrite it", async () => {
+  let release;
+  const fetchImpl = (url, options = {}) => {
+    const method = (options.method ?? "GET").toUpperCase();
+    if (method === "PUT") return Promise.resolve(jsonResponse(200, JSON.parse(options.body)));
+    return new Promise((resolve) => {
+      release = () => resolve(jsonResponse(200, DEFAULT_SETTINGS));
+    });
+  };
+  const { sync } = harness({ fetchImpl });
+  const reading = sync.adopt();
+  await sync.set(CUSTOM);
+  release();
+  assert.equal(await reading, false);
+  assert.deepEqual(sync.get(), CUSTOM);
+});
+
 // ---- the debounced write ----
 
 test("a burst of changes costs one request", async (t) => {
@@ -152,6 +169,7 @@ test("a burst of changes costs one request", async (t) => {
   t.mock.timers.tick(299);
   assert.deepEqual(calls.filter((c) => c.method === "PUT"), [], "nothing sent while the user is still fiddling");
   t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
 
   const puts = calls.filter((c) => c.method === "PUT");
   assert.equal(puts.length, 1, "one request for the whole burst");
@@ -192,7 +210,7 @@ test("a successful write announces and adopts the server's reply", async () => {
 
 // ---- a write the server refuses ----
 
-test("a slower older write cannot overwrite a newer one", async () => {
+test("writes are serialized so an older response cannot overwrite a newer one", async () => {
   const pending = new Map();
   const fetchImpl = (url, options) => new Promise((resolve) => {
     const settings = JSON.parse(options.body);
@@ -200,15 +218,21 @@ test("a slower older write cannot overwrite a newer one", async () => {
   });
   const { sync } = harness({ fetchImpl });
   const newer = { ...CUSTOM, dateFormat: "mdy" };
+  const release = async (format) => {
+    for (let i = 0; i < 20 && !pending.has(format); i++) await new Promise((resolve) => setImmediate(resolve));
+    const fire = pending.get(format);
+    assert.equal(typeof fire, "function", `the ${format} PUT should have started`);
+    fire();
+  };
 
   const olderWrite = sync.set(CUSTOM);
   const newerWrite = sync.set(newer);
-  pending.get("mdy")();
-  await newerWrite;
-  pending.get("dmy")();
+  await release("dmy");
   await olderWrite;
+  await release("mdy");
+  await newerWrite;
 
-  assert.deepEqual(sync.get(), newer, "the last edit wins even when its response arrives first");
+  assert.deepEqual(sync.get(), newer, "the server applies the last edit last");
 });
 
 test("a refused write puts the panel back and says why", async () => {

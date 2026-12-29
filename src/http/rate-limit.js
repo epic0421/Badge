@@ -15,8 +15,8 @@
  * @param {{ capacity: number, refillPerSecond: number, now?: () => number }} options
  */
 export function createTokenBucket({ capacity, refillPerSecond, now = () => Date.now() }) {
-  if (!(capacity > 0)) throw new TypeError("capacity must be a positive number");
-  if (!(refillPerSecond > 0)) throw new TypeError("refillPerSecond must be a positive number");
+  if (!Number.isSafeInteger(capacity) || capacity < 1) throw new TypeError("capacity must be a positive integer");
+  if (!Number.isFinite(refillPerSecond) || refillPerSecond <= 0) throw new TypeError("refillPerSecond must be a positive number");
 
   /** @type {Map<string, { tokens: number, at: number }>} */
   const buckets = new Map();

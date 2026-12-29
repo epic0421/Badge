@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { resolveStaticPath, serveStatic, NONCE_MARKER } from "../../src/http/static.js";
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
+import { startServer } from "../helpers/server.mjs";
 
 /** resolveStaticPath must return a real file inside a root, or null. */
 function served(pathname) {
@@ -28,6 +29,10 @@ test("traversal out of the root is refused", () => {
     "/%252e%252e/server.js",
     "/..%2fserver.js",
     "/shared/../server.js",
+    "/../index.html",
+    "/shared/../medal-links.js",
+    "/shared/%2e%2e%2fmedal-links.js",
+    "/%2e%2e/index.html",
   ]) {
     assert.equal(resolveStaticPath(pathname), null, `${pathname} should not resolve`);
   }
@@ -82,6 +87,26 @@ test("a symlink planted in the root cannot escape it", () => {
 test("directories and missing files are refused", () => {
   assert.equal(resolveStaticPath("/js"), null);
   assert.equal(resolveStaticPath("/does-not-exist.js"), null);
+});
+
+test("the real server refuses traversal aliases before URL normalization", async () => {
+  const server = await startServer();
+  const { port } = new URL(server.origin);
+  try {
+    for (const pathname of ["/../index.html", "/shared/../medal-links.js", "/shared/%2e%2e%2fmedal-links.js", "/%2e%2e/index.html"]) {
+      const status = await new Promise((resolve, reject) => {
+        const request = http.request({ host: "127.0.0.1", port, path: pathname }, (response) => {
+          response.resume();
+          response.on("end", () => resolve(response.statusCode));
+        });
+        request.on("error", reject);
+        request.end();
+      });
+      assert.equal(status, 404, pathname);
+    }
+  } finally {
+    server.stop();
+  }
 });
 
 // ---- serveStatic: revalidation makes repeat loads cheap ----

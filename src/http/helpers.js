@@ -183,7 +183,9 @@ export const STOPPING_MESSAGE = "This server is stopping. Try again once it has 
  * either job store; only the wording differs between them. `noun` names the work ("profile fetch"),
  * `idNoun` the shorter form that reads well inside "Expected ?job=<<idNoun> id>".
  *
- * `idle`, when given, is what a `GET` that named no job is answered with when nothing is running.
+ * An explicitly empty `job` parameter is invalid; only an absent parameter gets the idle/running
+ * fallback. `idle`, when given, is what a `GET` that named no job is answered with when nothing is
+ * running.
  * "Is anything running?" and "where's the job I asked about?" are different questions, and only the
  * second has failed when the answer is nothing: a page asks the first on a timer, and a `404` on
  * every tick shows up as a console error in every open tab.
@@ -203,10 +205,12 @@ export const STOPPING_MESSAGE = "This server is stopping. Try again once it has 
  * @returns {J | null}
  */
 export function resolveJobParam(url, response, { find, running, pattern, noun, idNoun = noun, requireId = false, idle }) {
-  const requested = url?.searchParams?.get("job") ?? "";
+  const raw = url?.searchParams?.get("job");
+  const requested = raw ?? "";
+  const hasJobParam = raw !== null && raw !== undefined;
 
   if (requireId) {
-    if (!requested || !pattern.test(requested)) {
+    if (!hasJobParam || !pattern.test(requested)) {
       sendError(response, 400, `Expected ?job=<${idNoun} id>.`);
       return null;
     }
@@ -218,12 +222,14 @@ export function resolveJobParam(url, response, { find, running, pattern, noun, i
     return job;
   }
 
-  if (requested && !pattern.test(requested)) {
+  // An explicitly empty id is malformed, not a request for whichever job happens to be running.
+  // Only an absent parameter gets the idle/running fallback.
+  if (hasJobParam && !pattern.test(requested)) {
     sendError(response, 400, `That doesn't look like a ${idNoun} id.`);
     return null;
   }
 
-  const job = requested ? find(requested) : running();
+  const job = hasJobParam ? find(requested) : running();
   if (!job) {
     if (!requested && idle) sendJson(response, idle());
     else sendError(response, 404, requested ? `That ${noun} is finished and forgotten.` : `No ${noun} is running.`);

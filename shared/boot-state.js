@@ -29,6 +29,8 @@ export function sampleClip(date = new Date()) {
 
 /** Minimum links-box rows. */
 export const MIN_LINK_ROWS = 5;
+/** Maximum initial links-box height; larger drafts scroll instead of creating a huge textarea. */
+export const MAX_LINK_ROWS = 100;
 
 /** Add-job phases in which cards can still be written. */
 export const ADD_WRITING_PHASES = Object.freeze(["reading", "resolving"]);
@@ -44,14 +46,14 @@ export function isWritingPhase(phase) {
 }
 
 /**
- * Number of links-box rows needed for text.
+ * Number of links-box rows needed for text, capped so a huge draft cannot create an unbounded box.
  *
  * @param {string | null | undefined} text
  * @returns {number}
  */
 export function linkRows(text) {
   const lines = String(text ?? "").split("\n").length;
-  return Math.max(MIN_LINK_ROWS, lines);
+  return Math.min(MAX_LINK_ROWS, Math.max(MIN_LINK_ROWS, lines));
 }
 
 /**

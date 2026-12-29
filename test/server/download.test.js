@@ -16,7 +16,7 @@ const SETTINGS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-data-
 process.env.DATA_DIR = SETTINGS_DIR;
 
 const { handleDownload, handleDownloadStatus, MAX_BODY_BYTES } = await import("../../src/routes/download.js");
-const { queueStore } = await import("../../src/queue/store.js");
+const { queueStore, MAX_CARDS } = await import("../../src/queue/store.js");
 const { filenameSettings } = await import("../../src/settings/filename-settings.js");
 const { zonedParts } = await import("../../shared/timezone.js");
 const { clipIdFrom } = await import("../../shared/medal-links.js");
@@ -259,6 +259,56 @@ test("a batch entry that isn't a link is refused with 400, not 500", async () =>
   }
 });
 
+test("a link without a clip id is refused before a batch starts", async () => {
+  cleanup();
+  const link = "https://medal.tv/clip";
+  queueStore.addClips([{ link, url: clipUrl("no-id"), title: "no id" }]);
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { statusCode, text } = await callDownload([link]);
+    assert.equal(statusCode, 400);
+    assert.match(text, /isn't a Medal clip link/);
+    assert.equal(cdn.asked.length, 0, "an invalid batch must not start fetching");
+    assert.equal(queueStore.get().length, 1, "the invalid request leaves the queue alone");
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
+test("duplicate clip keys are refused instead of producing unrecorded duplicate saves", async () => {
+  cleanup();
+  const link = clip({ title: "duplicate" });
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { statusCode, text } = await callDownload([link, link]);
+    assert.equal(statusCode, 400);
+    assert.match(text, /same clip as an earlier entry/);
+    assert.equal(cdn.asked.length, 0, "a duplicate batch must not start fetching");
+    assert.equal(queueStore.get().length, 1);
+    assert.equal(queueStore.getDone().length, 0);
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
+test("a batch cannot amplify beyond the card cap with repeated short links", async () => {
+  cleanup();
+  const link = clip({ title: "capped" });
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { statusCode, text } = await callDownload(Array.from({ length: MAX_CARDS + 1 }, () => link));
+    assert.equal(statusCode, 413);
+    assert.match(text, /No more than/);
+    assert.equal(cdn.asked.length, 0, "an over-cap batch must not start fetching");
+    assert.equal(queueStore.get().length, 1);
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
 test("a link the queue no longer holds refuses the batch rather than saving fewer clips", async () => {
   // The page's grid is a view of the queue, and another tab can empty it at any moment. Saving the
   // four clips that are still there for a press that ticked six would report "Saved 4 clips" for a
@@ -332,8 +382,8 @@ test("a clip whose stored url is off-host and can't be re-resolved fails that cl
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
     const { started, snapshot } = await runBatch([
-      // No `link` the lookup can work from, so `recoverUrl` has nothing to ask Medal about.
-      clip({ title: "unrecoverable", url: "https://evil.example/x.mp4", link: "https://medal.tv/clip" }),
+      // The recovery stub gives no usable URL, so this valid clip fails on its own.
+      clip({ title: "unrecoverable", url: "https://evil.example/x.mp4", link: "https://medal.tv/clips/unrecoverable" }),
       clip({ title: "known", url: clipUrl("known") }),
     ]);
     assert.equal(started.total, 2);

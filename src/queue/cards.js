@@ -60,7 +60,7 @@ export function sanitizeCard(raw) {
   const date =
     typeof card.date === "string" ? (card.date.length > MAX_DATE_CHARS ? null : card.date) : typeof card.date === "number" ? card.date : null;
 
-  return {
+  const clean = {
     title: text(card.title, MAX_TITLE_CHARS),
     game: text(card.game, 100),
     username: text(card.username, 100),
@@ -79,4 +79,29 @@ export function sanitizeCard(raw) {
     failedAt: text(card.failedAt, MAX_DATE_CHARS),
     failedMessage: text(card.failedMessage, MAX_FAILURE_CHARS),
   };
+
+  // Character caps do not bound JSON's escaped representation: a control character becomes six
+  // bytes on the wire. Trim optional metadata until the actual serialized card fits, and reject a
+  // card whose essential link/url fields cannot fit rather than exceeding the route's body budget.
+  const target = /** @type {Record<string, any>} */ (clean);
+  const optional = /** @type {string[]} */ ([
+    "title",
+    "game",
+    "username",
+    "thumbnail",
+    "date",
+    "linkFailedAt",
+    "savedAs",
+    "savedAt",
+    "failedAt",
+    "failedMessage",
+  ]);
+  while (Buffer.byteLength(JSON.stringify(clean)) > MAX_CARD_BYTES) {
+    const field = optional
+      .filter((name) => typeof target[name] === "string" && target[name].length > 0)
+      .sort((a, b) => target[b].length - target[a].length)[0];
+    if (!field) return null;
+    target[field] = target[field].slice(0, Math.floor(target[field].length / 2));
+  }
+  return clean;
 }

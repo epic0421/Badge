@@ -390,6 +390,8 @@ export function createQueueSync({
   let draining = null;
   /** Failed drains in a row, so a refusing server isn't hammered. */
   let attempts = 0;
+  /** Invalidates queue reads that overlap a local mutation or an in-flight drain. */
+  let writeGeneration = 0;
 
   const describe = (/** @type {string | number} */ reason) =>
     reason === "unreachable"
@@ -423,24 +425,31 @@ export function createQueueSync({
 
   async function runDrain() {
     sending = true;
-    while (owed.length) {
-      const op = owed[0];
-      const answer = await sendOp(op);
-      if (!answer.ok) {
-        sending = false;
-        if (++attempts < WRITE_MAX_ATTEMPTS) armOwed(WRITE_RETRY_MS);
-        else {
-          attempts = 0;
-          setStatus(describe(answer.reason));
+    let changed = false;
+    try {
+      while (owed.length) {
+        const op = owed[0];
+        const answer = await sendOp(op);
+        if (!answer.ok) {
+          if (++attempts < WRITE_MAX_ATTEMPTS) armOwed(WRITE_RETRY_MS);
+          else {
+            attempts = 0;
+            setStatus(describe(answer.reason));
+          }
+          return;
         }
-        return;
+        if (owed[0] === op) owed.shift();
+        attempts = 0;
+        changed = true;
+        if (op.op === "add" && answer.dropped) setCapNotice(answer.dropped);
       }
-      if (owed[0] === op) owed.shift();
-      attempts = 0;
-      announce();
-      if (op.op === "add" && answer.dropped) setCapNotice(answer.dropped);
+    } finally {
+      sending = false;
+      writeGeneration += 1;
+      // Announce after the drain is fully settled, so a sibling can adopt without seeing a
+      // half-written queue or skipping its read because this drain is still active.
+      if (changed) announce();
     }
-    sending = false;
   }
 
   /**
@@ -472,6 +481,7 @@ export function createQueueSync({
   /** @param {QueueOp} op */
   function send(op) {
     if (isLocked()) return;
+    writeGeneration += 1;
     owed.push(op);
     if (attempts > 0) return armOwed(WRITE_RETRY_MS);
     if (!sending) void drain();
@@ -584,6 +594,7 @@ export function createQueueSync({
 
   /** Forgets everything waiting. Called by "Clear queue", so a queued add can't resurrect it. */
   function stopPending() {
+    writeGeneration += 1;
     if (owedTimer !== null) {
       clearTimeout(owedTimer);
       owedTimer = null;
@@ -618,5 +629,7 @@ export function createQueueSync({
     flushPending,
     flushOnLeave,
     stopPending,
+    generation: () => writeGeneration,
+    hasPendingWrites: () => owed.length > 0 || sending,
   };
 }

@@ -292,6 +292,26 @@ test("a clear doesn't cancel the fetch, because the server already did", async (
   }
 });
 
+test("a fetch requested during a clear is not started", async () => {
+  const server = stubServer();
+  const status = [];
+  const flow = createFetchFlow({
+    store: createStore({ fetching: false, saving: false, addRunning: false }),
+    linksBox: { value: PROFILE },
+    allowFetch: () => false,
+    ui: { setStatus: (message) => status.push(message) },
+  });
+  try {
+    flow.onFetchClicked();
+    assert.deepEqual(server.asked, [], "the clear owns the server until it finishes");
+    assert.match(status[0], /Wait for the queue clear/);
+  } finally {
+    flow.onQueueCleared();
+    server.restore();
+    emptyPage();
+  }
+});
+
 test("a fetch the user starts next is not held back by an earlier clear", async () => {
   // The refusal to draw is what an *earlier* queue deserves, so it must not outlive it: a clear and
   // then a fresh Fetch is a queue the user asked for a second time. Driven through the real button

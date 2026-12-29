@@ -74,9 +74,10 @@ const SIZING = "Checking file sizes";
  *   ui?: FetchUi,
  *   linksBox?: HTMLTextAreaElement | null,
  *   saveOwnsGrid?: () => boolean,
+ *   allowFetch?: () => boolean,
  * }} deps
  */
-export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () => store.get("saving") }) {
+export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () => store.get("saving"), allowFetch = () => true }) {
   const {
     setStatus = () => {},
     getStatus = () => "",
@@ -107,6 +108,9 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * holding, and two clicks that join the same job hold two handles over one job.
    */
   let followTurn = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let addRetryTimer = null;
+  let addRetryDelay = 1_000;
   /** Whether the server has confirmed the fetch behind `addHandle`. See `publishFlags`. */
   let addLive = false;
   /** The job's own phase, straight from its snapshot: "reading" | "resolving" | "sizing" | "done". */
@@ -400,6 +404,23 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
   }
 
 
+  function cancelAddRetry() {
+    if (addRetryTimer !== null) clearTimeout(addRetryTimer);
+    addRetryTimer = null;
+  }
+
+  /** Retry a failed boot probe with bounded backoff, without releasing the server's lock. */
+  /** @param {number} turn */
+  function scheduleAddRetry(turn) {
+    if (addRetryTimer !== null || followTurn !== turn) return;
+    addRetryTimer = setTimeout(() => {
+      addRetryTimer = null;
+      if (followTurn !== turn || addHandle) return;
+      void resumeAdd();
+    }, addRetryDelay);
+    addRetryDelay = Math.min(addRetryDelay * 2, 5_000);
+  }
+
   /**
    * Follows one fetch to the end, from whichever side of it this page is on.
    *
@@ -421,15 +442,21 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    */
   /**
    * @param {AddHandle} handle
-   * @param {{ report?: "always" | "if-joined" | "never", status?: string, reveal?: boolean }} [options]
+   * @param {{ report?: "always" | "if-joined" | "never", status?: string, reveal?: boolean, retryOnError?: boolean }} [options]
    */
-  async function follow(handle, { report = "always", status = "", reveal = true } = {}) {
+  async function follow(handle, { report = "always", status = "", reveal = true, retryOnError = false } = {}) {
+    cancelAddRetry();
     const turn = ++followTurn;
     addHandle = handle;
     publishFlags();
 
     const ready = await handle.ready;
-    onAddAnswer(ready);
+    if (ready.status === "attached" || ready.status === "idle" || ready.status === "gone" || ready.status === "detached") {
+      addRetryDelay = 1_000;
+      onAddAnswer(ready);
+    } else if (ready.status === "error" && retryOnError) {
+      scheduleAddRetry(turn);
+    }
     if (followTurn === turn) {
       fetchInFlight = false;
       addLive = ready.status === "attached" && ready.running !== false;
@@ -464,6 +491,10 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * screen doesn't state is a button that gets pressed wrong.
    */
   function onFetchClicked() {
+    if (!allowFetch()) {
+      setStatus("Wait for the queue clear to finish before fetching again.");
+      return;
+    }
     const parsed = parseLinks(linksBox?.value ?? "");
     const links = [...parsed.profiles, ...parsed.clips];
     if (!links.length) {
@@ -491,6 +522,7 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * options on `follow`.
    */
   function sweep() {
+    if (!allowFetch()) return;
     if (addHandle) return addHandle.sweep();
     queueDropped = false;
     cursor = "";
@@ -516,7 +548,7 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    */
   /** @param {import("./state.js").Clip} clip */
   function askAgainLink(clip) {
-    if (!clip || !clip.linkFailed) return;
+    if (!allowFetch() || !clip || !clip.linkFailed) return;
     const was = { linkFailed: clip.linkFailed, linkFailedAt: clip.linkFailedAt };
     clip.linkFailed = false;
     clip.linkFailedAt = "";
@@ -561,10 +593,11 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * code path.
    */
   function resumeAdd() {
+    if (!allowFetch()) return;
     if (addHandle) return addHandle.promise;
     cursor = "";
     profileNotes = [];
-    return follow(watchRunningAdd({ onSnapshot }), { report: "always" });
+    return follow(watchRunningAdd({ onSnapshot }), { report: "always", retryOnError: true });
   }
 
   /**
@@ -613,6 +646,8 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * cancelled would be a page that stopped a fetch another tab was still waiting on.
    */
   function releaseAdd() {
+    cancelAddRetry();
+    addRetryDelay = 1_000;
     followTurn += 1;
     const handle = addHandle;
     addHandle = null;
@@ -637,6 +672,7 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
      * undo the whole point of that.
      */
     abortInFlight: () => {
+      cancelAddRetry();
       addHandle?.abandon();
     },
     /**

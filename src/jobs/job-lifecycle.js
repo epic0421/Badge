@@ -22,12 +22,15 @@ export function createJobLifecycle({ store, isRunning, cancel, log, noun }) {
     if (shuttingDown) return;
     shuttingDown = true;
 
-    const running = [...store.all()].filter(isRunning);
-    if (!running.length) return;
+    const jobs = [...store.all()];
+    const running = jobs.filter(isRunning);
+    if (!jobs.length) return;
 
-    log.info(`stopping ${noun} for shutdown`, { jobs: running.length });
+    if (running.length) log.info(`stopping ${noun} for shutdown`, { jobs: running.length });
     for (const job of running) cancel(job);
-    await Promise.all(running.map((job) => job.settled?.catch(() => {})));
+    // A cancelled job is no longer `running`, but its settled promise may still be unwinding.
+    // Wait for every registered job, not just the ones whose state still says running.
+    await Promise.all(jobs.map((job) => job.settled?.catch(() => {})));
   }
 
   return {

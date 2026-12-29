@@ -21,6 +21,7 @@ const ENV_NAMES = [
   "LOOKAHEAD",
   "SAVE_CONCURRENCY",
   "BUFFER_BYTES",
+  "RATE_LIMIT_BURST",
 ];
 
 async function loadConfig(env) {
@@ -146,6 +147,12 @@ test("the pool sizes must be whole numbers too, and name themselves when they ar
   assert.equal(config.CDN_CONNECTIONS, 64);
   assert.equal(config.LOOKAHEAD_PARTS, 1);
   assert.equal(config.SAVE_CONCURRENCY_CLIPS, 64);
+});
+
+test("a fractional rate-limit burst falls back instead of creating a permanently full bucket", async () => {
+  const { config, error } = await loadConfig({ RATE_LIMIT_BURST: "0.5" });
+  assert.equal(error, null);
+  assert.equal(config.RATE_LIMIT_BURST, 200);
 });
 
 test("omitting them entirely is fine and yields the documented defaults", async () => {

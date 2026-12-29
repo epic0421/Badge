@@ -189,6 +189,8 @@ test("a bucket rejects nonsense settings", () => {
   assert.throws(() => createTokenBucket({ capacity: 0, refillPerSecond: 1 }), TypeError);
   assert.throws(() => createTokenBucket({ capacity: -5, refillPerSecond: 1 }), TypeError);
   assert.throws(() => createTokenBucket({ capacity: 10, refillPerSecond: 0 }), TypeError);
+  assert.throws(() => createTokenBucket({ capacity: 0.5, refillPerSecond: 1 }), TypeError);
+  assert.throws(() => createTokenBucket({ capacity: 1.5, refillPerSecond: 1 }), TypeError);
 });
 
 // ---- the limiter the server uses ----

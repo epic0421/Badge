@@ -8,7 +8,7 @@ import { handleDraft, handleDraftStatus } from "./routes/draft.js";
 import { handleFilenameSettings, handleFilenameSettingsStatus } from "./routes/filename-settings.js";
 import { handleQueue } from "./routes/queue.js";
 import { handleHealth, HEALTH_PATH } from "./routes/health.js";
-import { serveStatic } from "./http/static.js";
+import { hasParentTraversal, serveStatic } from "./http/static.js";
 import { STRICT_SECURITY_HEADERS } from "./http/security-headers.js";
 import { checkAccess } from "./http/access.js";
 import { hostWithoutPort, isIpLiteral, sendError } from "./http/helpers.js";
@@ -183,6 +183,15 @@ const server = http.createServer(
         reason: access.reason,
       });
       sendError(response, access.status, access.message);
+      return;
+    }
+
+    // URL parsing normalizes literal dot segments before the static handler sees them. Check the
+    // raw path first so `/../index.html` cannot become an alias for a file inside public/.
+    const rawPath = String(request.url ?? "").split("?", 1)[0];
+    if (!probe && hasParentTraversal(rawPath)) {
+      httpLog.warn("refused", { reason: "parent path segment" });
+      sendError(response, 404, "not found");
       return;
     }
 

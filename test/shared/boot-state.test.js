@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { DEFAULT_SETTINGS } from "../../shared/filename.js";
 import {
   MIN_LINK_ROWS,
+  MAX_LINK_ROWS,
   sampleClip,
   downloadLabel,
   formatBytes,
@@ -33,10 +34,13 @@ test("the links box is as tall as the draft it holds, and never shorter than fiv
   assert.equal(linkRows(undefined), MIN_LINK_ROWS);
 });
 
+test("a maximum-size newline draft cannot create an unbounded textarea", () => {
+  assert.equal(linkRows("\n".repeat(1_000_000)), MAX_LINK_ROWS);
+});
+
 test("the row count is the box's only dimension", () => {
-  // The box never scrolls vertically and never wraps, so `rows` fully determines its height and the
-  // server can size it by counting newlines. If the CSS ever starts wrapping or scrolling, this
-  // assumption — and the injected `rows` — stop being the height, and the shift comes back.
+  // Ordinary drafts never scroll vertically and never wrap, so `rows` fully determines their height.
+  // Very large drafts are capped and scroll instead of creating an unbounded textarea.
   assert.ok(MIN_LINK_ROWS > 1, "an empty box still reserves a few lines");
 });
 

@@ -51,6 +51,18 @@ const CONTENT_TYPES = {
  *   - and it is still inside the root *after* following those symlinks, so a link planted in
  *     public/ can't point at /etc/passwd.
  */
+/** True when a path contains a parent-directory segment, including an encoded one. */
+/** @param {string} pathname */
+export function hasParentTraversal(pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
+  return decoded.split("/").includes("..");
+}
+
 /** @param {string} pathname */
 export function resolveStaticPath(pathname) {
   let decoded;
@@ -60,7 +72,7 @@ export function resolveStaticPath(pathname) {
     return null;
   }
 
-  if (decoded.includes("\0")) return null;
+  if (decoded.includes("\0") || decoded.split("/").includes("..")) return null;
 
   const root = pickRoot(decoded);
   if (!root) return null;

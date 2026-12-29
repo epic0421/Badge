@@ -424,7 +424,7 @@ test("appending clips joins the fetch this page is following, and paints what it
   const { restore } = stubFetch(({ method, options }) => {
     if (method === "POST") {
       sent = body(options);
-      return json(running({ job: "j1", added: 3, events: [{ link: CLIP_A, clip: card(CLIP_A) }], seen: 1 }));
+      return json(running({ job: "j1", added: 3, events: [{ link: CLIP_A, clip: card(CLIP_A) }], seen: 3 }));
     }
     return json(running());
   });
@@ -437,6 +437,45 @@ test("appending clips joins the fetch this page is following, and paints what it
     assert.equal(seen.length, polls + 1, "the append's answer is drawn");
     assert.equal(seen[seen.length - 1].added, 3);
   } finally {
+    restore();
+  }
+});
+
+test("an older poll cannot rewind a newer append cursor", async () => {
+  const seen = [];
+  let pollAsk;
+  let releasePoll;
+  let gets = 0;
+  const timer = {
+    set: (fn) => {
+      pollAsk = fn;
+      return 1;
+    },
+    clear: () => {},
+  };
+  const { restore } = stubFetch(({ method }) => {
+    if (method === "POST") {
+      return json(running({ job: "j1", added: 3, events: [{ link: CLIP_B, clip: card(CLIP_B) }], seen: 3 }));
+    }
+    gets += 1;
+    if (gets === 1) return json(running({ seen: 2 }));
+    return new Promise((resolve) => {
+      releasePoll = () => resolve(json(running({ seen: 1, events: [{ link: CLIP_A, url: "" }], added: 1 })));
+    });
+  });
+  const handle = watchRunningAdd({ timer, onSnapshot: (snapshot) => seen.push(snapshot) });
+  try {
+    await handle.ready;
+    assert.equal(typeof pollAsk, "function");
+    pollAsk();
+    for (let i = 0; i < 20 && !releasePoll; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(typeof releasePoll, "function");
+    await handle.append([CLIP_B]);
+    releasePoll();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(seen.map((snapshot) => snapshot.seen), [2, 3], "the lower cursor is ignored");
+  } finally {
+    handle.abandon();
     restore();
   }
 });

@@ -1067,6 +1067,36 @@ test("an old batch cannot mark a newly requeued card", () => {
   assert.equal(store.getDone().length, 0, "the old batch cannot resurrect a card");
 });
 
+test("a done-list-only batch save records a new row", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  store.markSaved(link, "old.mp4", "t1");
+  const { cards: [batchCard] } = store.downloadCards([link]);
+
+  const saved = store.markSaved(link, "new.mp4", "t2", batchCard);
+  assert.ok(saved, "the new file is recorded even though there is no queue card");
+  assert.equal(store.getDone().length, 2);
+  assert.deepEqual(store.getDone().map((card) => card.savedAs), ["old.mp4", "new.mp4"]);
+  assert.notEqual(store.getDone()[0].doneId, store.getDone()[1].doneId);
+});
+
+test("an old lookup cannot stamp a newly requeued card", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  const original = store.get()[0];
+  const state = store.linkStateById([link]).get("abc");
+  store.removeClips([link], []);
+  store.addClips([card(link)]);
+
+  assert.equal(store.stampLinkFailed(link, "t", original), 0);
+  assert.equal(store.stampUrl(link, "https://cdn.medal.tv/old.mp4", original), 0);
+  assert.equal(store.get()[0].linkFailed, false);
+  assert.equal(store.get()[0].url, "");
+  assert.equal(state.source, original, "the lookup carries its originating card for this guard");
+});
+
 test("what a batch is handed is a copy, not the card itself", () => {
   // The job holds its work list for the whole save; a write through it would rewrite the grid behind
   // every operation in this file.

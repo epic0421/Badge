@@ -129,6 +129,14 @@ test("a JSON content-type with parameters is accepted", () => {
   assert.equal(checkAccess(request("POST", { "content-type": "Application/JSON" })).ok, true);
 });
 
+test("look-alike JSON media types are refused", () => {
+  for (const type of ["application/json-patch", "application/json-seq", "application/jsonfoo"]) {
+    const result = checkAccess(request("POST", { "content-type": type }));
+    assert.equal(result.ok, false, type);
+    assert.equal(result.status, 415, type);
+  }
+});
+
 test("a request with no browser headers at all is allowed", () => {
   // curl, a monitoring probe, or a script. The gate is a browser defence, not an auth layer.
   assert.equal(checkAccess(request("POST", JSON_BODY)).ok, true);

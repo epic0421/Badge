@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS } from "../config.js";
-import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchError } from "./client.js";
+import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchError, finalUrlOf } from "./client.js";
 import { downloadMemory } from "./memory-budget.js";
 import { drainBody } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
@@ -326,7 +326,7 @@ async function discard(filePath) {
 
 /** True when the failure came from the disk rather than the network, so refetching won't help. */
 /** @param {{ code?: string }} error */
-function isDiskFailure(error) {
+export function isDiskFailure(error) {
   return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT"].includes(error?.code ?? "");
 }
 
@@ -423,29 +423,37 @@ async function writeRanged(target, total, signal, filePath, onProgress) {
 async function writeSingle(target, total, claimed, signal, filePath, onProgress) {
   return withCdnSlot(async () => {
     const upstream = await fetchVideo(target, undefined, signal);
-    if (upstream.status !== 200) {
-      const why =
-        upstream.status === 401 || upstream.status === 403
-          ? "The signed link for this clip has expired or was refused"
-          : upstream.status === 404
-            ? "This clip is no longer on Medal's CDN"
-            : "";
-      await drainBody(upstream);
-      throw new Error(why ? `${why} (CDN responded ${upstream.status}).` : `CDN responded ${upstream.status}.`);
+    try {
+      if (upstream.status !== 200) {
+        const why =
+          upstream.status === 401 || upstream.status === 403
+            ? "The signed link for this clip has expired or was refused"
+            : upstream.status === 404
+              ? "This clip is no longer on Medal's CDN"
+              : "";
+        await drainBody(upstream);
+        throw new Error(why ? `${why} (CDN responded ${upstream.status}).` : `CDN responded ${upstream.status}.`);
+      }
+      const rawLength = upstream.headers.get("content-length");
+      const stated = rawLength === null ? NaN : Number(rawLength);
+      const expected = rawLength !== null && /^\d+$/.test(rawLength.trim()) && Number.isSafeInteger(stated) && stated >= 0 ? stated : null;
+      const written = await writeChunksToFile(
+        bodyChunks(upstream, signal),
+        filePath,
+        signal,
+        onProgress,
+        expected ?? total ?? claimed,
+      );
+      if (expected !== null && written !== expected) {
+        throw new Error(`CDN sent ${written} of ${expected} bytes for this clip`);
+      }
+      if (written === 0) throw new Error("The CDN sent an empty body for this clip.");
+      return written;
+    } catch (error) {
+      if (error && typeof error === "object") {
+        /** @type {any} */ (error).finalUrl = finalUrlOf(upstream) || target;
+      }
+      throw error;
     }
-    const stated = Number(upstream.headers.get("content-length"));
-    const expected = Number.isFinite(stated) && stated > 0 ? stated : null;
-    const written = await writeChunksToFile(
-      bodyChunks(upstream, signal),
-      filePath,
-      signal,
-      onProgress,
-      expected ?? total ?? claimed,
-    );
-    if (expected !== null && written !== expected) {
-      throw new Error(`CDN sent ${written} of ${expected} bytes for this clip`);
-    }
-    if (written === 0) throw new Error("The CDN sent an empty body for this clip.");
-    return written;
   }, signal);
 }

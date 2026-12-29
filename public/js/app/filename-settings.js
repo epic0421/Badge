@@ -62,8 +62,11 @@ export function createFilenameSettingsSync({
   let timer = null;
   /** Invalidates responses from writes superseded by a newer edit. */
   let writeGeneration = 0;
-  /** Number of writes on the wire, so a read cannot overwrite one that is still pending. */
+  /** Number of writes on the wire or queued behind another write. */
   let inFlight = 0;
+  /** Serializes PUTs so the server applies edits in the order the user made them. */
+  /** @type {Promise<void>} */
+  let writeTail = Promise.resolve();
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
   /** A failed or unusable read must not be mistaken for an empty server settings object. */
@@ -156,42 +159,47 @@ export function createFilenameSettingsSync({
     }
 
     inFlight += 1;
-    let answer;
-    try {
-      answer = await requestJson(fetchImpl, "/filename-settings", {
-        method: "put",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(checked),
-      }, { timeoutMs: requestTimeoutMs });
-    } finally {
-      inFlight -= 1;
-    }
-    if (generation !== writeGeneration) return false;
+    const run = async () => {
+      let answer;
+      try {
+        answer = await requestJson(fetchImpl, "/filename-settings", {
+          method: "put",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(checked),
+        }, { timeoutMs: requestTimeoutMs });
+      } finally {
+        inFlight -= 1;
+      }
+      if (generation !== writeGeneration) return false;
 
-    if (!answer) {
-      restore("Couldn't reach the server — your file names are still the ones it has.");
-      return false;
-    }
-    if (answer.status >= 400) {
-      restore(answer.message || "The server wouldn't take those filename settings.");
-      return false;
-    }
+      if (!answer) {
+        restore("Couldn't reach the server — your file names are still the ones it has.");
+        return false;
+      }
+      if (answer.status >= 400) {
+        restore(answer.message || "The server wouldn't take those filename settings.");
+        return false;
+      }
 
-    const stored = normalizeSettings(answer.value);
-    if (!stored) {
-      restore("The server didn't send back usable filename settings.");
-      return false;
-    }
+      const stored = normalizeSettings(answer.value);
+      if (!stored) {
+        restore("The server didn't send back usable filename settings.");
+        return false;
+      }
 
-    known = copy(stored);
-    loaded = true;
-    if (!same(current, stored)) {
-      current = stored;
-      onChanged();
-    }
-    announce();
-    onSaved();
-    return true;
+      known = copy(stored);
+      loaded = true;
+      if (!same(current, stored)) {
+        current = stored;
+        onChanged();
+      }
+      announce();
+      onSaved();
+      return true;
+    };
+    const result = writeTail.then(run, run);
+    writeTail = result.then(() => undefined, () => undefined);
+    return result;
   }
 
   /** Puts the panel back on the last settings the server agreed to, and says why. */

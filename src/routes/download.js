@@ -5,6 +5,7 @@ import { MAX_URL_CHARS } from "../queue/cards.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { isValidTimeZone } from "../../shared/timezone.js";
+import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 export const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
@@ -49,6 +50,29 @@ export async function handleDownload(request, response) {
   const malformed = links.findIndex((link) => typeof link !== "string");
   if (malformed >= 0) {
     sendError(response, 400, `Clip ${malformed + 1} of this batch isn't a link — expected a Medal clip url like "https://medal.tv/clips/…".`);
+    return;
+  }
+
+  const invalid = links.findIndex((link) => !clipIdFrom(link));
+  if (invalid >= 0) {
+    sendError(response, 400, `Clip ${invalid + 1} of this batch isn't a Medal clip link — expected a url containing /clips/<id>.`);
+    return;
+  }
+
+  if (links.length > MAX_CARDS) {
+    sendError(response, 413, `No more than ${MAX_CARDS} clips can be downloaded in one batch.`);
+    return;
+  }
+
+  const seen = new Set();
+  const duplicate = links.findIndex((link) => {
+    const key = clipKey(link);
+    if (seen.has(key)) return true;
+    seen.add(key);
+    return false;
+  });
+  if (duplicate >= 0) {
+    sendError(response, 400, `Clip ${duplicate + 1} of this batch names the same clip as an earlier entry. Each clip can be downloaded once per batch.`);
     return;
   }
 

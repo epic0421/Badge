@@ -59,6 +59,12 @@ export class RangeMismatchError extends Error {
   }
 }
 
+/** The final URL after manual redirect hops, for retry-guard comparisons. */
+/** @param {Response} response */
+export function finalUrlOf(response) {
+  return /** @type {any} */ (response).badgeFinalUrl || "";
+}
+
 const CONTENT_RANGE = /^bytes (\d{1,15})-(\d{1,15})\/(\d{1,15})$/;
 
 /**
@@ -248,7 +254,10 @@ export async function fetchVideo(url, range, signal) {
 
     const location = upstream.headers.get("location");
     const isRedirect = upstream.status >= 300 && upstream.status < 400 && location;
-    if (!isRedirect) return upstream;
+    if (!isRedirect) {
+      Object.defineProperty(upstream, "badgeFinalUrl", { value: current });
+      return upstream;
+    }
 
     await drainBody(upstream);
 
@@ -359,6 +368,11 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       }
 
       return bytes;
+    } catch (error) {
+      if (upstream && error && typeof error === "object") {
+        /** @type {any} */ (error).finalUrl = finalUrlOf(upstream) || target;
+      }
+      throw error;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
       await drainBody(upstream);

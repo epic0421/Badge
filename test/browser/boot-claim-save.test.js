@@ -17,6 +17,39 @@ import { state } from "../../public/js/app/state.js";
 const json = (value) =>
   new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 
+test("a failed save probe does not spend the boot claim", async () => {
+  state.clips = [];
+  state.done = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = async () => new Response("down", { status: 503 });
+  let saveAnswers = 0;
+  const save = createSaveFlow({
+    store: createStore({ fetching: false, saving: false }),
+    grid: { flushPending: async () => {} },
+    ui: {
+      setStatus: () => {},
+      setProgress: () => {},
+      setSaveButtonMode: () => {},
+      setSaveState: () => {},
+      render: () => {},
+      resetPage: () => {},
+      onSaveAnswer: () => {
+        saveAnswers += 1;
+      },
+    },
+    selectedClips: () => [],
+  });
+  try {
+    await save.resumeSave();
+    assert.equal(saveAnswers, 0, "a 503 is not proof that the server job ended");
+  } finally {
+    save.stopJobWatch();
+    globalThis.fetch = previous;
+    state.clips = [];
+    state.done = [];
+  }
+});
+
 test("a save found already finished still spends the boot claim on `saving`", async () => {
   state.clips = [];
   state.done = [];

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { OUTPUT_DIR, TIMEZONE } from "../config.js";
-import { writeClipToDisk } from "../cdn/stream.js";
+import { isDiskFailure, writeClipToDisk } from "../cdn/stream.js";
 import { realVideoUrl, isUsableVideoUrl } from "../medal/clip-url.js";
 import { clean } from "../../shared/filename.js";
 import { MAX_NAME_BYTES, MAX_STEM_BYTES, MAX_FOLDER_SUFFIX_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
@@ -215,9 +215,9 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
     try {
       bytes = await writeClipToDisk(target, claimedSize, signal, tmpPath, onProgress);
     } catch (/** @type {any} */ error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || isDiskFailure(error)) throw error;
       log?.info("clip retrying with a fresh url", { ...context, index, file: fileName, error: error.message });
-      const freshUrl = await recoverUrl(clip, target, signal);
+      const freshUrl = await recoverUrl(clip, error?.finalUrl || target, signal);
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
     }

@@ -78,6 +78,8 @@ const store = createStore({
   addRunning: false,
 });
 
+let clearInFlight = false;
+
 
 const tabBridge = createTabBridge({
   onQueue: () => adoptStoredQueue(),
@@ -156,9 +158,18 @@ onQueueChange((kind, changed) => {
  * reason — a fetch can start while we're waiting for the answer.
  */
 async function adoptStoredQueue({ timeoutMs = 0 } = {}) {
-  if (store.get("saving") || store.get("fetching")) return;
+  const generation = grid.generation();
+  if (store.get("saving") || store.get("fetching") || grid.hasPendingWrites()) return;
   const lists = await loadQueue({ timeoutMs });
-  if (!lists || store.get("saving") || store.get("fetching")) return;
+  if (
+    !lists ||
+    store.get("saving") ||
+    store.get("fetching") ||
+    generation !== grid.generation() ||
+    grid.hasPendingWrites()
+  ) {
+    return;
+  }
   resolveProblem("writes");
 
   adoptStoredLists(lists);
@@ -192,11 +203,11 @@ const ui = {
   render,
   resetPage,
   revealGrid,
-  onAddAnswer: () => {
-    if (bootLocks.releaseAdd()) syncFlags(store.all());
+  onAddAnswer: (/** @type {{ status: string }} */ ready) => {
+    if (["attached", "idle", "gone", "detached"].includes(ready.status) && bootLocks.releaseAdd()) syncFlags(store.all());
   },
-  onSaveAnswer: () => {
-    if (bootLocks.releaseSave()) syncFlags(store.all());
+  onSaveAnswer: (/** @type {{ status: string }} */ ready) => {
+    if (["attached", "idle", "gone", "detached"].includes(ready.status) && bootLocks.releaseSave()) syncFlags(store.all());
   },
 };
 
@@ -205,6 +216,7 @@ const fetchFlow = createFetchFlow({
   ui,
   linksBox,
   saveOwnsGrid: () => bootLocks.effective(store.all()).saving,
+  allowFetch: () => !clearInFlight,
 });
 
 onLinkAskAgain((clip) => fetchFlow.askAgainLink(clip));
@@ -334,8 +346,6 @@ function onClearTextClicked() {
   syncFetchButton();
 }
 
-let clearInFlight = false;
-
 async function onClearQueueClicked() {
   if (clearInFlight) return;
   clearInFlight = true;
@@ -371,6 +381,9 @@ function emptyQueueInView() {
 async function doClearQueue() {
   fetchFlow.onQueueCleared();
   emptyQueueInView();
+  // stopPending drops operations not yet sent, but an already-written POST may still be in flight.
+  // Let that drain settle before DELETE so it cannot re-add a clip after the clear.
+  await grid.flushPending();
   const cleared = await clearStoredQueue();
   if (cleared) {
     tabBridge.announceQueueCleared();

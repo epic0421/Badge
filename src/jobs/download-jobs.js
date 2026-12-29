@@ -369,9 +369,9 @@ function text(value, max) {
 /**
  * Closes out a batch that never got to fetch anything, because its output folder couldn't be made.
  *
- * Every clip is counted as failed — none of them were saved — and the reason is carried on the
- * snapshot so the page can name it. Without that, a misconfigured `OUTPUT_DIR` looked like a batch
- * of clips that each failed for their own reasons.
+ * Unless cancellation was already requested, every clip is counted as failed — none of them were
+ * saved — and the reason is carried on the snapshot so the page can name it. A cancellation that
+ * wins the race keeps the cancelled state and leaves the clips retryable instead.
  */
 /**
  * @param {SaveJob} job
@@ -379,13 +379,17 @@ function text(value, max) {
  */
 function failBatch(job, message) {
   const at = new Date().toISOString();
-  job.failed = job.tasks.length;
-  for (const task of job.tasks) {
-    task.failedAt = at;
-    task.failedMessage = message;
-    queueStore.markFailed(task.clip.link, message, at, task.clip);
+  if (!job.controller.signal.aborted) {
+    job.failed = job.tasks.length;
+    for (const task of job.tasks) {
+      task.failedAt = at;
+      task.failedMessage = message;
+      queueStore.markFailed(task.clip.link, message, at, task.clip);
+    }
   }
-  finish(job, "done", message);
+  // Cancellation wins over a later folder-creation failure. Keep the reason, but do not turn
+  // cancelled work into a batch of failed clips or overwrite the accepted cancellation state.
+  finish(job, job.controller.signal.aborted ? "cancelled" : "done", message);
 }
 
 /**

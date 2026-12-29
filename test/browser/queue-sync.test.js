@@ -429,6 +429,41 @@ test("stopping the queue also drops a queued membership operation", async (t) =>
   assert.equal(http.calls.length, 1, "the queued add never goes out, so a clear isn't resurrected by it");
 });
 
+test("an in-flight write still settles before a clear flush", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: () => new Promise((resolve) => { http.hold = () => resolve({ ok: true, json: async () => ({ clips: [] }) }); }),
+  });
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+  sync.addClips([clip()], "end");
+  await settle();
+  sync.stopPending();
+
+  let done = false;
+  const flushed = sync.flushPending().then(() => {
+    done = true;
+  });
+  await settle();
+  assert.equal(done, false, "the clear cannot overtake the POST already on the wire");
+  http.hold();
+  await flushed;
+  assert.equal(http.calls.length, 1);
+});
+
+test("queue writes advance the adoption revision and pending state", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch();
+  t.after(http.restore);
+  const { sync } = harness([clip()]);
+  const before = sync.generation();
+  sync.persistSelection([{ link: "https://medal.tv/clip/1", selected: false }]);
+  assert.notEqual(sync.generation(), before);
+  assert.equal(sync.hasPendingWrites(), true);
+  await sync.flushPending();
+  assert.equal(sync.hasPendingWrites(), false);
+});
+
 test("a change the user makes while a clear is mid-flight still reaches the server", async (t) => {
   // The case the one above misses. `stopPending()` reassigns `owed`, so the array a resumed drain
   // resumes into is no longer the array its in-flight operation came from — and it cannot recall a

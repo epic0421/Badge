@@ -74,7 +74,7 @@ function hostPort(header) {
 /** @param {string | undefined} header */
 function contentIsJson(header) {
   if (!header) return false;
-  return /^\s*application\/json\b/i.test(header);
+  return /^\s*application\/json\s*(?:;|$)/i.test(header);
 }
 
 /**

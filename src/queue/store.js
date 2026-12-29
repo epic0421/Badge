@@ -313,8 +313,9 @@ export function createQueueStore() {
    * the two ends spell a clip link differently — the page sends whatever it was given (`/clips/abc`,
    * `/games/x/clips/abc`) — and the id is the part both agree on.
    *
-   * A clip that isn't in the queue is ignored: a card the user threw away is not this server's to put
-   * back.
+   * A clip that isn't in the queue is ignored unless the batch's exact source card is already in the
+   * done list; a done-list-only download records the new file as another row without resurrecting a
+   * removed or replaced generation.
    *
    * Returns the moved card, or null when nothing moved, so a caller can tell a hit from a miss.
    */
@@ -330,15 +331,26 @@ export function createQueueStore() {
 
     const original = source ? downloadSources.get(source) : null;
     const index = queue.findIndex((card) => clipIdFrom(card.link) === id && (!source || card === original));
-    if (index < 0) return null;
 
-    const [card] = queue.splice(index, 1);
-    card.savedAs = savedAs;
-    card.savedAt = savedAt;
-    clearFailure(card);
-    card.doneId = randomUUID();
-    done.push(card);
-    return card;
+    if (index >= 0) {
+      const [card] = queue.splice(index, 1);
+      card.savedAs = savedAs;
+      card.savedAt = savedAt;
+      clearFailure(card);
+      card.doneId = randomUUID();
+      done.push(card);
+      return card;
+    }
+
+    // A done-list-only download is a new save too. Add a row for that file, but only from the
+    // exact source card: a removed/replaced generation must not be resurrected by an old batch.
+    if (source && original && done.includes(original)) {
+      const card = { ...original, savedAs, savedAt, doneId: randomUUID() };
+      clearFailure(card);
+      done.push(card);
+      return card;
+    }
+    return null;
   }
 
   /**
@@ -402,14 +414,15 @@ export function createQueueStore() {
   /**
    * @param {string} link
    * @param {string} url
+   * @param {Card | null} [source] The card generation this lookup started from
    */
-  function stampUrl(link, url) {
+  function stampUrl(link, url, source) {
     const id = clipIdFrom(link);
     if (!id || !url) return 0;
 
     let stamped = 0;
     for (const card of [...queue, ...done]) {
-      if (clipIdFrom(card.link) !== id) continue;
+      if (clipIdFrom(card.link) !== id || (source && card !== source)) continue;
       if (card.url) continue;
       card.url = url;
       card.linkFailed = false;
@@ -430,14 +443,15 @@ export function createQueueStore() {
   /**
    * @param {string} link
    * @param {string} when
+   * @param {Card | null} [source] The card generation this lookup started from
    */
-  function stampLinkFailed(link, when) {
+  function stampLinkFailed(link, when, source) {
     const id = clipIdFrom(link);
     if (!id) return 0;
 
     let stamped = 0;
     for (const card of [...queue, ...done]) {
-      if (clipIdFrom(card.link) !== id) continue;
+      if (clipIdFrom(card.link) !== id || (source && card !== source)) continue;
       if (card.url) continue;
       card.linkFailed = true;
       card.linkFailedAt = when;
@@ -514,7 +528,7 @@ export function createQueueStore() {
   /** @param {unknown} links */
   function linkStateById(links) {
     const wanted = new Set((Array.isArray(links) ? links : []).map((/** @type {string} */ link) => clipIdFrom(link)).filter(Boolean));
-    /** @type {Map<string, { url: string, linkFailed: boolean, linkFailedAt: string, size: number, probed: boolean }>} */
+    /** @type {Map<string, { url: string, linkFailed: boolean, linkFailedAt: string, size: number, probed: boolean, source: Card }>} */
     const found = new Map();
     if (!wanted.size) return found;
     // A clip can be queued again beside its old record row. The fresh queue card must win here too,
@@ -522,7 +536,7 @@ export function createQueueStore() {
     for (const card of [...done, ...queue]) {
       const id = clipIdFrom(card.link);
       if (id && wanted.has(id)) {
-        found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed });
+        found.set(id, { url: card.url, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, size: card.size, probed: card.probed, source: card });
       }
     }
     return found;
@@ -542,7 +556,7 @@ export function createQueueStore() {
    * another clip page, and shouldn't have to.
    */
   function outstandingTargets() {
-    /** @type {{ link: string, linkFailed: boolean, linkFailedAt: string }[]} */
+    /** @type {{ link: string, linkFailed: boolean, linkFailedAt: string, source: Card }[]} */
     const urls = [];
     /** @type {{ link: string, url: string }[]} */
     const sizes = [];
@@ -551,7 +565,7 @@ export function createQueueStore() {
         if (!card.probed && card.size === 0) sizes.push({ link: card.link, url: card.url });
         continue;
       }
-      urls.push({ link: card.link, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt });
+      urls.push({ link: card.link, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, source: card });
     }
     return { urls, sizes };
   }
@@ -590,9 +604,9 @@ export function createQueueStore() {
    * every clip after it onto the wrong row. A link that isn't text, and one neither list holds,
    * both come back in `missing` for the route to refuse.
    *
-   * Two links that name the same clip (a bare `…/clips/abc` beside a `…/games/x/clips/abc`) both
-   * resolve to the same card, because that's what was asked for; the writer files the second under a
-   * `_2` name rather than overwriting the first.
+   * The HTTP route rejects duplicate clip keys before calling this helper. Direct callers still get
+   * one copy per requested entry, so the writer can file a second copy under a `_2` name rather than
+   * overwriting the first.
    *
    * The queue's copy wins over the record's for a clip in both: a clip asked for again after saving
    * has a fresh card in the queue, and that's the one being downloaded.

@@ -70,14 +70,24 @@ function createAddView({
    * restates the number.
    */
   let seenCount = 0;
+  /** The job whose event cursor `seenCount` belongs to. */
+  let seenJob = "";
   /** The most recent answer, which is what the fetch's end reports. */
   /** @type {any} */
   let last = null;
 
   function accept(/** @type {any} */ snapshot) {
     if (abandoned) return;
+    const job = typeof snapshot?.job === "string" ? snapshot.job : jobId;
+    if (job !== seenJob) {
+      seenJob = job;
+      seenCount = 0;
+    }
+    const seen = Number.isInteger(snapshot?.seen) ? snapshot.seen : null;
+    // Polls, appends and sweeps can overlap. A lower cursor is an older answer, not a new event.
+    if (seen !== null && seen < seenCount) return;
     last = snapshot;
-    if (Number.isInteger(snapshot?.seen)) seenCount = snapshot.seen;
+    if (seen !== null) seenCount = seen;
     onSnapshot(snapshot);
   }
 

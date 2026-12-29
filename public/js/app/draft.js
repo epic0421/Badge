@@ -68,6 +68,9 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
   let inFlight = 0;
   /** Invalidates responses from writes superseded by a newer edit. */
   let writeGeneration = 0;
+  /** Serializes PUTs so the server applies edits in the order the user made them. */
+  /** @type {Promise<void>} */
+  let writeTail = Promise.resolve();
 
   /**
    * True when the server's text must not be painted into the box.
@@ -79,7 +82,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    */
   function isEditing() {
     if (box && document.activeElement === box) return true;
-    if (inFlight > 0) return true;
+    if (timer !== null || inFlight > 0) return true;
     return lastTypedAt !== null && Date.now() - lastTypedAt < TYPING_GRACE_MS;
   }
 
@@ -106,7 +109,10 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
 
   /** Reads the server's draft and paints it, unless the user is editing. */
   async function adopt() {
+    const generation = writeGeneration;
     const answer = await requestJson(fetchImpl, "/draft", undefined, { timeoutMs: requestTimeoutMs });
+    // A read that began before a local edit is stale even if the write has already finished.
+    if (generation !== writeGeneration || timer !== null || inFlight > 0) return null;
     if (!answer || answer.notFound || typeof answer.value?.text !== "string") return null;
     return applyDraft(answer.value.text) ? answer.value.text : box?.value ?? answer.value.text;
   }
@@ -118,8 +124,8 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * text over the cap is refused here rather than uploaded to be refused there — the byte count is the
    * same number the server would quote, and the sentence is the same one.
    */
-  /** @param {string} text @param {number} [generation] @returns {Promise<boolean>} */
-  async function send(text, generation = ++writeGeneration) {
+  /** @param {string} text @param {number} [generation] @param {{ keepalive?: boolean }} [options] @returns {Promise<boolean>} */
+  async function send(text, generation = ++writeGeneration, { keepalive = false } = {}) {
     const bytes = utf8Bytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
       setStatus(
@@ -129,30 +135,36 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
     }
 
     inFlight += 1;
-    let answer;
-    try {
-      answer = await requestJson(fetchImpl, "/draft", {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-    } finally {
-      inFlight -= 1;
-    }
-    if (generation !== writeGeneration) return false;
+    const run = async () => {
+      let answer;
+      try {
+        answer = await requestJson(fetchImpl, "/draft", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text }),
+          keepalive,
+        });
+      } finally {
+        inFlight -= 1;
+      }
+      if (generation !== writeGeneration) return false;
 
-    if (!answer) {
-      setStatus("Can't reach the server — your links box won't come back after a reload.");
-      return false;
-    }
-    if (answer.notFound) return false;
-    if (answer.status >= 400) {
-      setStatus(answer.message || "The server wouldn't remember that much text.");
-      return false;
-    }
-    known = text;
-    announce();
-    return true;
+      if (!answer) {
+        setStatus("Can't reach the server — your links box won't come back after a reload.");
+        return false;
+      }
+      if (answer.notFound) return false;
+      if (answer.status >= 400) {
+        setStatus(answer.message || "The server wouldn't remember that much text.");
+        return false;
+      }
+      known = text;
+      announce();
+      return true;
+    };
+    const result = writeTail.then(run, run);
+    writeTail = result.then(() => undefined, () => undefined);
+    return result;
   }
 
   /**
@@ -206,12 +218,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
     const text = box?.value ?? "";
     if (text === known && inFlight === 0) return;
     if (utf8Bytes(text) > MAX_DRAFT_BYTES) return;
-    await requestJson(fetchImpl, "/draft", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
-      keepalive: utf8Bytes(text) <= KEEPALIVE_BODY_BUDGET_BYTES,
-    });
+    await send(text, ++writeGeneration, { keepalive: utf8Bytes(text) <= KEEPALIVE_BODY_BUDGET_BYTES });
   }
 
   return { adopt, typed, setText, flushOnLeave, applyDraft, isEditing };

@@ -1204,6 +1204,15 @@ test("a link pasted while a failed job is winding down starts a new job rather t
   }
 });
 
+test("an off-host force link cannot clear a Medal card's refusal", () => {
+  reset();
+  queueStore.addClips([{ link: link("abc"), url: "", linkFailed: true, linkFailedAt: "2026-01-01T00:00:00.000Z" }]);
+  const result = startAddJob(["https://evil.example/clips/abc"], { force: true });
+  assert.equal(result.ok, false);
+  assert.equal(queueStore.get()[0].linkFailed, true, "an invalid host is not a valid retry request");
+  assert.equal(queueStore.get()[0].linkFailedAt, "2026-01-01T00:00:00.000Z");
+});
+
 test("a pure sweep does not restart a cancelled job", () => {
   reset();
   queueStore.addClips([{ link: "https://medal.tv/clips/abc", title: "clip", url: "", selected: true }]);
@@ -1220,6 +1229,24 @@ test("a pure sweep does not restart a cancelled job", () => {
     assert.equal(runningJob(), null);
   } finally {
     globalThis.fetch = previous;
+  }
+});
+
+test("an old clip-page refusal cannot mark a freshly requeued card", async () => {
+  reset();
+  queueStore.addClips([{ link: link("abc"), url: "" }]);
+  const medal = fakeMedal({ clipUrl: () => "", pageUrl: () => "", delay: (id) => (id === "abc" ? 100 : 0) });
+  try {
+    const { job } = startAddJob([link("abc")]);
+    await waitFor(() => medal.asked.pages.includes("abc"), "the old clip-page lookup to start");
+    queueStore.removeClips([link("abc")], []);
+    queueStore.addClips([{ link: link("abc"), url: "" }]);
+    await settle(job);
+    const fresh = queueStore.get()[0];
+    assert.equal(fresh.linkFailed, false, "the old response must not mark the new generation");
+    assert.equal(fresh.url, "");
+  } finally {
+    medal.restore();
   }
 });
 

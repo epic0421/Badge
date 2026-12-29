@@ -178,6 +178,79 @@ test("a file that can't be moved into place is not retried as a dead url", async
   }
 });
 
+test("a disk write failure does not trigger URL recovery or a second download", async () => {
+  clearUrlCache();
+  const root = tempDir();
+  const dir = path.join(root, "missing");
+  const asked = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-length": "4" } });
+  };
+  try {
+    await assert.rejects(() =>
+      saveClip(clip({ size: 4, link: "https://medal.tv/clips/disk-error" }), {
+        fileName: "one.mp4",
+        dir,
+        index: 0,
+        signal: null,
+      }),
+    );
+    assert.deepEqual(asked, [clipUrl], "a filesystem error cannot be fixed by another signed URL");
+    assert.deepEqual(fs.readdirSync(root), [], "the failed temporary write is cleaned up");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a zero content-length cannot hide a non-empty response body", async () => {
+  const dir = tempDir();
+  const stub = stubFetch(() => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-length": "0" } }));
+  try {
+    await assert.rejects(() => saveClip(clip({ size: 4 }), { fileName: "one.mp4", dir, index: 0, signal: null }));
+    assert.deepEqual(fs.readdirSync(dir), [], "the inconsistent response is not renamed into place");
+  } finally {
+    stub.restore();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a redirect retry compares against the final URL, not the original URL", async () => {
+  clearUrlCache();
+  const dir = tempDir();
+  const originalUrl = "https://cdn.medal.tv/mediac/original.mp4?auth=exp=1~hmac=abc";
+  const finalUrl = "https://cdn.medal.tv/mediac/final.mp4?auth=exp=1~hmac=abc";
+  const asked = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const target = String(url);
+    asked.push(target);
+    if (target.includes("/socialVideoUrl")) return new Response(null, { status: 307, headers: { location: finalUrl } });
+    if (target === originalUrl) return new Response(null, { status: 302, headers: { location: finalUrl } });
+    if (target === finalUrl) return new Response("expired", { status: 403 });
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    await assert.rejects(() =>
+      saveClip(clip({ url: originalUrl, link: "https://medal.tv/clips/redirected", size: 4 }), {
+        fileName: "one.mp4",
+        dir,
+        index: 0,
+        signal: null,
+      }),
+    );
+    assert.equal(asked.filter((url) => url === finalUrl).length, 1, "the final URL is not downloaded twice");
+    assert.deepEqual(fs.readdirSync(dir), [], "the failed attempt leaves no partial file");
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a stale signed url is retried once with a fresh one, and the clip is saved", async () => {
   clearUrlCache();
   const dir = tempDir();

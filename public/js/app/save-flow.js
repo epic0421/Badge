@@ -445,7 +445,7 @@ async function lookForRunningSave() {
 
   if (ready.status !== "attached") {
     if (saveHandle === download) saveHandle = null;
-    onSaveAnswer(ready);
+    if (ready.status === "idle" || ready.status === "gone") onSaveAnswer(ready);
     return;
   }
 

@@ -32,7 +32,7 @@ const MAX_PARALLEL_PROFILES = 1;
  * has a url but was never measured is a clip an earlier job ran out of time on, and telling that
  * apart is the difference between re-probing it and leaving it alone.
  *
- * @typedef {import("../../shared/link-retry.js").LinkRetryClip & { size?: number, probed?: boolean }} ClipMarks
+ * @typedef {import("../../shared/link-retry.js").LinkRetryClip & { size?: number, probed?: boolean, source?: import("../queue/cards.js").Card | null }} ClipMarks
  */
 
 /** One queued size probe. */
@@ -424,16 +424,17 @@ function flushClipBuffer(job, force) {
  */
 function recordUrl(job, link, url, skipped = false) {
   if (!mayWrite(job)) return;
+  const source = job.gridState.get(clipIdFrom(link))?.source;
   if (url) {
     pushEvent(job, { link, url });
-    queueStore.stampUrl(link, url);
+    queueStore.stampUrl(link, url, source);
     enqueueSize(job, link, url);
     return;
   }
   if (url === "") {
     const at = new Date().toISOString();
     job.urlsFailed += 1;
-    queueStore.stampLinkFailed(link, at);
+    queueStore.stampLinkFailed(link, at, source);
     pushEvent(job, { link, url: "", at });
     return;
   }
@@ -498,16 +499,21 @@ function enqueueWork(job, card) {
     if (!card.probed && card.size === 0) enqueueSize(job, card.link, card.url);
     return;
   }
-  enqueueUrl(job, card.link, card);
+  enqueueUrl(job, card.link, card, card);
 }
 
 /** Queues a clip page for one disguised clip. Returns whether it was new work. */
-/** @param {AddJob} job @param {string} link @param {ClipMarks | null} [state] */
-function enqueueUrl(job, link, state) {
+/**
+ * @param {AddJob} job
+ * @param {string} link
+ * @param {ClipMarks | null} [state]
+ * @param {import("../queue/cards.js").Card | null} [source]
+ */
+function enqueueUrl(job, link, state, source = state?.source ?? null) {
   const id = clipIdFrom(link);
   if (!id || job.urlIds.has(id)) return false;
   job.urlIds.add(id);
-  job.gridState.set(id, { url: state?.url || "", linkFailed: Boolean(state?.linkFailed), linkFailedAt: state?.linkFailedAt || "" });
+  job.gridState.set(id, { url: state?.url || "", linkFailed: Boolean(state?.linkFailed), linkFailedAt: state?.linkFailedAt || "", source: source ?? null });
   job.urls.push(link);
   wake(job);
   return true;
@@ -625,11 +631,10 @@ function routeLink(job, link, { force = false } = {}) {
 function appendLinks(job, links, { force = false } = {}) {
   let added = 0;
   let usable = 0;
-  if (force) queueStore.clearLinkFailed(links);
-  for (const [id, state] of queueStore.linkStateById(links)) job.gridState.set(id, state);
-  for (const pasted of links) {
-    if (!looksLikeMedalLink(pasted)) continue;
-    const link = canonicalizeMedalLink(pasted);
+  const valid = links.filter((pasted) => looksLikeMedalLink(pasted)).map((pasted) => canonicalizeMedalLink(pasted));
+  if (force) queueStore.clearLinkFailed(valid);
+  for (const [id, state] of queueStore.linkStateById(valid)) job.gridState.set(id, state);
+  for (const link of valid) {
     usable += 1;
     if (routeLink(job, link, { force })) added += 1;
   }

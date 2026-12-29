@@ -104,6 +104,7 @@ function retryAfterSeconds(response) {
  *   honorRetryAfter?: boolean,
  *   timeoutMs?: number,
  *   signal?: AbortSignal | null,
+ *   beforeAttempt?: () => void | Promise<void>,
  * }} [options]
  * @returns {Promise<Response>}
  */
@@ -115,6 +116,7 @@ export async function fetchWithRetry(url, options = {}) {
     honorRetryAfter = false,
     timeoutMs = FETCH_TIMEOUT_MS,
     signal,
+    beforeAttempt,
     ...init
   } = options;
 
@@ -122,6 +124,7 @@ export async function fetchWithRetry(url, options = {}) {
     if (signal?.aborted) throw abortError(signal);
 
     try {
+      if (beforeAttempt) await beforeAttempt();
       const response = await fetch(url, { ...init, signal: attemptSignal(signal, timeoutMs) });
       if (!retryStatuses.has(response.status) || attempt === retryDelays.length) return response;
 
@@ -157,7 +160,10 @@ function abortError(signal) {
   return error;
 }
 
-/** @param {Record<string, string>} [extra] */
+/**
+ * @param {Record<string, string>} [extra]
+ * @returns {Record<string, string>}
+ */
 export function apiHeaders(extra = {}) {
   return {
     "user-agent": USER_AGENT,
@@ -426,25 +432,36 @@ export async function apiGet(path, session = createSession(), { signal } = {}) {
     if (signal?.aborted) throw abortError(signal);
     if (!session.token || session.used >= GUEST_REQUEST_BUDGET) await newGuest(session, signal);
 
-    const token = session.token;
-    session.used++;
+    let attemptToken = session.token;
+    const headers = apiHeaders({ "x-authentication": attemptToken });
+    const beforeAttempt = async () => {
+      if (!session.token || session.used >= GUEST_REQUEST_BUDGET) {
+        await newGuest(session, signal);
+      }
+      attemptToken = session.token;
+      headers["x-authentication"] = attemptToken;
+      // Count physical requests, not just logical apiGet calls: fetchWithRetry may retry a
+      // transient response with this same token several times.
+      session.used += 1;
+    };
     const response = await fetchWithRetry(`${API}/${path}`, {
-      headers: apiHeaders({ "x-authentication": token }),
+      headers,
       signal,
+      beforeAttempt,
     });
 
     const throttled = response.status === 401 || response.status === 429;
     if (throttled) {
       // A rejected token must never be handed back to another walk, including a late release.
-      if (session.token === token) {
+      if (session.token === attemptToken) {
         session.token = "";
         session.used = GUEST_REQUEST_BUDGET;
       }
-      const pooled = guestPool.findIndex((guest) => guest.token === token);
-      if (pooled !== -1) {
-        guestPool.splice(pooled, 1);
-        persistPool();
-      }
+      const pooled = guestPool.findIndex((guest) => guest.token === attemptToken);
+      if (pooled !== -1) guestPool.splice(pooled, 1);
+      // A checked-out token is absent from guestPool but may still be on disk. Persist the
+      // current pool even when there was no in-memory entry to splice.
+      persistPool();
     }
     if (!throttled || rotation === MAX_GUEST_ROTATIONS) return response;
 

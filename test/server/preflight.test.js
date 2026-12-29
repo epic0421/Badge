@@ -45,6 +45,14 @@ test("a file sitting where a folder should be is named, in one sentence", () => 
   assert.doesNotMatch(warnings[0], /Error|at .*\.js/, warnings[0]);
 });
 
+test("a state folder that is a file names DATA_DIR in the remedy", () => {
+  const blocker = path.join(ROOT, "case3-state-blocker");
+  fs.writeFileSync(blocker, "x");
+  const warnings = folderWarnings([["state folder", blocker]]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /state folder .* DATA_DIR/);
+});
+
 test("both folders being wrong gives two sentences, one per folder", () => {
   const outBlocker = path.join(ROOT, "case3-out");
   const dataBlocker = path.join(ROOT, "case3-data");
@@ -94,6 +102,21 @@ test("a folder that exists but denies write is named, with the uid to fix", {
     assert.doesNotMatch(warnings[0], /Error|at .*\.js|EACCES/, warnings[0]);
   } finally {
     fs.chmodSync(readonly, 0o755);
+  }
+});
+
+test("a directory without search permission is named, not reported ready", {
+  skip: AS_ROOT || process.platform === "win32" ? "requires POSIX mode-bit semantics" : false,
+}, () => {
+  const unsearchable = path.join(ROOT, "case5-unsearchable");
+  fs.mkdirSync(unsearchable);
+  fs.chmodSync(unsearchable, 0o222);
+  try {
+    const warnings = folderWarnings([["download folder", unsearchable]]);
+    assert.equal(warnings.length, 1, warnings.join(" | "));
+    assert.match(warnings[0], /download folder .* is not writable by this process/);
+  } finally {
+    fs.chmodSync(unsearchable, 0o755);
   }
 });
 
