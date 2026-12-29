@@ -26,6 +26,22 @@ Install the development dependencies, then run:
 CI runs the tests, `npm ci`, TypeScript, and Knip. Type checking is opt-in per file with `// @ts-check`;
 JSDoc supplies the types. Keep those directives and JSDoc when editing comments.
 
+## CI validation
+
+`.github/workflows/publish-image.yml` runs the `test` and `smoke` jobs on pull requests. Pushes to `main`
+and release tags also run `build` and `cleanup`; `build` depends on `test`, and `cleanup` depends on
+`build`. All applicable jobs must succeed.
+
+After pushing, find the run and wait for its result with GitHub CLI:
+
+```bash
+gh run list --workflow "Publish image" --branch main --limit 1
+gh run watch <run-id> --exit-status
+```
+
+The local test and static checks above cover the `test` job. The `smoke` job additionally builds the
+image and checks that `/healthz` and `/` answer successfully.
+
 ## Logging
 
 Server logs use a readable `LEVEL [scope] message — key: value` format. Field names are humanized,
