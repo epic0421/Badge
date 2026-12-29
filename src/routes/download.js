@@ -5,7 +5,7 @@ import { MAX_URL_CHARS } from "../queue/cards.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
 import { isValidTimeZone } from "../../shared/timezone.js";
-import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
+import { clipIdFrom, clipKey, medalPageUrl } from "../../shared/medal-links.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
 export const MAX_BODY_BYTES = MAX_CARDS * MAX_URL_CHARS;
@@ -53,7 +53,7 @@ export async function handleDownload(request, response) {
     return;
   }
 
-  const invalid = links.findIndex((link) => !clipIdFrom(link));
+  const invalid = links.findIndex((link) => !medalPageUrl(link) || !clipIdFrom(link));
   if (invalid >= 0) {
     sendError(response, 400, `Clip ${invalid + 1} of this batch isn't a Medal clip link — expected a url containing /clips/<id>.`);
     return;

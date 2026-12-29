@@ -24,7 +24,8 @@ and oldest-first walks cover large profiles; category walks provide another wind
 Guest sessions rotate before Medal's request budget is exhausted. A walk is bounded by 2,000 clip
 pages or 30 minutes and reports which limit ended it.
 
-The pumps overlap rather than run sequentially: the implementation uses one profile pump, up to 20
+Only usable CDN video URLs are stored; off-host, stand-in, and share-render URLs are cleared and
+resolved again. The pumps overlap rather than run sequentially: the implementation uses one profile pump, up to 20
 clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
 and worker failure set guards that prevent late responses from writing cards, events, or counters.
 Cancellation signals reach profile, clip-page, redirect, and URL-recovery requests; a cancelled caller
@@ -47,15 +48,16 @@ stored template and the browser's timezone, and streams each clip to a temporary
 renaming it into place.
 
 Large files use parallel byte ranges. Every range is checked against `Content-Range` and the expected
-byte count. A range mismatch falls back to one plain request; network and disk failures are not
-retried through that fallback. A retry with a recovered URL is made only when that URL differs from
-the URL actually attempted.
+byte count. A range mismatch falls back to one plain request; if a probe learned a positive size, the
+fallback must deliver that same number of bytes. Network and disk failures are not retried through
+that fallback. A retry with a recovered URL is made only when that URL differs from the URL actually
+attempted.
 
 Only one download batch can run at a time. Its worker pool is bounded by `SAVE_CONCURRENCY`, while
 `CDN_CONNECTIONS` caps CDN sockets. Each clip is written to a temporary `.part` file and renamed only
-after completion; cancellation leaves completed files and cleans up in-flight temporary files. If the
-output folder cannot be created, every task is marked failed with the batch reason so the queue offers
-retry after the folder is fixed.
+after completion; cancellation before the final rename cleans up the temporary file, while a file
+already renamed is complete and remains. If the output folder cannot be created, every task is marked
+failed with the batch reason so the queue offers retry after the folder is fixed.
 
 ## State and polling
 

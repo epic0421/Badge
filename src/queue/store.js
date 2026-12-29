@@ -283,12 +283,16 @@ export function createQueueStore() {
    * not a thing worth writing; `probed` true with size 0 means "asked, and there's no answer", and that
    * is worth writing because it's what stops the summary's "still counting" sign coming back.
    */
-  /** @param {unknown} updates */
-  function stampSizes(updates) {
+  /** @param {unknown} updates @param {Card | null} [source] */
+  function stampSizes(updates, source = null) {
     const byKey = everyByClipKey([...queue, ...done]);
     let stamped = 0;
     for (const update of /** @type {{ link?: unknown, size?: number, probed?: unknown }[]} */ (Array.isArray(updates) ? updates : [])) {
-      const cards = update?.link ? byKey.get(clipKey(update.link)) : null;
+      const cards = source
+        ? (queue.includes(source) || done.includes(source) ? [source] : [])
+        : update?.link
+          ? byKey.get(clipKey(update.link))
+          : null;
       if (!cards) continue;
       const claimed = Number(update.size);
       const size = Number.isFinite(claimed) && claimed > 0 ? Math.floor(claimed) : 0;
@@ -558,11 +562,11 @@ export function createQueueStore() {
   function outstandingTargets() {
     /** @type {{ link: string, linkFailed: boolean, linkFailedAt: string, source: Card }[]} */
     const urls = [];
-    /** @type {{ link: string, url: string }[]} */
+    /** @type {{ link: string, url: string, source: Card }[]} */
     const sizes = [];
     for (const card of queue) {
       if (card.url) {
-        if (!card.probed && card.size === 0) sizes.push({ link: card.link, url: card.url });
+        if (!card.probed && card.size === 0) sizes.push({ link: card.link, url: card.url, source: card });
         continue;
       }
       urls.push({ link: card.link, linkFailed: card.linkFailed, linkFailedAt: card.linkFailedAt, source: card });

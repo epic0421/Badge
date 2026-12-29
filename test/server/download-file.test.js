@@ -454,6 +454,29 @@ test("a single response that arrives after cancellation is not saved", async () 
   }
 });
 
+test("cancellation before the final rename leaves no file behind", async () => {
+  const dir = tempDir();
+  const controller = new AbortController();
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3, 4]), {
+    status: 200,
+    headers: { "content-length": "4" },
+  });
+  try {
+    await assert.rejects(() => saveClip(clip({ size: 4 }), {
+      fileName: "one.mp4",
+      dir,
+      index: 0,
+      signal: controller.signal,
+      onProgress: () => controller.abort(),
+    }), /aborted/);
+    assert.deepEqual(fs.readdirSync(dir), [], "cancellation before rename cleans up the temporary file");
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("cancelling a download aborts its URL recovery lookup", async () => {
   clearUrlCache();
   const dir = tempDir();

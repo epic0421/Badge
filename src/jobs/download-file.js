@@ -77,31 +77,21 @@ export async function batchOutputDir(timeZone) {
 }
 
 /**
- * Makes sure `OUTPUT_DIR` itself exists and is a folder, once per process.
+ * Makes sure `OUTPUT_DIR` itself exists and is a folder before each batch.
  *
- * Once, because a batch that runs after this has passed can only be blocked by something that
- * appeared since — and re-`stat`ing a directory on every batch buys nothing against that. A missing
- * folder is still created (that's the plain `node server.js` case, where nobody made it first); a
- * path that exists but isn't a folder is refused here rather than surfacing as a retryable
- * `EEXIST` from inside the loop above.
+ * The check cannot be memoized: an operator or another process can remove the root after an earlier
+ * batch. Recreate a missing root, and refuse a path that exists but is not a directory.
  */
-let outputRoot;
-function ensureOutputRoot() {
-  outputRoot ??= (async () => {
-    try {
-      await fs.promises.mkdir(OUTPUT_DIR, { recursive: true });
-    } catch (/** @type {any} */ error) {
-      if (error.code !== "EEXIST") throw error;
-    }
-    const stats = await fs.promises.stat(OUTPUT_DIR);
-    if (!stats.isDirectory()) {
-      throw Object.assign(new Error(`${OUTPUT_DIR} exists but is not a folder`), { code: "ENOTDIR" });
-    }
-  })().catch((error) => {
-    outputRoot = undefined;
-    throw error;
-  });
-  return outputRoot;
+async function ensureOutputRoot() {
+  try {
+    await fs.promises.mkdir(OUTPUT_DIR, { recursive: true });
+  } catch (/** @type {any} */ error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const stats = await fs.promises.stat(OUTPUT_DIR);
+  if (!stats.isDirectory()) {
+    throw Object.assign(new Error(`${OUTPUT_DIR} exists but is not a folder`), { code: "ENOTDIR" });
+  }
 }
 
 /**
@@ -221,7 +211,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
     }
-    await finishFile(tmpPath, finalPath, clip.date);
+    await finishFile(tmpPath, finalPath, clip.date, signal);
     return bytes;
   } catch (error) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
@@ -237,8 +227,12 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
  * @param {string} tmpPath
  * @param {string} finalPath
  * @param {unknown} dateValue
+ * @param {AbortSignal | undefined} [signal]
  */
-async function finishFile(tmpPath, finalPath, dateValue) {
+async function finishFile(tmpPath, finalPath, dateValue, signal) {
+  // A cancel before the rename must not leave an in-flight temporary file behind. Once the rename
+  // has completed, the file is complete and is allowed to survive with its success bookkeeping.
+  if (signal?.aborted) throw new Error("aborted");
   await fs.promises.rename(tmpPath, finalPath);
   const date = toValidDate(dateValue);
   if (date) await fs.promises.utimes(finalPath, date, date).catch(() => {});

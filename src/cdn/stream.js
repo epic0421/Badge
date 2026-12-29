@@ -355,9 +355,13 @@ export function isDiskFailure(error) {
 export async function writeClipToDisk(target, claimedSize, signal, filePath, onProgress) {
   const claimed = typeof claimedSize === "number" && Number.isFinite(claimedSize) && claimedSize > 0 ? claimedSize : null;
   const total = claimed ?? (await probeTotal(target, signal));
+  // A positive probe result is authoritative for the fallback too. A queue claim is not: it may be
+  // stale, and the plain response is allowed to correct it.
+  let expectedTotal = !claimed && total > 0 ? total : null;
 
   if (total >= MULTIPART_MIN_BYTES) {
     const size = claimed ? await probeTotal(target, signal) : total;
+    if (size > 0) expectedTotal = size;
     if (size >= MULTIPART_MIN_BYTES) {
       try {
         return await writeRanged(target, size, signal, filePath, onProgress);
@@ -376,7 +380,11 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
     }
   }
 
-  return writeSingle(target, total, claimed, signal, filePath, onProgress);
+  const written = await writeSingle(target, total, claimed, signal, filePath, onProgress);
+  if (expectedTotal !== null && written !== expectedTotal) {
+    throw new Error(`CDN sent ${written} of ${expectedTotal} bytes for this clip`);
+  }
+  return written;
 }
 
 /**

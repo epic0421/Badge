@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR, USER_AGENT, FETCH_TIMEOUT_MS } from "../config.js";
 import { drainBody } from "../utils/response.js";
+import { DisallowedMedalRedirectError, TooManyMedalRedirectsError, fetchMedal } from "./outbound.js";
 
 export const API = "https://medal.tv/api";
 
@@ -105,6 +106,7 @@ function retryAfterSeconds(response) {
  *   timeoutMs?: number,
  *   signal?: AbortSignal | null,
  *   beforeAttempt?: () => void | Promise<void>,
+ *   medalOnly?: boolean,
  * }} [options]
  * @returns {Promise<Response>}
  */
@@ -117,6 +119,7 @@ export async function fetchWithRetry(url, options = {}) {
     timeoutMs = FETCH_TIMEOUT_MS,
     signal,
     beforeAttempt,
+    medalOnly = false,
     ...init
   } = options;
 
@@ -125,7 +128,10 @@ export async function fetchWithRetry(url, options = {}) {
 
     try {
       if (beforeAttempt) await beforeAttempt();
-      const response = await fetch(url, { ...init, signal: attemptSignal(signal, timeoutMs) });
+      const request = { ...init, signal: attemptSignal(signal, timeoutMs) };
+      const response = medalOnly
+        ? await fetchMedal(url, { ...request, followRedirects: init.redirect !== "manual" })
+        : await fetch(url, request);
       if (!retryStatuses.has(response.status) || attempt === retryDelays.length) return response;
 
       const asked = honorRetryAfter ? retryAfterSeconds(response) : null;
@@ -137,6 +143,7 @@ export async function fetchWithRetry(url, options = {}) {
       }
     } catch (error) {
       if (signal?.aborted) throw abortError(signal);
+      if (error instanceof DisallowedMedalRedirectError || error instanceof TooManyMedalRedirectsError) throw error;
       if (attempt === retryDelays.length) throw error;
     }
     await sleep(retryDelays[attempt], signal);
@@ -233,6 +240,7 @@ async function createGuest(signal) {
     body: JSON.stringify({ userName: "guest", email: "guest", password: randomUUID() }),
     retryStatuses: SIGNUP_RETRY_STATUSES,
     retryDelays: SIGNUP_DELAYS_MS,
+    medalOnly: true,
     signal,
   });
   if (!response.ok) {
@@ -448,6 +456,7 @@ export async function apiGet(path, session = createSession(), { signal } = {}) {
       headers,
       signal,
       beforeAttempt,
+      medalOnly: true,
     });
 
     const throttled = response.status === 401 || response.status === 429;

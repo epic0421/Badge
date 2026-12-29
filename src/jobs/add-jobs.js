@@ -35,8 +35,8 @@ const MAX_PARALLEL_PROFILES = 1;
  * @typedef {import("../../shared/link-retry.js").LinkRetryClip & { size?: number, probed?: boolean, source?: import("../queue/cards.js").Card | null }} ClipMarks
  */
 
-/** One queued size probe. */
-/** @typedef {{ link: string, url: string }} SizeTarget */
+/** One queued size probe. The source identity prevents a late answer reaching a new card generation. */
+/** @typedef {{ link: string, url: string, source?: import("../queue/cards.js").Card | null }} SizeTarget */
 
 /**
  * One line of the job's event log — the page's whole view of what the job has done since it last
@@ -80,7 +80,7 @@ const MAX_PARALLEL_PROFILES = 1;
  *   keys: Set<string>,
  *   profileKeys: Set<string>,
  *   urlIds: Set<string>,
- *   sizeKeys: Set<string>,
+ *   sizeKeys: Set<string | import("../queue/cards.js").Card>,
  *   gridState: Map<string, ClipMarks>,
  *   clipBuffer: Map<number, ReadRecord>,
  *   clipNext: number,
@@ -428,7 +428,7 @@ function recordUrl(job, link, url, skipped = false) {
   if (url) {
     pushEvent(job, { link, url });
     queueStore.stampUrl(link, url, source);
-    enqueueSize(job, link, url);
+    enqueueSize(job, link, url, source);
     return;
   }
   if (url === "") {
@@ -496,7 +496,7 @@ function insertCards(job, records, contributed = null) {
 /** @param {AddJob} job @param {import("../queue/cards.js").Card} card */
 function enqueueWork(job, card) {
   if (card.url) {
-    if (!card.probed && card.size === 0) enqueueSize(job, card.link, card.url);
+    if (!card.probed && card.size === 0) enqueueSize(job, card.link, card.url, card);
     return;
   }
   enqueueUrl(job, card.link, card, card);
@@ -520,12 +520,12 @@ function enqueueUrl(job, link, state, source = state?.source ?? null) {
 }
 
 /** Queues a size probe for one clip whose url is known. */
-/** @param {AddJob} job @param {string} link @param {string} url */
-function enqueueSize(job, link, url) {
-  const key = clipKey(link);
+/** @param {AddJob} job @param {string} link @param {string} url @param {import("../queue/cards.js").Card | null} [source] */
+function enqueueSize(job, link, url, source = null) {
+  const key = source ?? clipKey(link);
   if (!key || job.sizeKeys.has(key)) return false;
   job.sizeKeys.add(key);
-  job.sizes.push({ link, url });
+  job.sizes.push({ link, url, source });
   wake(job);
   return true;
 }
@@ -606,7 +606,7 @@ function routeLink(job, link, { force = false } = {}) {
     if (!known) return false;
     if (known.url) {
       if (known.probed || known.size) return false;
-      return enqueueSize(job, link, known.url);
+      return enqueueSize(job, link, known.url, known.source ?? null);
     }
     if (force && id) job.urlIds.delete(id);
     return enqueueUrl(job, link, known);
@@ -663,8 +663,8 @@ function enqueueSweep(job) {
 
   for (const target of sizes) {
     const id = clipIdFrom(target.link);
-    if (id && !job.gridState.has(id)) job.gridState.set(id, { url: target.url, linkFailed: false, linkFailedAt: "" });
-    if (enqueueSize(job, target.link, target.url)) added += 1;
+    if (id && !job.gridState.has(id)) job.gridState.set(id, { url: target.url, linkFailed: false, linkFailedAt: "", source: target.source });
+    if (enqueueSize(job, target.link, target.url, target.source)) added += 1;
   }
   for (const card of urls) {
     if (!linkIsChasable(card)) continue;

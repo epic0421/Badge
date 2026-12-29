@@ -5,7 +5,7 @@ import { scrapeProfile } from "../medal/profile.js";
 import { scrapeClip } from "../medal/clip.js";
 import { clipPageUrl } from "../medal/clip-url.js";
 import { probeSize } from "../cdn/size.js";
-import { isAllowedVideoUrl } from "../cdn/client.js";
+import { isUsableVideoUrl } from "../../shared/medal-links.js";
 import { clipIdFrom, clipKey, profileNameFrom } from "../../shared/medal-links.js";
 import { linkIsChasable } from "../../shared/link-retry.js";
 
@@ -108,12 +108,12 @@ export function createAddJobPhases({ job, mayWrite, insertCards, flushClipBuffer
   /** Asks the CDN for one clip's size and stores the answer. */
   /** @param {SizeTarget} target */
   async function probeOne(target) {
-    const answer = target.url && isAllowedVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : 0;
+    const answer = target.url && isUsableVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : null;
     if (!mayWrite(job)) return;
 
     const settled = answer !== null;
     const update = { link: target.link, size: settled ? answer : 0, probed: settled };
-    queueStore.stampSizes([update]);
+    queueStore.stampSizes([update], target.source ?? null);
     if (!job.discard) pushEvent(job, update);
   }
 

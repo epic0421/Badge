@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { isUsableVideoUrl, clipPageUrl } from "../../src/medal/clip-url.js";
 import { scrapeClip } from "../../src/medal/clip.js";
 import { clearUrlCache } from "../../src/medal/url-cache.js";
+import { DisallowedMedalRedirectError } from "../../src/medal/outbound.js";
 
 test("isUsableVideoUrl accepts a real clip file on the CDN", () => {
   assert.equal(isUsableVideoUrl("https://cdn.medal.tv/mediac/1bbbbbbbbbbbbb.mp4?auth=x"), true);
@@ -49,6 +50,23 @@ test("a clip page that answers with a bad status releases its socket instead of 
     assert.equal(cancelled, 1, "the refused response's body must be cancelled exactly once");
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test("a clip page off-host redirect is refused without another request", async () => {
+  clearUrlCache();
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response(null, { status: 302, headers: { location: "https://evil.example/file.mp4" } });
+  };
+  try {
+    await assert.rejects(() => clipPageUrl("off-host-redirect"), DisallowedMedalRedirectError);
+    assert.deepEqual(asked, ["https://medal.tv/clips/off-host-redirect"]);
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
   }
 });
 
@@ -213,6 +231,7 @@ test("a late successful shared lookup is not cached after the last caller cancel
       return {
         ok: true,
         status: 200,
+        headers: new Headers(),
         text: async () => {
           markBodyRead();
           return html(firstUrl);

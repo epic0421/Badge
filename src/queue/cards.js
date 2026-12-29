@@ -1,5 +1,7 @@
 // @ts-check
 
+import { isUsableVideoUrl } from "../../shared/medal-links.js";
+
 export const MAX_TITLE_CHARS = 500;
 export const MAX_URL_CHARS = 2_000;
 export const MAX_DATE_CHARS = 64;
@@ -54,7 +56,8 @@ export function sanitizeCard(raw) {
   if (!raw || typeof raw !== "object") return null;
   const card = /** @type {Record<string, any>} */ (raw);
   const link = text(card.link, MAX_URL_CHARS);
-  const url = text(card.url, MAX_URL_CHARS);
+  const rawUrl = text(card.url, MAX_URL_CHARS);
+  const url = isUsableVideoUrl(rawUrl) ? rawUrl : "";
   if (!link && !url) return null;
 
   const date =

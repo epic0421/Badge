@@ -1250,6 +1250,34 @@ test("an old clip-page refusal cannot mark a freshly requeued card", async () =>
   }
 });
 
+test("an old size probe cannot mark a freshly requeued card", async () => {
+  reset();
+  const oldUrl = videoUrl("abc");
+  const newUrl = videoUrl("new");
+  queueStore.addClips([{ link: link("abc"), url: oldUrl }]);
+  const medal = fakeMedal({
+    size: (id) => (id === "new" ? 456 : 123),
+    sizeDelay: (id) => (id === "abc" ? 100 : 0),
+  });
+  try {
+    const { job } = startAddJob([], { sweep: true });
+    await waitFor(() => medal.asked.cdn.length === 1, "the old size probe to start");
+
+    queueStore.removeClips([link("abc")], []);
+    queueStore.addClips([{ link: link("abc"), url: newUrl }]);
+    const joined = startAddJob([link("abc")]);
+    assert.equal(joined.ok, true, "the fresh card gets its own probe");
+    await settle(job);
+
+    const fresh = queueStore.get()[0];
+    assert.equal(fresh.url, newUrl);
+    assert.equal(fresh.size, 456, "the late old answer must not overwrite the new card");
+    assert.equal(fresh.probed, true);
+  } finally {
+    medal.restore();
+  }
+});
+
 test("cancelling a job aborts the clip-page lookups it had already paid for", async () => {
   // A cancelled job has to let go, not merely stop starting new work. Before the signal reached
   // `clipPageUrl`, a throttled Medal (429 + `retry-after`) kept a cancelled job — and the shutdown

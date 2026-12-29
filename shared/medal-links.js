@@ -192,3 +192,28 @@ export function isMedalFetchUrl(raw) {
 export function isStandInUrl(url) {
   return typeof url === "string" && url.includes("privacy-protected");
 }
+
+/**
+ * Whether a URL is a real, directly downloadable Medal video file.
+ *
+ * This is deliberately stricter than the CDN socket allow-list: stand-in and share-render URLs
+ * are on the right host but are not the clip the user asked to save.
+ *
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
+export function isUsableVideoUrl(raw) {
+  if (typeof raw !== "string") return false;
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      url.port === "" &&
+      url.hostname === MEDAL_CDN_HOST &&
+      !isStandInUrl(raw) &&
+      !url.href.includes("content-social")
+    );
+  } catch {
+    return false;
+  }
+}

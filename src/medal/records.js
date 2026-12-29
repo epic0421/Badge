@@ -1,6 +1,6 @@
 // @ts-check
 
-import { isStandInUrl } from "../../shared/medal-links.js";
+import { isUsableVideoUrl } from "../../shared/medal-links.js";
 
 /**
  * Convert a Medal date to ISO, or return an empty string for an invalid value.
@@ -36,7 +36,7 @@ export const MAX_PARALLEL_URL_LOOKUPS = 12;
  * @returns {boolean}
  */
 function isDisguised(item) {
-  return item.requireLogin === true || isStandInUrl(item.contentUrl);
+  return item.requireLogin === true || !isUsableVideoUrl(item.contentUrl);
 }
 
 /**

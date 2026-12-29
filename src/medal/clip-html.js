@@ -1,6 +1,6 @@
 // @ts-check
 
-import { isCdnUrl, isMedalFetchUrl } from "../../shared/medal-links.js";
+import { isCdnUrl, isMedalFetchUrl, isUsableVideoUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
 import { USER_AGENT } from "../config.js";
 
@@ -60,7 +60,7 @@ export function fromJsonLd(html) {
     title: video.name && video.name !== "Medal" ? video.name : "Unknown",
     game: keywords.split(",")[0].trim() || "Unknown",
     date: video.uploadDate || "",
-    url: typeof contentUrl === "string" ? contentUrl : "",
+    url: isUsableVideoUrl(contentUrl) ? contentUrl : "",
     thumbnail: (typeof thumbnail === "string" ? thumbnail : thumbnail?.url) || "",
   };
 }

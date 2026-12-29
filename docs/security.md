@@ -6,9 +6,11 @@ proxy.
 
 ## Outbound requests
 
-The server fetches only from `medal.tv` and `cdn.medal.tv`, using HTTPS on the default port. Redirects
-are followed manually and every hop is checked; an off-host redirect is refused. Video bytes are
-accepted only from the CDN allow-list. This prevents the app from becoming a general-purpose proxy.
+The server fetches only from `medal.tv` and `cdn.medal.tv`, using HTTPS on the default port. Medal
+page/API redirects and CDN redirects are followed manually and every hop is checked; an off-host
+redirect is refused. Video bytes are accepted only from the CDN allow-list, and stored video URLs must
+be usable CDN files rather than stand-ins or share renders. This prevents the app from becoming a
+general-purpose proxy.
 
 ## Static files
 

@@ -276,6 +276,22 @@ test("a link without a clip id is refused before a batch starts", async () => {
   }
 });
 
+test("an off-host link with a Medal clip id is refused before a batch starts", async () => {
+  cleanup();
+  clip({ id: "same-id" });
+  const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
+  try {
+    const { statusCode, text } = await callDownload(["https://evil.example/clips/same-id"]);
+    assert.equal(statusCode, 400);
+    assert.match(text, /isn't a Medal clip link/);
+    assert.equal(cdn.asked.length, 0, "an invalid batch must not start fetching");
+    assert.equal(queueStore.get().length, 1, "the invalid request leaves the queue alone");
+  } finally {
+    cdn.restore();
+    cleanup();
+  }
+});
+
 test("duplicate clip keys are refused instead of producing unrecorded duplicate saves", async () => {
   cleanup();
   const link = clip({ title: "duplicate" });

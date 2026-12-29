@@ -418,6 +418,42 @@ test("a big clip whose pieces go wrong is still saved by one plain request", asy
   }
 });
 
+test("a plain fallback with a different size after a valid probe is rejected", async () => {
+  const probed = 9 << 20;
+  const fallback = probed + 1;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    const range = options?.headers?.range;
+    if (!range) {
+      return new Response(new Uint8Array(fallback), {
+        status: 200,
+        headers: { "content-length": String(fallback) },
+      });
+    }
+    if (range === "bytes=0-0") {
+      return new Response(new Uint8Array(1), {
+        status: 206,
+        headers: { "content-range": `bytes 0-0/${probed}` },
+      });
+    }
+    const [, start, end] = /bytes=(\d+)-(\d+)/.exec(range).map(Number);
+    return new Response(new Uint8Array(end - start + 1), {
+      status: 206,
+      headers: { "content-range": `bytes ${start + 1}-${end + 1}/${probed}` },
+    });
+  };
+  const { dir, filePath } = tmpFile();
+  try {
+    await assert.rejects(
+      () => writeClipToDisk(URL, null, new AbortController().signal, filePath),
+      /CDN sent .* of .* bytes for this clip/,
+    );
+  } finally {
+    globalThis.fetch = original;
+    cleanup(dir);
+  }
+});
+
 test("the partial file from a failed ranged attempt is never left as the saved clip", async () => {
   const real = 9 << 20;
   // The first piece lands, the second comes back as a whole-file 200: the CDN has stopped honouring

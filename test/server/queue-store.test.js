@@ -224,8 +224,8 @@ test("a reorder leaves the done list alone", () => {
 test("what the queue still owes splits into the clips owed a link and the ones owed a size", () => {
   const store = createQueueStore();
   store.addClips([
-    card("https://medal.tv/clips/sized", { url: "https://cdn/x.mp4" }),
-    card("https://medal.tv/clips/unmeasured", { url: "https://cdn/y.mp4" }),
+    card("https://medal.tv/clips/sized", { url: "https://cdn.medal.tv/x.mp4" }),
+    card("https://medal.tv/clips/unmeasured", { url: "https://cdn.medal.tv/y.mp4" }),
     card("https://medal.tv/clips/disguised", { url: "" }),
   ]);
   // One of them is already settled, so it isn't owed anything.
@@ -239,7 +239,7 @@ test("what the queue still owes splits into the clips owed a link and the ones o
 
 test("a nonzero size is final even when the probed flag is false", () => {
   const store = createQueueStore();
-  store.addClips([card("https://medal.tv/clips/sized", { url: "https://cdn/x.mp4", size: 100, probed: false })]);
+  store.addClips([card("https://medal.tv/clips/sized", { url: "https://cdn.medal.tv/x.mp4", size: 100, probed: false })]);
 
   assert.deepEqual(store.sizeTargets(), [], "a known size must not be probed again");
   assert.deepEqual(store.outstandingTargets().sizes, [], "the sweep must agree with the stored finality rule");
@@ -247,7 +247,7 @@ test("a nonzero size is final even when the probed flag is false", () => {
 
 test("outstandingTargets ignores the done list, because a saved clip's size and url are final", () => {
   const store = createQueueStore();
-  store.addClips([card("https://medal.tv/clips/a", { url: "https://cdn/a.mp4" })]);
+  store.addClips([card("https://medal.tv/clips/a", { url: "https://cdn.medal.tv/a.mp4" })]);
   store.markSaved("https://medal.tv/clips/a", "a.mp4", "2026-01-01T00:00:00.000Z");
   // The saved row still has no size, but re-probing it would be paying a CDN round trip for a number
   // the done list is already showing.

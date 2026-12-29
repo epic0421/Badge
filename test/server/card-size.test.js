@@ -77,6 +77,17 @@ test("a date longer than a date is dropped rather than stored", () => {
   assert.ok(Buffer.byteLength(JSON.stringify(bloated)) < MAX_CARD_BYTES);
 });
 
+test("an unsuitable video url is cleared instead of stored as usable", () => {
+  const offHost = sanitizeCard({ link: "https://medal.tv/clips/abc", url: "https://evil.example/a.mp4" });
+  assert.equal(offHost.url, "");
+
+  const standIn = sanitizeCard({
+    link: "https://medal.tv/clips/abc",
+    url: "https://cdn.medal.tv/assets/video/privacy-protected-guest-1080p.mp4",
+  });
+  assert.equal(standIn.url, "");
+});
+
 test("a normal date still round-trips", () => {
   assert.equal(sanitizeCard({ link: "https://medal.tv/c/1", date: "2024-05-01T14:05:33.000Z" }).date, "2024-05-01T14:05:33.000Z");
   assert.equal(sanitizeCard({ link: "https://medal.tv/c/1", date: 1_714_572_333 }).date, 1_714_572_333);

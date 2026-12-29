@@ -6,9 +6,10 @@ import { USER_AGENT, DEBUG_DIR } from "../config.js";
 import { extractClip, describePage } from "./clip-html.js";
 import { isoDate } from "./records.js";
 import { realVideoUrl } from "./clip-url.js";
-import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl } from "../../shared/medal-links.js";
+import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl, isUsableVideoUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
 import { createLogger } from "../log.js";
+import { fetchMedal } from "./outbound.js";
 
 const log = createLogger("medal");
 
@@ -17,7 +18,7 @@ const NOT_FOUND = { username: "", title: "", game: "", date: "", url: "", thumbn
 const REQUEST_TIMEOUT_MS = 15_000;
 
 const fetchPage = (/** @type {string} */ url, /** @type {AbortSignal | undefined} */ signal) =>
-  fetch(url, {
+  fetchMedal(url, {
     headers: { "user-agent": USER_AGENT },
     signal: signal
       ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
@@ -50,7 +51,7 @@ async function fromApi(clipId, signal) {
   if (!data?.contentUrl) return null;
 
   const url = isStandInUrl(data.contentUrl) ? await realVideoUrl(clipId, { signal }) : data.contentUrl;
-  if (!url) return null;
+  if (!isUsableVideoUrl(url)) return null;
 
   return {
     username: data.poster?.displayName || "Unknown",

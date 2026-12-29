@@ -37,6 +37,7 @@ async function resolveUserId(name, { signal } = {}) {
   const response = await fetchWithRetry(`https://medal.tv/u/${encodeURIComponent(name)}`, {
     headers: { "user-agent": USER_AGENT },
     redirect: "follow",
+    medalOnly: true,
     retryStatuses: PAGE_RETRY_STATUSES,
     retryDelays: PAGE_RETRY_DELAYS_MS,
     honorRetryAfter: true,

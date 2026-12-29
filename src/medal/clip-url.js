@@ -1,30 +1,17 @@
 // @ts-check
 
 import { USER_AGENT } from "../config.js";
-import { isAllowedVideoUrl } from "../cdn/client.js";
 import { fromJsonLd } from "./clip-html.js";
-import { isStandInUrl } from "../../shared/medal-links.js";
+import { isUsableVideoUrl } from "../../shared/medal-links.js";
 import { API, fetchWithRetry, apiHeaders } from "./guest-session.js";
 import { cachedVideoUrl, rememberVideoUrl, resolveVideoUrlOnce } from "./url-cache.js";
 import { drainBody } from "../utils/response.js";
 
-/** Medal's share render of a clip: a re-encode, not the file the clip plays from. */
-const SHARE_RENDER = "content-social";
+export { isUsableVideoUrl };
 
 const PAGE_RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 const PAGE_RETRY_DELAYS_MS = [1000, 3000, 8000, 12000];
 const PAGE_MAX_RETRY_WAIT_MS = 15_000;
-
-/**
- * A url worth handing to the downloader: on the CDN the fetcher accepts, and neither Medal's
- * stand-in nor its share render. This is the only gate a `location` header passes on its way to
- * being downloaded, so it's what stops a redirect from making the server an open proxy.
- */
-/** @param {string} url */
-export function isUsableVideoUrl(url) {
-  if (!isAllowedVideoUrl(url) || isStandInUrl(url)) return false;
-  return !url.includes(SHARE_RENDER);
-}
 
 /** The redirect's target if it's a real clip file, else "". */
 /** @param {string} clipId @param {{ signal?: AbortSignal }} [options] */
@@ -33,6 +20,7 @@ async function fromRedirect(clipId, { signal } = {}) {
     const response = await fetchWithRetry(`${API}/content/${encodeURIComponent(clipId)}/socialVideoUrl`, {
       headers: apiHeaders(),
       redirect: "manual",
+      medalOnly: true,
       signal,
     });
     const url = response.headers.get("location") ?? "";
@@ -60,6 +48,7 @@ async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
     const response = await fetchWithRetry(`https://medal.tv/clips/${encodeURIComponent(clipId)}`, {
       headers: { "user-agent": USER_AGENT },
       redirect: "follow",
+      medalOnly: true,
       retryStatuses: PAGE_RETRY_STATUSES,
       retryDelays: PAGE_RETRY_DELAYS_MS,
       honorRetryAfter: true,
