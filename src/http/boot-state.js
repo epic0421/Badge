@@ -6,6 +6,7 @@ import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { parseFilter } from "../../shared/filter.js";
+import { buildAddProgress } from "../../shared/add-progress.js";
 import { allClipsHaveUrls, visibleClips } from "../../shared/queue-state.js";
 import { PAGE_SIZE } from "../../shared/pagination.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
@@ -56,7 +57,7 @@ function escapeHtml(value) {
  * @param {Date} [now]
  * @param {import("../../shared/view-state.js").QueueView} [view]
  */
-export function bootState(now = new Date(), view = { page: 0, stateFilter: "all", filter: "" }) {
+export function bootState(now = new Date(), view = { page: 0, stateFilter: "all", filter: "", donePage: 0 }) {
   const cards = queueStore.get();
   const done = queueStore.getDone();
   const addJob = runningAddJob();
@@ -66,7 +67,8 @@ export function bootState(now = new Date(), view = { page: 0, stateFilter: "all"
   const visible = visibleClips(bootCards, parseFilter(view.filter), view.stateFilter, activeTasks);
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const page = Math.min(Math.max(view.page, 0), pageCount - 1);
-  const pageCards = visible.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const donePageCount = Math.max(1, Math.ceil(done.length / PAGE_SIZE));
+  const donePage = Math.min(Math.max(view.donePage ?? 0, 0), donePageCount - 1);
   const addPhase = phaseOfOrNull(addJob);
   const jobProgress = saveJob
     ? saveProgress(saveJob)
@@ -91,12 +93,12 @@ export function bootState(now = new Date(), view = { page: 0, stateFilter: "all"
     queueTotal: bootCards.length,
     queueVisible: visible.length > 0,
     filtered: bootCards.length > 0 && visible.length === 0,
-    view: { page, stateFilter: view.stateFilter, filter: view.filter },
-    queueRows: renderBootRows(pageCards, "queue", activeTasks),
+    view: { page, stateFilter: view.stateFilter, filter: view.filter, donePage },
+    queueRows: renderBootRows(visible, "queue", activeTasks, page),
     stateFilters: renderBootStateFilters(bootCards, activeTasks, view.stateFilter),
-    doneRows: renderBootRows(done, "done"),
+    doneRows: renderBootRows(done, "done", new Map(), donePage),
     queuePager: renderBootPager(visible.length, page),
-    donePager: renderBootPager(done.length),
+    donePager: renderBootPager(done.length, donePage),
     doneCount,
     finished: finished
       ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
@@ -122,31 +124,15 @@ function phaseOfOrNull(job) {
  */
 function addProgress(job) {
   if (!job) return null;
-  const phase = phaseOf(job);
-  if (phase === "resolving" || phase === "sizing") {
-    const label = phase === "resolving" ? "Looking up clip links" : "Checking file sizes";
-    const total = phase === "resolving" ? job.urls.length : job.sizes.length;
-    const pending = phase === "resolving"
-      ? Math.max(0, job.urls.length - job.urlCursor)
-      : Math.max(0, job.sizes.length - job.sizeCursor);
-    const done = Math.max(0, total - pending);
-    const fraction = total ? done / total : 0;
-    return {
-      status: `${label}…`,
-      progress: {
-        caption: `${label} ${done} of ${total} · running on the server, safe to close this tab`,
-        fraction: fraction === 0 ? "indeterminate" : fraction,
-      },
-    };
-  }
-  const added = job.discard ? 0 : job.added;
-  return {
-    status: `Reading Medal links… ${added} clip${added === 1 ? "" : "s"} so far`,
-    progress: {
-      caption: "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet",
-      fraction: "indeterminate",
-    },
-  };
+  const progress = buildAddProgress({
+    phase: phaseOf(job),
+    urlsTotal: job.urls.length,
+    urlsPending: Math.max(0, job.urls.length - job.urlCursor),
+    sizesTotal: job.sizes.length,
+    sizesPending: Math.max(0, job.sizes.length - job.sizeCursor),
+    added: job.discard ? 0 : job.added,
+  });
+  return { status: progress.status, progress: { caption: progress.caption, fraction: progress.fraction } };
 }
 
 /**
@@ -220,7 +206,7 @@ export function applyBootState(html, state = bootState(), nonce = "") {
   let out = html;
   const addPhase = state.addPhase === "done" ? null : state.addPhase;
   const label = state.saveRunning ? "Cancel download" : state.label;
-  const view = state.view ?? { page: 0, stateFilter: "all", filter: "" };
+  const view = state.view ?? { page: 0, stateFilter: "all", filter: "", donePage: 0 };
   const hasQueue = state.hasQueue ?? Boolean(state.queueRows);
   const queueVisible = state.queueVisible ?? Boolean(state.queueRows);
   const filtered = state.filtered ?? false;

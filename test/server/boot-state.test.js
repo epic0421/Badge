@@ -543,6 +543,27 @@ test("the initial HTML uses the requested page and waiting view", () => {
   }
 });
 
+test("the initial HTML uses the requested done page", () => {
+  queueStore.reset();
+  const cards = Array.from({ length: 13 }, (_, index) => ({
+    link: `https://medal.tv/clips/${index}/clip`,
+    url: `https://cdn.medal.tv/${index}.mp4`,
+    title: `Clip ${index}`,
+    size: 16,
+    probed: true,
+  }));
+  queueStore.addClips(cards);
+  for (const card of cards) queueStore.markSaved(card.link, `saved-${card.title}.mp4`, "t");
+  try {
+    const state = bootState(new Date(), { page: 0, stateFilter: "all", filter: "", donePage: 1 });
+    assert.match(state.donePager.info, /Page 2 of 2 · showing 13–13 of 13/);
+    assert.match(state.doneRows, /Clip 0/);
+    assert.doesNotMatch(state.doneRows, /Clip 12/);
+  } finally {
+    queueStore.reset();
+  }
+});
+
 test("a store that throws costs the boot state, not the page", async () => {
   // static.js wraps the call for exactly this: an unreadable store degrades to the old behaviour —
   // the shipped markup, which the renderer corrects a moment later — rather than failing the request.

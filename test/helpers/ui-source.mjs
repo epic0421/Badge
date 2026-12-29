@@ -5,6 +5,7 @@ import { PUBLIC_DIR } from "../../src/config.js";
 
 const UI_MODULES = [
   "render.js",
+  "state-filters.js",
   "dom.js",
   "status-indicators.js",
   "row-rendering.js",

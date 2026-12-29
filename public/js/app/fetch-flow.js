@@ -7,15 +7,12 @@ import { insertAt, reorderSlots } from "../../../shared/grid-insert.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
 import { MAX_CARDS } from "../../../shared/queue-limit.js";
 import { isWritingPhase } from "../../../shared/boot-state.js";
+import { buildAddProgress } from "../../../shared/add-progress.js";
 import { allClipsHaveUrls } from "../../../shared/queue-state.js";
 import { clipFromCard } from "./download.js";
 import { requestJson } from "../lib/http.js";
 import { startAdd, watchRunningAdd } from "./add.js";
 
-
-const READING = "Reading Medal links";
-const RESOLVING = "Looking up clip links";
-const SIZING = "Checking file sizes";
 
 /**
  * The fetch side of the page: what "Fetch clips" starts, and what has to stop when the page goes away or
@@ -258,8 +255,6 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
    * "gone", so the sliding style stays until the first answer actually lands.
    */
   /** @param {number} fraction @param {string} [text] */
-  const linkProgress = (fraction, text) => setProgress(fraction === 0 ? "indeterminate" : fraction, text);
-
   /**
    * Writes one of this flow's live progress lines, remembering it so `withdrawLiveLine` can take it
    * back once the job is over.
@@ -302,19 +297,16 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
       return;
     }
 
-    if (phase === "resolving" || phase === "sizing") {
-      const label = phase === "resolving" ? RESOLVING : SIZING;
-      const total = Number(phase === "resolving" ? snapshot.urlsTotal : snapshot.sizesTotal) || 0;
-      const left = Number(phase === "resolving" ? snapshot.urlsPending : snapshot.sizesPending) || 0;
-      const done = Math.max(0, total - left);
-      paintLine(`${label}…`);
-      linkProgress(total ? done / total : 0, `${label} ${done} of ${total} · running on the server, safe to close this tab`);
-      return;
-    }
-
-    const added = Number(snapshot.added) || 0;
-    paintLine(`${READING}… ${added} clip${added === 1 ? "" : "s"} so far`);
-    linkProgress(0, "Medal's pages are still arriving — a profile's feed has no length, so there's no total to fill against yet");
+    const progress = buildAddProgress({
+      phase,
+      urlsTotal: Number(snapshot.urlsTotal) || 0,
+      urlsPending: Number(snapshot.urlsPending) || 0,
+      sizesTotal: Number(snapshot.sizesTotal) || 0,
+      sizesPending: Number(snapshot.sizesPending) || 0,
+      added: Number(snapshot.added) || 0,
+    });
+    paintLine(progress.status);
+    setProgress(progress.fraction, progress.caption);
   }
 
   /** Takes the bar down, unless a save owns it — a save's bar is not this flow's to clear. */

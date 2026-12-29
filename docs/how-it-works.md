@@ -69,9 +69,9 @@ running. An add job can briefly overlap its replacement while the older job wind
 `done` phase is treated as idle during boot, closed jobs that are winding down are excluded from the
 no-id lookup, and a pure sweep does not restart the latest explicitly cancelled fetch.
 
-The queue and done list are memory-only and disappear on restart. The queue view (page, state filter, and
-title filter) is carried in the URL. The initial HTML includes that page of stored queue rows and the first
-page of done rows, and the browser then adopts the live state. URL fields follow the server across card
+The queue and done list are memory-only and disappear on restart. The queue view (queue page, done page,
+state filter, and title filter) is carried in the URL. The initial HTML includes the requested pages of
+stored queue and done rows, and the browser then adopts the live state. URL fields follow the server across card
 generations rather than preserving stale local signed URLs. Done-list rendering
 tracks the state array as well as its length, and a saved-card read requested during another read
 schedules a follow-up, so same-size replacements and overlapping counts cannot leave stale rows.

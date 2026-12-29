@@ -257,6 +257,76 @@ test("refresh keeps the selected page and waiting state filter in the first pain
   }
 });
 
+test("refresh keeps the selected done page in the first paint", { skip: NO_BROWSER }, async () => {
+  const cards = Array.from({ length: 13 }, (_, index) => ({
+    ...card,
+    link: `https://medal.tv/clips/${index}/clip`,
+    url: `https://cdn.medal.tv/${index}.mp4`,
+    title: `Clip ${index}`,
+  }));
+  const server = await startServer({ clips: 1 });
+  const browser = await openBrowser();
+  const page = browser.page;
+  try {
+    const queued = await fetch(`${server.origin}/queue`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "add", clips: cards }),
+    });
+    assert.equal(queued.status, 200);
+    const started = await fetch(`${server.origin}/download`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(cards.map((clip) => clip.link)),
+    });
+    assert.equal(started.status, 202);
+    const { job } = await started.json();
+    for (let i = 0; i < 300; i += 1) {
+      const status = await (await fetch(`${server.origin}/download?job=${job}`)).json();
+      if (!status.running) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await page.goto(server.origin);
+    await page.waitForSelector("html:not(.booting)");
+    await page.click("#done-toggle");
+    await page.waitForVisible("#done-list .row");
+    await page.click("#done-pager-next");
+    assert.match(await page.evaluate("return document.getElementById('done-pager-info').textContent"), /Page 2 of 2/);
+
+    await page.addInitScript(`
+      window.__donePageFrames = [];
+      let previous = "";
+      const sample = () => {
+        const key = JSON.stringify({
+          pager: document.getElementById("done-pager-info")?.textContent,
+          titles: [...document.querySelectorAll("#done-list .row-title")].map((el) => el.textContent)
+        });
+        if (key !== previous) {
+          previous = key;
+          window.__donePageFrames.push(key);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    `);
+    await page.reload();
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForVisible("#done-list .row");
+    const frames = await page.evaluate("return window.__donePageFrames");
+    assert.ok(frames.length > 0, "the done-page recorder saw a frame");
+    assert.deepEqual(frames.slice(1), [], "the selected done page does not pop in after the first paint");
+    const restored = await page.evaluate(`return {
+      pager: document.getElementById('done-pager-info').textContent,
+      titles: [...document.querySelectorAll('#done-list .row-title')].map((el) => el.textContent)
+    }`);
+    assert.match(restored.pager, /Page 2 of 2/);
+    assert.deepEqual(restored.titles, ["Clip 0"]);
+  } finally {
+    await browser.close();
+    server.stop();
+  }
+});
+
 test("an open done fold restores its clear button before the first paint", { skip: NO_BROWSER }, async () => {
   const server = await startServer({ clips: 1 });
   const browser = await openBrowser();

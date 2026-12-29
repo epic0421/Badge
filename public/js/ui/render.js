@@ -3,15 +3,15 @@
 import { parseFilter } from "../lib/filter.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
 import { downloadLabel, summaryLine } from "@shared/boot-state.js";
-import { STATE_FILTERS } from "@shared/queue-state.js";
 import { formatBytes } from "../lib/format.js";
-import { makeElement } from "./dom.js";
 import { createStatusIndicators, failureSentence } from "./status-indicators.js";
 import { createPagination, PAGE_SIZE } from "./pagination.js";
 import { createRowRenderer } from "./row-rendering.js";
 import { visibleClips as visibleClipsForState, stateCounts as stateCountsForState, failedClips as failedClipsForState } from "./queue-rendering.js";
 import { createCompletedRenderer } from "./completed-downloads.js";
-import { parseQueueView, queueViewSearch } from "@shared/view-state.js";
+import { parseQueueView } from "@shared/view-state.js";
+import { updateViewUrl } from "./view-url.js";
+import { createStateFilterRenderer } from "./state-filters.js";
 
 export { failureSentence };
 
@@ -290,12 +290,19 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   elements.filterClear.hidden = savedView.filter === "";
 
   function persistView() {
-    const url = new URL(globalThis.location.href);
-    for (const key of ["page", "state", "filter"]) url.searchParams.delete(key);
-    const params = new URLSearchParams(queueViewSearch({ page, stateFilter, filter: elements.filterInput.value }));
-    for (const [key, value] of params) url.searchParams.set(key, value);
-    globalThis.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    updateViewUrl({ page, stateFilter, filter: elements.filterInput.value });
   }
+
+  const renderStateFilters = createStateFilterRenderer({
+    container: elements.stateFilters,
+    getStateFilter: () => stateFilter,
+    onChange: (key) => {
+      stateFilter = key;
+      page = 0;
+      render();
+      persistView();
+    },
+  });
 
   let gridRefreshQueued = false;
   function queueGridRefresh() {
@@ -331,34 +338,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.summaryText.textContent = summaryLine(state.clips, state.done.length);
 
     renderStateFilters(counts);
-  }
-
-  /** @param {Record<ClipState | "all", number>} counts */
-  function renderStateFilters(counts) {
-    if (elements.stateFilters.childElementCount !== STATE_FILTERS.length) {
-      elements.stateFilters.replaceChildren(
-        ...STATE_FILTERS.map(({ key, label }) => {
-          const button = makeElement("button", `btn-plain state-filter state-filter-${key}`, label);
-          button.type = "button";
-          button.dataset.stateFilter = key;
-          const count = makeElement("span", "state-filter-count");
-          button.append(count);
-          return button;
-        }),
-      );
-    }
-    for (const element of elements.stateFilters.children) {
-      const button = /** @type {HTMLButtonElement} */ (element);
-      const key = /** @type {ClipState | "all"} */ (button.dataset.stateFilter);
-      button.onclick = () => {
-        stateFilter = key;
-        page = 0;
-        render();
-        persistView();
-      };
-      button.setAttribute("aria-pressed", String(stateFilter === key));
-      /** @type {HTMLSpanElement} */ (button.querySelector(".state-filter-count")).textContent = String(counts[key] ?? 0);
-    }
   }
 
   /**

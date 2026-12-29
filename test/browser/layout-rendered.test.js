@@ -76,7 +76,7 @@ async function queue(clips = [card(0), card(1)]) {
   // the rows this case is about to measure.
   await page.evaluate(`{
     const url = new URL(location.href);
-    for (const key of ["page", "state", "filter"]) url.searchParams.delete(key);
+    for (const key of ["page", "state", "donePage", "filter"]) url.searchParams.delete(key);
     history.replaceState(null, "", url.pathname + url.search + url.hash);
   }`);
   await page.reload();

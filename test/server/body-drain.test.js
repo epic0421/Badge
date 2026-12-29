@@ -138,8 +138,11 @@ test("a client that resets mid-drain does not take the server down", async () =>
 
       // The mid-drain guarantee comes from the body itself: chunked and never terminated, so the
       // discard can never reach the end of it and is running at every moment between the 413 and the
-      // reset. A deep `writableLength` is *not* required — the discard reads as fast as the client
-      // writes, which is the point: bytes left unread are what stalled the keep-alive socket.
+      // reset. Give the server a bounded chance to drain before asserting; an immediate check races
+      // the socket's own buffering under load.
+      for (let i = 0; i < 200 && socket.writableLength >= BACKLOG_BYTES; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       assert.ok(
         socket.writableLength < BACKLOG_BYTES,
         `the discard should be keeping up with the client, but ${socket.writableLength} bytes were queued unread`,

@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
+import { buildAddProgress } from "../../shared/add-progress.js";
 import { badgeText, STATE_FILTERS, stateCounts, visibleClips } from "../../shared/queue-state.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
@@ -110,11 +111,14 @@ test("the progress bar says what it's measuring", () => {
   assert.match(hide, /elements\.progressBar\.hidden = true;\s*elements\.progressCaption\.textContent = "";/);
   // The link phases are the ones that need it most: they can't use the status line, because a fetch
   // running behind them is already reporting its own count there.
-  assert.match(FETCH_FLOW, /linkProgress\(total \? done \/ total : 0, `\$\{label\} \$\{done\} of \$\{total\} · running on the server, safe to close this tab`\)/);
+  const resolving = buildAddProgress({ phase: "resolving", urlsTotal: 10, urlsPending: 4, sizesTotal: 0, sizesPending: 0, added: 6 });
+  assert.equal(resolving.caption, "Looking up clip links 6 of 10 · running on the server, safe to close this tab");
+  assert.equal(resolving.fraction, 0.6);
   // The reading phase's caption doesn't restate the count on the line above it — it explains why a
   // sliding bar over a visibly filling queue isn't a stall.
-  assert.match(FETCH_FLOW, /linkProgress\(0, "Medal's pages are still arriving[^"]*"\)/);
-  assert.doesNotMatch(FETCH_FLOW, /linkProgress\(0\);|setProgress\("indeterminate"\);/, "…so the bar is never left with a bare sliding track");
+  const reading = buildAddProgress({ phase: "reading", urlsTotal: 0, urlsPending: 0, sizesTotal: 0, sizesPending: 0, added: 1 });
+  assert.equal(reading.fraction, "indeterminate");
+  assert.match(reading.caption, /Medal's pages are still arriving/);
 });
 
 test("the bar's buttons are the actions for the state the page is in", () => {
@@ -141,7 +145,7 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   // "Cancel download" back to a Download label over a batch that was still running.
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
   assert.match(sync, /if \(saveMode === "cancel"\) return;[\s\S]*elements\.downloadLabel\.textContent =/);
-  assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderStateFilters(")), /downloadLabel/);
+  assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function explainBarLocks()")), /downloadLabel/);
   // A fetch gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
   assert.match(RENDER, /function setFetchButtonMode\(mode\) \{[\s\S]*fetchActive = mode === "cancel";/);
@@ -293,14 +297,14 @@ test("both lists page by twelve, each with its own counter", () => {
   assert.equal(PAGE_SIZE, 12);
   // Two counters, because turning a page in the record must not move the queue the user is working on.
   assert.match(RENDER, /let page = savedView\.page;/);
-  assert.match(RENDER, /let donePage = 0;/);
+  assert.match(RENDER, /let donePage = parseQueueView\(globalThis\.location\?\.search \?\? ""\)\.donePage;/);
   assert.match(RENDER, /elements\.donePagerPrev\.onclick = \(\) => applyDonePage\(donePage - 1\);/);
   assert.match(RENDER, /elements\.donePagerNext\.onclick = \(\) => applyDonePage\(donePage \+ 1\);/);
   // renderDone() bails out when the rows already match state.done, so moving the page has to mark them
   // stale itself. Without that, Prev and Next moved a counter nothing read and the rows sat still.
   assert.match(
     RENDER,
-    /function applyDonePage\(n\) \{[\s\S]*?\n\s*doneDirty = true;\n\s*renderDone\(\);\n\s*\}/,
+    /function applyDonePage\(n\) \{[\s\S]*?\n\s*doneDirty = true;\n\s*renderDone\(\);\n\s*updateViewUrl\(\{ donePage \}\);\n\s*\}/,
     "applyDonePage must set doneDirty before repainting, or the done pager's buttons do nothing",
   );
   // The queue's pager never touches the done list's page, or vice versa.
@@ -343,14 +347,14 @@ test("the page numbers fold, and never fold the front of the run", () => {
 test("a narrower view resets to the first page", () => {
   // The page you were on may not exist any more once the list has shrunk.
   assert.match(RENDER, /function onFilterChanged\(\) \{[\s\S]*page = 0;/);
-  assert.match(RENDER, /button\.onclick = \(\) => \{\n\s*stateFilter = key;\n\s*page = 0;/);
+  assert.match(RENDER, /onChange: \(key\) => \{\n\s*stateFilter = key;\n\s*page = 0;\n\s*render\(\);\n\s*persistView\(\);/);
 });
 
 // ---- the state filters, the bulk bar and the finished card ----
 
 test("the state filters carry counts and are buttons with aria-pressed", () => {
   assert.deepEqual(STATE_FILTERS.map(({ key }) => key), ["all", "queued", "downloading", "failed", "waiting"]);
-  assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(stateFilter === key\)\);/);
+  assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(getStateFilter\(\) === key\)\);/);
   // The counts come from the same pass that draws the badges, so a state filter can't disagree with a row —
   // and no new request is involved.
   assert.equal(stateCounts([{ url: "https://cdn.medal.tv/a.mp4" }]).queued, 1);

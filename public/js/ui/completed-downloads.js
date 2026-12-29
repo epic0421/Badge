@@ -4,6 +4,8 @@ import { formatBytes } from "../lib/format.js";
 import { FINISHED_DIRECTORY_MESSAGE, finishedSummary } from "../../../shared/boot-state.js";
 import { failedClips } from "./queue-rendering.js";
 import { PAGE_SIZE } from "./pagination.js";
+import { parseQueueView } from "@shared/view-state.js";
+import { updateViewUrl } from "./view-url.js";
 
 /** The `sessionStorage` keys holding the session's fold and finished-card preferences. */
 const DONE_OPEN_KEY = "medal.doneOpen";
@@ -157,7 +159,7 @@ export function createCompletedRenderer({
    */
   let doneDrawn = -1;
   let doneSource = state.done;
-  let donePage = 0;
+  let donePage = parseQueueView(globalThis.location?.search ?? "").donePage;
 
   function renderDone() {
     const total = state.done.length;
@@ -265,6 +267,7 @@ export function createCompletedRenderer({
     donePage = Math.min(Math.max(n, 0), pageCount - 1);
     doneDirty = true;
     renderDone();
+    updateViewUrl({ donePage });
   }
 
   elements.donePagerPrev.onclick = () => applyDonePage(donePage - 1);

@@ -103,14 +103,16 @@ function bootRow(card, mode, activeTasks) {
  * @param {Record<string, any>[] | null | undefined} cards
  * @param {"queue" | "done"} mode
  * @param {Map<number, unknown>} [activeTasks]
+ * @param {number} [page]
  * @returns {string}
  */
-export function renderBootRows(cards, mode, activeTasks = new Map()) {
+export function renderBootRows(cards, mode, activeTasks = new Map(), page = 0) {
   const list = Array.isArray(cards) ? cards : [];
   const ordered = mode === "done" ? [...list].reverse() : list;
   const fetching = mode === "queue" ? ordered.filter((card) => clipState(card, activeTasks) === "downloading") : [];
   const rest = mode === "queue" ? ordered.filter((card) => clipState(card, activeTasks) !== "downloading") : ordered;
-  return fetching.concat(rest).slice(0, PAGE_SIZE).map((card) => bootRow(card, mode, activeTasks)).join("");
+  const start = page * PAGE_SIZE;
+  return fetching.concat(rest).slice(start, start + PAGE_SIZE).map((card) => bootRow(card, mode, activeTasks)).join("");
 }
 
 /**

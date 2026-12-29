@@ -15,10 +15,19 @@ test("shutdown stops accepting new connections while jobs unwind", async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     server.stop();
-    await assert.rejects(
-      () => fetch(`${server.origin}/queue`),
-      "a new connection must be refused while the running job unwinds",
-    );
+    // The signal handler closes the listener asynchronously. Poll for the refusal instead of
+    // assuming the first request after `stop()` must already lose the connection race.
+    let refused = false;
+    for (let i = 0; i < 100; i += 1) {
+      try {
+        await fetch(`${server.origin}/queue`);
+      } catch {
+        refused = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(refused, "a new connection must be refused while the running job unwinds");
   } finally {
     server.stop();
     await new Promise((resolve) => setTimeout(resolve, 3500));

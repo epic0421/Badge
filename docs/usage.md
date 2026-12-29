@@ -29,9 +29,9 @@ does not restart an explicitly cancelled fetch, and a later automatic sweep will
 
 ## Queue and selection
 
-Tick clips to choose a download, or use **Select all**. The queue's title filter, state filter, and page
-are kept in the URL and restored when you refresh. They only change what is visible; they do not
-change the selection. Both lists have independent pagination.
+Tick clips to choose a download, or use **Select all**. The queue and done-list pages, the queue's
+title filter, and its state filter are kept in the URL and restored when you refresh. They only change
+what is visible; they do not change the selection. Both lists have independent pagination.
 
 **Download** saves the selected clips. If a pending queue write cannot be saved, Download stops and
 asks you to retry rather than starting over a stale queue. Failed clips remain in the queue and can be
