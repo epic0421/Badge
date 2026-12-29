@@ -7,6 +7,7 @@ import { isDiskFailure, writeClipToDisk } from "../cdn/stream.js";
 import { realVideoUrl, isUsableVideoUrl } from "../medal/clip-url.js";
 import { clean } from "../../shared/filename.js";
 import { MAX_NAME_BYTES, MAX_STEM_BYTES, MAX_FOLDER_SUFFIX_BYTES, truncateToBytes } from "../../shared/filename-limit.js";
+import { isValidSize } from "../../shared/queue-limit.js";
 import { clipIdFrom } from "../../shared/medal-links.js";
 import { zonedParts, resolveTimeZone } from "../../shared/timezone.js";
 
@@ -189,13 +190,14 @@ export function profileDirs(clips) {
  *   onProgress?: (bytes: number, total: number | null) => void,
  *   log?: { info: (message: string, fields?: Record<string, unknown>) => void },
  *   context?: Record<string, unknown>,
+ *   discard?: boolean,
  * }} options
  * @returns {Promise<number>}
  */
-export async function saveClip(clip, { fileName, dir, index, signal, onProgress, log, context = {} }) {
+export async function saveClip(clip, { fileName, dir, index, signal, onProgress, log, context = {}, discard = false }) {
   const finalPath = path.join(dir, fileName);
   const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
-  const claimedSize = Number.isFinite(clip.size) && clip.size > 0 ? clip.size : null;
+  const claimedSize = isValidSize(clip.size) && clip.size > 0 ? clip.size : null;
 
   try {
     const target = isUsableVideoUrl(clip.url) ? clip.url : await recoverUrl(clip, clip.url, signal);
@@ -211,7 +213,7 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
       if (!freshUrl) throw error;
       bytes = await writeClipToDisk(freshUrl, claimedSize, signal, tmpPath, onProgress);
     }
-    await finishFile(tmpPath, finalPath, clip.date, signal);
+    await finishFile(tmpPath, finalPath, clip.date, signal, discard);
     return bytes;
   } catch (error) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
@@ -228,12 +230,17 @@ export async function saveClip(clip, { fileName, dir, index, signal, onProgress,
  * @param {string} finalPath
  * @param {unknown} dateValue
  * @param {AbortSignal | undefined} [signal]
+ * @param {boolean} [discard]
  */
-async function finishFile(tmpPath, finalPath, dateValue, signal) {
-  // A cancel before the rename must not leave an in-flight temporary file behind. Once the rename
-  // has completed, the file is complete and is allowed to survive with its success bookkeeping.
+async function finishFile(tmpPath, finalPath, dateValue, signal, discard = false) {
+  // A cancel before the rename must not leave an in-flight temporary file behind. If a queue clear
+  // wins during or just after the rename, remove the new file rather than leaving it unrecorded.
   if (signal?.aborted) throw new Error("aborted");
   await fs.promises.rename(tmpPath, finalPath);
+  if (signal?.aborted && discard) {
+    await fs.promises.rm(finalPath, { force: true }).catch(() => {});
+    throw new Error("aborted");
+  }
   const date = toValidDate(dateValue);
   if (date) await fs.promises.utimes(finalPath, date, date).catch(() => {});
 }

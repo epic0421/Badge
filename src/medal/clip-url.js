@@ -24,8 +24,9 @@ async function fromRedirect(clipId, { signal } = {}) {
       signal,
     });
     const url = response.headers.get("location") ?? "";
-    await drainBody(response);
-    return isUsableVideoUrl(url) ? url : "";
+    const isRedirect = response.status >= 300 && response.status < 400 && url;
+    await drainBody(response, { signal });
+    return isRedirect && isUsableVideoUrl(url) ? url : "";
   } catch {
     return "";
   }
@@ -143,10 +144,10 @@ export async function realVideoUrl(clipId, { preferRedirect = true, useCache = t
  */
 /**
  * @param {string} clipId
- * @param {{ signal?: AbortSignal }} [options]
+ * @param {{ signal?: AbortSignal, source?: import("../queue/cards.js").Card | null }} [options]
  * @returns {Promise<string>}
  */
-export async function clipPageUrl(clipId, { signal } = {}) {
+export async function clipPageUrl(clipId, { signal, source = null } = {}) {
   if (!clipId) return "";
   signal?.throwIfAborted();
 
@@ -158,7 +159,7 @@ export async function clipPageUrl(clipId, { signal } = {}) {
     if (sharedSignal.aborted) return "";
     rememberVideoUrl(clipId, fresh);
     return fresh;
-  }, { signal });
+  }, { signal, key: source ?? clipId });
   signal?.throwIfAborted();
 
   if ("error" in result) throw result.error;

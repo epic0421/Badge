@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { isUsableVideoUrl, clipPageUrl } from "../../src/medal/clip-url.js";
+import { isUsableVideoUrl, clipPageUrl, realVideoUrl } from "../../src/medal/clip-url.js";
 import { scrapeClip } from "../../src/medal/clip.js";
 import { clearUrlCache } from "../../src/medal/url-cache.js";
 import { DisallowedMedalRedirectError } from "../../src/medal/outbound.js";
@@ -64,6 +64,33 @@ test("a clip page off-host redirect is refused without another request", async (
   try {
     await assert.rejects(() => clipPageUrl("off-host-redirect"), DisallowedMedalRedirectError);
     assert.deepEqual(asked, ["https://medal.tv/clips/off-host-redirect"]);
+  } finally {
+    globalThis.fetch = original;
+    clearUrlCache();
+  }
+});
+
+test("a non-OK clip page is not parsed as clip metadata", async () => {
+  const original = globalThis.fetch;
+  const real = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/api/content/")) return new Response("{}", { status: 404 });
+    return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: real })}</script>`, { status: 404 });
+  };
+  try {
+    assert.equal((await scrapeClip("https://medal.tv/clips/abc")).url, "");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a non-OK redirect response cannot supply a fresh URL", async () => {
+  clearUrlCache();
+  const original = globalThis.fetch;
+  const real = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
+  globalThis.fetch = async () => new Response(null, { status: 404, headers: { location: real } });
+  try {
+    assert.equal(await realVideoUrl("status-check"), "");
   } finally {
     globalThis.fetch = original;
     clearUrlCache();

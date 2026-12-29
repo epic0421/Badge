@@ -1278,6 +1278,52 @@ test("an old size probe cannot mark a freshly requeued card", async () => {
   }
 });
 
+test("a fresh requeued card gets its own URL lookup", async () => {
+  reset();
+  const clipLink = link("abc");
+  const real = videoUrl("abc");
+  queueStore.addClips([{ link: clipLink, url: "" }]);
+  const original = globalThis.fetch;
+  let requests = 0;
+  let releaseOld;
+  const oldGate = new Promise((resolve) => { releaseOld = resolve; });
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.includes("/clips/abc")) {
+      requests += 1;
+      if (requests === 1) {
+        await oldGate;
+        return new Response("not found", { status: 404 });
+      }
+      return new Response(`<script type="application/ld+json">${JSON.stringify({ contentUrl: real })}</script>`, { status: 200 });
+    }
+    if (options?.headers?.range) {
+      return new Response(new Uint8Array([1]), { status: 206, headers: { "content-range": "bytes 0-0/1" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const first = startAddJob([], { sweep: true });
+    assert.equal(first.ok, true);
+    await waitFor(() => requests === 1, "the old URL lookup to start");
+    queueStore.removeClips([clipLink], []);
+    queueStore.addClips([{ link: clipLink, url: "" }]);
+    const joined = startAddJob([clipLink]);
+    assert.equal(joined.ok, true);
+    assert.equal(joined.added, 1, "the fresh generation gets its own lookup");
+    await waitFor(() => requests === 2, "the fresh URL lookup to start");
+    releaseOld();
+    await settle(first.job);
+    const fresh = queueStore.get()[0];
+    assert.equal(fresh.url, real);
+    assert.equal(fresh.linkFailed, false, "the old refusal must not mark the fresh card");
+    assert.equal(requests, 2);
+  } finally {
+    releaseOld();
+    globalThis.fetch = original;
+  }
+});
+
 test("cancelling a job aborts the clip-page lookups it had already paid for", async () => {
   // A cancelled job has to let go, not merely stop starting new work. Before the signal reached
   // `clipPageUrl`, a throttled Medal (429 + `retry-after`) kept a cancelled job — and the shutdown

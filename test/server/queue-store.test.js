@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { MAX_CARDS, createQueueStore } from "../../src/queue/store.js";
+import { MAX_CARD_BYTES } from "../../src/queue/cards.js";
 
 // The queue changes by *operations*, and this file is where that's pinned. Each one touches only the
 // fields it's named for, which is what makes a write from a stale tab safe: a page that has never
@@ -70,17 +71,16 @@ test("a card that isn't clip-shaped is dropped rather than stored", () => {
     {}, // no link and no url: a tile that does nothing when clicked
     { title: "no way to open it" },
     card("https://medal.tv/c/ok"),
-    { url: "https://cdn.medal.tv/mediac/x.mp4" }, // a cdn url alone is still openable
+    { url: "https://cdn.medal.tv/mediac/x.mp4" }, // URL-only cards are rejected: downloads need a Medal link
   ]);
-  assert.deepEqual(cards.map((c) => c.link || c.url), ["https://medal.tv/c/ok", "https://cdn.medal.tv/mediac/x.mp4"]);
+  assert.deepEqual(cards.map((c) => c.link), ["https://medal.tv/c/ok"]);
 });
 
-test("a card with no link can't be matched, so it can only ever be new", () => {
-  // Nothing to dedupe against. It's stored, because a cdn-url-only clip is still a clip the user asked
-  // for — but it's the one case the key can't help with, so it's worth knowing about.
+test("a card with no link is rejected", () => {
   const store = createQueueStore();
-  store.addClips([{ url: "https://cdn.medal.tv/a.mp4" }]);
-  assert.equal(store.get().length, 1);
+  const { added } = store.addClips([{ url: "https://cdn.medal.tv/a.mp4" }]);
+  assert.equal(added, 0);
+  assert.equal(store.get().length, 0);
 });
 
 test("adding past the card cap keeps what fits and reports the rest", () => {
@@ -1106,4 +1106,39 @@ test("what a batch is handed is a copy, not the card itself", () => {
   const { cards } = store.downloadCards(["https://medal.tv/clips/abc"]);
   cards[0].url = "https://cdn.medal.tv/injected.mp4";
   assert.equal(store.get()[0].url, "", "the grid never saw the write");
+});
+
+test("an invalid size answer is not settled", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  assert.equal(store.stampSizes([{ link, size: Infinity, probed: true }]).stamped, 0);
+  assert.equal(store.get()[0].probed, false);
+});
+
+test("server stamps enforce field and serialized limits", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  assert.equal(store.stampUrl(link, `https://cdn.medal.tv/${"a".repeat(3000)}`), 0);
+  store.markFailed(link, "x".repeat(10_000), "t");
+  const stored = store.get()[0];
+  assert.equal(stored.url, "");
+  assert.equal(stored.failedMessage.length, 200);
+  assert.ok(Buffer.byteLength(JSON.stringify(stored)) <= MAX_CARD_BYTES);
+});
+
+test("a done-list-only save cannot exceed the combined cap", () => {
+  const store = createQueueStore();
+  for (let i = 0; i < MAX_CARDS; i += 1) {
+    const link = `https://medal.tv/clips/${i}`;
+    store.addClips([card(link, { url: `https://cdn.medal.tv/${i}.mp4` })]);
+    store.markSaved(link, `${i}.mp4`, "t");
+  }
+  const [copy] = store.downloadCards(["https://medal.tv/clips/0"]).cards;
+  assert.throws(
+    () => store.markSaved("https://medal.tv/clips/0", "new.mp4", "t", copy),
+    (error) => error.code === "QUEUE_FULL",
+  );
+  assert.equal(store.getDone().length, MAX_CARDS);
 });

@@ -1,5 +1,6 @@
 // @ts-check
 import { buildFilename } from "./filename.js";
+import { isValidSize } from "./queue-limit.js";
 
 /** @typedef {import("./filename.js").FilenameSettings} FilenameSettings */
 
@@ -71,15 +72,25 @@ export function templateExample(settings, timeZone, date) {
 }
 
 /**
- * Return a card's final size, or 0 while unknown.
+ * Return a card's validated byte count, or 0 for an invalid value.
  *
  * @param {BootCard | null | undefined} clip
  * @returns {number}
  */
-function finalSize(clip) {
+function sizeOf(clip) {
   const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
-  const settled = clip?.sizeProbed === true || clip?.probed === true || bytes > 0;
-  return settled ? bytes : 0;
+  return isValidSize(bytes) ? bytes : 0;
+}
+
+/** Sum sizes without allowing precision loss or Infinity to become a misleading total. */
+/** @param {BootCard[]} clips @returns {number | null} */
+function sumSizes(clips) {
+  let total = 0;
+  for (const clip of clips) {
+    total += sizeOf(clip);
+    if (!Number.isSafeInteger(total)) return null;
+  }
+  return total;
 }
 
 /**
@@ -89,7 +100,7 @@ function finalSize(clip) {
  * @returns {boolean}
  */
 function stillCounting(clip) {
-  const bytes = clip?.sizeBytes ?? clip?.size ?? 0;
+  const bytes = sizeOf(clip);
   return !(clip?.sizeProbed === true || clip?.probed === true || bytes > 0);
 }
 
@@ -107,8 +118,8 @@ export function summaryLine(cards, doneCount = 0) {
   const parts = [`${queued.toLocaleString("en-US")} clip${queued === 1 ? "" : "s"}`];
 
   const counting = list.some(stillCounting);
-  const totalSize = list.reduce((sum, clip) => sum + finalSize(clip), 0);
-  if (!counting && totalSize > 0) parts.push(`about ${formatBytes(totalSize)}`);
+  const totalSize = sumSizes(list);
+  if (!counting && totalSize !== null && totalSize > 0) parts.push(`about ${formatBytes(totalSize)}`);
   if (failed > 0) parts.push(`${failed} failed`);
 
   return queued ? parts.join(" · ") : doneCount ? "Nothing queued" : "";
@@ -125,9 +136,9 @@ export function downloadLabel(cards) {
   const chosen = list.filter((clip) => clip?.selected !== false);
   if (chosen.length === 0) return "Download";
 
-  const chosenSize = chosen.reduce((sum, clip) => sum + finalSize(clip), 0);
+  const chosenSize = sumSizes(chosen);
   const chosenCounting = chosen.some(stillCounting);
-  const sizeClause = chosen.length && !chosenCounting && chosenSize ? ` · ${formatBytes(chosenSize)}` : "";
+  const sizeClause = chosen.length && !chosenCounting && chosenSize !== null && chosenSize > 0 ? ` · ${formatBytes(chosenSize)}` : "";
   return (chosen.length === 1 ? "Download 1 clip" : `Download ${chosen.length} clips`) + sizeClause;
 }
 
@@ -157,10 +168,10 @@ export const FINISHED_DIRECTORY_MESSAGE = "They're in this server's downloads fo
 export function finishedSummary(done, failed = 0) {
   const list = Array.isArray(done) ? done : [];
   const saved = list.length;
-  const size = list.reduce((sum, clip) => sum + (clip?.sizeBytes ?? clip?.size ?? 0), 0);
+  const size = sumSizes(list);
   const parts = [`${saved.toLocaleString("en-US")} clip${saved === 1 ? "" : "s"} saved`];
   if (failed > 0) parts.push(`${failed} failed`);
-  if (size) parts.push(`${formatBytes(size)} in total`);
+  if (size !== null && size > 0) parts.push(`${formatBytes(size)} in total`);
   return parts.join(" · ");
 }
 

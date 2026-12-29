@@ -35,8 +35,9 @@ explicitly empty is a startup error.
   `SAVE_CONCURRENCY` must be integers from 1 through 64; `BUFFER_BYTES` must be an integer from 1 MiB
   through `Number.MAX_SAFE_INTEGER`. Invalid values for these settings are startup errors, not
   silently clamped.
-- `FETCH_TIMEOUT_MS` and `RATE_LIMIT_BURST` fall back to their defaults when unset, blank,
-  nonnumeric, or nonpositive. `RATE_LIMIT_BURST` must also be a whole number of at least one;
+- `FETCH_TIMEOUT_MS` must be a whole number from 1 through 4,294,967,295 ms. `FETCH_TIMEOUT_MS` and
+  `RATE_LIMIT_BURST` fall back to their defaults when unset, blank, nonnumeric, or nonpositive;
+  `RATE_LIMIT_BURST` must be a whole number of at least one;
   `RATE_LIMIT_PER_SECOND` accepts `0`, `off`, or `disabled` to disable limiting; other invalid values
   also fall back to the default.
 - A nonempty `TZ` is checked with `Intl`. An unrecognized name logs a warning and falls back to the

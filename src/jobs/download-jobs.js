@@ -6,6 +6,7 @@ import path from "node:path";
 import { SAVE_CONCURRENCY_CLIPS, TIMEZONE } from "../config.js";
 import { runPool } from "../utils/concurrency.js";
 import { buildFilename } from "../../shared/filename.js";
+import { isValidSize } from "../../shared/queue-limit.js";
 import { resolveTimeZone } from "../../shared/timezone.js";
 import { queueStore } from "../queue/store.js";
 import { filenameSettings } from "../settings/filename-settings.js";
@@ -51,6 +52,7 @@ const MAX_ACTIVE_JOBS = 1;
  *   controller: AbortController,
  *   startedAt?: number,
  *   error?: string,
+ *   discard?: boolean,
  * }} SaveJob
  */
 
@@ -176,10 +178,11 @@ export function snapshotPayload(job, seen = 0) {
 }
 
 /** Asks a running job to stop. Clips already on disk stay; the ones mid-write are discarded. */
-/** @param {SaveJob} job */
-export function cancelJob(job) {
+/** @param {SaveJob} job @param {{ discard?: boolean }} [options] */
+export function cancelJob(job, { discard = false } = {}) {
   if (job.status !== "running") return false;
-  log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total });
+  if (discard) job.discard = true;
+  log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total, discard });
   job.controller.abort();
   return true;
 }
@@ -296,7 +299,11 @@ async function runTask(job, task, dir) {
   const startedAt = Date.now();
   try {
     if (task.subDir) await fs.promises.mkdir(clipDir, { recursive: true });
-    const bytes = await saveClip(clip, { fileName, dir: clipDir, index, signal, onProgress: progress, log, context: { job: job.id } });
+    const bytes = await saveClip(clip, { fileName, dir: clipDir, index, signal, onProgress: progress, log, context: { job: job.id }, discard: job.discard });
+    if (signal.aborted && job.discard) {
+      await fs.promises.rm(path.join(clipDir, fileName), { force: true }).catch(() => {});
+      return;
+    }
 
     job.done += 1;
     task.savedAs = fileName;
@@ -305,6 +312,9 @@ async function runTask(job, task, dir) {
     log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
   } catch (/** @type {any} */ error) {
+    if (error?.code === "QUEUE_FULL") {
+      await fs.promises.rm(path.join(clipDir, fileName), { force: true }).catch(() => {});
+    }
     if (!signal.aborted) {
       job.failed += 1;
       task.failedAt = new Date().toISOString();
@@ -349,7 +359,7 @@ function cardFor(task) {
     link: text(clip.link, MAX_URL_CHARS),
     url: text(clip.url, MAX_URL_CHARS),
     date: typeof clip.date === "string" || typeof clip.date === "number" ? clip.date : null,
-    size: Number.isFinite(clip.size) && clip.size > 0 ? clip.size : 0,
+    size: isValidSize(clip.size) && clip.size > 0 ? clip.size : 0,
     ...(task.savedAs ? { savedAs: text(task.savedAs, MAX_FILENAME_CHARS), savedAt: task.savedAt } : {}),
     ...(task.failedAt
       ? { failed: true, failedAt: task.failedAt, failedMessage: text(task.failedMessage, MAX_FAILURE_CHARS) }

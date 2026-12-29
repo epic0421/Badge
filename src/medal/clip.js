@@ -108,6 +108,11 @@ export async function scrapeClip(link, { signal } = {}) {
     if (viaApi?.url) return { ...viaApi, link: pageUrl };
 
     const response = await fetchPage(pageUrl, signal);
+    if (!response.ok) {
+      await drainBody(response, { signal });
+      log.error("clip page returned HTTP", { link, status: response.status });
+      return NOT_FOUND;
+    }
     const html = await response.text();
 
     const clip = await extractClip(html, { signal });

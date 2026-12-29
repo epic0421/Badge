@@ -131,9 +131,9 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   // ...and the size beside it is the size of those same clips, held back until every one of them has
   // been counted, so the button never promises a total that's about to grow. Both rules live in
   // shared/boot-state.js, which is also what the server runs to write the label into the first paint.
-  assert.match(SHARED, /const chosenSize = chosen\.reduce\(\(sum, clip\) => sum \+ finalSize\(clip\), 0\);/);
+  assert.match(SHARED, /const chosenSize = sumSizes\(chosen\);/);
   assert.match(SHARED, /const chosenCounting = chosen\.some\(stillCounting\);/);
-  assert.match(SHARED, /const sizeClause = chosen\.length && !chosenCounting && chosenSize \? ` · \$\{formatBytes\(chosenSize\)\}` : "";/);
+  assert.match(SHARED, /const sizeClause = chosen\.length && !chosenCounting && chosenSize !== null && chosenSize > 0 \? ` · \$\{formatBytes\(chosenSize\)\}` : "";/);
   // ...and it's written *below* the "a batch is running" return, not in `updateSummary` where it used
   // to sit. A batch calls `updateSummary` through the size probes landing under it, and that rewrote
   // "Cancel download" back to a Download label over a batch that was still running.

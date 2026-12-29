@@ -2,10 +2,10 @@
 
 import { randomUUID } from "node:crypto";
 
-import { clipIdFrom, clipKey } from "../../shared/medal-links.js";
+import { clipIdFrom, clipKey, isUsableVideoUrl } from "../../shared/medal-links.js";
 import { insertAt, reorderSlots as reorderIn } from "../../shared/grid-insert.js";
-import { MAX_CARDS } from "../../shared/queue-limit.js";
-import { sanitizeCard } from "./cards.js";
+import { MAX_CARDS, isValidSize } from "../../shared/queue-limit.js";
+import { fitCard, sanitizeCard, text, MAX_DATE_CHARS, MAX_FAILURE_CHARS, MAX_URL_CHARS } from "./cards.js";
 
 /** @typedef {import("./cards.js").Card} Card */
 
@@ -41,6 +41,21 @@ export function createQueueStore() {
   /** The clips saved this session, oldest first. */
   function getDone() {
     return done;
+  }
+
+  /** Whether this exact card object is still in either list. */
+  /** @param {Card | null | undefined} card */
+  function hasCard(card) {
+    return Boolean(card && (queue.includes(card) || done.includes(card)));
+  }
+
+  /** Apply a sanitized update without replacing the card object. */
+  /** @param {Card} card @param {Record<string, any>} updates */
+  function updateCard(card, updates) {
+    const candidate = { ...card, ...updates };
+    if (!fitCard(candidate)) return false;
+    Object.assign(card, candidate);
+    return true;
   }
 
   /**
@@ -294,9 +309,10 @@ export function createQueueStore() {
           ? byKey.get(clipKey(update.link))
           : null;
       if (!cards) continue;
-      const claimed = Number(update.size);
-      const size = Number.isFinite(claimed) && claimed > 0 ? Math.floor(claimed) : 0;
-      const probed = update.probed === true;
+      const claimed = update.size;
+      const valid = isValidSize(claimed);
+      const size = valid && claimed > 0 ? claimed : 0;
+      const probed = update.probed === true && valid;
       if (!probed && !size) continue;
       for (const card of cards) {
         if (card.size === size && card.probed === probed) continue;
@@ -349,6 +365,9 @@ export function createQueueStore() {
     // A done-list-only download is a new save too. Add a row for that file, but only from the
     // exact source card: a removed/replaced generation must not be resurrected by an old batch.
     if (source && original && done.includes(original)) {
+      if (queue.length + done.length >= MAX_CARDS) {
+        throw Object.assign(new Error("The queue and done list are full; clear some rows before downloading again."), { code: "QUEUE_FULL" });
+      }
       const card = { ...original, savedAs, savedAt, doneId: randomUUID() };
       clearFailure(card);
       done.push(card);
@@ -382,9 +401,11 @@ export function createQueueStore() {
     let marked = 0;
     for (const card of queue) {
       if (clipIdFrom(card.link) !== id || (source && card !== original)) continue;
-      card.failed = true;
-      card.failedAt = when;
-      card.failedMessage = message;
+      if (!updateCard(card, {
+        failed: true,
+        failedAt: text(when, MAX_DATE_CHARS),
+        failedMessage: text(message, MAX_FAILURE_CHARS),
+      })) continue;
       marked++;
     }
     return marked;
@@ -422,15 +443,13 @@ export function createQueueStore() {
    */
   function stampUrl(link, url, source) {
     const id = clipIdFrom(link);
-    if (!id || !url) return 0;
+    if (!id || typeof url !== "string" || url.length > MAX_URL_CHARS || !isUsableVideoUrl(url)) return 0;
 
     let stamped = 0;
     for (const card of [...queue, ...done]) {
       if (clipIdFrom(card.link) !== id || (source && card !== source)) continue;
       if (card.url) continue;
-      card.url = url;
-      card.linkFailed = false;
-      card.linkFailedAt = "";
+      if (!updateCard(card, { url, linkFailed: false, linkFailedAt: "" })) continue;
       stamped++;
     }
     return stamped;
@@ -457,8 +476,7 @@ export function createQueueStore() {
     for (const card of [...queue, ...done]) {
       if (clipIdFrom(card.link) !== id || (source && card !== source)) continue;
       if (card.url) continue;
-      card.linkFailed = true;
-      card.linkFailedAt = when;
+      if (!updateCard(card, { linkFailed: true, linkFailedAt: text(when, MAX_DATE_CHARS) })) continue;
       stamped++;
     }
     return stamped;
@@ -680,6 +698,7 @@ export function createQueueStore() {
   return {
     get,
     getDone,
+    hasCard,
     addClips,
     reorderSlots,
     removeClips,

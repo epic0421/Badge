@@ -1,6 +1,6 @@
 // @ts-check
 
-import { isUsableVideoUrl } from "../../shared/medal-links.js";
+import { clipIdFrom, isUsableVideoUrl, medalPageUrl } from "../../shared/medal-links.js";
 
 /**
  * Convert a Medal date to ISO, or return an empty string for an invalid value.
@@ -47,6 +47,9 @@ function isDisguised(item) {
  */
 export function toClip(item) {
   const disguised = isDisguised(item);
+  const share = medalPageUrl(item.contentShareUrl) && clipIdFrom(item.contentShareUrl) ? item.contentShareUrl : "";
+  const id = typeof item.contentId === "string" && item.contentId ? item.contentId : "";
+  const link = share || (id ? `https://medal.tv/clips/${encodeURIComponent(id)}` : "");
   return {
     username: item.poster?.displayName || "Unknown",
     title: item.contentTitle || "Unknown",
@@ -54,7 +57,7 @@ export function toClip(item) {
     date: isoDate(item.created),
     url: disguised ? "" : item.contentUrl || "",
     thumbnail: item.thumbnailUrl || "",
-    link: item.contentShareUrl || `https://medal.tv/clips/${encodeURIComponent(item.contentId ?? "")}`,
+    link,
     ...(disguised ? { needsUrl: true } : {}),
   };
 }

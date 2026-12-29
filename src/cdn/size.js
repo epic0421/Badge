@@ -1,6 +1,8 @@
 // @ts-check
 
 import { fetchVideo, withCdnSlot, checkContentRange, RangeMismatchError } from "./client.js";
+import { drainBody } from "../utils/response.js";
+import { isValidSize } from "../../shared/queue-limit.js";
 
 const PROBE_ATTEMPTS = 3;
 
@@ -48,7 +50,8 @@ export async function probeSize(videoUrl, signal) {
  */
 function byteCount(header) {
   if (header === null || !/^\d+$/.test(header.trim())) return null;
-  return Number(header);
+  const value = Number(header);
+  return isValidSize(value) ? value : null;
 }
 
 /** @typedef {{ size: number, retryable?: undefined } | { size: null, retryable: boolean }} ProbeResult */
@@ -69,7 +72,7 @@ async function probeOnce(videoUrl, signal) {
   }
 
   try {
-    await upstream.body?.cancel();
+    await drainBody(upstream, { signal });
   } catch {
   }
 

@@ -176,7 +176,7 @@ test("the summary line counts the failed clips still in the queue", () => {
   // The size is left out while any clip is still being counted, because a total that's about to grow
   // is not a total.
   assert.match(SHARED, /const counting = list\.some\(stillCounting\);/);
-  assert.match(SHARED, /if \(!counting && totalSize > 0\) parts\.push\(`about \$\{formatBytes\(totalSize\)\}`\);/);
+  assert.match(SHARED, /if \(!counting && totalSize !== null && totalSize > 0\) parts\.push\(`about \$\{formatBytes\(totalSize\)\}`\);/);
   assert.match(SHARED, /if \(failed > 0\) parts\.push\(`\$\{failed\} failed`\);/);
 });
 

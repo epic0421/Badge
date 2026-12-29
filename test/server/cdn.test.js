@@ -174,6 +174,31 @@ test("a refused off-host hop releases its body before the error is thrown", asyn
   }
 });
 
+test("a pending redirect body cancel does not hold fetchVideo open after abort", async () => {
+  const original = globalThis.fetch;
+  const controller = new AbortController();
+  let cancelCalled = false;
+  globalThis.fetch = async () => new Response(
+    new ReadableStream({
+      cancel: () => {
+        cancelCalled = true;
+        return new Promise(() => {});
+      },
+    }),
+    { status: 302, headers: { location: "https://cdn.medal.tv/next.mp4" } },
+  );
+  try {
+    const pending = fetchVideo("https://cdn.medal.tv/a.mp4", undefined, controller.signal);
+    for (let i = 0; i < 100 && !cancelCalled; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(cancelCalled, true, "the redirect body cancellation should have started");
+    controller.abort();
+    await assert.rejects(pending, /aborted/);
+  } finally {
+    controller.abort();
+    globalThis.fetch = original;
+  }
+});
+
 test("fetchRange releases a refused range's body", async () => {
   const original = globalThis.fetch;
   let cancelled = false;

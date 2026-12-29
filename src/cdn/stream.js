@@ -8,6 +8,7 @@ import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchEr
 import { downloadMemory } from "./memory-budget.js";
 import { drainBody } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
+import { isValidSize } from "../../shared/queue-limit.js";
 
 const log = createLogger("cdn");
 
@@ -45,7 +46,7 @@ export async function probeTotal(target, signal) {
       if (error instanceof RangeMismatchError) return 0;
       throw error;
     } finally {
-      await drainBody(upstream);
+      await drainBody(upstream, { signal });
     }
   }, signal);
 }
@@ -327,7 +328,7 @@ async function discard(filePath) {
 /** True when the failure came from the disk rather than the network, so refetching won't help. */
 /** @param {{ code?: string }} error */
 export function isDiskFailure(error) {
-  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT"].includes(error?.code ?? "");
+  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT", "ENOTDIR"].includes(error?.code ?? "");
 }
 
 /**
@@ -353,7 +354,7 @@ export function isDiskFailure(error) {
  * @returns {Promise<number>}
  */
 export async function writeClipToDisk(target, claimedSize, signal, filePath, onProgress) {
-  const claimed = typeof claimedSize === "number" && Number.isFinite(claimedSize) && claimedSize > 0 ? claimedSize : null;
+  const claimed = isValidSize(claimedSize) && claimedSize > 0 ? claimedSize : null;
   const total = claimed ?? (await probeTotal(target, signal));
   // A positive probe result is authoritative for the fallback too. A queue claim is not: it may be
   // stale, and the plain response is allowed to correct it.
@@ -439,7 +440,7 @@ async function writeSingle(target, total, claimed, signal, filePath, onProgress)
             : upstream.status === 404
               ? "This clip is no longer on Medal's CDN"
               : "";
-        await drainBody(upstream);
+        await drainBody(upstream, { signal });
         throw new Error(why ? `${why} (CDN responded ${upstream.status}).` : `CDN responded ${upstream.status}.`);
       }
       const rawLength = upstream.headers.get("content-length");

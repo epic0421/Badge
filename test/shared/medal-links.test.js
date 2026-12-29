@@ -8,6 +8,7 @@ import {
   isMedalLink,
   isCdnUrl,
   isStandInUrl,
+  isUsableVideoUrl,
   looksLikeMedalLink,
   medalPageUrl,
   profileNameFrom,
@@ -137,6 +138,9 @@ test("isStandInUrl spots Medal's stand-in file and nothing else", () => {
   assert.equal(isStandInUrl(""), false);
   assert.equal(isStandInUrl(undefined), false);
   assert.equal(isStandInUrl(null), false);
+  assert.equal(isStandInUrl("https://cdn.medal.tv/assets/Privacy-Protected-guest.mp4"), true);
+  assert.equal(isStandInUrl("https://cdn.medal.tv/assets/privacy%2Dprotected-guest.mp4"), true);
+  assert.equal(isUsableVideoUrl("https://cdn.medal.tv/ugcc/CONTENT-SOCIAL/abc.mp4"), false);
 });
 
 test("separateMedalLinks splits links pasted with no separator between them", () => {

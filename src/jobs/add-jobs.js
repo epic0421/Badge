@@ -35,6 +35,9 @@ const MAX_PARALLEL_PROFILES = 1;
  * @typedef {import("../../shared/link-retry.js").LinkRetryClip & { size?: number, probed?: boolean, source?: import("../queue/cards.js").Card | null }} ClipMarks
  */
 
+/** One queued URL lookup, with the state and source captured when it was enqueued. */
+/** @typedef {{ link: string, state: ClipMarks }} UrlTarget */
+
 /** One queued size probe. The source identity prevents a late answer reaching a new card generation. */
 /** @typedef {{ link: string, url: string, source?: import("../queue/cards.js").Card | null }} SizeTarget */
 
@@ -64,7 +67,7 @@ const MAX_PARALLEL_PROFILES = 1;
  *   state: "running" | "finished" | "cancelled" | "failed",
  *   profiles: string[],
  *   clips: string[],
- *   urls: string[],
+ *   urls: UrlTarget[],
  *   sizes: SizeTarget[],
  *   profileCursor: number,
  *   clipCursor: number,
@@ -79,7 +82,7 @@ const MAX_PARALLEL_PROFILES = 1;
  *   error: string,
  *   keys: Set<string>,
  *   profileKeys: Set<string>,
- *   urlIds: Set<string>,
+ *   urlIds: Set<string | import("../queue/cards.js").Card>,
  *   sizeKeys: Set<string | import("../queue/cards.js").Card>,
  *   gridState: Map<string, ClipMarks>,
  *   clipBuffer: Map<number, ReadRecord>,
@@ -356,7 +359,7 @@ async function runAdd(job) {
     }),
     runPump(job, job.urls, "urlCursor", {
       limit: MAX_PARALLEL_URL_LOOKUPS,
-      worker: (_index, link) => phases.resolveUrl(link),
+      worker: (_index, target) => phases.resolveUrl(target),
       maxCount: MAX_LINKS_PER_JOB,
       phase: "resolving",
     }),
@@ -421,10 +424,11 @@ function flushClipBuffer(job, force) {
  * @param {string} link
  * @param {string | null} url
  * @param {boolean} [skipped]
+ * @param {import("../queue/cards.js").Card | null} [source]
  */
-function recordUrl(job, link, url, skipped = false) {
+function recordUrl(job, link, url, skipped = false, source = null) {
   if (!mayWrite(job)) return;
-  const source = job.gridState.get(clipIdFrom(link))?.source;
+  if (source && !queueStore.hasCard(source)) return;
   if (url) {
     pushEvent(job, { link, url });
     queueStore.stampUrl(link, url, source);
@@ -511,10 +515,12 @@ function enqueueWork(job, card) {
  */
 function enqueueUrl(job, link, state, source = state?.source ?? null) {
   const id = clipIdFrom(link);
-  if (!id || job.urlIds.has(id)) return false;
-  job.urlIds.add(id);
-  job.gridState.set(id, { url: state?.url || "", linkFailed: Boolean(state?.linkFailed), linkFailedAt: state?.linkFailedAt || "", source: source ?? null });
-  job.urls.push(link);
+  const key = source ?? id;
+  if (!id || job.urlIds.has(key)) return false;
+  job.urlIds.add(key);
+  const targetState = { url: state?.url || "", linkFailed: Boolean(state?.linkFailed), linkFailedAt: state?.linkFailedAt || "", source: source ?? null };
+  job.gridState.set(id, targetState);
+  job.urls.push({ link, state: targetState });
   wake(job);
   return true;
 }

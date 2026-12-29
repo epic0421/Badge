@@ -408,6 +408,28 @@ test("the served page carries the boot state, and an empty one doesn't", async (
   }
 });
 
+test("stored queue and done rows are present in the initial HTML", () => {
+  queueStore.reset();
+  try {
+    const queued = "https://medal.tv/clips/queued";
+    const saved = "https://medal.tv/clips/saved";
+    queueStore.addClips([
+      { link: queued, title: "A <queued>", url: "https://cdn.medal.tv/queued.mp4", size: 100, probed: true },
+      { link: saved, title: "Saved", url: "https://cdn.medal.tv/saved.mp4", size: 100, probed: true },
+    ]);
+    queueStore.markSaved(saved, "saved.mp4", "t");
+    const out = applyBootState(HTML, bootState());
+    assert.match(out, /<div id="clips" class="rows"><div class="row/);
+    assert.match(out, /A &lt;queued&gt;/);
+    assert.match(out, /<div id="done-list" class="rows"><div class="row/);
+    assert.match(out, /saved.mp4/);
+    assert.match(out, /<span id="done-count" class="done-count">\(1\)<\/span>/);
+    assert.match(out, /<div id="empty" class="empty" hidden>/);
+  } finally {
+    queueStore.reset();
+  }
+});
+
 test("a store that throws costs the boot state, not the page", async () => {
   // static.js wraps the call for exactly this: an unreadable store degrades to the old behaviour —
   // the shipped markup, which the renderer corrects a moment later — rather than failing the request.

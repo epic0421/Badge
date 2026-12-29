@@ -6,6 +6,7 @@ import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
 import { runningJob as runningSaveJob } from "../jobs/download-jobs.js";
+import { renderBootRows } from "./boot-rows.js";
 import {
   FINISHED_DIRECTORY_MESSAGE,
   MIN_LINK_ROWS,
@@ -63,6 +64,9 @@ export function bootState(now = new Date()) {
     summary: summaryLine(cards, done.length),
     label: downloadLabel(cards),
     hasDone: done.length > 0,
+    queueRows: renderBootRows(cards, "queue"),
+    doneRows: renderBootRows(done, "done"),
+    doneCount: done.length ? `(${done.length.toLocaleString("en-US")})` : "",
     finished: finished
       ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
       : null,
@@ -231,6 +235,20 @@ export function applyBootState(html, state = bootState()) {
         `<button id="finished-retry" class="btn ghost" type="button">Retry ${failed} failed</button>`,
       );
     }
+  }
+
+  if (state.queueRows) {
+    out = swap(out, '<div id="clips" class="rows" hidden></div>', `<div id="clips" class="rows">${state.queueRows}</div>`);
+    out = swap(out, '<div id="list-head" class="list-head" hidden>', '<div id="list-head" class="list-head">');
+    out = swap(out, '<div id="filters" class="filters" hidden>', '<div id="filters" class="filters">');
+    out = swap(out, '<div id="empty" class="empty">', '<div id="empty" class="empty" hidden>');
+  }
+  if (state.doneRows) {
+    out = swap(out, '<div id="done-list" class="rows" hidden></div>', `<div id="done-list" class="rows">${state.doneRows}</div>`);
+    out = swap(out, '<div id="done-head" class="list-head" hidden>', '<div id="done-head" class="list-head">');
+  }
+  if (state.doneCount) {
+    out = swap(out, '<span id="done-count" class="done-count"></span>', `<span id="done-count" class="done-count">${escapeHtml(state.doneCount)}</span>`);
   }
 
   if (state.hasDone) {

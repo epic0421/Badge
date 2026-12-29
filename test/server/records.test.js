@@ -36,6 +36,15 @@ test("an ordinary clip keeps its url and is not marked", () => {
   assert.equal(clip.needsUrl, undefined);
 });
 
+test("an off-host share url falls back to a canonical Medal clip link", () => {
+  const clip = toClip({
+    contentId: "abc",
+    contentShareUrl: "https://evil.example/clips/abc",
+    contentUrl: REAL,
+  });
+  assert.equal(clip.link, "https://medal.tv/clips/abc");
+});
+
 test("a disguised clip with no share url still gets a usable link", () => {
   // The share url is absent on exactly the clips we now keep, so without the fallback the
   // browser would have nothing to key dedup or its "open on Medal" link on.

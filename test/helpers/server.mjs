@@ -68,6 +68,10 @@ export async function startServer({ clips, pageDelayMs } = {}) {
     exited,
   ]);
 
+  const cleanup = () => {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.rmSync(outputDir, { recursive: true, force: true });
+  };
   return {
     origin,
     dataDir,
@@ -75,7 +79,14 @@ export async function startServer({ clips, pageDelayMs } = {}) {
       child.kill("SIGTERM");
       // The signal handler exits on its own; this only catches a server that ignored it.
       const timer = setTimeout(() => child.kill("SIGKILL"), 3000);
-      child.once("exit", () => clearTimeout(timer));
+      child.once("exit", () => {
+        clearTimeout(timer);
+        cleanup();
+      });
+      if (child.exitCode !== null || child.signalCode !== null) {
+        clearTimeout(timer);
+        cleanup();
+      }
     },
   };
 }

@@ -88,6 +88,14 @@ test("an unsuitable video url is cleared instead of stored as usable", () => {
   assert.equal(standIn.url, "");
 });
 
+test("an off-host page link is rejected", () => {
+  const card = sanitizeCard({
+    link: "https://evil.example/clips/abc",
+    url: "https://cdn.medal.tv/a.mp4",
+  });
+  assert.equal(card, null);
+});
+
 test("a normal date still round-trips", () => {
   assert.equal(sanitizeCard({ link: "https://medal.tv/c/1", date: "2024-05-01T14:05:33.000Z" }).date, "2024-05-01T14:05:33.000Z");
   assert.equal(sanitizeCard({ link: "https://medal.tv/c/1", date: 1_714_572_333 }).date, 1_714_572_333);

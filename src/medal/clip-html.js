@@ -144,7 +144,7 @@ async function resolveToCdn(url, { signal } = {}) {
     });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
-      await drainBody(response);
+      await drainBody(response, { signal });
       try {
         current = new URL(location, current).href;
       } catch {
@@ -152,7 +152,11 @@ async function resolveToCdn(url, { signal } = {}) {
       }
       continue;
     }
-    await drainBody(response);
+    if (!response.ok) {
+      await drainBody(response, { signal });
+      return null;
+    }
+    await drainBody(response, { signal });
     break;
   }
   return !signal?.aborted && isCdnUrl(current) && isMedalFetchUrl(current) ? current : null;

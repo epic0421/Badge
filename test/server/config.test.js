@@ -15,6 +15,7 @@ const ENV_NAMES = [
   "ALLOWED_HOSTS",
   "USER_AGENT",
   "TZ",
+  "FETCH_TIMEOUT_MS",
   // The validated counts. Listed so a case that sets one can't leak it into the next case, or into
   // the rest of the suite — a `CDN_CONNECTIONS=0` left in the environment would break cdn.test.js.
   "CDN_CONNECTIONS",
@@ -147,6 +148,17 @@ test("the pool sizes must be whole numbers too, and name themselves when they ar
   assert.equal(config.CDN_CONNECTIONS, 64);
   assert.equal(config.LOOKAHEAD_PARTS, 1);
   assert.equal(config.SAVE_CONCURRENCY_CLIPS, 64);
+});
+
+test("FETCH_TIMEOUT_MS falls back unless it is a usable AbortSignal timeout", async () => {
+  for (const value of ["0.5", "4294967296", "lots", "0", "-1"]) {
+    const { config, error } = await loadConfig({ FETCH_TIMEOUT_MS: value });
+    assert.equal(error, null);
+    assert.equal(config.FETCH_TIMEOUT_MS, 20_000, `${value} must use the default`);
+  }
+  const { config, error } = await loadConfig({ FETCH_TIMEOUT_MS: "1000" });
+  assert.equal(error, null);
+  assert.equal(config.FETCH_TIMEOUT_MS, 1000);
 });
 
 test("a fractional rate-limit burst falls back instead of creating a permanently full bucket", async () => {

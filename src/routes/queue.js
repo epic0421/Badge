@@ -76,7 +76,7 @@ export function createQueueHandler({ store = queueStore } = {}) {
       case "DELETE": {
         cancelRunningJobs();
         const batch = runningJob();
-        if (batch) cancelJob(batch);
+        if (batch) cancelJob(batch, { discard: true });
         store.clearQueue();
         return sendJson(response, payload(store));
       }

@@ -95,7 +95,7 @@ const videoUrls = createUrlCache();
  *
  * @typedef {{ controller: AbortController, callers: number, settled: boolean, promise: Promise<UrlResolution> }} InFlightResolution
  */
-/** @type {Map<string, InFlightResolution>} */
+/** @type {Map<string | import("../queue/cards.js").Card, InFlightResolution>} */
 const inFlight = new Map();
 
 /**
@@ -113,12 +113,12 @@ const inFlight = new Map();
  *
  * @param {string} clipId
  * @param {(signal: AbortSignal) => Promise<string>} produce
- * @param {{ signal?: AbortSignal | null }} [options]
+ * @param {{ signal?: AbortSignal | null, key?: string | import("../queue/cards.js").Card }} [options]
  * @returns {Promise<UrlResolution>}
  */
-export function resolveVideoUrlOnce(clipId, produce, { signal } = {}) {
-  const running = inFlight.get(clipId);
-  if (running) return waitForCaller(running, signal, clipId);
+export function resolveVideoUrlOnce(clipId, produce, { signal, key = clipId } = {}) {
+  const running = inFlight.get(key);
+  if (running) return waitForCaller(running, signal, key);
 
   const controller = new AbortController();
   const entry = /** @type {InFlightResolution} */ ({
@@ -133,10 +133,10 @@ export function resolveVideoUrlOnce(clipId, produce, { signal } = {}) {
     .catch((error) => ({ error }))
     .finally(() => {
       entry.settled = true;
-      if (inFlight.get(clipId) === entry) inFlight.delete(clipId);
+      if (inFlight.get(key) === entry) inFlight.delete(key);
     });
-  inFlight.set(clipId, entry);
-  return waitForCaller(entry, signal, clipId);
+  inFlight.set(key, entry);
+  return waitForCaller(entry, signal, key);
 }
 
 /**
@@ -144,15 +144,15 @@ export function resolveVideoUrlOnce(clipId, produce, { signal } = {}) {
  *
  * @param {InFlightResolution} running
  * @param {AbortSignal | null | undefined} signal
- * @param {string} clipId
+ * @param {string | import("../queue/cards.js").Card} key
  * @returns {Promise<UrlResolution>}
  */
-function waitForCaller(running, signal, clipId) {
+function waitForCaller(running, signal, key) {
   running.callers += 1;
   const release = () => {
     running.callers -= 1;
     if (running.callers === 0 && !running.settled) {
-      if (inFlight.get(clipId) === running) inFlight.delete(clipId);
+      if (inFlight.get(key) === running) inFlight.delete(key);
       running.controller.abort(signal?.reason);
     }
   };

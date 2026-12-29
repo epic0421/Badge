@@ -167,10 +167,10 @@ function takeUnclaimed(map, key, claimed) {
  * page object is claimed by at most one card. So two rows of one clip land on two objects instead of
  * collapsing onto one.
  *
- * Fields are copied rather than the object replaced, with one exception following one rule: a value
- * this page has and the server's copy doesn't is kept. That's how a video link resolved a moment
- * before a sibling's write landed survives without re-paying a whole clip page for it. Everything the
- * save owns — `savedAs`/`savedAt`, `failed`/`failedMessage` — always follows the server.
+ * Fields are copied rather than the object replaced. The server is authoritative for the URL too:
+ * preserving a local URL when the server has an empty one can carry a stale signed URL across a
+ * remove/re-add generation. In-flight resolutions are recovered by subsequent job events instead.
+ * Everything the save owns — `savedAs`/`savedAt`, `failed`/`failedMessage` — also follows the server.
  */
 /**
  * @param {Clip[]} queue The page's queue.
@@ -194,7 +194,7 @@ export function mergeStoredLists(queue, done, cards) {
   const claimed = new Set();
 
   const adopt = (/** @type {Clip} */ clip, /** @type {Clip} */ fresh, /** @type {string} */ doneId) => {
-    if (fresh.url || !clip.url) clip.url = fresh.url;
+    clip.url = fresh.url;
     clip.title = fresh.title;
     clip.game = fresh.game;
     clip.username = fresh.username;
@@ -610,6 +610,13 @@ export function createQueueSync({
    * because a request over the 64 KiB keepalive budget is guaranteed to be dropped.
    */
   async function flushOnLeave() {
+    if (owedTimer !== null) {
+      clearTimeout(owedTimer);
+      owedTimer = null;
+    }
+    // Do not let leave-time writes overtake an operation already on the wire. If that request is
+    // dropped by unloading, the drain leaves it owed and the keepalive pass below retries it in order.
+    if (draining) await draining;
     if (owedTimer !== null) {
       clearTimeout(owedTimer);
       owedTimer = null;

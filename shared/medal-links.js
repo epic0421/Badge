@@ -189,8 +189,20 @@ export function isMedalFetchUrl(raw) {
  * @param {unknown} url
  * @returns {boolean}
  */
+/** Normalize a URL for matching without trusting its original casing or encoding. */
+/** @param {unknown} value */
+function normalizedUrlText(value) {
+  if (typeof value !== "string") return "";
+  try {
+    return decodeURIComponent(new URL(value).href).toLowerCase();
+  } catch {
+    return value.toLowerCase();
+  }
+}
+
+/** @param {unknown} url @returns {boolean} */
 export function isStandInUrl(url) {
-  return typeof url === "string" && url.includes("privacy-protected");
+  return normalizedUrlText(url).includes("privacy-protected");
 }
 
 /**
@@ -211,7 +223,7 @@ export function isUsableVideoUrl(raw) {
       url.port === "" &&
       url.hostname === MEDAL_CDN_HOST &&
       !isStandInUrl(raw) &&
-      !url.href.includes("content-social")
+      !normalizedUrlText(raw).includes("content-social")
     );
   } catch {
     return false;

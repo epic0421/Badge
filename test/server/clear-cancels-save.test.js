@@ -31,7 +31,7 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-clear-save-d
 
 const { handleQueue } = await import("../../src/routes/queue.js");
 const { handleDownload } = await import("../../src/routes/download.js");
-const { runningJob } = await import("../../src/jobs/download-jobs.js");
+const { runningJob, startJob, cancelJob } = await import("../../src/jobs/download-jobs.js");
 const { queueStore } = await import("../../src/queue/store.js");
 
 const clipUrl = (id) => `https://cdn.medal.tv/mediac/${id}.mp4?auth=exp=1~hmac=abc`;
@@ -193,5 +193,44 @@ test("a batch started after the clear is untouched", async () => {
     restore();
     await server.close();
     queueStore.reset();
+  }
+});
+
+test("clearing during the final rename leaves no unrecorded file", async () => {
+  for (const entry of fs.readdirSync(OUT_DIR)) fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => options?.headers?.range
+    ? new Response(new Uint8Array([1]), { status: 200 })
+    : new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-length": "4" } });
+  const originalRename = fs.promises.rename;
+  let markRename;
+  const renamed = new Promise((resolve) => { markRename = resolve; });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  fs.promises.rename = async (...args) => {
+    markRename();
+    await gate;
+    return originalRename(...args);
+  };
+  try {
+    const link = clip("race");
+    const [card] = queueStore.downloadCards([link]).cards;
+    const started = startJob([card], null);
+    assert.equal(started.ok, true);
+    const { job } = started;
+    await renamed;
+    cancelJob(job, { discard: true });
+    queueStore.clearQueue();
+    release();
+    await job.settled;
+    assert.equal(job.done, 0, "the cleared batch must not count an unrecorded file as saved");
+    assert.equal(queueStore.getDone().length, 0);
+    assert.deepEqual(fs.readdirSync(OUT_DIR), [], "the final file must be removed");
+  } finally {
+    release();
+    globalThis.fetch = originalFetch;
+    fs.promises.rename = originalRename;
+    queueStore.reset();
+    for (const entry of fs.readdirSync(OUT_DIR)) fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
   }
 });

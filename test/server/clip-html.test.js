@@ -90,6 +90,22 @@ test("a meta title preserves apostrophes and greater-than signs in either attrib
   }
 });
 
+test("a meta redirect to a non-OK CDN response is not an answer", async () => {
+  const original = globalThis.fetch;
+  const real = "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc";
+  globalThis.fetch = async (url) => {
+    if (String(url) === "https://medal.tv/redirect/abc") {
+      return new Response(null, { status: 302, headers: { location: real } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    assert.equal(await extractClip(metaPage("https://medal.tv/redirect/abc")), null);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("an og:video that redirects off the Medal hosts is never fetched", async () => {
   // `og:video` is text from a page, so it isn't trusted: without a per-hop check, a hostile or
   // compromised clip page could name any host and Badge would fetch from it and follow its redirects

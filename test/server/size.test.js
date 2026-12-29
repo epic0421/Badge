@@ -51,6 +51,17 @@ test("a probe falls back to content-length when the CDN ignores the range", asyn
   }
 });
 
+test("a probe rejects unsafe content-length values", async () => {
+  for (const header of ["9007199254740992", "9".repeat(400)]) {
+    const cdn = stubCdn(() => new Response(null, { status: 200, headers: { "content-length": header } }));
+    try {
+      assert.equal(await probeSize(CDN), null, `${header.slice(0, 20)} must not become a settled size`);
+    } finally {
+      cdn.restore();
+    }
+  }
+});
+
 test("a probe refuses to follow a redirect off the CDN host", async () => {
   // The old probe used `redirect: "follow"`, so a CDN that bounced us to another host read the
   // size from that host's headers — a host we'd refuse to download the clip from.

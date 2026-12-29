@@ -538,11 +538,7 @@ test("a queued membership operation still goes out in order on the way away", as
   assert.deepEqual(http.calls, [], "everything had already gone out, so the page leaves quietly");
 });
 
-test("a leave flush during an in-flight write resends it with the flag", async (t) => {
-  // The operation a drain has on the wire went out *without* `keepalive`, so the browser is free to
-  // drop it the moment the page starts unloading. Resending it is safe because every operation is
-  // idempotent — an add dedupes, a remove of a gone clip is a no-op, a tick written twice is the
-  // same grid — and not resending it is how a refresh lost the last click.
+test("a leave flush waits for an in-flight write and preserves operation order", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const http = stubFetch({
     respond: (_call, nth) =>
@@ -562,18 +558,41 @@ test("a leave flush during an in-flight write resends it with the flag", async (
   await settle();
   assert.equal(http.calls.length, 1, "the first is on the wire, the second is queued");
 
-  await sync.flushOnLeave();
+  const flushed = sync.flushOnLeave();
+  await settle();
+  assert.equal(http.calls.length, 1, "the leave flush cannot overtake the in-flight add");
+  http.hold();
+  await flushed;
+  assert.deepEqual(http.calls.map((call) => call.body.op), ["add", "remove"]);
+});
+
+test("a dropped in-flight write is retried with keepalive in order", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const http = stubFetch({
+    respond: (_call, nth) =>
+      nth === 1
+        ? new Promise((resolve) => {
+            http.hold = () => resolve({ ok: false, status: 503, json: async () => ({}) });
+          })
+        : { ok: true, json: async () => ({ clips: [] }) },
+  });
+  t.after(http.restore);
+  const target = clip({ link: "https://medal.tv/clips/x" });
+  const { sync } = harness([target]);
+
+  sync.addClips([target], "end");
+  await settle();
+  sync.removeClip(target);
+  await settle();
+
+  const flushed = sync.flushOnLeave();
+  await settle();
+  http.hold();
+  await flushed;
   assert.deepEqual(
     http.calls.slice(1).map((call) => [call.body.op, call.keepalive]),
-    [
-      ["add", true],
-      ["remove", true],
-    ],
-    "both go out asked to outlive the page, in order",
+    [["add", true], ["remove", true]],
   );
-  http.hold();
-  await settle();
-  assert.equal(http.calls.length, 3, "and the drain that was waiting finds nothing left to send");
 });
 
 test("nothing at all is sent on the way out when the server is already up to date", async (t) => {
@@ -860,13 +879,13 @@ test("membership and order follow the server, per list", () => {
   assert.deepEqual(merged.done.map((c) => c.link), ["https://medal.tv/clips/older"]);
 });
 
-test("a link this page resolved and the server hasn't heard of is kept", () => {
-  // A disguised clip's link costs a whole clip page to unlock. Re-paying for it because a sibling's
-  // write landed a moment ago is the worse outcome.
+test("a server empty URL clears a stale local URL during adoption", () => {
+  // The server is authoritative across card generations. Keeping a local signed URL when the server
+  // has an empty one can resurrect stale state after a remove/re-add.
   const page = [clip({ link: "https://medal.tv/clips/aaa", url: "https://cdn/resolved.mp4" })];
   const merged = mergeStoredLists(page, [], { clips: [stored({ url: "" })], done: [] });
 
-  assert.equal(merged.clips[0].url, "https://cdn/resolved.mp4");
+  assert.equal(merged.clips[0].url, "");
 });
 
 test("a stored reply with no done list is an empty done list, not a failure", () => {

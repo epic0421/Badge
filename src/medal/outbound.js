@@ -2,6 +2,7 @@
 
 import { isMedalFetchUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
+import { redactUrl } from "../log.js";
 
 const MAX_REDIRECTS = 5;
 
@@ -9,7 +10,7 @@ const MAX_REDIRECTS = 5;
 export class DisallowedMedalRedirectError extends Error {
   /** @param {string} where */
   constructor(where) {
-    super(`Medal redirected off-host to ${where}`);
+    super(`Medal redirected off-host to ${redactUrl(where)}`);
     this.name = "DisallowedMedalRedirectError";
   }
 }
@@ -48,7 +49,7 @@ export async function fetchMedal(url, init = {}) {
       return response;
     }
 
-    await drainBody(response);
+    await drainBody(response, { signal: requestInit.signal });
     let next;
     try {
       next = new URL(location, current).href;

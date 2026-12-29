@@ -23,7 +23,7 @@ import { linkIsChasable } from "../../shared/link-retry.js";
  *   mayWrite: (job: AddJob) => boolean,
  *   insertCards: (job: AddJob, records: ReadRecord[], contributed?: Set<string> | null) => void,
  *   flushClipBuffer: (job: AddJob, force: boolean) => void,
- *   recordUrl: (job: AddJob, link: string, url: string | null, skipped?: boolean) => void,
+ *   recordUrl: (job: AddJob, link: string, url: string | null, skipped?: boolean, source?: import("../queue/cards.js").Card | null) => void,
  *   pushEvent: (job: AddJob, event: AddEvent) => void,
  * }} context
  */
@@ -89,27 +89,30 @@ export function createAddJobPhases({ job, mayWrite, insertCards, flushClipBuffer
   }
 
   /** Resolves one clip page, preserving the three distinct URL outcomes. */
-  /** @param {string} link */
-  async function resolveUrl(link) {
-    const known = job.gridState.get(clipIdFrom(link));
-    if (known?.url) {
-      recordUrl(job, link, known.url);
+  /** @param {import("./add-jobs.js").UrlTarget} target */
+  async function resolveUrl(target) {
+    const { link, state: known } = target;
+    const source = known.source ?? null;
+    if (source && !queueStore.hasCard(source)) return;
+    if (known.url) {
+      recordUrl(job, link, known.url, false, source);
       return;
     }
-    if (known && !linkIsChasable(known)) {
-      recordUrl(job, link, null, true);
+    if (!linkIsChasable(known)) {
+      recordUrl(job, link, null, true, source);
       return;
     }
 
-    const url = await askForUrl(link, job.controller.signal);
-    recordUrl(job, link, url);
+    const url = await askForUrl(link, job.controller.signal, source);
+    recordUrl(job, link, url, false, source);
   }
 
   /** Asks the CDN for one clip's size and stores the answer. */
   /** @param {SizeTarget} target */
   async function probeOne(target) {
+    if (target.source && !queueStore.hasCard(target.source)) return;
     const answer = target.url && isUsableVideoUrl(target.url) ? await probeSize(target.url, job.controller.signal) : null;
-    if (!mayWrite(job)) return;
+    if (!mayWrite(job) || (target.source && !queueStore.hasCard(target.source))) return;
 
     const settled = answer !== null;
     const update = { link: target.link, size: settled ? answer : 0, probed: settled };
@@ -120,12 +123,12 @@ export function createAddJobPhases({ job, mayWrite, insertCards, flushClipBuffer
   return { readProfile, readClip, resolveUrl, probeOne };
 }
 
-/** @param {string} link @param {AbortSignal} signal @returns {Promise<string | null>} */
-async function askForUrl(link, signal) {
+/** @param {string} link @param {AbortSignal} signal @param {import("../queue/cards.js").Card | null} [source] @returns {Promise<string | null>} */
+async function askForUrl(link, signal, source = null) {
   const id = clipIdFrom(link);
   if (!id) return "";
   try {
-    return await clipPageUrl(id, { signal });
+    return await clipPageUrl(id, { signal, source });
   } catch {
     return null;
   }

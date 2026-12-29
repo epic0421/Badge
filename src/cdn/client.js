@@ -1,8 +1,9 @@
 // @ts-check
 
 import { CDN_CONNECTIONS, USER_AGENT } from "../config.js";
-import { MEDAL_CDN_HOST } from "../../shared/medal-links.js";
+import { MEDAL_CDN_HOST, isUsableVideoUrl } from "../../shared/medal-links.js";
 import { drainBody } from "../utils/response.js";
+import { redactUrl } from "../log.js";
 
 const MAX_REDIRECTS = 5;
 const CONNECT_TIMEOUT_MS = 15_000;
@@ -29,7 +30,7 @@ export function isAllowedVideoUrl(raw) {
 export class DisallowedRedirectError extends Error {
   /** @param {string} where */
   constructor(where) {
-    super(`Medal's CDN redirected off-host to ${where}`);
+    super(`Medal's CDN redirected off-host to ${redactUrl(where)}`);
     this.name = "DisallowedRedirectError";
   }
 }
@@ -227,7 +228,7 @@ export async function withCdnSlot(fn, signal) {
  */
 export async function fetchVideo(url, range, signal) {
   let current = url;
-  if (!isAllowedVideoUrl(current)) throw new DisallowedRedirectError(current);
+  if (!isUsableVideoUrl(current)) throw new DisallowedRedirectError(current);
   if (signal?.aborted) throw new Error("aborted");
 
   /** @type {Record<string, string>} */
@@ -248,7 +249,7 @@ export async function fetchVideo(url, range, signal) {
       signal?.removeEventListener("abort", onAbort);
     }
     if (signal?.aborted) {
-      await drainBody(upstream);
+      await drainBody(upstream, { signal });
       throw new Error("aborted");
     }
 
@@ -259,7 +260,7 @@ export async function fetchVideo(url, range, signal) {
       return upstream;
     }
 
-    await drainBody(upstream);
+    await drainBody(upstream, { signal });
 
     let next;
     try {
@@ -267,7 +268,7 @@ export async function fetchVideo(url, range, signal) {
     } catch {
       throw new DisallowedRedirectError(location);
     }
-    if (!isAllowedVideoUrl(next)) throw new DisallowedRedirectError(next);
+    if (!isUsableVideoUrl(next)) throw new DisallowedRedirectError(next);
     current = next;
   }
 
@@ -302,7 +303,7 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
     try {
       upstream = await fetchVideo(target, `bytes=${start}-${end}`, signal);
       if (signal?.aborted) {
-        await drainBody(upstream);
+        await drainBody(upstream, { signal });
         throw new Error("aborted");
       }
       if (upstream.status === 416) {
@@ -310,7 +311,7 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       }
       if (upstream.status !== 206) {
         if (upstream.status >= 400) {
-          await drainBody(upstream);
+          await drainBody(upstream, { signal });
           throw new Error(`CDN responded ${upstream.status} to a byte range.`);
         }
         return null;
@@ -375,7 +376,7 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       throw error;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
-      await drainBody(upstream);
+      await drainBody(upstream, { signal });
     }
   }, signal);
 }

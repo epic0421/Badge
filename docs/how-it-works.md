@@ -26,7 +26,8 @@ pages or 30 minutes and reports which limit ended it.
 
 Only usable CDN video URLs are stored; off-host, stand-in, and share-render URLs are cleared and
 resolved again. The pumps overlap rather than run sequentially: the implementation uses one profile pump, up to 20
-clip scrapes, and 32 size probes, with separate URL-resolution work. Cancellation, queue clearing,
+clip scrapes, and 32 size probes, with separate URL-resolution work. URL and size work carries its
+source card identity so a late answer cannot write into a newly requeued generation. Cancellation, queue clearing,
 and worker failure set guards that prevent late responses from writing cards, events, or counters.
 Cancellation signals reach profile, clip-page, redirect, and URL-recovery requests; a cancelled caller
 cannot consume a shared late result. Shared clip-page lookups use a separate abort signal and stop only
@@ -55,8 +56,9 @@ attempted.
 
 Only one download batch can run at a time. Its worker pool is bounded by `SAVE_CONCURRENCY`, while
 `CDN_CONNECTIONS` caps CDN sockets. Each clip is written to a temporary `.part` file and renamed only
-after completion; cancellation before the final rename cleans up the temporary file, while a file
-already renamed is complete and remains. If the output folder cannot be created, every task is marked
+after completion; ordinary cancellation before the final rename cleans up the temporary file, while a
+file already renamed is complete and remains. A queue clear discards late finalization and removes any
+new file that could not be recorded. If the output folder cannot be created, every task is marked
 failed with the batch reason so the queue offers retry after the folder is fixed.
 
 ## State and polling
@@ -67,12 +69,14 @@ running. An add job can briefly overlap its replacement while the older job wind
 `done` phase is treated as idle during boot, closed jobs that are winding down are excluded from the
 no-id lookup, and a pure sweep does not restart the latest explicitly cancelled fetch.
 
-The queue and done list are memory-only and disappear on restart. Done-list rendering tracks the state
-array as well as its length, and a saved-card read requested during another read schedules a follow-up,
-so same-size replacements and overlapping counts cannot leave stale rows. Filename settings are written
-atomically to `settings.json`; a failed write returns an error and leaves the previous settings in
-use. Reads are ignored while a local edit or write is pending, so an older server response cannot
-erase a debounced change.
+The queue and done list are memory-only and disappear on restart. The initial HTML includes the first
+page of stored queue and done rows, and the browser then adopts the live state. URL fields follow the
+server across card generations rather than preserving stale local signed URLs. Done-list rendering
+tracks the state array as well as its length, and a saved-card read requested during another read
+schedules a follow-up, so same-size replacements and overlapping counts cannot leave stale rows.
+Filename settings are written atomically to `settings.json`; a failed write returns an error and leaves
+the previous settings in use. Reads are ignored while a local edit or write is pending, so an older
+server response cannot erase a debounced change.
 
 ## Source layout
 

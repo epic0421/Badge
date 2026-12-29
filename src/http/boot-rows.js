@@ -1,0 +1,103 @@
+// @ts-check
+
+import { formatBytes } from "../../shared/boot-state.js";
+import { titleCase } from "../../shared/filename.js";
+import { medalPageUrl } from "../../shared/medal-links.js";
+import { isValidSize } from "../../shared/queue-limit.js";
+
+const PAGE_SIZE = 12;
+/** @type {Record<string, string>} */
+const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/** @param {unknown} value */
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ESCAPED[char]);
+}
+
+/** @param {unknown} value */
+function text(value) {
+  return typeof value === "string" ? value : "";
+}
+
+/** @param {unknown} value */
+function dateText(value) {
+  if (value == null || value === "") return "";
+  const date = new Date(/** @type {string | number} */ (value));
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "numeric", day: "numeric" }).format(date);
+}
+
+/** @param {unknown} value */
+function thumbnail(value) {
+  if (typeof value !== "string" || !value) return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Render one initial row using the same broad structure as the browser renderer. All untrusted
+ * values are escaped; the browser replaces these rows when it adopts the live state.
+ *
+ * @param {Record<string, any>} card
+ * @param {"queue" | "done"} mode
+ */
+function bootRow(card, mode) {
+  const title = text(card.title) || text(card.link) || "Untitled clip";
+  const url = text(card.url);
+  const state = card.failed === true ? "failed" : card.savedAs ? "done" : !url ? "waiting" : "queued";
+  const bytes = isValidSize(card.sizeBytes ?? card.size) ? (card.sizeBytes ?? card.size) : 0;
+  const settled = card.sizeProbed === true || card.probed === true || bytes > 0;
+  const size = bytes > 0 ? formatBytes(bytes) : settled ? "" : "calculating";
+  const sub = mode === "done"
+    ? text(card.savedAs)
+    : [card.game ? titleCase(text(card.game)) : "", text(card.username), dateText(card.date)].filter(Boolean).join(" · ");
+  const pageUrl = medalPageUrl(card.link);
+  const titleMarkup = pageUrl
+    ? `<a href="${escapeHtml(pageUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>`
+    : escapeHtml(title);
+  const image = thumbnail(card.thumbnail);
+  const thumb = image
+    ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">`
+    : '<svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>';
+  const checkbox = mode === "queue"
+    ? `<input type="checkbox" class="check" ${card.selected !== false ? "checked" : ""} aria-label="Include ${escapeHtml(title)}">`
+    : "";
+  const actions = [];
+  if (mode === "done") actions.push('<button type="button" class="btn-plain row-again">Download again</button>');
+  if (mode === "queue" && !url && card.linkFailed === true) actions.push('<button type="button" class="btn-plain row-again">Ask again</button>');
+  if (mode === "queue" && card.failed === true) actions.push('<button type="button" class="btn-plain row-again">Try again</button>');
+  actions.push(`<button type="button" class="btn-plain row-action" aria-label="Remove ${escapeHtml(title)}">×</button>`);
+  const reason = card.failed === true && text(card.failedMessage)
+    ? `<span class="row-reason" title="${escapeHtml(card.failedMessage)}">${escapeHtml(card.failedMessage)}</span>`
+    : '<span class="row-reason" hidden></span>';
+  const selected = mode === "queue" && card.selected !== false ? " selected" : "";
+
+  return `<div class="row${selected}" data-state="${state}">`
+    + `<span class="cell cell-select">${checkbox}</span>`
+    + `<span class="cell cell-thumb"><span class="thumb-box">${thumb}</span></span>`
+    + `<span class="cell cell-text"><span class="row-title">${titleMarkup}</span>`
+    + `<span class="row-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>`
+    + `<span class="row-inline"><span class="badge badge-${state}">${state}</span><span class="row-size">${escapeHtml(size)}</span></span>`
+    + reason
+    + `</span><span class="cell cell-size"><span class="row-size">${escapeHtml(size)}</span></span>`
+    + `<span class="cell cell-state"><span class="badge badge-${state}">${state}</span></span>`
+    + `<span class="cell cell-action"><span class="row-actions">${actions.join("")}</span></span>`
+    + '<div class="row-progress" hidden><span class="progress-fill"></span></div></div>';
+}
+
+/**
+ * Render the first page of a stored list for the initial HTML.
+ *
+ * @param {Record<string, any>[] | null | undefined} cards
+ * @param {"queue" | "done"} mode
+ * @returns {string}
+ */
+export function renderBootRows(cards, mode) {
+  const list = Array.isArray(cards) ? cards : [];
+  const ordered = mode === "done" ? [...list].reverse() : list;
+  return ordered.slice(0, PAGE_SIZE).map((card) => bootRow(card, mode)).join("");
+}

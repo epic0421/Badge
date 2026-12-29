@@ -85,7 +85,8 @@ A download snapshot includes `job`, `total`, `done`, `failed`, `cancelled`, `run
 
 ## Queue operations
 
-`GET /queue` returns `{ "clips": [...], "done": [...] }`. `POST /queue` accepts one operation:
+`GET /queue` returns `{ "clips": [...], "done": [...] }`. Every stored card must include a valid Medal
+page link; URL-only cards are rejected. `POST /queue` accepts one operation:
 
 ```json
 { "op": "add", "clips": [...], "at": "start" }
@@ -96,8 +97,9 @@ A download snapshot includes `job`, `total`, `done`, `failed`, `cancelled`, `run
 ```
 
 `at` may be `start` or `end`. Queue tiles are removed by `link`; done rows are removed by `doneId`.
-The combined queue and done-list cap is 5,000 cards. A nonzero size is final even if `probed` is
-false; `probed: true` with size zero means a settled answer with no measurable size.
+The combined queue and done-list cap is 5,000 cards. A done-list-only save that would exceed the cap
+fails and removes the new file instead of creating an unrecorded row. A nonzero size is final even if
+`probed` is false; `probed: true` with size zero means a settled answer with no measurable size.
 
 `DELETE /queue` cancels active jobs and empties only the queue. The done list and files on disk remain.
 

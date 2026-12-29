@@ -29,6 +29,7 @@ function stubFetch(makeResponse) {
 }
 
 const { saveClip, uniqueFileName, profileDirs } = await import("../../src/jobs/download-file.js");
+const { isDiskFailure } = await import("../../src/cdn/stream.js");
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
 
 /**
@@ -178,6 +179,10 @@ test("a file that can't be moved into place is not retried as a dead url", async
   }
 });
 
+test("ENOTDIR is classified as a disk failure", () => {
+  assert.equal(isDiskFailure({ code: "ENOTDIR" }), true);
+});
+
 test("a disk write failure does not trigger URL recovery or a second download", async () => {
   clearUrlCache();
   const root = tempDir();
@@ -215,6 +220,35 @@ test("a zero content-length cannot hide a non-empty response body", async () => 
   } finally {
     stub.restore();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a same-host redirect cannot save a stand-in or share render", async () => {
+  const targets = [
+    "https://cdn.medal.tv/assets/video/privacy-protected-guest.mp4",
+    "https://cdn.medal.tv/ugcc/content-social/share.mp4",
+  ];
+  for (const target of targets) {
+    const dir = tempDir();
+    const original = globalThis.fetch;
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      asked.push(String(url));
+      if (asked.length === 1) return new Response(null, { status: 302, headers: { location: target } });
+      return new Response("not found", { status: 404 });
+    };
+    try {
+      await assert.rejects(() => saveClip(clip({
+        url: "https://cdn.medal.tv/mediac/abc.mp4?auth=exp=9999999999~hmac=abc",
+        link: "https://medal.tv/clips/abc",
+        size: 3,
+      }), { fileName: "one.mp4", dir, index: 0, signal: null }));
+      assert.deepEqual(fs.readdirSync(dir), [], "a refused redirect leaves no saved file");
+      assert.ok(!asked.includes(target), "the stand-in/share target must never be fetched");
+    } finally {
+      globalThis.fetch = original;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

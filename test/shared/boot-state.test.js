@@ -159,6 +159,14 @@ test("formatBytes rounds the way the page has always rounded", () => {
   assert.equal(formatBytes(512 * 1024 ** 3), "512 GB", "it stops at GB rather than inventing TB");
 });
 
+test("invalid or overflowing sizes do not produce a misleading total", () => {
+  const huge = { link: "https://medal.tv/clips/1/x", size: 1e308, probed: true };
+  const cards = Array(5000).fill(huge);
+  assert.equal(summaryLine(cards), "5,000 clips");
+  assert.equal(downloadLabel(cards), "Download 5000 clips");
+  assert.equal(finishedSummary(cards), "5,000 clips saved");
+});
+
 test("the sample clip names a clip saved now, and states its zone", () => {
   // The preview is the name a clip saved at this moment would get, so its date is the clock, not a
   // constant. The fixed parts are what the sentence and the drawer agree on; the timestamp is what

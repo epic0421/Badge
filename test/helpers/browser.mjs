@@ -7,7 +7,7 @@
 // machine without one gets a skip rather than a failure.
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -332,6 +332,7 @@ export async function openBrowser({ width = 1280, height = 900 } = {}) {
       }
       proc.kill("SIGKILL");
       await sleep(150);
+      rmSync(profileDir, { recursive: true, force: true });
     },
   };
 }

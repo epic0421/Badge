@@ -43,14 +43,15 @@ function readSetting(name, fallback) {
 }
 
 /**
- * Read a positive number, falling back for invalid values.
+ * Read a positive integer accepted by AbortSignal.timeout, falling back for invalid values.
+ * Node requires an integer no greater than 4,294,967,295 ms.
  *
  * @param {string} name
  * @param {number} fallback
  */
 function numberFromEnv(name, fallback) {
   const value = Number(readSetting(name, fallback));
-  return Number.isFinite(value) && value > 0 ? value : fallback;
+  return Number.isInteger(value) && value > 0 && value <= 4_294_967_295 ? value : fallback;
 }
 
 /**
