@@ -602,7 +602,9 @@ function routeLink(job, link, { force = false } = {}) {
       if (known.probed || known.size) return false;
       return enqueueSize(job, link, known.url, known.source ?? null);
     }
-    if (force && id) job.urlIds.delete(id);
+    // URL targets are keyed by the exact card generation when one is supplied. Delete that same
+    // key, or a forced retry joins the job without scheduling any new work.
+    if (force && id) job.urlIds.delete(known.source ?? id);
     return enqueueUrl(job, link, known);
   }
 

@@ -243,6 +243,20 @@ test("the exemption is scoped to the probe: a cross-site write is still refused"
   }
 });
 
+test("a query string does not exempt the probe from the Host gate", async () => {
+  const server = await startRealServer();
+  try {
+    const response = await rawRequest(server.port, [
+      `GET ${HEALTH_PATH}?verbose=1 HTTP/1.1`,
+      "host: badge-refused.test",
+    ]);
+    assert.match(response, /400/, `expected the Host gate to answer, got: ${response.split("\r\n")[0]}`);
+    assert.match(response, /bad host/);
+  } finally {
+    server.close();
+  }
+});
+
 test("a non-GET to the probe is not exempt from the Host gate", async () => {
   // The bypass is written to match the one registered route exactly. A `POST /healthz` from a refused
   // Host must still be a `400 bad host`, so the exemption can never widen into a way past the gate.

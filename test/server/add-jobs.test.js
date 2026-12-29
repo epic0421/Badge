@@ -559,6 +559,65 @@ test("a clip Medal refused is marked, and asking again pays for the page a secon
   }
 });
 
+test("a forced re-ask joins a running job with a source-aware target", async () => {
+  reset();
+  const first = link("first");
+  const second = link("second");
+  queueStore.addClips([
+    { link: first, title: "first", linkFailed: true, linkFailedAt: new Date().toISOString() },
+    { link: second, title: "second" },
+  ]);
+
+  const originalFetch = globalThis.fetch;
+  let releaseSecond = () => {};
+  const gate = new Promise((resolve) => { releaseSecond = resolve; });
+  let markSecondStarted = () => {};
+  const secondStarted = new Promise((resolve) => { markSecondStarted = resolve; });
+  let firstJob;
+  globalThis.fetch = async (url, options = {}) => {
+    const href = String(url);
+    if (href.includes("/clips/second")) {
+      markSecondStarted();
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 1000);
+        options?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        }, { once: true });
+        gate.then(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      return new Response(
+        `<script type="application/ld+json">${JSON.stringify({ contentUrl: videoUrl("second") })}</script>`,
+        { status: 200 },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  try {
+    firstJob = startAddJob([first, second]);
+    assert.equal(firstJob.ok, true);
+    await secondStarted;
+
+    const forced = startAddJob([first], { force: true });
+    assert.equal(forced.ok, true);
+    assert.equal(forced.joined, true);
+    assert.equal(forced.added, 1, "the forced target must be queued despite the existing source key");
+  } finally {
+    if (firstJob?.ok) {
+      cancelAddJob(firstJob.job.id);
+      releaseSecond();
+      await firstJob.job.settled;
+    }
+    releaseSecond();
+    globalThis.fetch = originalFetch;
+    reset();
+  }
+});
+
 test("a clip already on the grid is not scraped again, but is still owed its link", async () => {
   reset();
   // The grid holds a disguised clip from an earlier read: no url, and not refused.

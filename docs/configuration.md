@@ -16,7 +16,7 @@ explicitly empty is a startup error.
 | `BUFFER_BYTES` | `50331648` (48 MB) | Process-wide bytes reserved for in-flight and buffered CDN range pieces |
 | `CDN_CONNECTIONS` | `8` | Maximum simultaneous CDN sockets |
 | `DATA_DIR` | `<app>/data` | Persistent settings and guest-token storage; Docker uses `/data/state` |
-| `DEBUG_DIR` | `<tmpdir>/badge-debug` | Directory for failed Medal page dumps |
+| `DEBUG_DIR` | `<tmpdir>/badge-debug` | Directory for failed Medal page dumps; must be outside the app tree |
 | `FETCH_TIMEOUT_MS` | `20000` | Timeout for each Medal request attempt |
 | `HOST` | `127.0.0.1` | Listen interface; Docker uses `0.0.0.0` |
 | `LOG_LEVEL` | `info` | Logging level: `quiet`, `error`, `warn`, `info`, or `debug` |
@@ -30,6 +30,10 @@ explicitly empty is a startup error.
 | `USER_AGENT` | Desktop Chrome | User agent sent to Medal |
 
 ## Parsing and validation
+
+`DEBUG_DIR` must resolve outside the application tree, including through symlinks. Failed Medal page
+dumps are written with owner-only permissions so signed URLs and page metadata are not exposed to
+other local users.
 
 - `PORT` must be an integer from 1 through 65535. `LOOKAHEAD`, `CDN_CONNECTIONS`, and
   `SAVE_CONCURRENCY` must be integers from 1 through 64; `BUFFER_BYTES` must be an integer from 1 MiB

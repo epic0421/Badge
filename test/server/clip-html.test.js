@@ -174,6 +174,45 @@ test("an og:video that walks through medal.tv to the CDN is followed", async () 
 const metaPage = (video) =>
   `<html><head><meta property="og:video:secure_url" content="${video}"><meta property="og:title" content="t"></head><body></body></html>`;
 
+test("meta-tag stand-in and share URLs are not answers or fetched", async () => {
+  const original = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    return new Response("bytes", { status: 200 });
+  };
+  try {
+    for (const raw of [
+      "https://cdn.medal.tv/assets/video/privacy-protected-guest.mp4",
+      "https://cdn.medal.tv/ugcc/content-social/share.mp4",
+    ]) {
+      assert.equal(await extractClip(metaPage(raw)), null, `${raw} was accepted`);
+    }
+    assert.deepEqual(asked, [], "an unusable CDN URL must not be fetched");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a meta redirect to a stand-in is not fetched", async () => {
+  const original = globalThis.fetch;
+  const asked = [];
+  const standIn = "https://cdn.medal.tv/assets/video/privacy-protected-guest.mp4";
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    if (String(url) === "https://medal.tv/redirect/abc") {
+      return new Response(null, { status: 302, headers: { location: standIn } });
+    }
+    return new Response("bytes", { status: 200 });
+  };
+  try {
+    assert.equal(await extractClip(metaPage("https://medal.tv/redirect/abc")), null);
+    assert.deepEqual(asked, ["https://medal.tv/redirect/abc"], "the stand-in target must not be fetched");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("a broken numeric entity is left as written rather than losing the clip", async () => {
   // A lone surrogate or an out-of-range code point would throw inside `String.fromCodePoint`, and
   // `extractClip` swallows the throw — so the whole page strategy would fail over a bad title.

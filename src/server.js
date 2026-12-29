@@ -84,14 +84,13 @@ const API_PATHS = routes.apiPaths();
 
 /**
  * Matches exactly GET /healthz before the Host gate so container probes work.
- * The raw request line rejects query strings and trailing slashes; other methods and paths continue
- * through the normal Host, cross-site, and router checks.
+ * The raw request line must be exact; query strings and trailing slashes continue through the normal
+ * Host, cross-site, rate-limit, and router checks.
  */
 /** @param {import("node:http").IncomingMessage} request */
 function isHealthProbe(request) {
   if (request.method !== "GET") return false;
-  const path = String(request.url).split("?", 1)[0];
-  return path === HEALTH_PATH;
+  return request.url === HEALTH_PATH;
 }
 
 const JOB_STATUS_PATHS = new Set(["/add", "/download"]);

@@ -369,6 +369,18 @@ test("the liveness probe is never throttled", async () => {
   }
 });
 
+test("a query string does not bypass the liveness rate-limit exemption", async () => {
+  const server = await startServer({ rate: 1, burst: 1 });
+  try {
+    assert.equal((await server.call("/queue")).status, 200, "the burst goes to a real request");
+    assert.equal((await server.call("/queue")).status, 429, "and is spent");
+    assert.equal((await server.call("/healthz?verbose=1")).status, 429, "a query string is not exempt");
+    assert.equal((await server.call("/healthz")).status, 200, "the exact probe remains exempt");
+  } finally {
+    await server.close();
+  }
+});
+
 test("RATE_LIMIT_PER_SECOND=0 turns the server's limiter off", async () => {
   const server = await startServer({ rate: 0, burst: 1 });
   try {

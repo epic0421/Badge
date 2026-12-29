@@ -124,6 +124,8 @@ async function resolveToCdn(url, { signal } = {}) {
   let current = url;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
     if (signal?.aborted || !isMedalFetchUrl(current)) return null;
+    // A CDN host is not enough: stand-ins and share renders must not be fetched as clip files.
+    if (isCdnUrl(current) && !isUsableVideoUrl(current)) return null;
     const response = await fetch(current, {
       headers: { "user-agent": USER_AGENT },
       redirect: "manual",
@@ -148,7 +150,7 @@ async function resolveToCdn(url, { signal } = {}) {
     await drainBody(response, { signal });
     break;
   }
-  return !signal?.aborted && isCdnUrl(current) && isMedalFetchUrl(current) ? current : null;
+  return !signal?.aborted && isUsableVideoUrl(current) ? current : null;
 }
 
 /**
@@ -164,7 +166,7 @@ async function fromMetaTags(html, { signal } = {}) {
   const raw = readMeta(html, "og:video:secure_url") || readMeta(html, "og:video:url") || readMeta(html, "og:video");
   if (!raw || signal?.aborted) return null;
 
-  const url = (isCdnUrl(raw) && isMedalFetchUrl(raw)) ? raw : await resolveToCdn(raw, { signal });
+  const url = isUsableVideoUrl(raw) ? raw : await resolveToCdn(raw, { signal });
   if (!url) return null;
 
   return {

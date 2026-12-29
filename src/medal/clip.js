@@ -1,9 +1,8 @@
 // @ts-check
 
-import fs from "node:fs";
-import path from "node:path";
-import { USER_AGENT, DEBUG_DIR } from "../config.js";
+import { USER_AGENT } from "../config.js";
 import { extractClip, describePage } from "./clip-html.js";
+import { saveFailedPage } from "./debug-dump.js";
 import { isoDate } from "./records.js";
 import { realVideoUrl } from "./clip-url.js";
 import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl, isUsableVideoUrl } from "../../shared/medal-links.js";
@@ -61,25 +60,6 @@ async function fromApi(clipId, signal) {
     url,
     thumbnail: data.thumbnailUrl || "",
   };
-}
-
-/**
- * If every strategy fails we save the page here so you can see what Medal actually sent.
- * Best-effort, and written under DEBUG_DIR (outside the app tree) so a dump of a Medal page
- * can never be served back to a browser or end up baked into the image.
- *
- * @param {string} html
- * @returns {string} the path written, or a description of why it wasn't
- */
-function saveFailedPage(html) {
-  const file = path.join(DEBUG_DIR, "last-failed-page.html");
-  try {
-    fs.mkdirSync(DEBUG_DIR, { recursive: true });
-    fs.writeFileSync(file, html);
-    return file;
-  } catch (error) {
-    return `couldn't be saved (${error instanceof Error ? error.message : String(error)})`;
-  }
 }
 
 /**
