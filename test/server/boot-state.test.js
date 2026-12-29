@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { PUBLIC_DIR } from "../../src/config.js";
 import { applyBootState, bootState } from "../../src/http/boot-state.js";
 import { serveStatic } from "../../src/http/static.js";
+import { contentSecurityPolicy } from "../../src/http/security-headers.js";
 import { getDraft, handleDraft, resetDraft } from "../../src/routes/draft.js";
 import { queueStore } from "../../src/queue/store.js";
 
@@ -42,6 +43,17 @@ const TARGETS = [
   ['<p id="progress-caption" class="progress-caption"></p>', "the empty progress caption"],
   ['<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>', "the empty progress fill"],
   ['<span id="progress-percent" class="progress-percent"></span>', "the empty progress percentage"],
+  ['<style id="boot-progress-style" nonce="%%CSP_NONCE%%"></style>', "the boot progress style"],
+  ['<nav id="pager" class="pager" aria-label="Queue pages" hidden>', "the queue pager"],
+  ['<p id="pager-info" class="pager-info"></p>', "the queue pager info"],
+  ['<div id="pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>', "the queue page buttons"],
+  ['<button id="pager-prev" class="btn-plain pager-nav" type="button">', "the queue previous button"],
+  ['<button id="pager-next" class="btn-plain pager-nav" type="button">', "the queue next button"],
+  ['<nav id="done-pager" class="pager" aria-label="Done list pages" hidden>', "the done pager"],
+  ['<p id="done-pager-info" class="pager-info"></p>', "the done pager info"],
+  ['<div id="done-pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>', "the done page buttons"],
+  ['<button id="done-pager-prev" class="btn-plain pager-nav" type="button">', "the done previous button"],
+  ['<button id="done-pager-next" class="btn-plain pager-nav" type="button">', "the done next button"],
   ['<p id="done-hint" class="done-hint" hidden>', "the record's non-empty hint, hidden"],
   ['<p id="done-empty" class="done-hint">', "the record's empty line"],
   ['<div id="done-head" class="list-head" hidden>', "the record's column header, hidden"],
@@ -124,6 +136,57 @@ test("a running fetch paints status and progress in the first HTML", () => {
   assert.match(out, /aria-valuenow="13"/);
   assert.doesNotMatch(out, /style="width:/, "boot HTML must not violate the style CSP");
   assert.match(out, /<span id="progress-percent" class="progress-percent">13%<\/span>/);
+});
+
+test("a determinate progress bar has a CSP-safe initial width", () => {
+  const out = applyBootState(HTML, {
+    rows: 5,
+    template: "",
+    summary: "240 clips",
+    label: "Download 240 clips",
+    hasDone: false,
+    progress: { caption: "Checking file sizes", fraction: 0.13 },
+  });
+  assert.match(out, /<style id="boot-progress-style" nonce="%%CSP_NONCE%%">#progress-fill \{ width: 13\.00%; \}<\/style>/);
+});
+
+test("the progress style uses the response nonce", () => {
+  const html = HTML.replaceAll("%%CSP_NONCE%%", "test-nonce");
+  const out = applyBootState(html, { progress: { caption: "Checking file sizes", fraction: 0.13 } }, "test-nonce");
+  assert.match(out, /<style id="boot-progress-style" nonce="test-nonce">#progress-fill \{ width: 13\.00%; \}<\/style>/);
+  assert.match(contentSecurityPolicy("test-nonce"), /style-src 'self' 'nonce-test-nonce'/);
+});
+
+test("stored queue chips and pager are present in the first HTML", () => {
+  queueStore.reset();
+  try {
+    queueStore.addClips(Array.from({ length: 13 }, (_, i) => ({ link: `https://medal.tv/clips/${i}`, title: `Clip ${i}` })));
+    const out = applyBootState(HTML, bootState());
+    assert.equal(out.match(/data-chip=/g)?.length, 5);
+    assert.match(out, /<nav id="pager" class="pager" aria-label="Queue pages">/);
+    assert.match(out, /Page 1 of 2 · showing 1–12 of 13/);
+    assert.match(out, /aria-current="page"/);
+    assert.match(out, /<button id="pager-prev" class="btn-plain pager-nav" type="button" disabled>/);
+  } finally {
+    queueStore.reset();
+  }
+});
+
+test("stored done rows render their pager in the first HTML", () => {
+  queueStore.reset();
+  try {
+    for (let i = 0; i < 13; i += 1) {
+      const link = `https://medal.tv/clips/done-${i}`;
+      queueStore.addClips([{ link, title: `Done ${i}` }]);
+      queueStore.markSaved(link, `${i}.mp4`, "t");
+    }
+    const out = applyBootState(HTML, bootState());
+    assert.match(out, /<nav id="done-pager" class="pager" aria-label="Done list pages">/);
+    assert.match(out, /Page 1 of 2 · showing 1–12 of 13/);
+    assert.match(out, /<button id="done-pager-prev" class="btn-plain pager-nav" type="button" disabled>/);
+  } finally {
+    queueStore.reset();
+  }
 });
 
 test("an indeterminate fetch paints a visible sliding bar", () => {
@@ -396,9 +459,9 @@ test("the served page carries the boot state, and an empty one doesn't", async (
     assert.match(page, /<p id="summary" class="summary-line">1 clip · about 1.9 MB<\/p>/);
     assert.match(page, /<span id="download-label">Download 1 clip · 1.9 MB<\/span>/);
     // The nonce rewrite still happens, and the marker never survives into the body. Three inline
-    // scripts carry it; the module tag doesn't need one, since `'self'` covers it.
+    // scripts and the boot progress style carry it; the module tag doesn't need one, since `'self'` covers it.
     assert.equal(page.includes("%%CSP_NONCE%%"), false);
-    assert.equal(page.split('nonce="').length - 1, 3, "the import map, the head fold script and the fold script each carry the nonce");
+    assert.equal(page.split('nonce="').length - 1, 4, "the import map, fold scripts, and progress style each carry the nonce");
     // The load instant is stamped on every real serve, so the browser can name the preview at the
     // same second the server named the sentence.
     assert.match(page, /<meta name="badge:load-instant" content="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z">/);

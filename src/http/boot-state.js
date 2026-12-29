@@ -6,7 +6,7 @@ import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
 import { runningJob as runningSaveJob } from "../jobs/download-jobs.js";
-import { renderBootRows } from "./boot-rows.js";
+import { renderBootRows, renderBootPager } from "./boot-rows.js";
 import {
   FINISHED_DIRECTORY_MESSAGE,
   MIN_LINK_ROWS,
@@ -66,6 +66,8 @@ export function bootState(now = new Date()) {
     hasDone: done.length > 0,
     queueRows: renderBootRows(cards, "queue"),
     doneRows: renderBootRows(done, "done"),
+    queuePager: renderBootPager(cards.length),
+    donePager: renderBootPager(done.length),
     doneCount: done.length ? `(${done.length.toLocaleString("en-US")})` : "",
     finished: finished
       ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
@@ -154,6 +156,28 @@ function swap(html, from, to) {
   return html.includes(from) ? html.replace(from, () => to) : html;
 }
 
+/** @param {string} out @param {"queue" | "done"} kind @param {{ show: boolean, info: string, pages: string, prevDisabled: boolean, nextDisabled: boolean }} pager */
+function applyBootPager(out, kind, pager) {
+  if (!pager.show) return out;
+  const done = kind === "done";
+  const nav = done ? "done-pager" : "pager";
+  const info = done ? "done-pager-info" : "pager-info";
+  const pages = done ? "done-pager-pages" : "pager-pages";
+  const prev = done ? "done-pager-prev" : "pager-prev";
+  const next = done ? "done-pager-next" : "pager-next";
+  const label = done ? "Done list pages" : "Queue pages";
+  out = swap(out, `<nav id="${nav}" class="pager" aria-label="${label}" hidden>`, `<nav id="${nav}" class="pager" aria-label="${label}">`);
+  out = swap(out, `<p id="${info}" class="pager-info"></p>`, `<p id="${info}" class="pager-info">${escapeHtml(pager.info)}</p>`);
+  out = swap(out, `<div id="${pages}" class="pager-pages" role="group" aria-label="Go to page"></div>`, `<div id="${pages}" class="pager-pages" role="group" aria-label="Go to page">${pager.pages}</div>`);
+  if (pager.prevDisabled) {
+    out = swap(out, `<button id="${prev}" class="btn-plain pager-nav" type="button">`, `<button id="${prev}" class="btn-plain pager-nav" type="button" disabled>`);
+  }
+  if (pager.nextDisabled) {
+    out = swap(out, `<button id="${next}" class="btn-plain pager-nav" type="button">`, `<button id="${next}" class="btn-plain pager-nav" type="button" disabled>`);
+  }
+  return out;
+}
+
 /**
  * `html` with the boot state in it.
  *
@@ -161,8 +185,9 @@ function swap(html, from, to) {
  *
  * @param {string} html
  * @param {ReturnType<typeof bootState>} [state]
+ * @param {string} [nonce]
  */
-export function applyBootState(html, state = bootState()) {
+export function applyBootState(html, state = bootState(), nonce = "") {
   let out = html;
   const addPhase = state.addPhase === "done" ? null : state.addPhase;
 
@@ -220,6 +245,15 @@ export function applyBootState(html, state = bootState()) {
       '<span id="progress-percent" class="progress-percent"></span>',
       `<span id="progress-percent" class="progress-percent">${percent}</span>`,
     );
+    if (!indeterminate) {
+      const styleNonce = nonce || "%%CSP_NONCE%%";
+      const width = (bounded * 100).toFixed(2);
+      out = swap(
+        out,
+        `<style id="boot-progress-style" nonce="${styleNonce}"></style>`,
+        `<style id="boot-progress-style" nonce="${styleNonce}">#progress-fill { width: ${width}%; }</style>`,
+      );
+    }
   }
 
   if (state.finished) {
@@ -274,6 +308,8 @@ export function applyBootState(html, state = bootState()) {
   }
 
   if (state.draft) out = swap(out, "</textarea>", `${escapeHtml(state.draft)}</textarea>`);
+  if (state.queuePager) out = applyBootPager(out, "queue", state.queuePager);
+  if (state.donePager) out = applyBootPager(out, "done", state.donePager);
 
   return out;
 }

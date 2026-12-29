@@ -193,7 +193,7 @@ export function serveStatic(request, response, pathname) {
     const nonce = crypto.randomBytes(16).toString("hex");
     let body = fs.readFileSync(filePath, "utf8").replaceAll(NONCE_MARKER, nonce);
     try {
-      body = applyBootState(body);
+      body = applyBootState(body, undefined, nonce);
     } catch {
     }
     response.writeHead(200, {

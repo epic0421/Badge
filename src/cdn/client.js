@@ -2,7 +2,7 @@
 
 import { CDN_CONNECTIONS, USER_AGENT } from "../config.js";
 import { MEDAL_CDN_HOST, isUsableVideoUrl } from "../../shared/medal-links.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readBodyChunks } from "../utils/response.js";
 import { redactUrl } from "../log.js";
 
 const MAX_REDIRECTS = 5;
@@ -278,7 +278,6 @@ export async function fetchVideo(url, range, signal) {
 export async function fetchRange(target, start, end, signal, { total = null } = {}) {
   return withCdnSlot(async () => {
     let upstream;
-    let onAbort;
     try {
       upstream = await fetchVideo(target, `bytes=${start}-${end}`, signal);
       if (signal?.aborted) {
@@ -306,41 +305,21 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
         throw new RangeMismatchError(`the piece should be ${wanted} bytes but the CDN stated ${stated}`);
       }
 
-      const reader = upstream.body.getReader();
       // Fill one allocation as the response arrives instead of retaining every chunk and copying
       // them into a second buffer when the piece is complete.
       const bytes = new Uint8Array(wanted);
       let loaded = 0;
-
-      const aborted = new Promise((_, reject) => {
-        onAbort = () => reject(new Error("aborted"));
-        signal?.addEventListener("abort", onAbort, { once: true });
-      });
-
-      try {
-        for (;;) {
-          let timer;
-          const idle = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error("CDN piece stalled")), CHUNK_IDLE_TIMEOUT_MS);
-          });
-          let result;
-          try {
-            result = await Promise.race([reader.read(), idle, aborted]);
-          } finally {
-            clearTimeout(timer);
-          }
-
-          const { done, value } = result;
-          if (done) break;
-          if (loaded + value.length > wanted) {
-            throw new RangeMismatchError(`sent ${loaded + value.length} bytes for a ${wanted}-byte piece`);
-          }
-          bytes.set(value, loaded);
-          loaded += value.length;
+      for await (const value of readBodyChunks(upstream, {
+        signal,
+        idleTimeoutMs: CHUNK_IDLE_TIMEOUT_MS,
+        stallMessage: "CDN piece stalled",
+        cancelOnExit: false,
+      })) {
+        if (loaded + value.length > wanted) {
+          throw new RangeMismatchError(`sent ${loaded + value.length} bytes for a ${wanted}-byte piece`);
         }
-      } catch (error) {
-        await reader.cancel().catch(() => {});
-        throw error;
+        bytes.set(value, loaded);
+        loaded += value.length;
       }
 
       if (loaded !== wanted) {
@@ -354,7 +333,6 @@ export async function fetchRange(target, start, end, signal, { total = null } = 
       }
       throw error;
     } finally {
-      if (onAbort) signal?.removeEventListener("abort", onAbort);
       await drainBody(upstream, { signal });
     }
   }, signal);

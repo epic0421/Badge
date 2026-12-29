@@ -4,8 +4,8 @@ import { formatBytes } from "../../shared/boot-state.js";
 import { titleCase } from "../../shared/filename.js";
 import { medalPageUrl } from "../../shared/medal-links.js";
 import { isValidSize } from "../../shared/queue-limit.js";
+import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
 
-const PAGE_SIZE = 12;
 /** @type {Record<string, string>} */
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -100,4 +100,25 @@ export function renderBootRows(cards, mode) {
   const list = Array.isArray(cards) ? cards : [];
   const ordered = mode === "done" ? [...list].reverse() : list;
   return ordered.slice(0, PAGE_SIZE).map((card) => bootRow(card, mode)).join("");
+}
+
+/**
+ * Render the first page's pager contents for the initial HTML.
+ *
+ * @param {number} total
+ * @param {number} [current]
+ */
+export function renderBootPager(total, current = 0) {
+  if (total <= PAGE_SIZE) return { show: false, info: "", pages: "", prevDisabled: true, nextDisabled: true };
+  const pageCount = Math.ceil(total / PAGE_SIZE);
+  current = Math.min(Math.max(current, 0), pageCount - 1);
+  const from = current * PAGE_SIZE;
+  const shown = Math.min(PAGE_SIZE, total - from);
+  const info = `Page ${current + 1} of ${pageCount.toLocaleString("en-US")} · showing ${from + 1}–${from + shown} of ${total.toLocaleString("en-US")}`;
+  const pages = pageSlots(current, pageCount).map((index) => {
+    if (index === null) return '<span class="pager-gap" aria-hidden="true">…</span>';
+    const currentAttribute = index === current ? ' aria-current="page"' : "";
+    return `<button type="button" class="btn-plain pager-page" aria-label="Go to page ${index + 1}"${currentAttribute}>${index + 1}</button>`;
+  }).join("");
+  return { show: true, info, pages, prevDisabled: current === 0, nextDisabled: current >= pageCount - 1 };
 }

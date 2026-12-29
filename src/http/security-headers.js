@@ -20,7 +20,8 @@ const CSP_BASE = [
  */
 export function contentSecurityPolicy(nonce) {
   const scriptSrc = nonce ? `script-src 'self' 'nonce-${nonce}'` : "script-src 'self'";
-  return [CSP_BASE[0], scriptSrc, ...CSP_BASE.slice(1)].join("; ");
+  const styleSrc = nonce ? `style-src 'self' 'nonce-${nonce}'` : "style-src 'self'";
+  return [CSP_BASE[0], scriptSrc, styleSrc, ...CSP_BASE.slice(2)].join("; ");
 }
 
 /** Headers shared by every response. */

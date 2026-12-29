@@ -33,6 +33,7 @@
   -->
   <meta name="badge:running-add" content="">
   <meta name="badge:running-save" content="">
+  <style id="boot-progress-style" nonce="%%CSP_NONCE%%"></style>
   <title>Badge</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/css/base.css">
@@ -226,7 +227,13 @@
             </svg>
           </button>
         </div>
-        <div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>
+        <div id="chips" class="chips" role="group" aria-label="Filter the queue by state">
+          <button type="button" class="btn-plain chip chip-all" data-chip="all" aria-pressed="true">All<span class="chip-count"></span></button>
+          <button type="button" class="btn-plain chip chip-queued" data-chip="queued">Queued<span class="chip-count"></span></button>
+          <button type="button" class="btn-plain chip chip-downloading" data-chip="downloading">Downloading<span class="chip-count"></span></button>
+          <button type="button" class="btn-plain chip chip-failed" data-chip="failed">Failed<span class="chip-count"></span></button>
+          <button type="button" class="btn-plain chip chip-waiting" data-chip="waiting">Waiting for link<span class="chip-count"></span></button>
+        </div>
       </div>
 
       <!--
@@ -417,6 +424,8 @@
         if (sessionStorage.getItem("medal.doneOpen") === "1") {
           document.getElementById("done-toggle").setAttribute("aria-expanded", "true");
           document.getElementById("done-body").hidden = false;
+          const clearDone = document.getElementById("clear-done-button");
+          if (clearDone && document.getElementById("done-count")?.textContent) clearDone.hidden = false;
         }
         if (sessionStorage.getItem("medal.finishedDismissed") === "1") {
           document.getElementById("finished").hidden = true;

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
+import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
@@ -287,7 +288,7 @@ test("the failure copy maps the messages the CDN writer actually throws", () => 
 // ---- the two pagers ----
 
 test("both lists page by twelve, each with its own counter", () => {
-  assert.match(RENDER, /const PAGE_SIZE = 12;/);
+  assert.equal(PAGE_SIZE, 12);
   // Two counters, because turning a page in the record must not move the queue the user is working on.
   assert.match(RENDER, /let page = 0;/);
   assert.match(RENDER, /let donePage = 0;/);
@@ -328,9 +329,6 @@ test("the pagers offer the page numbers, not just Prev and Next", () => {
 });
 
 test("the page numbers fold, and never fold the front of the run", () => {
-  const fn = /function pageSlots\(current, pageCount\) \{[\s\S]*?\n  \}/.exec(RENDER)[0];
-  // eslint-disable-next-line no-new-func -- the extracted helper is pure, so it can be evaluated here
-  const pageSlots = new Function(`${fn}; return pageSlots;`)();
   assert.deepEqual(pageSlots(0, 14), [0, 1, 2, null, 13], "page 1 never opens with an ellipsis — the run always starts at 1");
   assert.deepEqual(pageSlots(6, 14), [0, null, 4, 5, 6, 7, 8, null, 13]);
   // A gap of exactly one page is worth more as the page than as a fold.

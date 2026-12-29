@@ -340,11 +340,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
           button.dataset.chip = key;
           const count = makeElement("span", "chip-count");
           button.append(count);
-          button.onclick = () => {
-            chip = key;
-            page = 0;
-            render();
-          };
           return button;
         }),
       );
@@ -352,6 +347,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     for (const element of elements.chips.children) {
       const button = /** @type {HTMLButtonElement} */ (element);
       const key = /** @type {ClipState | "all"} */ (button.dataset.chip);
+      button.onclick = () => {
+        chip = key;
+        page = 0;
+        render();
+      };
       button.setAttribute("aria-pressed", String(chip === key));
       /** @type {HTMLSpanElement} */ (button.querySelector(".chip-count")).textContent = String(counts[key] ?? 0);
     }

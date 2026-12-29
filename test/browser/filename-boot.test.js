@@ -32,7 +32,7 @@ test("every inline script carries the nonce marker", () => {
   assert.match(inline[0].attrs.trim(), /type="importmap" nonce="%%CSP_NONCE%%"/);
   assert.match(inline[1].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/, "the head script that turns the chevron");
   assert.match(inline[2].attrs.trim(), /^nonce="%%CSP_NONCE%%"$/, "the script that opens the fold's body");
-  assert.equal(HTML.split(NONCE_MARKER).length - 1, 3, "the marker must appear once per inline script, nowhere else");
+  assert.equal(HTML.split(NONCE_MARKER).length - 1, 4, "three inline scripts plus the boot progress style carry the marker");
 });
 
 test("the fold and finished-card dismissal are restored before first paint", () => {

@@ -1,40 +1,14 @@
 // @ts-check
 
 import { makeElement } from "./dom.js";
+import { PAGE_SIZE, pageSlots } from "@shared/pagination.js";
 
-/** Rows per page, in both lists. */
-export const PAGE_SIZE = 12;
+export { PAGE_SIZE } from "@shared/pagination.js";
 
 /**
  * @param {{ onPageChosen: (pages: HTMLDivElement, index: number) => void }} options
  */
 export function createPagination({ onPageChosen }) {
-  /**
-   * Which page numbers to show, with `null` standing for an ellipsis.
-   *
-   * Always the first, the last, and the current page's two neighbours; the rest is folded. A thousand-
-   * clip queue is 84 pages, and a control that listed them all is a wall of numbers you scan rather
-   * than read — but "Page 7 of 84" with only Prev and Next means 7 presses to get anywhere.
-   */
-  /**
-   * @param {number} current
-   * @param {number} pageCount
-   * @returns {(number | null)[]}
-   */
-  function pageSlots(current, pageCount) {
-    const wanted = new Set([0, pageCount - 1, current - 2, current - 1, current, current + 1, current + 2]);
-    /** @type {(number | null)[]} */
-    const slots = [];
-    let previous = -2;
-    for (let index = 0; index < pageCount; index += 1) {
-      if (!wanted.has(index)) continue;
-      if (slots.length && index - previous > 1) slots.push(null);
-      slots.push(index);
-      previous = index;
-    }
-    return slots;
-  }
-
   /**
    * @param {HTMLElement} nav
    * @param {HTMLParagraphElement} info

@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { LOOKAHEAD_PARTS } from "../config.js";
 import { fetchVideo, fetchRange, withCdnSlot, checkContentRange, RangeMismatchError, finalUrlOf } from "./client.js";
 import { downloadMemory } from "./memory-budget.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readBodyChunks } from "../utils/response.js";
 import { createLogger, redactUrl } from "../log.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 
@@ -189,52 +189,6 @@ async function* rangeParts(target, total, signal) {
 
 /** A piece that stops delivering bytes for this long is abandoned (mirrors client.js). */
 const CHUNK_IDLE_TIMEOUT_MS = 30_000;
-
-/**
- * Yields a response body chunk by chunk, giving up if it stalls or `signal` aborts. The
- * per-chunk idle timer resets on every chunk, so a slow-but-alive file is never killed while
- * one that has actually stopped fails fast instead of hanging the caller.
- */
-/**
- * @param {Response} response
- * @param {AbortSignal | null | undefined} signal
- * @returns {AsyncGenerator<Uint8Array>}
- */
-async function* bodyChunks(response, signal) {
-  if (signal?.aborted) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error("aborted");
-  }
-  if (!response.body) return;
-  const reader = response.body.getReader();
-
-  let onAbort;
-  const aborted = new Promise((_, reject) => {
-    onAbort = () => reject(new Error("aborted"));
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-
-  try {
-    for (;;) {
-      let timer;
-      const idle = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("CDN stalled")), CHUNK_IDLE_TIMEOUT_MS);
-      });
-      let result;
-      try {
-        result = await Promise.race([reader.read(), idle, aborted]);
-      } finally {
-        clearTimeout(timer);
-      }
-      const { done, value } = result;
-      if (done) break;
-      yield value;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-  }
-}
 
 /**
  * Streams an async iterable of byte chunks into `filePath`, honouring back-pressure so a slow
@@ -447,7 +401,11 @@ async function writeSingle(target, total, claimed, signal, filePath, onProgress)
       const stated = rawLength === null ? NaN : Number(rawLength);
       const expected = rawLength !== null && /^\d+$/.test(rawLength.trim()) && Number.isSafeInteger(stated) && stated >= 0 ? stated : null;
       const written = await writeChunksToFile(
-        bodyChunks(upstream, signal),
+        readBodyChunks(upstream, {
+          signal,
+          idleTimeoutMs: CHUNK_IDLE_TIMEOUT_MS,
+          stallMessage: "CDN stalled",
+        }),
         filePath,
         signal,
         onProgress,
