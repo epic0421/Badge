@@ -45,7 +45,7 @@ function route({ method, path: routePath, handler }) {
     } catch (error) {
       if (error instanceof BodyTooLargeError) return fail(response, 413, "body too large");
 
-      log.error(`${method} ${routePath} failed`, { error });
+      log.error(`Request failed: ${method} ${routePath}`, { error });
       if (response.headersSent) response.destroy();
       else fail(response, 500, "internal error");
     }

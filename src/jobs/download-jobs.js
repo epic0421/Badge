@@ -135,7 +135,7 @@ export function startJob(clips, timeZone) {
   if (store.activeCount() >= MAX_ACTIVE_JOBS) return { ok: false, job: store.running() };
 
   const job = store.add(createJob(clips, timeZone));
-  log.info("batch started", { job: job.id, clips: job.total });
+  log.info("Download batch started", { job: job.id, clips: job.total });
   job.settled = runBatch(job);
   return { ok: true, job };
 }
@@ -182,7 +182,7 @@ export function snapshotPayload(job, seen = 0) {
 export function cancelJob(job, { discard = false } = {}) {
   if (job.status !== "running") return false;
   if (discard) job.discard = true;
-  log.info("batch cancel requested", { job: job.id, done: job.done, failed: job.failed, of: job.total, discard });
+  log.info("Download cancellation requested", { job: job.id, done: job.done, failed: job.failed, of: job.total, discard });
   job.controller.abort();
   return true;
 }
@@ -212,7 +212,7 @@ async function runBatch(job) {
     return;
   }
   job.startedAt = Date.now();
-  log.info("batch output", { job: job.id, dir });
+  log.info("Download output directory ready", { job: job.id, dir });
 
   let next = 0;
   async function worker() {
@@ -224,7 +224,7 @@ async function runBatch(job) {
   try {
     await runPool(job.tasks.length, SAVE_CONCURRENCY_CLIPS, worker);
   } catch (error) {
-    log.error("batch ended early", { job: job.id, error });
+    log.error("Download batch ended early", { job: job.id, error });
   }
 
   await tidyBatchDir(job, dir);
@@ -258,7 +258,7 @@ async function tidyBatchDir(job, dir) {
     await rmdirIfEmpty(path.join(dir, sub));
   }
   if (await rmdirIfEmpty(dir)) {
-    log.info("batch output folder removed, nothing was saved", { job: job.id, dir });
+    log.info("Empty download folder removed", { job: job.id, dir });
   }
 }
 
@@ -269,7 +269,7 @@ async function rmdirIfEmpty(dir) {
     await fs.promises.rmdir(dir);
     return true;
   } catch (/** @type {any} */ error) {
-    if (error?.code !== "ENOTEMPTY" && error?.code !== "ENOENT") log.debug("could not remove empty folder", { dir, error: error?.message });
+    if (error?.code !== "ENOTEMPTY" && error?.code !== "ENOENT") log.debug("Could not remove empty folder", { dir, error: error?.message });
     return false;
   }
 }
@@ -295,7 +295,7 @@ async function runTask(job, task, dir) {
   const clipDir = task.subDir ? path.join(dir, task.subDir) : dir;
 
   track(job, { index, name: clip.title, file: fileName, status: "start" });
-  log.debug("clip started", { job: job.id, index, file: fileName });
+  log.debug("Clip download started", { job: job.id, index, file: fileName });
   const startedAt = Date.now();
   try {
     if (task.subDir) await fs.promises.mkdir(clipDir, { recursive: true });
@@ -309,7 +309,7 @@ async function runTask(job, task, dir) {
     task.savedAs = fileName;
     task.savedAt = new Date().toISOString();
     queueStore.markSaved(clip.link, task.savedAs, task.savedAt, clip);
-    log.info("clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
+    log.info("Clip saved", { job: job.id, index, file: fileName, bytes, ms: Date.now() - startedAt });
     track(job, { index, name: clip.title, file: fileName, status: "done", bytes });
   } catch (/** @type {any} */ error) {
     if (error?.code === "QUEUE_FULL") {
@@ -320,7 +320,7 @@ async function runTask(job, task, dir) {
       task.failedAt = new Date().toISOString();
       task.failedMessage = error.message;
       queueStore.markFailed(clip.link, error.message, task.failedAt, clip);
-      log.warn("clip failed", {
+      log.warn("Clip download failed", {
         job: job.id,
         index,
         file: fileName,
@@ -422,7 +422,7 @@ function finish(job, status, error) {
   if (error) job.error = error;
 
   const level = error ? "error" : status === "cancelled" || job.failed ? "warn" : "info";
-  log.at(level, error ? "batch could not start" : "batch finished", {
+  log.at(level, error ? "Download batch could not start" : "Download batch finished", {
     job: job.id,
     ok: job.done,
     failed: job.failed,

@@ -369,7 +369,7 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
       } catch (/** @type {any} */ error) {
         if (signal?.aborted || isDiskFailure(error)) throw error;
         if (!(error instanceof RangeMismatchError)) throw error;
-        log.warn("ranged fetch failed, retrying as one stream", {
+        log.warn("Ranged fetch failed; retrying as one stream", {
           url: redactUrl(target),
           bytes: size,
           error: error.message,
@@ -377,7 +377,7 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
         await discard(filePath);
       }
     } else {
-      log.debug("fetch single (CDN size under split threshold)", { url: redactUrl(target), bytes: size });
+      log.debug("Fetching one stream because the CDN size is below the split threshold", { url: redactUrl(target), bytes: size });
     }
   }
 
@@ -404,13 +404,13 @@ export async function writeClipToDisk(target, claimedSize, signal, filePath, onP
  * @returns {Promise<number>}
  */
 async function writeRanged(target, total, signal, filePath, onProgress) {
-  log.debug("fetch split", { url: redactUrl(target), bytes: total });
+  log.debug("Fetching file in byte ranges", { url: redactUrl(target), bytes: total });
   const started = Date.now();
   const written = await writeChunksToFile(rangeParts(target, total, signal), filePath, signal, onProgress, total);
   if (written !== total) {
     throw new Error(`CDN sent ${written} of ${total} bytes for this clip`);
   }
-  log.debug("fetch split done", { url: redactUrl(target), bytes: written, ms: Date.now() - started });
+  log.debug("Ranged fetch complete", { url: redactUrl(target), bytes: written, ms: Date.now() - started });
   return written;
 }
 

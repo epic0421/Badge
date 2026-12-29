@@ -26,6 +26,12 @@ Install the development dependencies, then run:
 CI runs the tests, `npm ci`, TypeScript, and Knip. Type checking is opt-in per file with `// @ts-check`;
 JSDoc supplies the types. Keep those directives and JSDoc when editing comments.
 
+## Logging
+
+Server logs use a readable `LEVEL [scope] message — key: value` format. Field names are humanized,
+values are quoted when needed, errors and warnings go to stderr, and info/debug messages go to stdout.
+Signed CDN URLs are redacted before logging.
+
 ## Project layout
 
 | Path | Purpose |

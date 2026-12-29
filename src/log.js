@@ -11,6 +11,17 @@ const LEVELS = ["quiet", "error", "warn", "info", "debug"];
 const RANK = new Map(LEVELS.map((name, index) => [name, index]));
 const DEFAULT_LEVEL = "info";
 
+/** @type {Record<string, string>} */
+const FIELD_LABELS = {
+  node: "Node",
+  pid: "PID",
+  uid: "UID",
+  gid: "GID",
+  tz: "timezone",
+  url: "URL",
+  ms: "duration (ms)",
+};
+
 /**
  * A level's position in the ordering.
  *
@@ -96,22 +107,23 @@ function oneLine(text) {
 }
 
 /**
- * Quotes only when the text would otherwise be ambiguous inside a space-separated line.
+ * Quotes only when the text would otherwise be ambiguous inside a comma-separated details list.
  *
  * @param {unknown} text
  * @returns {string}
  */
 function quote(text) {
   const value = String(text);
-  if (value !== "" && !/[\s"=]/.test(value)) return value;
+  if (value !== "" && !/[\s"=,]/.test(value)) return value;
   return JSON.stringify(value);
 }
 
 /**
- * A value for a `key=value` pair.
+ * A value for a `key: value` pair.
  *
  * Bare where it's safe (numbers, and words with no spaces), JSON-quoted otherwise, so
- * `port=21475` stays clean while `file="My clip.mp4"` can still be split on spaces. An Error is
+ * `port: 21475` stays clean while `file: "My clip.mp4"` remains unambiguous. Underscores in field
+ * names become spaces so configuration details read naturally. An Error is
  * flattened to its message — and to a one-line stack as well, but only at `debug`, where the
  * extra width is what the level is asking for.
  *
@@ -120,20 +132,22 @@ function quote(text) {
  * @returns {string}
  */
 function formatField(key, value) {
+  const label = FIELD_LABELS[key] ?? key.replaceAll("_", " ");
   if (value instanceof Error) {
-    const message = `${key}=${quote(value.message || value.name)}`;
+    const message = `${label}: ${quote(value.message || value.name)}`;
     if (!isEnabled("debug") || !value.stack) return message;
-    return `${message} ${key}_stack=${quote(oneLine(value.stack))}`;
+    const stackLabel = `${key}_stack`.replaceAll("_", " ");
+    return `${message}, ${stackLabel}: ${quote(oneLine(value.stack))}`;
   }
-  if (typeof value === "number" || typeof value === "boolean") return `${key}=${value}`;
-  if (typeof value === "string") return `${key}=${quote(oneLine(value))}`;
+  if (typeof value === "number" || typeof value === "boolean") return `${label}: ${value}`;
+  if (typeof value === "string") return `${label}: ${quote(oneLine(value))}`;
   let json;
   try {
     json = JSON.stringify(value);
   } catch {
     json = String(value);
   }
-  return `${key}=${quote(oneLine(json))}`;
+  return `${label}: ${quote(oneLine(json))}`;
 }
 
 /**
@@ -158,26 +172,29 @@ export function redactUrl(raw) {
 }
 
 /**
- * A logger for one subsystem. The scope is a fixed-width column so a container's log reads as a
- * table and `grep ' http '` isolates one source.
+ * A logger for one subsystem. Output uses a readable `LEVEL [scope] message — key: value` shape;
+ * fields are comma-separated and values are quoted when they contain whitespace or punctuation that
+ * would make the line ambiguous. The scope remains easy to grep with `grep '\[http\]'`.
  *
  * @param {string} [scope]
  */
 export function createLogger(scope) {
-  const tag = String(scope || "app").padEnd(6);
+  const tag = `[${String(scope || "app")}]`;
 
   /** @param {string} level @param {string} message @param {Fields} [fields] */
   const write = (level, message, fields) => {
     if (!isEnabled(level)) return;
-    const parts = [localTimestamp(), level.padEnd(5), tag, message];
+    const details = [];
     if (fields) {
       for (const [key, value] of Object.entries(fields)) {
         if (value === undefined) continue;
-        parts.push(formatField(key, value));
+        details.push(formatField(key, value));
       }
     }
-    if (rankOf(level) <= rankOf("warn")) console.error(parts.join("  "));
-    else console.log(parts.join("  "));
+    const suffix = details.length ? ` — ${details.join(", ")}` : "";
+    const line = `${localTimestamp()}  ${level.toUpperCase()}  ${tag} ${message}${suffix}`;
+    if (rankOf(level) <= rankOf("warn")) console.error(line);
+    else console.log(line);
   };
 
   return {

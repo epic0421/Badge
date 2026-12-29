@@ -110,7 +110,7 @@ export async function scrapeClip(link, { signal } = {}) {
     const response = await fetchPage(pageUrl, signal);
     if (!response.ok) {
       await drainBody(response, { signal });
-      log.error("clip page returned HTTP", { link, status: response.status });
+      log.error("Clip page returned HTTP", { link, status: response.status });
       return NOT_FOUND;
     }
     const html = await response.text();
@@ -119,12 +119,12 @@ export async function scrapeClip(link, { signal } = {}) {
     if (signal?.aborted) return NOT_FOUND;
     if (clip) return { ...clip, link: pageUrl };
 
-    log.error("no clip data in page", { link });
-    log.error("page was", { describe: describePage(response, html) });
-    log.error("saved page dump", { file: saveFailedPage(html) });
+    log.error("No clip data in page", { link });
+    log.error("Page description", { describe: describePage(response, html) });
+    log.error("Saved failed page", { file: saveFailedPage(html) });
   } catch (error) {
     if (signal?.aborted) return NOT_FOUND;
-    log.error("could not scrape", { link, error: error instanceof Error ? error.message : String(error) });
+    log.error("Could not scrape clip", { link, error: error instanceof Error ? error.message : String(error) });
   }
   return NOT_FOUND;
 }

@@ -214,7 +214,7 @@ function finish(job, result = {}) {
   job.finishedAt = Date.now();
   wake(job);
 
-  log.at(result.error ? "warn" : "info", "add finished", {
+  log.at(result.error ? "warn" : "info", "Fetch job finished", {
     job: job.id,
     total: job.profiles.length + job.clips.length,
     added: job.added,
@@ -261,7 +261,7 @@ function stopJob(job, reason) {
   if (job.stopped) return;
   job.stopped = reason;
   job.closed = true;
-  log.warn("add hit its limit", { job: job.id, reason, added: job.added });
+  log.warn("Fetch job hit its limit", { job: job.id, reason, added: job.added });
   wake(job);
 }
 
@@ -705,7 +705,7 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
   const wanted = [...new Set((Array.isArray(links) ? links : []).map((link) => String(link || "").trim()).filter(Boolean))];
 
   if (lifecycle.isShuttingDown()) {
-    log.warn("add refused, server is stopping", { links: wanted.length });
+    log.warn("Fetch refused because the server is stopping", { links: wanted.length });
     return { ok: false, reason: "stopping" };
   }
 
@@ -715,7 +715,7 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
   if (existing && !existing.closed) {
     const { added } = appendLinks(existing, wanted, { force });
     const swept = sweep ? enqueueSweep(existing) : 0;
-    log.debug("add joined", { job: existing.id, links: wanted.length, added, swept });
+    log.debug("Fetch job joined", { job: existing.id, links: wanted.length, added, swept });
     return { ok: true, job: existing, joined: true, added: added + swept };
   }
 
@@ -730,12 +730,12 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
   job.profiles.reverse();
   const swept = sweep ? enqueueSweep(job) : 0;
   if (!queued && !swept) {
-    log.debug("add refused", { links: wanted.length, usable, sweep });
+    log.debug("Fetch refused", { links: wanted.length, usable, sweep });
     return { ok: false, reason: usable || sweep ? "nothing-new" : "empty" };
   }
 
   store.add(job);
-  log.info("add started", { job: job.id, profiles: job.profiles.length, clips: job.clips.length, swept: swept || undefined });
+  log.info("Fetch job started", { job: job.id, profiles: job.profiles.length, clips: job.clips.length, swept: swept || undefined });
   job.settled = runAdd(job);
   return { ok: true, job, joined: false, added: queued + swept };
 }
@@ -771,7 +771,7 @@ function cancelJob(id, { discard = false } = {}) {
   if (discard) dropCards(job);
   job.controller.abort();
   finish(job, { cancelled: true });
-  log.info("add cancelled", { job: job.id, added: job.added, read: job.read });
+  log.info("Fetch job cancelled", { job: job.id, added: job.added, read: job.read });
   return job;
 }
 

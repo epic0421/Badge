@@ -6,9 +6,9 @@ import { createLogger, isEnabled, logLevel, redactUrl, setLevel } from "../../sr
 /**
  * Captures what the logger writes.
  *
- * The tests are about the *shape* of a line — one line, in a predictable column order, with the
- * fields readable — because that shape is the whole reason the module exists: `docker logs` is
- * grepped by a person, and a multi-line or unquoted value breaks that.
+ * The tests are about the *shape* of a line — one readable line with timestamp, level, scope,
+ * message, and comma-separated details — because `docker logs` is grepped by a person, and a
+ * multi-line or unquoted value breaks that.
  */
 function capture() {
   const lines = { out: [], err: [] };
@@ -36,7 +36,7 @@ function atLevel(level, body) {
   }
 }
 
-test("a record is one line with timestamp, level, scope and message in order", () => {
+test("a record is one readable line with timestamp, level, scope, message, and details", () => {
   const cap = capture();
   try {
     atLevel("info", () => createLogger("http").info("hello", { port: 21475 }));
@@ -49,9 +49,24 @@ test("a record is one line with timestamp, level, scope and message in order", (
   assert.doesNotMatch(line, /\n/);
   assert.match(
     line,
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}  info   http    hello  port=21475$/,
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}  INFO  \[http\] hello — port: 21475$/,
     `unexpected line: ${line}`,
   );
+});
+
+test("field labels are human readable", () => {
+  const cap = capture();
+  try {
+    atLevel("info", () => createLogger("app").info("details", {
+      pid: 123,
+      allowed_hosts: "localhost",
+      url: "https://medal.tv/clips/1",
+    }));
+  } finally {
+    cap.restore();
+  }
+  const [line] = cap.lines.out;
+  assert.match(line, / — PID: 123, allowed hosts: localhost, URL: https:\/\/medal.tv\/clips\/1$/);
 });
 
 test("errors and warnings go to stderr, info and debug to stdout", () => {
@@ -68,8 +83,7 @@ test("errors and warnings go to stderr, info and debug to stdout", () => {
     cap.restore();
   }
 
-  // Split on whitespace runs rather than the two-space separator: the level and scope columns are
-  // padded, so the separator between them is a variable number of spaces.
+  // The timestamp, level, scope, and message occupy the first four whitespace-separated fields.
   const messageOf = (line) => line.split(/\s+/)[3];
   assert.deepEqual(cap.lines.err.map(messageOf), ["e", "w"]);
   assert.deepEqual(cap.lines.out.map(messageOf), ["i", "d"]);
@@ -104,9 +118,7 @@ test("a value with spaces or an equals sign is quoted so the line still splits",
   }
 
   const [line] = cap.lines.out;
-  // Matched rather than split: the fixed-width columns mean the separator between the header
-  // fields is a variable number of spaces, while the fields themselves are always two apart.
-  assert.match(line, /  file="My clip\.mp4"  reason="not in ALLOWED_HOSTS"$/);
+  assert.match(line, / — file: "My clip\.mp4", reason: "not in ALLOWED_HOSTS"$/);
 });
 
 test("a value JSON can't serialise is logged, not thrown", () => {
@@ -125,7 +137,7 @@ test("a value JSON can't serialise is logged, not thrown", () => {
   assert.equal(cap.lines.out.length, 1, "both fields logged on one line, nothing thrown");
   const [line] = cap.lines.out;
   assert.doesNotMatch(line, /\n/);
-  assert.match(line, /  big=10  loop="\[object Object\]"$/, "a BigInt keeps its digits, a cycle degrades");
+  assert.match(line, / — big: 10, loop: "\[object Object\]"$/, "a BigInt keeps its digits, a cycle degrades");
 });
 
 test("a stack never becomes a second line", () => {
@@ -144,8 +156,8 @@ test("a stack never becomes a second line", () => {
     assert.match(line, /failed/);
   }
   // At info an Error object is flattened to its message; the stack only appears at debug.
-  assert.match(cap.lines.err[0], /error=boom$/);
-  assert.doesNotMatch(cap.lines.err[0], /error_stack=/);
+  assert.match(cap.lines.err[0], /error: boom$/);
+  assert.doesNotMatch(cap.lines.err[0], /error stack:/);
 });
 
 test("debug adds the stack alongside the message", () => {
@@ -157,7 +169,7 @@ test("debug adds the stack alongside the message", () => {
   }
 
   assert.equal(cap.lines.err.length, 1);
-  assert.match(cap.lines.err[0], /error=boom error_stack="Error: boom/);
+  assert.match(cap.lines.err[0], /error: boom, error stack: "Error: boom/);
 });
 
 test("setLevel rejects an unknown name and keeps the current one", () => {

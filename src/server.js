@@ -246,7 +246,7 @@ function logAccess(request, response, url) {
           : isStatic || isJobPoll || isProbe
             ? "debug"
             : "info";
-    httpLog.at(level, `${request.method} ${url.pathname} ${status}`, {
+    httpLog.at(level, `${request.method} ${url.pathname} returned ${status}`, {
       ms: Number(process.hrtime.bigint() - started) / 1e6 | 0,
       bytes: Number(response.getHeader("content-length") ?? 0) || undefined,
     });
@@ -267,13 +267,13 @@ server.on("clientError", (/** @type {Error} */ _error, /** @type {import("node:s
  * rather than spelled out: it's long, and the value is already in `.env`.
  */
 function logStartup() {
-  log.info("starting", {
+  log.info("Starting server", {
     node: process.version,
     pid: process.pid,
     uid: process.getuid?.() ?? "n/a",
     gid: process.getgid?.() ?? "n/a",
   });
-  log.info("config", {
+  log.info("Server configuration", {
     host: HOST,
     port: PORT,
     tz: TIMEZONE,
@@ -283,7 +283,7 @@ function logStartup() {
     debug_dir: DEBUG_DIR,
     log_level: logLevel(),
   });
-  log.debug("tunings", {
+  log.debug("Server tuning", {
     fetch_timeout_ms: FETCH_TIMEOUT_MS,
     cdn_connections: CDN_CONNECTIONS,
     lookahead: LOOKAHEAD_PARTS,
@@ -292,13 +292,13 @@ function logStartup() {
     rate_limit: rateLimiter.enabled ? `${RATE_LIMIT_PER_SECOND}/s (burst ${RATE_LIMIT_BURST})` : "off",
   });
 
-  if (invalidLogLevel) log.warn("unrecognised LOG_LEVEL, using info", { value: invalidLogLevel });
+  if (invalidLogLevel) log.warn("Unrecognised LOG_LEVEL; using info", { value: invalidLogLevel });
 
-  for (const warning of preflightWarnings()) log.warn(`the ${warning}`, { help: "docs/deployment.md" });
+  for (const warning of preflightWarnings()) log.warn(`Configuration warning: ${warning}`, { help: "docs/deployment.md" });
 
   const bound = /** @type {import("node:net").AddressInfo | null} */ (server.address());
   const allInterfaces = bound?.address === "0.0.0.0" || bound?.address === "::";
-  log.info("listening", {
+  log.info("Server listening", {
     url: `http://${allInterfaces ? "localhost" : bound?.address}:${PORT}`,
     bind: bound?.address,
     ...(allInterfaces
@@ -319,12 +319,12 @@ server.on("error", (/** @type {NodeJS.ErrnoException} */ error) => {
 });
 
 process.on("uncaughtException", (error) => {
-  log.error("uncaught exception, exiting", { error: error?.stack || error });
+  log.error("Uncaught exception; exiting", { error: error?.stack || error });
   process.exit(1);
 });
 
 process.on("unhandledRejection", (/** @type {{ stack?: string } | undefined} */ reason) => {
-  log.error("unhandled rejection", { error: reason?.stack || reason });
+  log.error("Unhandled rejection", { error: reason?.stack || reason });
 });
 
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shutdown(signal));
@@ -347,7 +347,7 @@ server.listen(PORT, HOST, logStartup);
  */
 /** @param {string} signal */
 async function shutdown(signal) {
-  log.info("shutdown", { signal });
+  log.info("Shutdown requested", { signal });
   if (shuttingDown) return;
   shuttingDown = true;
 
@@ -359,7 +359,7 @@ async function shutdown(signal) {
 
   const closed = new Promise((/** @type {(value: void) => void} */ resolve) => {
     server.close((error) => {
-      if (error) log.error("error while closing", { error });
+      if (error) log.error("Error while closing the HTTP server", { error });
       resolve();
     });
     server.closeIdleConnections();
@@ -368,7 +368,7 @@ async function shutdown(signal) {
   try {
     await shutdownAllJobs();
   } catch (error) {
-    log.error("error while stopping jobs", { error });
+    log.error("Error while stopping jobs", { error });
   }
   await closed;
   process.exit(0);

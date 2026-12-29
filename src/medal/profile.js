@@ -446,7 +446,7 @@ export async function scrapeProfile(link, options = {}) {
 
     return { username: clips[0].username, clips, note: STOP_REASONS[/** @type {keyof typeof STOP_REASONS} */ (stopReason)] ?? "", error: "" };
   } catch (/** @type {any} */ error) {
-    log.error("could not read profile", { link, error: error.message });
+    log.error("Could not read profile", { link, error: error.message });
     const reason = reasonForError(error);
     if (discovered.length) {
       const clips = sortNewest(discovered);
