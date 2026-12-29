@@ -161,9 +161,9 @@ time. Fetch jobs may briefly overlap a replacement while the older job winds dow
   responses, and other errors. Keep clips from completed pages and report the actual reason the walk
   stopped.
 - **Startup and first paint:** draft, filename-settings, and stored-queue boot reads have bounded
-  deadlines; failed nonessential reads must not keep unrelated UI boot-locked. Render the first page of
-  stored queue and done rows in the initial HTML instead of replacing an empty panel after JavaScript
-  initializes.
+  deadlines; failed nonessential reads must not keep unrelated UI boot-locked. Render the requested
+  queue page and the first page of done rows in the initial HTML instead of replacing an empty panel
+  after JavaScript initializes.
 - **Static files and browser writes:** preserve path containment checks, Host allow-listing, Origin /
   `Sec-Fetch-Site` gates, JSON content-type requirements, and the exact `GET /healthz` exemption.
 - **Configuration validation:** `FETCH_TIMEOUT_MS` must be an integer from 1 through 4,294,967,295;

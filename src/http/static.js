@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PUBLIC_DIR, SHARED_DIR } from "../config.js";
-import { applyBootState } from "./boot-state.js";
+import { applyBootState, bootState } from "./boot-state.js";
+import { parseQueueView } from "../../shared/view-state.js";
 import { contentSecurityPolicy, STRICT_SECURITY_HEADERS } from "./security-headers.js";
 
 /**
@@ -144,8 +145,9 @@ function etagMatches(ifNoneMatch, etag) {
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response
  * @param {string} pathname
+ * @param {string} [search]
  */
-export function serveStatic(request, response, pathname) {
+export function serveStatic(request, response, pathname, search = "") {
   const requested = pathname === "/" ? "/index.html" : pathname;
   const filePath = resolveStaticPath(requested);
 
@@ -193,7 +195,7 @@ export function serveStatic(request, response, pathname) {
     const nonce = crypto.randomBytes(16).toString("hex");
     let body = fs.readFileSync(filePath, "utf8").replaceAll(NONCE_MARKER, nonce);
     try {
-      body = applyBootState(body, undefined, nonce);
+      body = applyBootState(body, bootState(new Date(), parseQueueView(search)), nonce);
     } catch {
     }
     response.writeHead(200, {

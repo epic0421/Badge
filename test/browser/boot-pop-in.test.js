@@ -135,11 +135,11 @@ test("refresh keeps row badge text and remove icons in their first-paint form", 
   }
 });
 
-test("refresh restores the queue page, chip, and filter", { skip: NO_BROWSER }, async () => {
+test("refresh keeps the selected page and waiting chip in the first paint", { skip: NO_BROWSER }, async () => {
   const cards = Array.from({ length: 13 }, (_, index) => ({
     ...card,
     link: `https://medal.tv/clips/${index}/clip`,
-    url: `https://cdn.medal.tv/${index}.mp4`,
+    url: index === 0 ? "" : `https://cdn.medal.tv/${index}.mp4`,
     title: `Clip ${index}`,
   }));
   const server = await startServer({ clips: 1 });
@@ -156,23 +156,59 @@ test("refresh restores the queue page, chip, and filter", { skip: NO_BROWSER }, 
     await page.waitForSelector("html:not(.booting)");
     await page.waitForSelector("#clips .row");
     await page.type("#filter", "Clip");
-    await page.click('[data-chip="queued"]');
     await page.click("#pager-next");
     assert.match(await page.evaluate("return document.getElementById('pager-info').textContent"), /Page 2 of 2/);
 
+    await page.addInitScript(`
+      window.__viewFrames = [];
+      let previous = "";
+      const sample = () => {
+        const key = JSON.stringify({
+          search: location.search,
+          filter: document.getElementById("filter")?.value,
+          waiting: document.querySelector('[data-chip="waiting"]')?.getAttribute("aria-pressed"),
+          pager: document.getElementById("pager-info")?.textContent,
+          titles: [...document.querySelectorAll("#clips .row-title")].map((el) => el.textContent),
+          empty: document.getElementById("empty")?.hidden
+        });
+        if (key !== previous) {
+          previous = key;
+          window.__viewFrames.push(key);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    `);
     await page.reload();
     await page.waitForSelector("html:not(.booting)");
     await page.waitForSelector("#clips .row");
-    const restored = await page.evaluate(`return {
+    const pageFrames = await page.evaluate("return window.__viewFrames");
+    assert.ok(pageFrames.length > 0, "the view recorder saw a frame");
+    assert.deepEqual(pageFrames.slice(1), [], "the selected page does not pop in after the first paint");
+    const pageState = await page.evaluate(`return {
       filter: document.getElementById('filter').value,
-      chip: document.querySelector('[data-chip="queued"]').getAttribute('aria-pressed'),
       pager: document.getElementById('pager-info').textContent,
       titles: [...document.querySelectorAll('#clips .row-title')].map((el) => el.textContent)
     }`);
-    assert.equal(restored.filter, "Clip");
-    assert.equal(restored.chip, "true");
-    assert.match(restored.pager, /Page 2 of 2/);
-    assert.deepEqual(restored.titles, ["Clip 12"]);
+    assert.equal(pageState.filter, "Clip");
+    assert.match(pageState.pager, /Page 2 of 2/);
+    assert.deepEqual(pageState.titles, ["Clip 12"]);
+
+    await page.click('[data-chip="waiting"]');
+    await page.reload();
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForSelector("#clips .row");
+    const waitingFrames = await page.evaluate("return window.__viewFrames");
+    assert.ok(waitingFrames.length > 0, "the waiting view recorder saw a frame");
+    assert.deepEqual(waitingFrames.slice(1), [], "the waiting rows do not pop in after the first paint");
+    const waitingState = await page.evaluate(`return {
+      filter: document.getElementById('filter').value,
+      chip: document.querySelector('[data-chip="waiting"]').getAttribute('aria-pressed'),
+      titles: [...document.querySelectorAll('#clips .row-title')].map((el) => el.textContent)
+    }`);
+    assert.equal(waitingState.filter, "Clip");
+    assert.equal(waitingState.chip, "true");
+    assert.deepEqual(waitingState.titles, ["Clip 0"]);
   } finally {
     await browser.close();
     server.stop();

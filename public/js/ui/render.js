@@ -11,7 +11,7 @@ import { createPagination, PAGE_SIZE } from "./pagination.js";
 import { createRowRenderer } from "./row-rendering.js";
 import { visibleClips as visibleClipsForState, stateCounts as stateCountsForState, failedClips as failedClipsForState } from "./queue-rendering.js";
 import { createCompletedRenderer } from "./completed-downloads.js";
-import { readQueueView, writeQueueView } from "./view-state.js";
+import { parseQueueView, queueViewSearch } from "@shared/view-state.js";
 
 export { failureSentence };
 
@@ -262,7 +262,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   let fetching = false;
   let fetchActive = false;
 
-  const savedView = readQueueView(storage);
+  const savedView = parseQueueView(globalThis.location?.search ?? "");
   let page = savedView.page;
 
   const { rows, renderRow, paintRow, repaintRows, syncActionColumns } = createRowRenderer({
@@ -290,7 +290,11 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   elements.filterClear.hidden = savedView.filter === "";
 
   function persistView() {
-    writeQueueView(storage, { page, chip, filter: elements.filterInput.value });
+    const url = new URL(globalThis.location.href);
+    for (const key of ["page", "chip", "filter"]) url.searchParams.delete(key);
+    const params = new URLSearchParams(queueViewSearch({ page, chip, filter: elements.filterInput.value }));
+    for (const [key, value] of params) url.searchParams.set(key, value);
+    globalThis.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }
 
   let gridRefreshQueued = false;

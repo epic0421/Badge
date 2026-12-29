@@ -138,11 +138,12 @@ export function renderBootPager(total, current = 0) {
  *
  * @param {Record<string, any>[]} cards
  * @param {Map<number, unknown>} [activeTasks]
+ * @param {string} [selected]
  * @returns {string}
  */
-export function renderBootChips(cards, activeTasks = new Map()) {
+export function renderBootChips(cards, activeTasks = new Map(), selected = "all") {
   const counts = stateCounts(cards, activeTasks);
   return CHIPS.map(({ key, label }) =>
-    `<button type="button" class="btn-plain chip chip-${key}" data-chip="${key}" aria-pressed="${key === "all"}">${label}<span class="chip-count">${counts[key]}</span></button>`,
+    `<button type="button" class="btn-plain chip chip-${key}" data-chip="${key}" aria-pressed="${key === selected}">${label}<span class="chip-count">${counts[key]}</span></button>`,
   ).join("");
 }

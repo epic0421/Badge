@@ -45,7 +45,12 @@ const TARGETS = [
   ['<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>', "the empty progress fill"],
   ['<span id="progress-percent" class="progress-percent"></span>', "the empty progress percentage"],
   ['<style id="boot-progress-style" nonce="%%CSP_NONCE%%"></style>', "the boot progress style"],
+  ['id="filter" class="filter-input"', "the filter input"],
+  ['<button id="filter-clear" class="btn-plain filter-clear" type="button" aria-label="Clear filter" hidden>', "the hidden filter clear button"],
   ['<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', "the filter chips"],
+  ['<h3 class="empty-title" id="empty-title">Your queue is empty</h3>', "the empty queue title"],
+  ['<p class="empty-hint" id="empty-hint">Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.</p>', "the empty queue hint"],
+  ['<ul class="empty-examples" id="empty-examples">', "the empty queue examples"],
   ['<nav id="pager" class="pager" aria-label="Queue pages" hidden>', "the queue pager"],
   ['<p id="pager-info" class="pager-info"></p>', "the queue pager info"],
   ['<div id="pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>', "the queue page buttons"],
@@ -502,6 +507,37 @@ test("stored queue and done rows are present in the initial HTML", () => {
     assert.match(out, /saved.mp4/);
     assert.match(out, /<span id="done-count" class="done-count">\(1 · 100 B\)<\/span>/);
     assert.match(out, /<div id="empty" class="empty" hidden>/);
+  } finally {
+    queueStore.reset();
+  }
+});
+
+test("the initial HTML uses the requested page and waiting view", () => {
+  queueStore.reset();
+  const cards = Array.from({ length: 13 }, (_, index) => ({
+    link: `https://medal.tv/clips/${index}/clip`,
+    url: index === 0 ? "" : `https://cdn.medal.tv/${index}.mp4`,
+    title: `Clip ${index}`,
+    size: 16,
+    probed: true,
+  }));
+  queueStore.addClips(cards);
+  try {
+    const secondPage = applyBootState(HTML, bootState(new Date(), { page: 1, chip: "all", filter: "Clip" }));
+    assert.match(secondPage, /Page 2 of 2 · showing 13–13 of 13/);
+    assert.match(secondPage, /Clip 12/);
+    assert.doesNotMatch(secondPage, /Clip 0/);
+
+    const waiting = applyBootState(HTML, bootState(new Date(), { page: 0, chip: "waiting", filter: "Clip" }));
+    assert.match(waiting, /data-chip="waiting" aria-pressed="true"/);
+    assert.match(waiting, /Clip 0/);
+    assert.doesNotMatch(waiting, /Clip 1/);
+
+    const noMatch = applyBootState(HTML, bootState(new Date(), { page: 0, chip: "waiting", filter: "NoMatch" }));
+    assert.match(noMatch, /id="filter" class="filter-input" value="NoMatch"/);
+    assert.match(noMatch, /<div id="empty" class="empty filtered">/);
+    assert.match(noMatch, /No clips match/);
+    assert.match(noMatch, /Clear the filter to see all 13 clips\./);
   } finally {
     queueStore.reset();
   }

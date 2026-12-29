@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
-import { badgeText, CHIPS, stateCounts } from "../../shared/queue-state.js";
+import { badgeText, CHIPS, stateCounts, visibleClips } from "../../shared/queue-state.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
@@ -356,16 +356,24 @@ test("the state chips carry counts and are buttons with aria-pressed", () => {
   assert.equal(stateCounts([{ url: "https://cdn.medal.tv/a.mp4" }]).queued, 1);
   assert.equal(stateCounts([{ failed: true }]).failed, 1);
   assert.equal(stateCounts([{ index: 0, url: "https://cdn.medal.tv/a.mp4" }], new Map([[0, {}]])).downloading, 1);
-  assert.match(RENDER, /const matchesChip = \(clip\) => chip === "all" \|\| clipState\(clip, activeTasks\) === chip;/);
+  assert.deepEqual(
+    visibleClips([{ url: "https://cdn.medal.tv/a.mp4", title: "queued" }, { url: "", title: "waiting" }], [], "waiting").map((clip) => clip.title),
+    ["waiting"],
+  );
 });
 
 test("a clip the batch is fetching leads the queue", () => {
   // The byte count is the thing a user goes looking for during a save, and in a long queue it sat on
   // whatever page the clip's position happened to fall on. So the visible list is partitioned, not
   // sorted: downloading first, everything else in the order the queue already had.
-  assert.match(
-    RENDER,
-    /function visibleClips\(clips, filterTerms, chip, activeTasks\) \{[\s\S]*?const fetching = shown\.filter\(\(clip\) => clipState\(clip, activeTasks\) === "downloading"\);[\s\S]*?return fetching\.concat\(shown\.filter\(\(clip\) => clipState\(clip, activeTasks\) !== "downloading"\)\);/,
+  assert.deepEqual(
+    visibleClips(
+      [{ index: 0, url: "https://cdn.medal.tv/a.mp4", title: "active" }, { index: 1, url: "https://cdn.medal.tv/b.mp4", title: "queued" }],
+      [],
+      "all",
+      new Map([[0, {}]]),
+    ).map((clip) => clip.title),
+    ["active", "queued"],
   );
   // A snapshot that only moves a byte counter repaints in place; only one that changes *which* clips
   // are in flight pays for the rebuild that puts them in the new order. The pattern skips comment

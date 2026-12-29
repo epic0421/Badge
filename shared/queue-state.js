@@ -1,5 +1,7 @@
 // @ts-check
 
+import { matchesFilter } from "./filter.js";
+
 /** @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState */
 
 /** @type {{ key: ClipState | "all", label: string }[]} */
@@ -53,4 +55,22 @@ export function stateCounts(clips, activeTasks = new Map()) {
   const counts = /** @type {Record<ClipState | "all", number>} */ ({ all: clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 });
   for (const clip of clips) counts[clipState(clip, activeTasks)] += 1;
   return counts;
+}
+
+/**
+ * Apply the state chip and title filter, keeping active downloads at the front.
+ *
+ * @param {Record<string, any>[]} clips
+ * @param {string[]} filterTerms
+ * @param {ClipState | "all"} chip
+ * @param {Map<number, unknown>} [activeTasks]
+ * @returns {Record<string, any>[]}
+ */
+export function visibleClips(clips, filterTerms, chip, activeTasks = new Map()) {
+  const shown = clips.filter((clip) =>
+    (chip === "all" || clipState(clip, activeTasks) === chip) && matchesFilter(clip, filterTerms),
+  );
+  const fetching = shown.filter((clip) => clipState(clip, activeTasks) === "downloading");
+  if (fetching.length === 0) return shown;
+  return fetching.concat(shown.filter((clip) => clipState(clip, activeTasks) !== "downloading"));
 }

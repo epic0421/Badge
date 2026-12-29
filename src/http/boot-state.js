@@ -5,6 +5,9 @@ import { getDraft } from "../routes/draft.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
 import { isValidSize } from "../../shared/queue-limit.js";
+import { parseFilter } from "../../shared/filter.js";
+import { visibleClips } from "../../shared/queue-state.js";
+import { PAGE_SIZE } from "../../shared/pagination.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
 import { runningJob as runningSaveJob, cardFor } from "../jobs/download-jobs.js";
 import { renderBootRows, renderBootPager, renderBootChips } from "./boot-rows.js";
@@ -49,12 +52,21 @@ function escapeHtml(value) {
  * sentence the server paints and the one the renderer writes a moment later name the same second —
  * two clocks read seconds apart make the seconds digit tick on a slow load.
  */
-export function bootState(now = new Date()) {
+/**
+ * @param {Date} [now]
+ * @param {import("../../shared/view-state.js").QueueView} [view]
+ */
+export function bootState(now = new Date(), view = { page: 0, chip: "all", filter: "" }) {
   const cards = queueStore.get();
   const done = queueStore.getDone();
   const addJob = runningAddJob();
   const saveJob = runningSaveJob();
   const bootCards = /** @type {Record<string, any>[]} */ (saveJob ? saveJob.tasks.map(cardFor) : cards);
+  const activeTasks = saveJob?.active ?? new Map();
+  const visible = visibleClips(bootCards, parseFilter(view.filter), view.chip, activeTasks);
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const page = Math.min(Math.max(view.page, 0), pageCount - 1);
+  const pageCards = visible.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
   const jobProgress = saveJob ? saveProgress(saveJob) : addProgress(addJob);
   const failed = bootCards.filter((clip) => clip?.failed === true).length;
   const chosen = bootCards.filter((clip) => clip?.selected !== false).length;
@@ -70,10 +82,15 @@ export function bootState(now = new Date()) {
     summary: summaryLine(bootCards, done.length),
     label: saveJob ? "Cancel download" : downloadLabel(bootCards),
     hasDone: done.length > 0,
-    queueRows: renderBootRows(bootCards, "queue", saveJob?.active ?? new Map()),
-    chips: renderBootChips(bootCards, saveJob?.active ?? new Map()),
+    hasQueue: bootCards.length > 0,
+    queueTotal: bootCards.length,
+    queueVisible: visible.length > 0,
+    filtered: bootCards.length > 0 && visible.length === 0,
+    view: { page, chip: view.chip, filter: view.filter },
+    queueRows: renderBootRows(pageCards, "queue", activeTasks),
+    chips: renderBootChips(bootCards, activeTasks, view.chip),
     doneRows: renderBootRows(done, "done"),
-    queuePager: renderBootPager(bootCards.length),
+    queuePager: renderBootPager(visible.length, page),
     donePager: renderBootPager(done.length),
     doneCount,
     finished: finished
@@ -198,12 +215,25 @@ export function applyBootState(html, state = bootState(), nonce = "") {
   let out = html;
   const addPhase = state.addPhase === "done" ? null : state.addPhase;
   const label = state.saveRunning ? "Cancel download" : state.label;
+  const view = state.view ?? { page: 0, chip: "all", filter: "" };
+  const hasQueue = state.hasQueue ?? Boolean(state.queueRows);
+  const queueVisible = state.queueVisible ?? Boolean(state.queueRows);
+  const filtered = state.filtered ?? false;
 
   if (state.now) {
     out = swap(out, '<meta name="badge:load-instant" content="">', `<meta name="badge:load-instant" content="${escapeHtml(state.now)}">`);
   }
   if (state.timeZone) {
     out = swap(out, '<meta name="badge:timezone" content="">', `<meta name="badge:timezone" content="${escapeHtml(state.timeZone)}">`);
+  }
+
+  if (view.filter) {
+    out = swap(out, 'id="filter" class="filter-input"', `id="filter" class="filter-input" value="${escapeHtml(view.filter)}"`);
+    out = swap(
+      out,
+      '<button id="filter-clear" class="btn-plain filter-clear" type="button" aria-label="Clear filter" hidden>',
+      '<button id="filter-clear" class="btn-plain filter-clear" type="button" aria-label="Clear filter">',
+    );
   }
 
   if (state.rows > MIN_LINK_ROWS) {
@@ -282,12 +312,26 @@ export function applyBootState(html, state = bootState(), nonce = "") {
     }
   }
 
-  if (state.queueRows) {
-    out = swap(out, '<div id="clips" class="rows" hidden></div>', `<div id="clips" class="rows">${state.queueRows}</div>`);
-    out = swap(out, '<div id="list-head" class="list-head" hidden>', '<div id="list-head" class="list-head">');
+  if (hasQueue) {
     out = swap(out, '<div id="filters" class="filters" hidden>', '<div id="filters" class="filters">');
     out = swap(out, '<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', `<div id="chips" class="chips" role="group" aria-label="Filter the queue by state">${state.chips ?? ""}</div>`);
+  }
+  if (queueVisible) {
+    out = swap(out, '<div id="clips" class="rows" hidden></div>', `<div id="clips" class="rows">${state.queueRows ?? ""}</div>`);
+    out = swap(out, '<div id="list-head" class="list-head" hidden>', '<div id="list-head" class="list-head">');
     out = swap(out, '<div id="empty" class="empty">', '<div id="empty" class="empty" hidden>');
+  }
+  if (filtered) {
+    const total = state.queueTotal ?? 0;
+    out = swap(out, '<div id="empty" class="empty" hidden>', '<div id="empty" class="empty filtered">');
+    out = swap(out, '<div id="empty" class="empty">', '<div id="empty" class="empty filtered">');
+    out = swap(out, '<h3 class="empty-title" id="empty-title">Your queue is empty</h3>', '<h3 class="empty-title" id="empty-title">No clips match</h3>');
+    out = swap(
+      out,
+      '<p class="empty-hint" id="empty-hint">Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.</p>',
+      `<p class="empty-hint" id="empty-hint">Clear the filter to see all ${total} clip${total === 1 ? "" : "s"}.</p>`,
+    );
+    out = swap(out, '<ul class="empty-examples" id="empty-examples">', '<ul class="empty-examples" id="empty-examples" hidden>');
   }
   if (state.doneRows) {
     out = swap(out, '<div id="done-list" class="rows" hidden></div>', `<div id="done-list" class="rows">${state.doneRows}</div>`);

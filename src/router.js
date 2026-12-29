@@ -17,7 +17,7 @@ const log = createLogger("http");
  * The static handler, which is the one route that doesn't get the whole URL. A file lookup has no
  * use for a query string, so the router hands it the pathname and the wrapper adapts it.
  *
- * @typedef {(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, pathname: string) => void | Promise<void>} StaticHandler
+ * @typedef {(request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse, pathname: string, search?: string) => void | Promise<void>} StaticHandler
  */
 
 /**
@@ -118,7 +118,7 @@ export function createRoutes({
   add("GET", HEALTH_PATH, { handler: handleHealth });
 
   /** @type {Handler} */
-  const serve = (request, response, url) => serveStatic(request, response, url.pathname);
+  const serve = (request, response, url) => serveStatic(request, response, url.pathname, url.search);
   add("GET", "*", { handler: serve });
   add("HEAD", "*", { handler: serve });
 
