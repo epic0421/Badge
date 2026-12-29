@@ -1,5 +1,3 @@
-# AGENTS.md
-
 ## Project purpose
 
 Badge is a small Medal.tv clip downloader. A browser ES-module UI talks to a Node.js HTTP server;
