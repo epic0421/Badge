@@ -40,15 +40,21 @@ const badgeTextForClip = badgeText;
 export function makeThumb(clip) {
   const box = makeElement("span", "thumb-box");
   const image = thumbnailUrl(clip.thumbnail);
+  const fallback = () => makeIcon(["m8 5 12 7-12 7z"], 16);
   if (image) {
     const img = document.createElement("img");
-    img.src = image;
     img.alt = "";
+    img.width = 76;
+    img.height = 43;
     img.loading = "lazy";
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.addEventListener("error", () => img.replaceWith(fallback()), { once: true });
     box.append(img);
+    img.src = image;
     return box;
   }
-  box.append(makeIcon(["m8 5 12 7-12 7z"], 16));
+  box.append(fallback());
   return box;
 }
 

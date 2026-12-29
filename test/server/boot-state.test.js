@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 
 import { PUBLIC_DIR } from "../../src/config.js";
 import { applyBootState, bootState } from "../../src/http/boot-state.js";
+import { renderBootRows } from "../../src/http/boot-rows.js";
 import { serveStatic } from "../../src/http/static.js";
 import { contentSecurityPolicy } from "../../src/http/security-headers.js";
 import { getDraft, handleDraft, resetDraft } from "../../src/routes/draft.js";
@@ -583,6 +584,28 @@ test("a store that throws costs the boot state, not the page", async () => {
     queueStore.get = realGet;
     queueStore.getDone = realDone;
   }
+});
+
+test("an unmeasured size says calculating in the initial HTML", () => {
+  const rows = renderBootRows([{
+    link: "https://medal.tv/clips/1",
+    url: "https://cdn.medal.tv/1.mp4",
+    size: 0,
+    probed: false,
+  }], "queue");
+  assert.match(rows, />calculating</);
+  assert.doesNotMatch(rows, />size status</);
+});
+
+test("initial thumbnails have explicit dimensions and safe loading attributes", () => {
+  const rows = renderBootRows([{
+    link: "https://medal.tv/clips/1",
+    url: "https://cdn.medal.tv/1.mp4",
+    thumbnail: "https://cdn.medal.tv/thumb.jpg",
+    size: 100,
+    probed: true,
+  }], "queue");
+  assert.match(rows, /width="76" height="43" loading="lazy" decoding="async" referrerpolicy="no-referrer"/);
 });
 
 // ---------------------------------------------------------------------------

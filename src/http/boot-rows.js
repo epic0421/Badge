@@ -63,7 +63,7 @@ function bootRow(card, mode, activeTasks) {
     : escapeHtml(title);
   const image = thumbnail(card.thumbnail);
   const thumb = image
-    ? `<img src="${escapeHtml(image)}" alt="" loading="lazy">`
+    ? `<img src="${escapeHtml(image)}" alt="" width="76" height="43" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
     : '<svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>';
   const checkbox = mode === "queue"
     ? `<input type="checkbox" class="check" ${card.selected !== false ? "checked" : ""} aria-label="Include ${escapeHtml(title)}">`

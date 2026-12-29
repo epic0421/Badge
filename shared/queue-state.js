@@ -13,7 +13,7 @@ export const STATE_FILTERS = [
   { key: "waiting", label: "Waiting for link" },
 ];
 
-export const SIZE_STATUS_TEXT = "size status";
+export const SIZE_STATUS_TEXT = "calculating";
 
 /**
  * @param {Record<string, any>} clip

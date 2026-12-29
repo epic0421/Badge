@@ -516,6 +516,15 @@ test("the drawer behaves like a dialog rather than a fixed div", () => {
 
 // ---- the phone layout ----
 
+test("thumbnails use lazy async loading and an error fallback", () => {
+  assert.match(RENDER, /img\.width = 76;/);
+  assert.match(RENDER, /img\.height = 43;/);
+  assert.match(RENDER, /img\.loading = "lazy"/);
+  assert.match(RENDER, /img\.decoding = "async"/);
+  assert.match(RENDER, /img\.referrerPolicy = "no-referrer"/);
+  assert.match(RENDER, /img\.addEventListener\("error", \(\) => img\.replaceWith\(fallback\(\)\), \{ once: true \}\)/);
+});
+
 test("the phone row keeps its thumbnail and sub line, and folds only size and state", () => {
   // Four tracks instead of six, the wide variant neutralised, the size and state cells folded away in
   // both lists, the thumbnail and the sub line kept, and the inline line switched on — all read off the
