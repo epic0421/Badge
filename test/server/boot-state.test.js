@@ -47,7 +47,7 @@ const TARGETS = [
   ['<style id="boot-progress-style" nonce="%%CSP_NONCE%%"></style>', "the boot progress style"],
   ['id="filter" class="filter-input"', "the filter input"],
   ['<button id="filter-clear" class="btn-plain filter-clear" type="button" aria-label="Clear filter" hidden>', "the hidden filter clear button"],
-  ['<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', "the filter chips"],
+  ['<div id="state-filters" class="state-filters" role="group" aria-label="Filter the queue by state"></div>', "the state filters"],
   ['<h3 class="empty-title" id="empty-title">Your queue is empty</h3>', "the empty queue title"],
   ['<p class="empty-hint" id="empty-hint">Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.</p>', "the empty queue hint"],
   ['<ul class="empty-examples" id="empty-examples">', "the empty queue examples"],
@@ -164,13 +164,13 @@ test("the progress style uses the response nonce", () => {
   assert.match(contentSecurityPolicy("test-nonce"), /style-src 'self' 'nonce-test-nonce'/);
 });
 
-test("stored queue chips and pager are present in the first HTML", () => {
+test("stored queue state filters and pager are present in the first HTML", () => {
   queueStore.reset();
   try {
     queueStore.addClips(Array.from({ length: 13 }, (_, i) => ({ link: `https://medal.tv/clips/${i}`, title: `Clip ${i}` })));
     const out = applyBootState(HTML, bootState());
-    assert.equal(out.match(/data-chip=/g)?.length, 5);
-    assert.match(out, /data-chip="waiting"[^>]*>Waiting for link<span class="chip-count">13<\/span>/);
+    assert.equal(out.match(/data-state-filter=/g)?.length, 5);
+    assert.match(out, /data-state-filter="waiting"[^>]*>Waiting for link<span class="state-filter-count">13<\/span>/);
     assert.match(out, /<nav id="pager" class="pager" aria-label="Queue pages">/);
     assert.match(out, /Page 1 of 2 · showing 1–12 of 13/);
     assert.match(out, /aria-current="page"/);
@@ -523,17 +523,17 @@ test("the initial HTML uses the requested page and waiting view", () => {
   }));
   queueStore.addClips(cards);
   try {
-    const secondPage = applyBootState(HTML, bootState(new Date(), { page: 1, chip: "all", filter: "Clip" }));
+    const secondPage = applyBootState(HTML, bootState(new Date(), { page: 1, stateFilter: "all", filter: "Clip" }));
     assert.match(secondPage, /Page 2 of 2 · showing 13–13 of 13/);
     assert.match(secondPage, /Clip 12/);
     assert.doesNotMatch(secondPage, /Clip 0/);
 
-    const waiting = applyBootState(HTML, bootState(new Date(), { page: 0, chip: "waiting", filter: "Clip" }));
-    assert.match(waiting, /data-chip="waiting" aria-pressed="true"/);
+    const waiting = applyBootState(HTML, bootState(new Date(), { page: 0, stateFilter: "waiting", filter: "Clip" }));
+    assert.match(waiting, /data-state-filter="waiting" aria-pressed="true"/);
     assert.match(waiting, /Clip 0/);
     assert.doesNotMatch(waiting, /Clip 1/);
 
-    const noMatch = applyBootState(HTML, bootState(new Date(), { page: 0, chip: "waiting", filter: "NoMatch" }));
+    const noMatch = applyBootState(HTML, bootState(new Date(), { page: 0, stateFilter: "waiting", filter: "NoMatch" }));
     assert.match(noMatch, /id="filter" class="filter-input" value="NoMatch"/);
     assert.match(noMatch, /<div id="empty" class="empty filtered">/);
     assert.match(noMatch, /No clips match/);

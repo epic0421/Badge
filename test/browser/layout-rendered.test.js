@@ -28,7 +28,7 @@ const clipIdOf = (href) => /clips\/([^/?#]+)/.exec(href)?.[1] ?? "";
 /**
  * The fake Medal answers a size probe with a `content-range` for a 16-byte file, so a card that
  * arrives without a size ends up `probed` with a real number. A card that must read as "still
- * calculating" is one the page hasn't asked about yet, which is what `op: add` gives us.
+ * size status" is one the page hasn't asked about yet, which is what `op: add` gives us.
  */
 const unprobed = (i) => ({ ...card(i), size: 0, probed: false });
 
@@ -76,7 +76,7 @@ async function queue(clips = [card(0), card(1)]) {
   // the rows this case is about to measure.
   await page.evaluate(`{
     const url = new URL(location.href);
-    for (const key of ["page", "chip", "filter"]) url.searchParams.delete(key);
+    for (const key of ["page", "state", "filter"]) url.searchParams.delete(key);
     history.replaceState(null, "", url.pathname + url.search + url.hash);
   }`);
   await page.reload();
@@ -187,7 +187,7 @@ test("a row's remove button is round, always visible, and not dressed as a stop"
   assert.equal(remove.visibility, "visible");
   assert.ok(remove.box.w >= 24 && remove.box.h >= 24, "…and it has a box a pointer can find");
 
-  // Hovering brightens the X and paints nothing else. A filled round chip behind the mark read as a
+  // Hovering brightens the X and paints nothing else. A filled round button behind the mark read as a
   // button-in-a-button, and the red that means "stop" was wrong for an action the clip survives.
   await page.forceState("#clips .row-action", ["hover"]);
   const hovered = await page.styleOf("#clips .row-action", ["color", "opacity", "backgroundColor", "borderTopColor", "borderLeftColor"]);
@@ -291,7 +291,7 @@ test("the finished card is a plain panel with its own dismiss button", { skip: N
   assert.equal(card.display, "flex");
   const row = await page.styleOf("#done-list .row", ["backgroundColor"]);
   assert.equal(card.backgroundColor, row.backgroundColor, "the same surface as a row — a green card would be the loudest thing on the page for the one state that needs no action");
-  // The first chip is the pressed "All" filter, so it wears the accent; the word button is the neutral
+  // The first state filter is the pressed "All" filter, so it wears the accent; the word button is the neutral
   // control to compare a border against.
   const again = await page.styleOf("#done-list .row-again", ["borderTopColor"]);
   assert.equal(card.borderTopColor, again.borderTopColor, "…and the same border as everything else that isn't reporting a problem");
@@ -503,9 +503,9 @@ test("the phone bar stacks, and the heading line keeps its width", { skip: NO_BR
   const button = await page.styleOf(".action-bar-controls .btn", ["flexGrow", "whiteSpace"]);
   assert.equal(button.flexGrow, "1", "the primary action takes the row's width");
   assert.equal(button.whiteSpace, "nowrap", "…and a wrapped label doesn't double its height");
-  const chips = await page.styleOf(".chips", ["flexWrap", "overflowX"]);
-  assert.equal(chips.flexWrap, "wrap", "the chips wrap rather than scrolling sideways out of sight");
-  assert.notEqual(chips.overflowX, "auto", "…and they don't scroll, which would hide the counts you hadn't reached");
+  const stateFilters = await page.styleOf(".state-filters", ["flexWrap", "overflowX"]);
+  assert.equal(stateFilters.flexWrap, "wrap", "the state filters wrap rather than scrolling sideways out of sight");
+  assert.notEqual(stateFilters.overflowX, "auto", "…and they don't scroll, which would hide the counts you hadn't reached");
   await page.setViewport(DESKTOP.width, DESKTOP.height);
 });
 
@@ -675,7 +675,7 @@ test("the small controls are big enough for a thumb", { skip: NO_BROWSER }, asyn
   // which is why this asks for one rather than for a narrow window.
   assert.equal(await page.evaluate("return matchMedia('(hover: none) and (pointer: coarse)').matches"), true);
   const targets = {
-    ".chip": ["#chips .chip", "minHeight"],
+    ".state-filter": ["#state-filters .state-filter", "minHeight"],
     ".row-again": ["#clips .row-again", "minHeight"],
     ".pager-nav": ["#pager-prev", "minHeight"],
     ".pager-page": ["#pager-pages .pager-page", "minHeight"],

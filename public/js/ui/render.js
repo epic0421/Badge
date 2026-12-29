@@ -3,7 +3,7 @@
 import { parseFilter } from "../lib/filter.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
 import { downloadLabel, summaryLine } from "@shared/boot-state.js";
-import { CHIPS } from "@shared/queue-state.js";
+import { STATE_FILTERS } from "@shared/queue-state.js";
 import { formatBytes } from "../lib/format.js";
 import { makeElement } from "./dom.js";
 import { createStatusIndicators, failureSentence } from "./status-indicators.js";
@@ -19,7 +19,7 @@ export { failureSentence };
 
 /**
  * What a clip is doing, as one word. `clipState` is the only thing that decides it, and the badge,
- * the chip counts, the filter and the bulk bar all read it from there.
+ * the state filter counts, the title filter and the bulk bar all read it from there.
  *
  * @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState
  */
@@ -79,7 +79,7 @@ export { failureSentence };
  *   filters: HTMLDivElement,
  *   filterInput: HTMLInputElement,
  *   filterClear: HTMLButtonElement,
- *   chips: HTMLDivElement,
+ *   stateFilters: HTMLDivElement,
  *   bulkBar: HTMLDivElement,
  *   bulkText: HTMLParagraphElement,
  *   bulkRetry: HTMLButtonElement,
@@ -161,7 +161,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     filters: document.getElementById("filters"),
     filterInput: document.getElementById("filter"),
     filterClear: document.getElementById("filter-clear"),
-    chips: document.getElementById("chips"),
+    stateFilters: document.getElementById("state-filters"),
 
     bulkBar: document.getElementById("bulk-bar"),
     bulkText: document.getElementById("bulk-text"),
@@ -281,25 +281,25 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     doneAction: (action, clip) => doneAction(action, clip),
   });
 
-  /** The clips the list should show: the chip's state, and the search box's words. */
+  /** The clips the list should show: the selected state filter, and the search box's words. */
   /** @type {string[]} */
   let filterTerms = parseFilter(savedView.filter);
   /** @type {ClipState | "all"} */
-  let chip = savedView.chip;
+  let stateFilter = savedView.stateFilter;
   elements.filterInput.value = savedView.filter;
   elements.filterClear.hidden = savedView.filter === "";
 
   function persistView() {
     const url = new URL(globalThis.location.href);
-    for (const key of ["page", "chip", "filter"]) url.searchParams.delete(key);
-    const params = new URLSearchParams(queueViewSearch({ page, chip, filter: elements.filterInput.value }));
+    for (const key of ["page", "state", "filter"]) url.searchParams.delete(key);
+    const params = new URLSearchParams(queueViewSearch({ page, stateFilter, filter: elements.filterInput.value }));
     for (const [key, value] of params) url.searchParams.set(key, value);
     globalThis.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }
 
   let gridRefreshQueued = false;
   function queueGridRefresh() {
-    if (chip === "all" || gridRefreshQueued) return;
+    if (stateFilter === "all" || gridRefreshQueued) return;
     gridRefreshQueued = true;
     queueMicrotask(() => {
       gridRefreshQueued = false;
@@ -308,7 +308,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   function visibleClips() {
-    return visibleClipsForState(state.clips, filterTerms, chip, activeTasks);
+    return visibleClipsForState(state.clips, filterTerms, stateFilter, activeTasks);
   }
 
   /** @returns {Record<ClipState | "all", number>} */
@@ -330,34 +330,34 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const counts = stateCounts();
     elements.summaryText.textContent = summaryLine(state.clips, state.done.length);
 
-    renderChips(counts);
+    renderStateFilters(counts);
   }
 
   /** @param {Record<ClipState | "all", number>} counts */
-  function renderChips(counts) {
-    if (elements.chips.childElementCount !== CHIPS.length) {
-      elements.chips.replaceChildren(
-        ...CHIPS.map(({ key, label }) => {
-          const button = makeElement("button", `btn-plain chip chip-${key}`, label);
+  function renderStateFilters(counts) {
+    if (elements.stateFilters.childElementCount !== STATE_FILTERS.length) {
+      elements.stateFilters.replaceChildren(
+        ...STATE_FILTERS.map(({ key, label }) => {
+          const button = makeElement("button", `btn-plain state-filter state-filter-${key}`, label);
           button.type = "button";
-          button.dataset.chip = key;
-          const count = makeElement("span", "chip-count");
+          button.dataset.stateFilter = key;
+          const count = makeElement("span", "state-filter-count");
           button.append(count);
           return button;
         }),
       );
     }
-    for (const element of elements.chips.children) {
+    for (const element of elements.stateFilters.children) {
       const button = /** @type {HTMLButtonElement} */ (element);
-      const key = /** @type {ClipState | "all"} */ (button.dataset.chip);
+      const key = /** @type {ClipState | "all"} */ (button.dataset.stateFilter);
       button.onclick = () => {
-        chip = key;
+        stateFilter = key;
         page = 0;
         render();
         persistView();
       };
-      button.setAttribute("aria-pressed", String(chip === key));
-      /** @type {HTMLSpanElement} */ (button.querySelector(".chip-count")).textContent = String(counts[key] ?? 0);
+      button.setAttribute("aria-pressed", String(stateFilter === key));
+      /** @type {HTMLSpanElement} */ (button.querySelector(".state-filter-count")).textContent = String(counts[key] ?? 0);
     }
   }
 
@@ -508,7 +508,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       render();
     } else {
       repaintRows();
-      renderChips(stateCounts());
+      renderStateFilters(stateCounts());
     }
 
     if (!total) return;
@@ -570,7 +570,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     clip.linkFailedAt = url ? "" : (at || new Date().toISOString());
     if (url) delete clip.needsUrl;
     paintRow(clip);
-    renderChips(stateCounts());
+    renderStateFilters(stateCounts());
     queueGridRefresh();
   }
 
@@ -578,7 +578,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
    * Record a clip's file size (0 if unknown) and whether that answer is final.
    *
    * `settled` is false when the CDN never stated a size — a dropped connection, or a 403/404 off an
-   * expired signed link — and the clip stays "calculating" so a later pass is asked again. Passing
+   * expired signed link — and the clip stays "size status" so a later pass is asked again. Passing
    * true (the default) closes the clip out for good, which is right for the answers that *are* final:
    * a stated size, a stated zero, or a clip we've given up on linking. Without the split, a failed
    * probe would settle the clip at 0 and the queue's total would stay short with nothing to retry.
@@ -625,7 +625,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.filterInput.focus();
   };
 
-  /** Drops the filter and the chip. Called when the queue is cleared. */
+  /** Drops the title filter and state filter. Called when the queue is cleared. */
   function resetFilter() {
     let changed = false;
     if (filterTerms.length || elements.filterInput.value !== "") {
@@ -634,8 +634,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       elements.filterClear.hidden = true;
       changed = true;
     }
-    if (chip !== "all") {
-      chip = "all";
+    if (stateFilter !== "all") {
+      stateFilter = "all";
       changed = true;
     }
     if (changed) persistView();
@@ -646,14 +646,14 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   const failedClips = () => failedClipsForState(state.clips);
 
   /**
-   * The bar over the rows while the Failed chip is active.
+   * The bar over the rows while the Failed state filter is active.
    *
    * The page can't tell a failure that would succeed on a retry from one that never will — the
    * server's `failedMessage` is free text — so the sentence says only what it knows.
    */
   function renderBulkBar() {
     const failed = failedClips();
-    const show = chip === "failed" && failed.length > 0;
+    const show = stateFilter === "failed" && failed.length > 0;
     elements.bulkBar.hidden = !show;
     if (!show) return;
     elements.bulkText.textContent = `${failed.length} clip${failed.length === 1 ? "" : "s"} failed.`;

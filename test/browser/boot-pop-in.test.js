@@ -29,9 +29,9 @@ const layoutRecorder = `
       return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), el.hidden];
     };
     const key = JSON.stringify({
-      filters: rect('#filters'), chips: rect('#chips'), pager: rect('#pager'),
+      filters: rect('#filters'), stateFilters: rect('#state-filters'), pager: rect('#pager'),
       doneY: Math.round(q('#done-section').getBoundingClientRect().y),
-      chipCount: q('#chips')?.childElementCount || 0
+      stateFilterCount: q('#state-filters')?.childElementCount || 0
     });
     if (key !== previous) {
       previous = key;
@@ -59,7 +59,7 @@ const doneRecorder = `
   requestAnimationFrame(sample);
 `;
 
-test("refresh keeps filter chips and the pager in their first-paint positions", { skip: NO_BROWSER }, async () => {
+test("refresh keeps state filters and the pager in their first-paint positions", { skip: NO_BROWSER }, async () => {
   const server = await startServer({ clips: 600, pageDelayMs: 800 });
   const browser = await openBrowser();
   const page = browser.page;
@@ -82,10 +82,10 @@ test("refresh keeps filter chips and the pager in their first-paint positions", 
     const frames = await page.evaluate("return window.__layoutFrames");
     assert.ok(frames.length > 0, "the layout recorder saw a frame");
     const first = JSON.parse(frames[0][1]);
-    assert.equal(first.chipCount, 5, "all filter chips are present in the first frame");
-    assert.equal(first.chips[3], 36, "the chip row has its final height immediately");
+    assert.equal(first.stateFilterCount, 5, "all state filters are present in the first frame");
+    assert.equal(first.stateFilters[3], 36, "the state filter row has its final height immediately");
     assert.equal(first.pager[4], false, "the pager is visible immediately when there are multiple pages");
-    assert.deepEqual(frames.slice(1), [], "no later frame moves the chips, pager, or done section");
+    assert.deepEqual(frames.slice(1), [], "no later frame moves the state filters, pager, or done section");
   } finally {
     await browser.close();
     server.stop();
@@ -135,7 +135,49 @@ test("refresh keeps row badge text and remove icons in their first-paint form", 
   }
 });
 
-test("refresh keeps the selected page and waiting chip in the first paint", { skip: NO_BROWSER }, async () => {
+test("refresh keeps size status text italic in the first paint", { skip: NO_BROWSER }, async () => {
+  const server = await startServer({ clips: 1 });
+  const browser = await openBrowser();
+  const page = browser.page;
+  try {
+    const queued = await fetch(`${server.origin}/queue`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "add", clips: [{ ...card, size: 0, probed: false }] }),
+    });
+    assert.equal(queued.status, 200);
+    await page.addInitScript(`
+      window.__sizeFrames = [];
+      let previous = "";
+      const sample = () => {
+        const el = document.querySelector("#clips .row .cell-size .row-size");
+        const key = JSON.stringify(el ? {
+          text: el.textContent,
+          className: el.className,
+          fontStyle: getComputedStyle(el).fontStyle
+        } : null);
+        if (key !== previous) {
+          previous = key;
+          window.__sizeFrames.push(key);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    `);
+    await page.goto(server.origin);
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForSelector("#clips .row");
+    const frames = await page.evaluate("return window.__sizeFrames");
+    assert.ok(frames.length > 0, "the size recorder saw a frame");
+    assert.equal(JSON.parse(frames[0]).fontStyle, "italic");
+    assert.deepEqual(frames.slice(1), [], "the size status style does not change after the first paint");
+  } finally {
+    await browser.close();
+    server.stop();
+  }
+});
+
+test("refresh keeps the selected page and waiting state filter in the first paint", { skip: NO_BROWSER }, async () => {
   const cards = Array.from({ length: 13 }, (_, index) => ({
     ...card,
     link: `https://medal.tv/clips/${index}/clip`,
@@ -166,7 +208,7 @@ test("refresh keeps the selected page and waiting chip in the first paint", { sk
         const key = JSON.stringify({
           search: location.search,
           filter: document.getElementById("filter")?.value,
-          waiting: document.querySelector('[data-chip="waiting"]')?.getAttribute("aria-pressed"),
+          waiting: document.querySelector('[data-state-filter="waiting"]')?.getAttribute("aria-pressed"),
           pager: document.getElementById("pager-info")?.textContent,
           titles: [...document.querySelectorAll("#clips .row-title")].map((el) => el.textContent),
           empty: document.getElementById("empty")?.hidden
@@ -194,7 +236,7 @@ test("refresh keeps the selected page and waiting chip in the first paint", { sk
     assert.match(pageState.pager, /Page 2 of 2/);
     assert.deepEqual(pageState.titles, ["Clip 12"]);
 
-    await page.click('[data-chip="waiting"]');
+    await page.click('[data-state-filter="waiting"]');
     await page.reload();
     await page.waitForSelector("html:not(.booting)");
     await page.waitForSelector("#clips .row");
@@ -203,11 +245,11 @@ test("refresh keeps the selected page and waiting chip in the first paint", { sk
     assert.deepEqual(waitingFrames.slice(1), [], "the waiting rows do not pop in after the first paint");
     const waitingState = await page.evaluate(`return {
       filter: document.getElementById('filter').value,
-      chip: document.querySelector('[data-chip="waiting"]').getAttribute('aria-pressed'),
+      stateFilter: document.querySelector('[data-state-filter="waiting"]').getAttribute('aria-pressed'),
       titles: [...document.querySelectorAll('#clips .row-title')].map((el) => el.textContent)
     }`);
     assert.equal(waitingState.filter, "Clip");
-    assert.equal(waitingState.chip, "true");
+    assert.equal(waitingState.stateFilter, "true");
     assert.deepEqual(waitingState.titles, ["Clip 0"]);
   } finally {
     await browser.close();

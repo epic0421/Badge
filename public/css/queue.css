@@ -1,4 +1,4 @@
-/* The queue: the action bar, the state chips, the rows (queue and done share them), the
+/* The queue: the action bar, the state filters, the rows (queue and done share them), the
    empty/finished states, the bulk bar and the "Done this session" record. The filter box and the two
    pagers have their own files; the settings drawer lives in filename.css. */
 
@@ -73,10 +73,10 @@
 }
 .progress-percent { font-size: 0.8rem; color: var(--text-dim); font-variant-numeric: tabular-nums; min-width: 3.2rem; text-align: right; }
 
-/* ---- filters: the search box and the state chips ---- */
+/* ---- filters: the search box and the state filters ---- */
 .filters { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.75rem; }
-.chips { display: flex; gap: 0.4rem; }
-.chip {
+.state-filters { display: flex; gap: 0.4rem; }
+.state-filter {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -89,13 +89,13 @@
   font-size: 0.85rem;
   white-space: nowrap;
 }
-.chip:hover { color: var(--text); border-color: var(--text-dim); }
-/* The active chip is filled rather than outlined, so a chip's state reads without relying on colour
+.state-filter:hover { color: var(--text); border-color: var(--text-dim); }
+/* The active state filter is filled rather than outlined, so a state filter's state reads without relying on colour
    alone: the count inside it changes shape too, and the list under it changes. */
-.chip[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--text); }
-.chip-failed:not([aria-pressed="true"]) { border-color: rgba(255, 107, 107, 0.55); color: var(--danger-strong); }
-.chip-waiting:not([aria-pressed="true"]) { border-color: rgba(240, 180, 41, 0.55); color: var(--warn); }
-.chip-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.state-filter[aria-pressed="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--text); }
+.state-filter-failed:not([aria-pressed="true"]) { border-color: rgba(255, 107, 107, 0.55); color: var(--danger-strong); }
+.state-filter-waiting:not([aria-pressed="true"]) { border-color: rgba(240, 180, 41, 0.55); color: var(--warn); }
+.state-filter-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
 
 /* ---- the rows ----
 
@@ -197,7 +197,7 @@
 }
 .row-reason { font-size: 0.78rem; color: var(--danger-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .row-size { font-size: 0.85rem; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.row-size.calculating { font-style: italic; }
+.row-size.size-status { font-style: italic; }
 
 /* State badges always carry text — colour is never the only signal. */
 .badge {
@@ -231,7 +231,7 @@
   border-radius: 999px;
 }
 /* Removing a clip is not a destructive act — the file stays on disk, and the clip can be re-added — so
-   the button doesn't wear the red that means "stop". Hovering only brightens the X: a filled round chip
+   the button doesn't wear the red that means "stop". Hovering only brightens the X: a filled round button
    behind it read as a button-in-a-button and drew a circle around a mark that's meant to sit quietly in
    the row. The X brightening is enough to say the mark is live. */
 .row-action:hover:not(:disabled) { color: var(--text); }

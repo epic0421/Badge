@@ -1,9 +1,9 @@
 // @ts-check
 
-import { CHIPS } from "./queue-state.js";
+import { STATE_FILTERS } from "./queue-state.js";
 
 /**
- * @typedef {{ page: number, chip: "all" | "queued" | "downloading" | "failed" | "waiting" | "done", filter: string }} QueueView
+ * @typedef {{ page: number, stateFilter: "all" | "queued" | "downloading" | "failed" | "waiting" | "done", filter: string }} QueueView
  */
 
 /**
@@ -15,11 +15,11 @@ import { CHIPS } from "./queue-state.js";
 export function parseQueueView(search = "") {
   const params = new URLSearchParams(search);
   const requestedPage = Number(params.get("page") ?? 1);
-  const requestedChip = params.get("chip") ?? "all";
-  const chip = CHIPS.find(({ key }) => key === requestedChip)?.key ?? "all";
+  const requestedState = params.get("state") ?? "all";
+  const stateFilter = STATE_FILTERS.find(({ key }) => key === requestedState)?.key ?? "all";
   return {
     page: Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage - 1 : 0,
-    chip,
+    stateFilter,
     filter: params.get("filter") ?? "",
   };
 }
@@ -33,7 +33,7 @@ export function parseQueueView(search = "") {
 export function queueViewSearch(view) {
   const params = new URLSearchParams();
   if (view.page > 0) params.set("page", String(view.page + 1));
-  if (view.chip !== "all") params.set("chip", view.chip);
+  if (view.stateFilter !== "all") params.set("state", view.stateFilter);
   if (view.filter) params.set("filter", view.filter);
   return params.toString();
 }

@@ -6,11 +6,11 @@ import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { parseFilter } from "../../shared/filter.js";
-import { visibleClips } from "../../shared/queue-state.js";
+import { allClipsHaveUrls, visibleClips } from "../../shared/queue-state.js";
 import { PAGE_SIZE } from "../../shared/pagination.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
 import { runningJob as runningSaveJob, cardFor } from "../jobs/download-jobs.js";
-import { renderBootRows, renderBootPager, renderBootChips } from "./boot-rows.js";
+import { renderBootRows, renderBootPager, renderBootStateFilters } from "./boot-rows.js";
 import {
   FINISHED_DIRECTORY_MESSAGE,
   MIN_LINK_ROWS,
@@ -56,18 +56,23 @@ function escapeHtml(value) {
  * @param {Date} [now]
  * @param {import("../../shared/view-state.js").QueueView} [view]
  */
-export function bootState(now = new Date(), view = { page: 0, chip: "all", filter: "" }) {
+export function bootState(now = new Date(), view = { page: 0, stateFilter: "all", filter: "" }) {
   const cards = queueStore.get();
   const done = queueStore.getDone();
   const addJob = runningAddJob();
   const saveJob = runningSaveJob();
   const bootCards = /** @type {Record<string, any>[]} */ (saveJob ? saveJob.tasks.map(cardFor) : cards);
   const activeTasks = saveJob?.active ?? new Map();
-  const visible = visibleClips(bootCards, parseFilter(view.filter), view.chip, activeTasks);
+  const visible = visibleClips(bootCards, parseFilter(view.filter), view.stateFilter, activeTasks);
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const page = Math.min(Math.max(view.page, 0), pageCount - 1);
   const pageCards = visible.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-  const jobProgress = saveJob ? saveProgress(saveJob) : addProgress(addJob);
+  const addPhase = phaseOfOrNull(addJob);
+  const jobProgress = saveJob
+    ? saveProgress(saveJob)
+    : addPhase === "sizing" && allClipsHaveUrls(bootCards)
+      ? null
+      : addProgress(addJob);
   const failed = bootCards.filter((clip) => clip?.failed === true).length;
   const chosen = bootCards.filter((clip) => clip?.selected !== false).length;
   const finished = done.length > 0 && chosen === 0;
@@ -86,9 +91,9 @@ export function bootState(now = new Date(), view = { page: 0, chip: "all", filte
     queueTotal: bootCards.length,
     queueVisible: visible.length > 0,
     filtered: bootCards.length > 0 && visible.length === 0,
-    view: { page, chip: view.chip, filter: view.filter },
+    view: { page, stateFilter: view.stateFilter, filter: view.filter },
     queueRows: renderBootRows(pageCards, "queue", activeTasks),
-    chips: renderBootChips(bootCards, activeTasks, view.chip),
+    stateFilters: renderBootStateFilters(bootCards, activeTasks, view.stateFilter),
     doneRows: renderBootRows(done, "done"),
     queuePager: renderBootPager(visible.length, page),
     donePager: renderBootPager(done.length),
@@ -96,7 +101,7 @@ export function bootState(now = new Date(), view = { page: 0, chip: "all", filte
     finished: finished
       ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
       : null,
-    addPhase: phaseOfOrNull(addJob),
+    addPhase,
     saveRunning: Boolean(saveJob),
     status: jobProgress?.status ?? "",
     progress: jobProgress?.progress ?? null,
@@ -215,7 +220,7 @@ export function applyBootState(html, state = bootState(), nonce = "") {
   let out = html;
   const addPhase = state.addPhase === "done" ? null : state.addPhase;
   const label = state.saveRunning ? "Cancel download" : state.label;
-  const view = state.view ?? { page: 0, chip: "all", filter: "" };
+  const view = state.view ?? { page: 0, stateFilter: "all", filter: "" };
   const hasQueue = state.hasQueue ?? Boolean(state.queueRows);
   const queueVisible = state.queueVisible ?? Boolean(state.queueRows);
   const filtered = state.filtered ?? false;
@@ -314,7 +319,7 @@ export function applyBootState(html, state = bootState(), nonce = "") {
 
   if (hasQueue) {
     out = swap(out, '<div id="filters" class="filters" hidden>', '<div id="filters" class="filters">');
-    out = swap(out, '<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', `<div id="chips" class="chips" role="group" aria-label="Filter the queue by state">${state.chips ?? ""}</div>`);
+    out = swap(out, '<div id="state-filters" class="state-filters" role="group" aria-label="Filter the queue by state"></div>', `<div id="state-filters" class="state-filters" role="group" aria-label="Filter the queue by state">${state.stateFilters ?? ""}</div>`);
   }
   if (queueVisible) {
     out = swap(out, '<div id="clips" class="rows" hidden></div>', `<div id="clips" class="rows">${state.queueRows ?? ""}</div>`);

@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
-import { badgeText, CHIPS, stateCounts, visibleClips } from "../../shared/queue-state.js";
+import { badgeText, STATE_FILTERS, stateCounts, visibleClips } from "../../shared/queue-state.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
@@ -141,7 +141,7 @@ test("the bar's buttons are the actions for the state the page is in", () => {
   // "Cancel download" back to a Download label over a batch that was still running.
   const sync = RENDER.slice(RENDER.indexOf("function syncSelection()"), RENDER.indexOf("/** Shows the bar's main button"));
   assert.match(sync, /if \(saveMode === "cancel"\) return;[\s\S]*elements\.downloadLabel\.textContent =/);
-  assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderChips(")), /downloadLabel/);
+  assert.doesNotMatch(RENDER.slice(RENDER.indexOf("function updateSummary()"), RENDER.indexOf("function renderStateFilters(")), /downloadLabel/);
   // A fetch gets its own control, in the bar rather than beside the box, because the bar is where the
   // count the job is changing is shown.
   assert.match(RENDER, /function setFetchButtonMode\(mode\) \{[\s\S]*fetchActive = mode === "cancel";/);
@@ -343,15 +343,15 @@ test("the page numbers fold, and never fold the front of the run", () => {
 test("a narrower view resets to the first page", () => {
   // The page you were on may not exist any more once the list has shrunk.
   assert.match(RENDER, /function onFilterChanged\(\) \{[\s\S]*page = 0;/);
-  assert.match(RENDER, /button\.onclick = \(\) => \{\n\s*chip = key;\n\s*page = 0;/);
+  assert.match(RENDER, /button\.onclick = \(\) => \{\n\s*stateFilter = key;\n\s*page = 0;/);
 });
 
-// ---- the chips, the bulk bar and the finished card ----
+// ---- the state filters, the bulk bar and the finished card ----
 
-test("the state chips carry counts and are buttons with aria-pressed", () => {
-  assert.deepEqual(CHIPS.map(({ key }) => key), ["all", "queued", "downloading", "failed", "waiting"]);
-  assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(chip === key\)\);/);
-  // The counts come from the same pass that draws the badges, so a chip can't disagree with a row —
+test("the state filters carry counts and are buttons with aria-pressed", () => {
+  assert.deepEqual(STATE_FILTERS.map(({ key }) => key), ["all", "queued", "downloading", "failed", "waiting"]);
+  assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(stateFilter === key\)\);/);
+  // The counts come from the same pass that draws the badges, so a state filter can't disagree with a row —
   // and no new request is involved.
   assert.equal(stateCounts([{ url: "https://cdn.medal.tv/a.mp4" }]).queued, 1);
   assert.equal(stateCounts([{ failed: true }]).failed, 1);
@@ -380,12 +380,12 @@ test("a clip the batch is fetching leads the queue", () => {
   // lines so it says something about the code rather than about its prose.
   assert.match(
     RENDER,
-    /const key = \[\.\.\.activeTasks\.keys\(\)\]\.sort\(\(a, b\) => a - b\)\.join\(","\);[\s\S]*?if \(key !== downloadingKey\) \{\n\s*downloadingKey = key;\n\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*render\(\);\n\s*\} else \{\n\s*repaintRows\(\);\n\s*renderChips\(stateCounts\(\)\);\n\s*\}/,
+    /const key = \[\.\.\.activeTasks\.keys\(\)\]\.sort\(\(a, b\) => a - b\)\.join\(","\);[\s\S]*?if \(key !== downloadingKey\) \{\n\s*downloadingKey = key;\n\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*render\(\);\n\s*\} else \{\n\s*repaintRows\(\);\n\s*renderStateFilters\(stateCounts\(\)\);\n\s*\}/,
   );
 });
 
-test("the Failed chip brings up a bulk bar that acts on every failure, not just this page", () => {
-  assert.match(RENDER, /const show = chip === "failed" && failed\.length > 0;/);
+test("the Failed state filter brings up a bulk bar that acts on every failure, not just this page", () => {
+  assert.match(RENDER, /const show = stateFilter === "failed" && failed\.length > 0;/);
   assert.match(RENDER, /export function failedClips\(clips\) \{[\s\S]*return clips\.filter\(\(clip\) => clip\.failed === true\);/);
   assert.match(INDEX, /<div id="bulk-bar" class="bulk-bar" hidden>\s*<p id="bulk-text" class="bulk-text"><\/p>/);
   // The page can't tell a failure that would succeed on a retry from one that never will, so the
@@ -534,9 +534,9 @@ test("the phone row keeps its thumbnail and sub line, and folds only size and st
 test("the phone's inline size gets the same text as the Size column", () => {
   // The phone row has no Size column, so the inline copy is the only size a phone user sees. It was
   // given the finished number and nothing else, so a clip whose size was still being worked out showed
-  // a blank where the column showed "calculating" — and the number appeared to never arrive.
-  assert.match(RENDER, /const sizeText = size \|\| \(counting \? "calculating" : ""\);\n\s*entry\.sizeEl\.textContent = sizeText;/);
-  assert.match(RENDER, /entry\.inlineSize\.textContent = sizeText;\n\s*entry\.inlineSize\.classList\.toggle\("calculating", counting && !size\);/);
+  // a blank where the column showed "size status" — and the number appeared to never arrive.
+  assert.match(RENDER, /const sizeText = size \|\| \(counting \? SIZE_STATUS_TEXT : ""\);\n\s*entry\.sizeEl\.textContent = sizeText;/);
+  assert.match(RENDER, /entry\.inlineSize\.textContent = sizeText;\n\s*entry\.inlineSize\.classList\.toggle\("size-status", counting && !size\);/);
 });
 
 test("the record's count tail is its own spans, so hiding it can't take the count", () => {

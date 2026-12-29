@@ -29,7 +29,7 @@ does not restart an explicitly cancelled fetch, and a later automatic sweep will
 
 ## Queue and selection
 
-Tick clips to choose a download, or use **Select all**. The queue's title filter, state chip, and page
+Tick clips to choose a download, or use **Select all**. The queue's title filter, state filter, and page
 are kept in the URL and restored when you refresh. They only change what is visible; they do not
 change the selection. Both lists have independent pagination.
 

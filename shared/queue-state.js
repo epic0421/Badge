@@ -5,13 +5,15 @@ import { matchesFilter } from "./filter.js";
 /** @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState */
 
 /** @type {{ key: ClipState | "all", label: string }[]} */
-export const CHIPS = [
+export const STATE_FILTERS = [
   { key: "all", label: "All" },
   { key: "queued", label: "Queued" },
   { key: "downloading", label: "Downloading" },
   { key: "failed", label: "Failed" },
   { key: "waiting", label: "Waiting for link" },
 ];
+
+export const SIZE_STATUS_TEXT = "size status";
 
 /**
  * @param {Record<string, any>} clip
@@ -58,19 +60,29 @@ export function stateCounts(clips, activeTasks = new Map()) {
 }
 
 /**
- * Apply the state chip and title filter, keeping active downloads at the front.
+ * Apply the state filter and title filter, keeping active downloads at the front.
  *
  * @param {Record<string, any>[]} clips
  * @param {string[]} filterTerms
- * @param {ClipState | "all"} chip
+ * @param {ClipState | "all"} stateFilter
  * @param {Map<number, unknown>} [activeTasks]
  * @returns {Record<string, any>[]}
  */
-export function visibleClips(clips, filterTerms, chip, activeTasks = new Map()) {
+export function visibleClips(clips, filterTerms, stateFilter, activeTasks = new Map()) {
   const shown = clips.filter((clip) =>
-    (chip === "all" || clipState(clip, activeTasks) === chip) && matchesFilter(clip, filterTerms),
+    (stateFilter === "all" || clipState(clip, activeTasks) === stateFilter) && matchesFilter(clip, filterTerms),
   );
   const fetching = shown.filter((clip) => clipState(clip, activeTasks) === "downloading");
   if (fetching.length === 0) return shown;
   return fetching.concat(shown.filter((clip) => clipState(clip, activeTasks) !== "downloading"));
+}
+
+/**
+ * Whether every queued clip already has a usable download URL.
+ *
+ * @param {Record<string, any>[]} clips
+ * @returns {boolean}
+ */
+export function allClipsHaveUrls(clips) {
+  return clips.length > 0 && clips.every((clip) => Boolean(clip.url));
 }

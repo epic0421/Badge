@@ -256,6 +256,38 @@ test("a sweep that ran a job takes its live status line back when the job ends",
   }
 });
 
+test("a ready queue does not paint sizing progress on resume", async () => {
+  state.clips = [{ ...clip("a1"), url: "https://cdn.medal.tv/a1.mp4" }];
+  state.done = [];
+  const pages = stubFetch(
+    json({
+      job: "s1",
+      state: "running",
+      running: true,
+      phase: "sizing",
+      total: 1,
+      read: 1,
+      added: 1,
+      failed: 0,
+      seen: 0,
+      events: [],
+      sizesTotal: 1,
+      sizesPending: 0,
+      urlsTotal: 0,
+      urlsPending: 0,
+    }),
+    json(finished([], { job: "s1", added: 1 })),
+  );
+  const { flow, said } = buildFlow({ linksBox: { value: "" } });
+  try {
+    await flow.resumeAdd();
+    await tick();
+    assert.ok(said.every((message) => !message.includes("Checking file sizes")), "a ready queue must not show a stale sizing line");
+  } finally {
+    cleanup(flow, pages);
+  }
+});
+
 test("a profile note from a fetch this page stopped does not reach the next one's line", async () => {
   // The notes are collected as the events arrive and spoken once, by the closing sentence. But
   // `reportEnd` returns early for a fetch that was cancelled, lost, or gone — without emptying them —

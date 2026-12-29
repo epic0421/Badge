@@ -5,7 +5,7 @@ import { titleCase } from "../../shared/filename.js";
 import { medalPageUrl } from "../../shared/medal-links.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
-import { badgeText, CHIPS, clipState, stateCounts } from "../../shared/queue-state.js";
+import { badgeText, STATE_FILTERS, SIZE_STATUS_TEXT, clipState, stateCounts } from "../../shared/queue-state.js";
 
 /** @type {Record<string, string>} */
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -53,7 +53,7 @@ function bootRow(card, mode, activeTasks) {
   const state = clipState(card, activeTasks);
   const bytes = isValidSize(card.sizeBytes ?? card.size) ? (card.sizeBytes ?? card.size) : 0;
   const settled = card.sizeProbed === true || card.probed === true || bytes > 0;
-  const size = bytes > 0 ? formatBytes(bytes) : settled ? "" : "calculating";
+  const size = bytes > 0 ? formatBytes(bytes) : settled ? "" : SIZE_STATUS_TEXT;
   const sub = mode === "done"
     ? text(card.savedAs)
     : [card.game ? titleCase(text(card.game)) : "", text(card.username), dateText(card.date)].filter(Boolean).join(" · ");
@@ -82,15 +82,16 @@ function bootRow(card, mode, activeTasks) {
     : '<span class="row-reason" hidden></span>';
   const selected = mode === "queue" && card.selected !== false ? " selected" : "";
   const label = badgeText(card, state, activeTasks);
+  const sizeClass = size === SIZE_STATUS_TEXT ? "row-size size-status" : "row-size";
 
   return `<div class="row${selected}" data-state="${state}">`
     + `<span class="cell cell-select">${checkbox}</span>`
     + `<span class="cell cell-thumb"><span class="thumb-box">${thumb}</span></span>`
     + `<span class="cell cell-text"><span class="row-title">${titleMarkup}</span>`
     + `<span class="row-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>`
-    + `<span class="row-inline"><span class="badge badge-${state}">${escapeHtml(label)}</span><span class="row-size">${escapeHtml(size)}</span></span>`
+    + `<span class="row-inline"><span class="badge badge-${state}">${escapeHtml(label)}</span><span class="${sizeClass}">${escapeHtml(size)}</span></span>`
     + reason
-    + `</span><span class="cell cell-size"><span class="row-size">${escapeHtml(size)}</span></span>`
+    + `</span><span class="cell cell-size"><span class="${sizeClass}">${escapeHtml(size)}</span></span>`
     + `<span class="cell cell-state"><span class="badge badge-${state}">${escapeHtml(label)}</span></span>`
     + `<span class="cell cell-action"><span class="row-actions">${actions.join("")}</span></span>`
     + '<div class="row-progress" hidden><span class="progress-fill"></span></div></div>';
@@ -134,16 +135,16 @@ export function renderBootPager(total, current = 0) {
 }
 
 /**
- * Render filter chips with their initial counts for the first HTML.
+ * Render state filters with their initial counts for the first HTML.
  *
  * @param {Record<string, any>[]} cards
  * @param {Map<number, unknown>} [activeTasks]
  * @param {string} [selected]
  * @returns {string}
  */
-export function renderBootChips(cards, activeTasks = new Map(), selected = "all") {
+export function renderBootStateFilters(cards, activeTasks = new Map(), selected = "all") {
   const counts = stateCounts(cards, activeTasks);
-  return CHIPS.map(({ key, label }) =>
-    `<button type="button" class="btn-plain chip chip-${key}" data-chip="${key}" aria-pressed="${key === selected}">${label}<span class="chip-count">${counts[key]}</span></button>`,
+  return STATE_FILTERS.map(({ key, label }) =>
+    `<button type="button" class="btn-plain state-filter state-filter-${key}" data-state-filter="${key}" aria-pressed="${key === selected}">${label}<span class="state-filter-count">${counts[key]}</span></button>`,
   ).join("");
 }

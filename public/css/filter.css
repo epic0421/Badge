@@ -1,4 +1,4 @@
-/* The queue's filter: the search box and the row of state chips beside it. The chips themselves are
+/* The queue's filter: the search box and the row of state filters beside it. The state filters themselves are
    styled in queue.css, next to the badges they select for. */
 
 .filter-row { position: relative; display: flex; align-items: center; }

@@ -377,7 +377,7 @@ test("a failed clip says so on its own row, not only in the summary", () => {
 });
 
 test("a failed clip's row can be retried on its own", () => {
-  // "Retry N failed" only shows under the Failed chip, so a lone failure in an "All" view had no way
+  // "Retry N failed" only shows under the Failed state filter, so a lone failure in an "All" view had no way
   // to be retried without taking the whole queue. The row carries its own "Try again", built like
   // "Ask again" and painted only for a queue row whose last batch failed.
   assert.match(RENDER, /const retryDownloadBtn = makeElement\("button", "btn-plain row-again", "Try again"\);/);
@@ -397,7 +397,7 @@ test("the row treatment is in the stylesheet the page loads", () => {
   assert.match(CSS, /\.row\.failed\b/);
   assert.match(CSS, /\.badge-failed\b/);
   assert.match(CSS, /\.row-reason\b/);
-  assert.match(CSS, /\.chip-failed\b/);
+  assert.match(CSS, /\.state-filter-failed\b/);
   assert.match(CSS, /\.bulk-bar\b/);
   assert.match(CSS, /\.finished\b/);
 });

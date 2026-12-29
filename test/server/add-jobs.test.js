@@ -20,6 +20,7 @@ const {
   resetAddJobs,
 } = await import("../../src/jobs/add-jobs.js");
 const { queueStore } = await import("../../src/queue/store.js");
+const { bootState } = await import("../../src/http/boot-state.js");
 // Medal's url cache is module-global and keyed by clip id, so a clip resolved by one case would be
 // handed to the next for free and never reach the stub.
 const { clearUrlCache } = await import("../../src/medal/url-cache.js");
@@ -312,6 +313,22 @@ test("a job waiting on its last size probes still says it is sizing, not reading
     assert.equal(snapshotPayload(findJob(job.id)).phase, "done");
   } finally {
     medal.restore();
+  }
+});
+
+test("a queue with URLs does not paint sizing progress on refresh", async () => {
+  reset();
+  const medal = fakeMedal({ profile: { total: 1 }, sizeDelay: () => 250 });
+  try {
+    const { job } = startAddJob([PROFILE]);
+    await waitFor(() => medal.asked.cdn.length === 1, "the size probe to start");
+    const state = bootState();
+    assert.equal(state.addPhase, "sizing", "the probe is still running, so cancellation remains available");
+    assert.equal(state.status, "", "a ready queue must not show a stale sizing message");
+    assert.equal(state.progress, null, "the refresh must not paint a sizing bar");
+  } finally {
+    medal.restore();
+    reset();
   }
 });
 

@@ -5,7 +5,7 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { formatBytes, formatDate } from "../lib/format.js";
 import { makeElement, makeIcon, makeIconButton, thumbnailUrl } from "./dom.js";
 import { failureSentence } from "./status-indicators.js";
-import { badgeText, clipState } from "@shared/queue-state.js";
+import { badgeText, clipState, SIZE_STATUS_TEXT } from "@shared/queue-state.js";
 
 export { badgeText };
 
@@ -274,11 +274,11 @@ export function createRowRenderer({
 
     const size = clip.sizeBytes ? formatBytes(clip.sizeBytes) : "";
     const counting = !clip.sizeBytes && !clip.sizeProbed;
-    const sizeText = size || (counting ? "calculating" : "");
+    const sizeText = size || (counting ? SIZE_STATUS_TEXT : "");
     entry.sizeEl.textContent = sizeText;
-    entry.sizeEl.classList.toggle("calculating", counting && !size);
+    entry.sizeEl.classList.toggle("size-status", counting && !size);
     entry.inlineSize.textContent = sizeText;
-    entry.inlineSize.classList.toggle("calculating", counting && !size);
+    entry.inlineSize.classList.toggle("size-status", counting && !size);
 
     const sub = subLine(clip, entry.mode);
     entry.sub.textContent = sub;

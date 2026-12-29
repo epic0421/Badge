@@ -7,6 +7,7 @@ import { insertAt, reorderSlots } from "../../../shared/grid-insert.js";
 import { MAX_LINKS_PER_JOB, MAX_JOB_MS } from "../../../shared/link-walk-limits.js";
 import { MAX_CARDS } from "../../../shared/queue-limit.js";
 import { isWritingPhase } from "../../../shared/boot-state.js";
+import { allClipsHaveUrls } from "../../../shared/queue-state.js";
 import { clipFromCard } from "./download.js";
 import { requestJson } from "../lib/http.js";
 import { startAdd, watchRunningAdd } from "./add.js";
@@ -292,6 +293,14 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
   /** @param {Record<string, any>} snapshot */
   function paintProgress(snapshot) {
     if (saveOwnsGrid() || snapshot.running === false) return;
+
+    // A URL makes the clip downloadable even while its size probe is still running. Don't paint a
+    // stale "Checking file sizes" message on refresh when every queued clip is already ready.
+    if (phase === "sizing" && allClipsHaveUrls(state.clips)) {
+      withdrawLiveLine();
+      retireBar();
+      return;
+    }
 
     if (phase === "resolving" || phase === "sizing") {
       const label = phase === "resolving" ? RESOLVING : SIZING;

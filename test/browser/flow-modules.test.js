@@ -59,7 +59,7 @@ test("the save flow loads with no DOM and exposes the page's controls", () => {
 test("a Download press stamps each clip with its position in the batch", async () => {
   // `clipState` can only call a clip "downloading" when its `index` matches an in-flight task in the
   // snapshot's `active` list. The clips a Download press takes are the ones the user fetched, and
-  // those carry no index — so without stamping, the "Downloading" chip stayed at 0 for a batch this
+  // those carry no index — so without stamping, the "Downloading" state filter stayed at 0 for a batch this
   // page started itself, even though the resume path (which rebuilds from the server's indexed cards)
   // got it right. The server numbers the clips it's sent in the order it's sent them, so the stamp is
   // simply the clip's position in the array handed to `startSave`.

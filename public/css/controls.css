@@ -106,7 +106,7 @@ html.booting #download-button {
 .btn.icon-label .button-label { white-space: nowrap; }
 
 /* The base every small control in the page starts from: the square icon buttons, the row's remove and
-   word buttons, the chips, the pager's buttons, the drawer's move buttons and the filter's clear. Each
+   word buttons, the state filters, the pager's buttons, the drawer's move buttons and the filter's clear. Each
    is a `<button>` the page has to pull out of the browser's own chrome before it can dress it, and the
    same four resets were written out eight times. What each one *does* look like — its size, its radius,
    whether it has a visible edge — stays in its own rule, which loads after this one.
