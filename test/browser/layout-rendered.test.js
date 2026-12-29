@@ -72,6 +72,9 @@ async function queue(clips = [card(0), card(1)]) {
     });
     assert.equal(res.status, 200);
   }
+  // Each case starts with a cold view as well as a cold queue; otherwise a saved filter can hide
+  // the rows this case is about to measure.
+  await page.evaluate(`sessionStorage.removeItem("medal.queueView")`);
   await page.reload();
   await page.waitForSelector("body");
   if (clips.length) await page.waitForSelector("#clips .row");

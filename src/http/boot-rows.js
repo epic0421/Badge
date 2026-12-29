@@ -5,7 +5,7 @@ import { titleCase } from "../../shared/filename.js";
 import { medalPageUrl } from "../../shared/medal-links.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
-import { CHIPS, clipState, stateCounts } from "../../shared/queue-state.js";
+import { badgeText, CHIPS, clipState, stateCounts } from "../../shared/queue-state.js";
 
 /** @type {Record<string, string>} */
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -72,21 +72,26 @@ function bootRow(card, mode, activeTasks) {
   if (mode === "done") actions.push('<button type="button" class="btn-plain row-again">Download again</button>');
   if (mode === "queue" && !url && card.linkFailed === true) actions.push('<button type="button" class="btn-plain row-again">Ask again</button>');
   if (mode === "queue" && card.failed === true) actions.push('<button type="button" class="btn-plain row-again">Try again</button>');
-  actions.push(`<button type="button" class="btn-plain row-action" aria-label="Remove ${escapeHtml(title)}">×</button>`);
+  const actionTitle = text(card.title) || "this clip";
+  const removeLabel = mode === "done" ? `Remove ${actionTitle} from the done list` : `Remove ${actionTitle} from the queue`;
+  // This is the same SVG that makeIconButton creates; a text × would flash before the first render.
+  const removeIcon = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>';
+  actions.push(`<button type="button" class="btn-plain row-action" aria-label="${escapeHtml(removeLabel)}">${removeIcon}</button>`);
   const reason = card.failed === true && text(card.failedMessage)
     ? `<span class="row-reason" title="${escapeHtml(card.failedMessage)}">${escapeHtml(card.failedMessage)}</span>`
     : '<span class="row-reason" hidden></span>';
   const selected = mode === "queue" && card.selected !== false ? " selected" : "";
+  const label = badgeText(card, state, activeTasks);
 
   return `<div class="row${selected}" data-state="${state}">`
     + `<span class="cell cell-select">${checkbox}</span>`
     + `<span class="cell cell-thumb"><span class="thumb-box">${thumb}</span></span>`
     + `<span class="cell cell-text"><span class="row-title">${titleMarkup}</span>`
     + `<span class="row-sub" title="${escapeHtml(sub)}">${escapeHtml(sub)}</span>`
-    + `<span class="row-inline"><span class="badge badge-${state}">${state}</span><span class="row-size">${escapeHtml(size)}</span></span>`
+    + `<span class="row-inline"><span class="badge badge-${state}">${escapeHtml(label)}</span><span class="row-size">${escapeHtml(size)}</span></span>`
     + reason
     + `</span><span class="cell cell-size"><span class="row-size">${escapeHtml(size)}</span></span>`
-    + `<span class="cell cell-state"><span class="badge badge-${state}">${state}</span></span>`
+    + `<span class="cell cell-state"><span class="badge badge-${state}">${escapeHtml(label)}</span></span>`
     + `<span class="cell cell-action"><span class="row-actions">${actions.join("")}</span></span>`
     + '<div class="row-progress" hidden><span class="progress-fill"></span></div></div>';
 }

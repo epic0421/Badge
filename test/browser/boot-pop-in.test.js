@@ -92,6 +92,93 @@ test("refresh keeps filter chips and the pager in their first-paint positions", 
   }
 });
 
+test("refresh keeps row badge text and remove icons in their first-paint form", { skip: NO_BROWSER }, async () => {
+  const server = await startServer({ clips: 1 });
+  const browser = await openBrowser();
+  const page = browser.page;
+  try {
+    const queued = await fetch(`${server.origin}/queue`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "add", clips: [card] }),
+    });
+    assert.equal(queued.status, 200);
+    await page.addInitScript(`
+      window.__rowFrames = [];
+      let previous = "";
+      const sample = () => {
+        const row = document.querySelector("#clips .row");
+        const remove = row?.querySelector(".row-action");
+        const key = JSON.stringify({
+          badges: row ? [...row.querySelectorAll(".badge")].map((el) => el.textContent) : [],
+          removeText: remove?.textContent ?? null,
+          removeIcon: remove ? Boolean(remove.querySelector("svg")) : null,
+          removeLabel: remove?.getAttribute("aria-label") ?? null
+        });
+        if (key !== previous) {
+          previous = key;
+          window.__rowFrames.push([Math.round(performance.now()), key]);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    `);
+    await page.goto(server.origin);
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForSelector("#clips .row");
+    const frames = await page.evaluate("return window.__rowFrames");
+    assert.ok(frames.length > 0, "the row recorder saw a frame");
+    assert.deepEqual(frames.slice(1), [], "badges and remove icons do not change after the first paint");
+  } finally {
+    await browser.close();
+    server.stop();
+  }
+});
+
+test("refresh restores the queue page, chip, and filter", { skip: NO_BROWSER }, async () => {
+  const cards = Array.from({ length: 13 }, (_, index) => ({
+    ...card,
+    link: `https://medal.tv/clips/${index}/clip`,
+    url: `https://cdn.medal.tv/${index}.mp4`,
+    title: `Clip ${index}`,
+  }));
+  const server = await startServer({ clips: 1 });
+  const browser = await openBrowser();
+  const page = browser.page;
+  try {
+    const queued = await fetch(`${server.origin}/queue`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "add", clips: cards }),
+    });
+    assert.equal(queued.status, 200);
+    await page.goto(server.origin);
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForSelector("#clips .row");
+    await page.type("#filter", "Clip");
+    await page.click('[data-chip="queued"]');
+    await page.click("#pager-next");
+    assert.match(await page.evaluate("return document.getElementById('pager-info').textContent"), /Page 2 of 2/);
+
+    await page.reload();
+    await page.waitForSelector("html:not(.booting)");
+    await page.waitForSelector("#clips .row");
+    const restored = await page.evaluate(`return {
+      filter: document.getElementById('filter').value,
+      chip: document.querySelector('[data-chip="queued"]').getAttribute('aria-pressed'),
+      pager: document.getElementById('pager-info').textContent,
+      titles: [...document.querySelectorAll('#clips .row-title')].map((el) => el.textContent)
+    }`);
+    assert.equal(restored.filter, "Clip");
+    assert.equal(restored.chip, "true");
+    assert.match(restored.pager, /Page 2 of 2/);
+    assert.deepEqual(restored.titles, ["Clip 12"]);
+  } finally {
+    await browser.close();
+    server.stop();
+  }
+});
+
 test("an open done fold restores its clear button before the first paint", { skip: NO_BROWSER }, async () => {
   const server = await startServer({ clips: 1 });
   const browser = await openBrowser();

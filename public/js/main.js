@@ -173,7 +173,6 @@ async function adoptStoredQueue({ timeoutMs = 0 } = {}) {
   resolveProblem("writes");
 
   adoptStoredLists(lists);
-  resetPage();
   paintBootJobFlags();
   render();
 

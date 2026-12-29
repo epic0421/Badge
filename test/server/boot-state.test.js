@@ -496,6 +496,8 @@ test("stored queue and done rows are present in the initial HTML", () => {
     const out = applyBootState(HTML, bootState());
     assert.match(out, /<div id="clips" class="rows"><div class="row/);
     assert.match(out, /A &lt;queued&gt;/);
+    assert.match(out, /<span class="badge badge-queued">Queued<\/span>/);
+    assert.match(out, /class="btn-plain row-action"[^>]*><svg/);
     assert.match(out, /<div id="done-list" class="rows"><div class="row/);
     assert.match(out, /saved.mp4/);
     assert.match(out, /<span id="done-count" class="done-count">\(1 · 100 B\)<\/span>/);

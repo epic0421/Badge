@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
-import { CHIPS, stateCounts } from "../../shared/queue-state.js";
+import { badgeText, CHIPS, stateCounts } from "../../shared/queue-state.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
@@ -218,9 +218,10 @@ test("the header row labels the columns, and its checkbox speaks for the whole q
 });
 
 test("every state badge carries words, so colour is never the only signal", () => {
-  assert.match(RENDER, /if \(state === "downloading"\) \{[\s\S]*return percent === null \? "Downloading" : `Downloading \$\{percent\}%`;/);
-  for (const text of ['return "Failed";', 'return "Done";', 'return "Waiting for link";', 'return "Queued";']) {
-    assert.ok(RENDER.includes(text), `the badge needs ${text}`);
+  assert.equal(badgeText({ index: 0 }, "downloading", new Map([[0, { bytes: 1, total: 2 }]])), "Downloading 50%");
+  assert.equal(badgeText({}, "downloading"), "Downloading");
+  for (const [state, text] of [["failed", "Failed"], ["done", "Done"], ["waiting", "Waiting for link"], ["queued", "Queued"]]) {
+    assert.equal(badgeText({}, state), text, `the badge needs ${text}`);
   }
   // And the phone's inline copy of the badge is painted from the same string.
   assert.match(RENDER, /entry\.inlineBadge\.textContent = text;/);
@@ -291,7 +292,7 @@ test("the failure copy maps the messages the CDN writer actually throws", () => 
 test("both lists page by twelve, each with its own counter", () => {
   assert.equal(PAGE_SIZE, 12);
   // Two counters, because turning a page in the record must not move the queue the user is working on.
-  assert.match(RENDER, /let page = 0;/);
+  assert.match(RENDER, /let page = savedView\.page;/);
   assert.match(RENDER, /let donePage = 0;/);
   assert.match(RENDER, /elements\.donePagerPrev\.onclick = \(\) => applyDonePage\(donePage - 1\);/);
   assert.match(RENDER, /elements\.donePagerNext\.onclick = \(\) => applyDonePage\(donePage \+ 1\);/);

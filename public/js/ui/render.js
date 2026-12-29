@@ -11,6 +11,7 @@ import { createPagination, PAGE_SIZE } from "./pagination.js";
 import { createRowRenderer } from "./row-rendering.js";
 import { visibleClips as visibleClipsForState, stateCounts as stateCountsForState, failedClips as failedClipsForState } from "./queue-rendering.js";
 import { createCompletedRenderer } from "./completed-downloads.js";
+import { readQueueView, writeQueueView } from "./view-state.js";
 
 export { failureSentence };
 
@@ -261,7 +262,8 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   let fetching = false;
   let fetchActive = false;
 
-  let page = 0;
+  const savedView = readQueueView(storage);
+  let page = savedView.page;
 
   const { rows, renderRow, paintRow, repaintRows, syncActionColumns } = createRowRenderer({
     state,
@@ -281,9 +283,15 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
 
   /** The clips the list should show: the chip's state, and the search box's words. */
   /** @type {string[]} */
-  let filterTerms = [];
+  let filterTerms = parseFilter(savedView.filter);
   /** @type {ClipState | "all"} */
-  let chip = "all";
+  let chip = savedView.chip;
+  elements.filterInput.value = savedView.filter;
+  elements.filterClear.hidden = savedView.filter === "";
+
+  function persistView() {
+    writeQueueView(storage, { page, chip, filter: elements.filterInput.value });
+  }
 
   let gridRefreshQueued = false;
   function queueGridRefresh() {
@@ -342,6 +350,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
         chip = key;
         page = 0;
         render();
+        persistView();
       };
       button.setAttribute("aria-pressed", String(chip === key));
       /** @type {HTMLSpanElement} */ (button.querySelector(".chip-count")).textContent = String(counts[key] ?? 0);
@@ -602,6 +611,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     elements.filterClear.hidden = elements.filterInput.value === "";
     page = 0;
     render();
+    persistView();
   }
 
   elements.filterInput.addEventListener("input", onFilterChanged);
@@ -624,6 +634,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
       chip = "all";
       changed = true;
     }
+    if (changed) persistView();
     return changed;
   }
 
@@ -750,11 +761,13 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     const pageCount = Math.max(1, Math.ceil(visibleClips().length / PAGE_SIZE));
     page = Math.min(Math.max(n, 0), pageCount - 1);
     render();
+    persistView();
   }
 
   /** Jump back to the first page (used after a fetch, so the newest clips are visible). */
   function resetPage() {
     page = 0;
+    persistView();
   }
 
   elements.pagerPrev.onclick = () => applyPage(page - 1);

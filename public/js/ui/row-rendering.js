@@ -5,7 +5,9 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { formatBytes, formatDate } from "../lib/format.js";
 import { makeElement, makeIcon, makeIconButton, thumbnailUrl } from "./dom.js";
 import { failureSentence } from "./status-indicators.js";
-import { clipState } from "@shared/queue-state.js";
+import { badgeText, clipState } from "@shared/queue-state.js";
+
+export { badgeText };
 
 /** @typedef {import("../app/state.js").Clip} Clip */
 /** @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState */
@@ -32,21 +34,6 @@ import { clipState } from "@shared/queue-state.js";
 /** @typedef {"selection" | "remove"} QueueChangeKind */
 
 const clipStateForClip = clipState;
-
-/** The badge's text. Every state carries words, so colour is never the only signal. */
-/** @param {Clip} clip @param {ClipState} state @param {Map<number, { bytes: number, total: number }>} activeTasks */
-export function badgeText(clip, state, activeTasks) {
-  if (state === "downloading") {
-    const task = clip.index === undefined ? undefined : activeTasks.get(clip.index);
-    const percent = task && task.total > 0 ? Math.min(100, Math.round((task.bytes / task.total) * 100)) : null;
-    return percent === null ? "Downloading" : `Downloading ${percent}%`;
-  }
-  if (state === "failed") return "Failed";
-  if (state === "done") return "Done";
-  if (state === "waiting") return "Waiting for link";
-  return "Queued";
-}
-
 const badgeTextForClip = badgeText;
 
 /** @param {Clip} clip @returns {HTMLSpanElement} */
