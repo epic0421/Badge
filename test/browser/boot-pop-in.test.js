@@ -286,12 +286,19 @@ test("refresh keeps the selected done page in the first paint", { skip: NO_BROWS
       if (!status.running) break;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
+    const stored = await (await fetch(`${server.origin}/queue`)).json();
+    assert.equal(stored.done.length, cards.length, "the batch must finish before testing pagination");
     await page.goto(server.origin);
     await page.waitForSelector("html:not(.booting)");
     await page.click("#done-toggle");
     await page.waitForVisible("#done-list .row");
     await page.click("#done-pager-next");
-    assert.match(await page.evaluate("return document.getElementById('done-pager-info').textContent"), /Page 2 of 2/);
+    const before = await page.evaluate(`return {
+      pager: document.getElementById('done-pager-info').textContent,
+      titles: [...document.querySelectorAll('#done-list .row-title')].map((el) => el.textContent)
+    }`);
+    assert.match(before.pager, /Page 2 of 2/);
+    assert.equal(before.titles.length, 1);
 
     await page.addInitScript(`
       window.__donePageFrames = [];
@@ -320,7 +327,7 @@ test("refresh keeps the selected done page in the first paint", { skip: NO_BROWS
       titles: [...document.querySelectorAll('#done-list .row-title')].map((el) => el.textContent)
     }`);
     assert.match(restored.pager, /Page 2 of 2/);
-    assert.deepEqual(restored.titles, ["Clip 0"]);
+    assert.deepEqual(restored.titles, before.titles);
   } finally {
     await browser.close();
     server.stop();
