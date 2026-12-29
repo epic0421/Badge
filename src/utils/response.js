@@ -33,6 +33,61 @@ export async function drainBody(response, { signal } = {}) {
   }
 }
 
+export const MAX_MEDAL_BODY_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Read a Medal HTML/JSON response without allowing an upstream response to grow memory without
+ * bound. The stream is checked as it arrives, so a false or missing Content-Length is not trusted.
+ *
+ * @param {Response} response
+ * @param {{ maxBytes?: number }} [options]
+ * @returns {Promise<string>}
+ */
+export async function readMedalBody(response, { maxBytes = MAX_MEDAL_BODY_BYTES } = {}) {
+  const rawLength = response.headers.get("content-length");
+  if (rawLength !== null && /^\d+$/.test(rawLength.trim())) {
+    const length = Number(rawLength);
+    if (Number.isSafeInteger(length) && length > maxBytes) {
+      await drainBody(response, { signal: AbortSignal.timeout(1_000) });
+      throw new Error("Medal response was too large");
+    }
+  }
+
+  /** @type {Uint8Array[]} */
+  const chunks = [];
+  let received = 0;
+  for await (const chunk of readBodyChunks(response)) {
+    received += chunk.length;
+    if (received > maxBytes) throw new Error("Medal response was too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * @param {Response} response
+ * @param {{ maxBytes?: number }} [options]
+ * @returns {Promise<any>}
+ */
+export async function readMedalJson(response, options) {
+  return JSON.parse(await readMedalBody(response, options));
+}
+
+/** Cancel a reader without letting a broken upstream cancel promise hang cleanup. */
+/** @param {{ cancel: () => Promise<void> }} reader */
+async function cancelReader(reader) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, 1_000);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([Promise.resolve().then(() => reader.cancel()).catch(() => {}), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Yields response body chunks with per-chunk idle and abort handling.
  *
@@ -77,7 +132,7 @@ export async function* readBodyChunks(response, { signal, idleTimeoutMs = 30_000
       yield value;
     }
   } finally {
-    if (!completed || cancelOnExit) await reader.cancel().catch(() => {});
+    if (!completed || cancelOnExit) await cancelReader(reader);
     if (signal && onAbort) signal.removeEventListener("abort", onAbort);
   }
 }

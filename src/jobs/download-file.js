@@ -1,5 +1,6 @@
 // @ts-check
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { OUTPUT_DIR, TIMEZONE } from "../config.js";
@@ -166,7 +167,7 @@ export function profileDirs(clips) {
  */
 export async function saveClip(clip, { fileName, dir, index, signal, onProgress, log, context = {}, discard = false }) {
   const finalPath = path.join(dir, fileName);
-  const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${Math.random().toString(36).slice(2)}.part`);
+  const tmpPath = path.join(dir, `.badge-${process.pid}-${index}-${randomBytes(8).toString("hex")}.part`);
   const claimedSize = isValidSize(clip.size) && clip.size > 0 ? clip.size : null;
 
   try {

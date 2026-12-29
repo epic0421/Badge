@@ -179,8 +179,9 @@ test("a file that can't be moved into place is not retried as a dead url", async
   }
 });
 
-test("ENOTDIR is classified as a disk failure", () => {
+test("ENOTDIR and EEXIST are classified as disk failures", () => {
   assert.equal(isDiskFailure({ code: "ENOTDIR" }), true);
+  assert.equal(isDiskFailure({ code: "EEXIST" }), true);
 });
 
 test("a disk write failure does not trigger URL recovery or a second download", async () => {

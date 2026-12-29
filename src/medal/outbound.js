@@ -5,6 +5,25 @@ import { drainBody } from "../utils/response.js";
 import { redactUrl } from "../log.js";
 
 const MAX_REDIRECTS = 5;
+const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "cookie", "x-authentication"];
+
+/**
+ * A redirect to another origin must not carry credentials or a request body with it. GET/HEAD
+ * requests can continue after their credential headers are removed; other requests are refused.
+ *
+ * @param {RequestInit} init
+ * @param {string} from
+ * @param {string} to
+ * @returns {RequestInit | null}
+ */
+function initForRedirect(init, from, to) {
+  if (new URL(from).origin === new URL(to).origin) return init;
+  const method = (init.method ?? "GET").toUpperCase();
+  if (init.body != null || (method !== "GET" && method !== "HEAD")) return null;
+  const headers = new Headers(init.headers);
+  for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+  return { ...init, headers };
+}
 
 /** Raised when a Medal response tries to send the server off the outbound allow-list. */
 export class DisallowedMedalRedirectError extends Error {
@@ -35,7 +54,8 @@ export class TooManyMedalRedirectsError extends Error {
  * @returns {Promise<Response>}
  */
 export async function fetchMedal(url, init = {}) {
-  const { followRedirects = true, ...requestInit } = init;
+  const { followRedirects = true, ...initialRequestInit } = init;
+  let requestInit = initialRequestInit;
   let current = url;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -57,6 +77,9 @@ export async function fetchMedal(url, init = {}) {
       throw new DisallowedMedalRedirectError(location);
     }
     if (!isMedalFetchUrl(next)) throw new DisallowedMedalRedirectError(next);
+    const redirected = initForRedirect(requestInit, current, next);
+    if (!redirected) throw new DisallowedMedalRedirectError(next);
+    requestInit = redirected;
     current = next;
   }
 

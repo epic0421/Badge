@@ -6,6 +6,7 @@ import path from "node:path";
 import { DATA_DIR } from "../config.js";
 import { createLogger } from "../log.js";
 import { DEFAULT_SETTINGS, validateSettings } from "../../shared/filename.js";
+import { writeAtomicOwnerOnly } from "../utils/owner-only-file.js";
 
 /** @typedef {import("../../shared/filename.js").FilenameSettings} FilenameSettings */
 
@@ -149,17 +150,10 @@ export function createFilenameSettingsStore({ file = SETTINGS_FILE } = {}) {
   function writeSync(settings) {
     if (!file) return true;
     const body = `${JSON.stringify(settings, null, 2)}\n`;
-    const tmp = `${file}.${process.pid}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(tmp, body, { mode: 0o600 });
-      fs.renameSync(tmp, file);
+      writeAtomicOwnerOnly(file, body);
       return true;
     } catch (/** @type {any} */ error) {
-      try {
-        fs.rmSync(tmp, { force: true });
-      } catch {
-      }
       log.error("could not save the filename settings", { file, error });
       return false;
     }

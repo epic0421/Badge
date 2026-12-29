@@ -6,7 +6,7 @@ import { saveFailedPage } from "./debug-dump.js";
 import { isoDate } from "./records.js";
 import { realVideoUrl } from "./clip-url.js";
 import { isMedalLink, canonicalClipUrl, clipIdFrom, isStandInUrl, isUsableVideoUrl } from "../../shared/medal-links.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readMedalBody, readMedalJson } from "../utils/response.js";
 import { createLogger } from "../log.js";
 import { fetchMedal } from "./outbound.js";
 
@@ -46,7 +46,7 @@ async function fromApi(clipId, signal) {
     return null;
   }
 
-  const data = await response.json();
+  const data = await readMedalJson(response);
   if (!data?.contentUrl) return null;
 
   const url = isStandInUrl(data.contentUrl) ? await realVideoUrl(clipId, { signal }) : data.contentUrl;
@@ -93,7 +93,7 @@ export async function scrapeClip(link, { signal } = {}) {
       log.error("Clip page returned HTTP", { link, status: response.status });
       return NOT_FOUND;
     }
-    const html = await response.text();
+    const html = await readMedalBody(response);
 
     const clip = await extractClip(html, { signal });
     if (signal?.aborted) return NOT_FOUND;

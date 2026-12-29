@@ -649,3 +649,24 @@ test("a response whose write fails part way through is cancelled, not abandoned"
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a pre-existing symlink at the output path cannot redirect the write", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-stream-symlink-"));
+  const target = path.join(dir, "target.txt");
+  const filePath = path.join(dir, "clip.mp4.part");
+  fs.writeFileSync(target, "safe");
+  fs.symlinkSync(target, filePath);
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3, 4]), {
+    status: 200,
+    headers: { "content-length": "4" },
+  });
+  try {
+    await assert.rejects(() => writeClipToDisk(URL, 4, new AbortController().signal, filePath));
+    assert.equal(fs.readFileSync(target, "utf8"), "safe");
+    assert.equal(fs.lstatSync(filePath).isSymbolicLink(), true);
+  } finally {
+    globalThis.fetch = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

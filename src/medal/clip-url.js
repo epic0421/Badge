@@ -5,7 +5,7 @@ import { fromJsonLd } from "./clip-html.js";
 import { isUsableVideoUrl } from "../../shared/medal-links.js";
 import { API, fetchWithRetry, apiHeaders } from "./guest-session.js";
 import { cachedVideoUrl, rememberVideoUrl, resolveVideoUrlOnce } from "./url-cache.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readMedalBody } from "../utils/response.js";
 
 export { isUsableVideoUrl };
 
@@ -64,7 +64,7 @@ async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
       return "";
     }
 
-    const clip = (await fromJsonLd(await response.text()))?.url ?? "";
+    const clip = (await fromJsonLd(await readMedalBody(response)))?.url ?? "";
     return isUsableVideoUrl(clip) ? clip : "";
   } catch (error) {
     if (rethrow) throw error;

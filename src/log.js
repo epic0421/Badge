@@ -140,7 +140,10 @@ function formatField(key, value) {
     return `${message}, ${stackLabel}: ${quote(oneLine(value.stack))}`;
   }
   if (typeof value === "number" || typeof value === "boolean") return `${label}: ${value}`;
-  if (typeof value === "string") return `${label}: ${quote(oneLine(value))}`;
+  if (typeof value === "string") {
+    const safe = key === "url" || key === "link" ? redactUrl(value) : value;
+    return `${label}: ${quote(oneLine(safe))}`;
+  }
   let json;
   try {
     json = JSON.stringify(value);

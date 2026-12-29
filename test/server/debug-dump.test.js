@@ -52,3 +52,19 @@ test("failed page dumps cannot be written inside the app tree", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("a hard-linked dump cannot truncate the other link's target", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "badge-debug-hardlink-"));
+  const directory = path.join(root, "nested");
+  const target = path.join(root, "target.txt");
+  fs.mkdirSync(directory);
+  fs.writeFileSync(target, "safe");
+  fs.linkSync(target, path.join(directory, "last-failed-page.html"));
+  try {
+    saveFailedPage("secret", directory);
+    assert.equal(fs.readFileSync(target, "utf8"), "safe");
+    assert.equal(fs.readFileSync(path.join(directory, "last-failed-page.html"), "utf8"), "secret");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -6,6 +6,7 @@ import {
   clipKey,
   canonicalClipUrl,
   isMedalLink,
+  isMedalFetchUrl,
   isCdnUrl,
   isStandInUrl,
   isUsableVideoUrl,
@@ -174,4 +175,13 @@ test("separateMedalLinks rewrites a host in any case", () => {
   assert.deepEqual(separate("WWW.MEDAL.TV/clips/abc"), ["https://medal.tv/clips/abc"]);
   // The lookbehind still guards a different host, whatever its case.
   assert.deepEqual(separate("https://NOTMEDAL.TV/clips/abc"), ["https://NOTMEDAL.TV/clips/abc"]);
+});
+
+test("Medal URL allow-lists reject other ports and embedded credentials", () => {
+  assert.equal(medalPageUrl("https://medal.tv:444/clips/abc"), "");
+  assert.equal(medalPageUrl("https://user@medal.tv/clips/abc"), "");
+  assert.equal(isMedalFetchUrl("https://medal.tv:444/api/content/abc"), false);
+  assert.equal(isMedalFetchUrl("https://user@cdn.medal.tv/a.mp4"), false);
+  assert.equal(isUsableVideoUrl("https://user@cdn.medal.tv/a.mp4"), false);
+  assert.equal(isUsableVideoUrl("https://cdn.medal.tv:444/a.mp4"), false);
 });

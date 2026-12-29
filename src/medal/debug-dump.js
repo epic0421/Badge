@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DEBUG_DIR, PUBLIC_DIR } from "../config.js";
+import { writeAtomicOwnerOnly } from "../utils/owner-only-file.js";
 
 const APP_ROOT = path.dirname(PUBLIC_DIR);
 
@@ -12,25 +13,12 @@ function isInside(root, target) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-/** Write without following a pre-existing symlink, and keep the descriptor owner-only. */
-/** @param {string} file @param {string} html */
-function writeOwnerOnly(file, html) {
-  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0);
-  const descriptor = fs.openSync(file, flags, 0o600);
-  try {
-    fs.fchmodSync(descriptor, 0o600);
-    fs.writeFileSync(descriptor, html, { encoding: "utf8" });
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
 /**
  * Write a failed Medal page outside the application tree with owner-only permissions.
  *
  * The real path is checked after resolving symlinks so a debug directory cannot redirect a dump into
- * a statically served directory. The output descriptor is opened without following symlinks and is
- * chmodded, so an existing dump cannot redirect the write or retain broad permissions.
+ * a statically served directory. The output is written to a new owner-only temporary file and renamed
+ * into place; a pre-existing symlink is refused, and renaming avoids truncating hard-linked targets.
  *
  * @param {string} html
  * @param {string} [directory=DEBUG_DIR]
@@ -51,7 +39,14 @@ export function saveFailedPage(html, directory = DEBUG_DIR) {
     }
 
     const file = path.join(realDirectory, "last-failed-page.html");
-    writeOwnerOnly(file, html);
+    try {
+      if (fs.lstatSync(file).isSymbolicLink()) throw new Error("refusing to replace a symlink");
+    } catch (/** @type {any} */ error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    // Renaming a new inode over an existing dump also makes hard links harmless: the other link
+    // keeps its old contents instead of being truncated through the dump's directory entry.
+    writeAtomicOwnerOnly(file, html);
     return file;
   } catch (error) {
     return `couldn't be saved (${error instanceof Error ? error.message : String(error)})`;

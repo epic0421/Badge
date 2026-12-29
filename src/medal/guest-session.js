@@ -1,10 +1,11 @@
 // @ts-check
 
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR, USER_AGENT, FETCH_TIMEOUT_MS } from "../config.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readMedalJson } from "../utils/response.js";
+import { writeAtomicOwnerOnly } from "../utils/owner-only-file.js";
 import { DisallowedMedalRedirectError, TooManyMedalRedirectsError, fetchMedal } from "./outbound.js";
 
 export const API = "https://medal.tv/api";
@@ -193,8 +194,6 @@ const GUEST_POOL_SIZE = 4;
  */
 const GUEST_REQUEST_BUDGET = 12;
 
-const OWNER_ONLY = { mode: 0o600 };
-
 /** One spare guest: its token, and how many requests it has already answered. */
 /** @typedef {{ token: string, used: number }} Guest */
 
@@ -220,13 +219,11 @@ function readCachedGuests() {
 /** @param {Guest[]} guests */
 function writeCachedGuests(guests) {
   try {
-    mkdirSync(DATA_DIR, { recursive: true });
     const saved = guests.map(({ token, used }) => {
       const [userId, key] = token.split(",");
       return { userId, key, used };
     });
-    writeFileSync(GUEST_FILE, JSON.stringify(saved), OWNER_ONLY);
-    chmodSync(GUEST_FILE, 0o600);
+    writeAtomicOwnerOnly(GUEST_FILE, JSON.stringify(saved));
   } catch {
   }
 }
@@ -248,7 +245,7 @@ async function createGuest(signal) {
     throw new Error(`guest sign-up was rejected (HTTP ${response.status})`);
   }
 
-  const auth = (await response.json())?.auth;
+  const auth = (await readMedalJson(response))?.auth;
   if (!auth?.userId || !auth?.key) throw new Error("guest sign-up returned no auth key");
 
   return `${auth.userId},${auth.key}`;

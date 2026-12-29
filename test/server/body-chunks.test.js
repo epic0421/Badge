@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listenerCount } from "node:events";
 
-import { readBodyChunks } from "../../src/utils/response.js";
+import { readBodyChunks, readMedalBody } from "../../src/utils/response.js";
 
 test("readBodyChunks yields chunks and detaches its abort listener", async () => {
   const response = new Response(new ReadableStream({
@@ -77,4 +77,29 @@ test("readBodyChunks rejects on abort and cleans up the reader", async () => {
   await assert.rejects(consuming, /aborted/);
   assert.equal(cancelled, true);
   assert.equal(listenerCount(controller.signal, "abort"), 0);
+});
+
+test("readMedalBody refuses an oversized stream and cancels it", async () => {
+  let cancelled = false;
+  const response = new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3, 4, 5]));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  }));
+  await assert.rejects(() => readMedalBody(response, { maxBytes: 4 }), /too large/);
+  assert.equal(cancelled, true);
+});
+
+test("readMedalBody rejects a declared oversized response before reading it", async () => {
+  let cancelled = false;
+  const response = new Response(new ReadableStream({
+    cancel() {
+      cancelled = true;
+    },
+  }), { headers: { "content-length": "5" } });
+  await assert.rejects(() => readMedalBody(response, { maxBytes: 4 }), /too large/);
+  assert.equal(cancelled, true);
 });

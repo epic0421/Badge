@@ -200,3 +200,18 @@ test("redactUrl tolerates a missing url", () => {
   assert.equal(redactUrl(undefined), "");
   assert.equal(redactUrl(""), "");
 });
+
+test("URL fields never log query strings or credentials", () => {
+  const cap = capture();
+  try {
+    atLevel("info", () => createLogger("app").info("msg", {
+      link: "https://medal.tv/clips/1?auth=secret",
+      url: "https://cdn.medal.tv/a.mp4?auth=secret",
+    }));
+    const line = cap.all().join("\n");
+    assert.doesNotMatch(line, /secret/);
+    assert.equal(line.match(/<1 param redacted>/g)?.length, 2);
+  } finally {
+    cap.restore();
+  }
+});

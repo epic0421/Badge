@@ -255,15 +255,13 @@ test("a late successful shared lookup is not cached after the last caller cancel
     markStarted();
     if (requests === 1) {
       await gate;
-      return {
-        ok: true,
-        status: 200,
-        headers: new Headers(),
-        text: async () => {
+      return new Response(new ReadableStream({
+        pull(controller) {
           markBodyRead();
-          return html(firstUrl);
+          controller.enqueue(new TextEncoder().encode(html(firstUrl)));
+          controller.close();
         },
-      };
+      }), { status: 200 });
     }
     return new Response(html(secondUrl), { status: 200 });
   };

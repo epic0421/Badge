@@ -148,7 +148,13 @@ export function medalPageUrl(link) {
   if (UNSAFE_IN_URL.test(link)) return "";
   try {
     const url = new URL(link);
-    return url.protocol === "https:" && url.hostname === MEDAL_PAGE_HOST ? link : "";
+    return url.protocol === "https:" &&
+      url.hostname === MEDAL_PAGE_HOST &&
+      url.port === "" &&
+      !url.username &&
+      !url.password
+      ? link
+      : "";
   } catch {
     return "";
   }
@@ -177,7 +183,11 @@ export function isCdnUrl(raw) {
 export function isMedalFetchUrl(raw) {
   try {
     const url = new URL(String(raw));
-    return url.protocol === "https:" && url.port === "" && (url.hostname === MEDAL_PAGE_HOST || url.hostname === MEDAL_CDN_HOST);
+    return url.protocol === "https:" &&
+      url.port === "" &&
+      !url.username &&
+      !url.password &&
+      (url.hostname === MEDAL_PAGE_HOST || url.hostname === MEDAL_CDN_HOST);
   } catch {
     return false;
   }
@@ -222,6 +232,8 @@ export function isUsableVideoUrl(raw) {
       url.protocol === "https:" &&
       url.port === "" &&
       url.hostname === MEDAL_CDN_HOST &&
+      !url.username &&
+      !url.password &&
       !isStandInUrl(raw) &&
       !normalizedUrlText(raw).includes("content-social")
     );

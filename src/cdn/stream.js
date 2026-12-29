@@ -230,7 +230,9 @@ async function writeChunksToFile(chunks, filePath, signal, onProgress, total = n
     }
   }
 
-  const output = fs.createWriteStream(filePath);
+  // Exclusive creation refuses an existing symlink (and any other pre-existing path) instead of
+  // truncating its target. The mode also keeps partial downloads private to the app user.
+  const output = fs.createWriteStream(filePath, { flags: "wx", mode: 0o600 });
   const destination = new Writable({
     objectMode: true,
     write(chunk, _encoding, callback) {
@@ -282,7 +284,7 @@ async function discard(filePath) {
 /** True when the failure came from the disk rather than the network, so refetching won't help. */
 /** @param {{ code?: string }} error */
 export function isDiskFailure(error) {
-  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT", "ENOTDIR"].includes(error?.code ?? "");
+  return ["ENOSPC", "EACCES", "EPERM", "EROFS", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EEXIST"].includes(error?.code ?? "");
 }
 
 /**

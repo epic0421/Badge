@@ -24,6 +24,7 @@ test("only https cdn.medal.tv on the default port is allowed", () => {
   assert.equal(isAllowedVideoUrl("https://cdn.medal.tv.evil.test/a.mp4"), false);
   assert.equal(isAllowedVideoUrl("https://evil.test/#https://cdn.medal.tv/a.mp4"), false);
   assert.equal(isAllowedVideoUrl("https://cdn.medal.tv@evil.test/a.mp4"), false);
+  assert.equal(isAllowedVideoUrl("https://user@cdn.medal.tv/a.mp4"), false);
   // And the page host, which is not where the videos are.
   assert.equal(isAllowedVideoUrl("https://medal.tv/clips/abc"), false);
   assert.equal(isAllowedVideoUrl("file:///etc/passwd"), false);

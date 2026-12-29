@@ -293,3 +293,20 @@ test("every part is accepted in any order, and any non-empty subset may be enabl
   assert.equal(store.set({ order: reversed, enabled: ["date"], dateFormat: "mdy" }).ok, true);
   assert.deepEqual(store.get(), { order: reversed, enabled: ["date"], dateFormat: "mdy" });
 });
+
+test("the old predictable temp symlink cannot overwrite another file", () => {
+  const { dir, file } = scratch();
+  const target = path.join(dir, "target.txt");
+  const oldTemporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(target, "safe");
+  fs.symlinkSync(target, oldTemporary);
+  try {
+    const store = createFilenameSettingsStore({ file });
+    assert.equal(store.set(CUSTOM).ok, true);
+    assert.equal(fs.readFileSync(target, "utf8"), "safe");
+    assert.equal(fs.lstatSync(oldTemporary).isSymbolicLink(), true);
+    assert.deepEqual(JSON.parse(read(file)), CUSTOM);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

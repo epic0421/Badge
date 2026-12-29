@@ -4,7 +4,7 @@ import { USER_AGENT } from "../config.js";
 import { profileNameFrom } from "../../shared/medal-links.js";
 import { toClip } from "./records.js";
 import { fetchWithRetry, apiGet, createSession, releaseSession } from "./guest-session.js";
-import { drainBody } from "../utils/response.js";
+import { drainBody, readMedalBody, readMedalJson } from "../utils/response.js";
 import { createLogger } from "../log.js";
 
 const log = createLogger("medal");
@@ -53,7 +53,7 @@ async function resolveUserId(name, { signal } = {}) {
     throw new Error(`profile page returned HTTP ${response.status}`);
   }
 
-  return userIdFrom(await response.text());
+  return userIdFrom(await readMedalBody(response));
 }
 
 /**
@@ -140,7 +140,7 @@ async function walkQuery(session, userId, sortDirection, { filter = "", onPage =
       }
       let page;
       try {
-        page = await response.json();
+        page = await readMedalJson(response);
       } catch (error) {
         if (requestSignal.aborted) throw error;
         return { response, page: null, failure: reasonForInvalidBody(error) };
@@ -372,7 +372,7 @@ async function followedCategories(userId, { signal } = {}) {
       await drainBody(response);
       return [];
     }
-    const list = await response.json();
+    const list = await readMedalJson(response);
     return Array.isArray(list) ? list.map((category) => category?.categoryId).filter(Boolean) : [];
   } catch {
     return [];

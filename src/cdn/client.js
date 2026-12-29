@@ -20,7 +20,11 @@ export function isAllowedVideoUrl(raw) {
   if (typeof raw !== "string") return false;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" && url.port === "" && url.hostname === MEDAL_CDN_HOST;
+    return url.protocol === "https:" &&
+      url.port === "" &&
+      url.hostname === MEDAL_CDN_HOST &&
+      !url.username &&
+      !url.password;
   } catch {
     return false;
   }
