@@ -45,8 +45,8 @@ the page boot-locked.
 ## Downloads
 
 `POST /download` resolves the selected links from the queue and done list, builds filenames from the
-stored template and the browser's timezone, and streams each clip to a temporary `.part` file before
-renaming it into place.
+stored template and the server's configured timezone, and streams each clip to a temporary `.part`
+file before renaming it into place.
 
 Large files use parallel byte ranges. Every range is checked against `Content-Range` and the expected
 byte count. A range mismatch falls back to one plain request; if a probe learned a positive size, the

@@ -14,6 +14,7 @@ process.env.OUTPUT_DIR = OUT_DIR;
 // the developer's real one.
 const SETTINGS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-download-data-"));
 process.env.DATA_DIR = SETTINGS_DIR;
+process.env.TZ = "UTC";
 
 const { handleDownload, handleDownloadStatus, MAX_BODY_BYTES } = await import("../../src/routes/download.js");
 const { queueStore, MAX_CARDS } = await import("../../src/queue/store.js");
@@ -78,8 +79,8 @@ function streamingResponse(chunks) {
 /**
  * Runs handleDownload against a real socket, returning status, headers and the raw body.
  *
- * `timeZone` is the value of the `x-badge-tz` header — an IANA zone name, or undefined to send no
- * header at all (which means "use the server's own zone").
+ * `timeZone` optionally sends an `x-badge-tz` header to verify that the server ignores it and uses
+ * its configured zone instead.
  */
 function callDownload(payload, timeZone, contentType = "application/json") {
   return new Promise((resolve, reject) => {
@@ -510,14 +511,13 @@ test("a batch names its files from the stored settings, with no page attached", 
   try {
     const started = await callDownload(
       [clip({ title: "First", game: "minecraft", date: "2024-07-04T20:00:00.000Z" })],
-      "America/Los_Angeles",
+      "Pacific/Kiritimati",
     );
     assert.equal(started.statusCode, 202);
 
     const names = await waitForFiles(2000);
     // The pieces come out in the *order* the settings give, filtered to the enabled parts — so date,
-    // title, game here. The date and time are Los Angeles wall-clock (July, so UTC-7), not UTC's
-    // 20:00 and not the server's zone.
+    // title, game here. The server’s UTC zone wins even though the request supplied another zone.
     assert.deepEqual(names, ["04.07.2024_First_Minecraft.mp4"]);
   } finally {
     cdn.restore();
@@ -589,14 +589,11 @@ test("a batch spanning two profiles files each uploader's clips in their own sub
   }
 });
 
-test("the folder stamp uses the client's zone, not the server's", async () => {
+test("the folder stamp uses the server's zone, not the client's", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
-    // Kiritimati is UTC+14 year-round, so it's the widest fixed offset a real populated zone has:
-    // its wall clock is 14 hours ahead of the UTC instant whatever the server's own zone happens to
-    // be. A minute offset could have said the same thing — but only for the half the year in which
-    // it was true, which is the whole reason the header carries a name.
+    // The request supplies Kiritimati, but the server's UTC zone is authoritative.
     const zone = "Pacific/Kiritimati";
     const before = new Date();
     await runBatch([clip({ title: "a" })], zone);
@@ -604,17 +601,14 @@ test("the folder stamp uses the client's zone, not the server's", async () => {
 
     const folder = fs.readdirSync(OUT_DIR)[0];
     assert.match(folder, /^\d{4}-\d{2}-\d{2}_\d{2}\.\d{2}\.\d{2}$/);
-    // Built through the same helper the server uses, so this asserts on the *zone* rather than on an
-    // arithmetic offset — and reading the stamp back as a local instant would make the test depend on
-    // the server's own TZ, which is exactly the coupling that let a double-shift slip through before.
-    assert.ok(stampIn(before, zone) <= folder && folder <= stampIn(new Date(after.getTime() + 1000), zone), `stamp ${folder} is not ${zone}'s wall clock`);
+    assert.ok(stampIn(before, "UTC") <= folder && folder <= stampIn(new Date(after.getTime() + 1000), "UTC"), `stamp ${folder} is not UTC`);
   } finally {
     cdn.restore();
     cleanup();
   }
 });
 
-test("a zone the server doesn't recognise names the batch in UTC rather than failing it", async () => {
+test("an invalid client zone is ignored in favor of the server's zone", async () => {
   cleanup();
   const cdn = stubCdn(() => videoResponse(new Uint8Array([1])));
   try {
@@ -623,8 +617,7 @@ test("a zone the server doesn't recognise names the batch in UTC rather than fai
     const after = new Date();
 
     const folder = fs.readdirSync(OUT_DIR)[0];
-    // UTC, not the server's own zone and not a crash: a page that sent something silly still gets its
-    // clips, into a folder whose name is at least honest about the clock it came from.
+    // The invalid header is ignored; the server's UTC zone is used.
     assert.ok(stampIn(before, "UTC") <= folder && folder <= stampIn(new Date(after.getTime() + 1000), "UTC"), `stamp ${folder} is not UTC`);
   } finally {
     cdn.restore();

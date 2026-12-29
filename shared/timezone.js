@@ -54,17 +54,6 @@ export function resolveTimeZone(name, fallback = UTC) {
 }
 
 /**
- * The zone this runtime is in, by name — what a page sends in `x-badge-tz` and what a server uses
- * when nobody told it otherwise. `resolvedOptions()` is the only portable way to ask; a UTC offset
- * can't describe a zone that changes its clocks.
- *
- * @returns {string}
- */
-export function localTimeZone() {
-  return resolveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone, UTC);
-}
-
-/**
  * The wall-clock fields of `date` in `timeZone`, each zero-padded.
  *
  * `hourCycle: "h23"` is what keeps midnight `00` rather than `12` — a filename that reads

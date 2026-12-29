@@ -38,8 +38,8 @@ retried individually or as a group. **Remove all failed** removes those queue ro
 
 ## Downloads and the done list
 
-The server writes each clip into a dated batch folder using the browser's timezone and the stored
-filename template. A clip moves from the queue to **Done this session** when its file lands.
+The server writes each clip into a dated batch folder using the server's configured timezone and the
+stored filename template. A clip moves from the queue to **Done this session** when its file lands.
 
 **Download again** copies a saved clip back onto the queue without deleting its done-list row.
 **Clear queue** empties only the queue. **Clear done list** empties the record but leaves files on disk.

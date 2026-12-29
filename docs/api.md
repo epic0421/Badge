@@ -68,8 +68,8 @@ answers, and size answers.
 `POST /download` accepts a JSON array of clip links, with at most 5,000 entries and each clip included
 only once. Each entry must be an HTTPS Medal page URL containing `/clips/<id>`; off-host lookalikes,
 links without a Medal clip id, and duplicate clip keys are refused before a job starts.
-The optional `x-badge-tz` header supplies the browser's IANA timezone; an invalid name falls back to
-`UTC`, and an absent header uses the server's zone.
+Downloads use the server's configured `TIMEZONE` for filenames and batch folder stamps; the
+`x-badge-tz` header is not used.
 
 The server resolves each link from the queue and done list, with a fresh queue card taking precedence
 over an older record row. A link present in neither list refuses the whole batch. A running batch

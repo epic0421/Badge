@@ -3,6 +3,7 @@
 import { clipFromCard } from "./download.js";
 import { fetchWithTimeout, KEEPALIVE_BODY_BUDGET_BYTES } from "../lib/http.js";
 import { clipKey } from "../../../shared/medal-links.js";
+import { createCardIndex, takeUnclaimed } from "./list-merge.js";
 import { utf8Bytes } from "../../../shared/filename-limit.js";
 
 /** @typedef {import("./state.js").Clip} Clip */
@@ -106,35 +107,6 @@ async function sendOp(payload, { signal, keepalive = false } = {}) {
 }
 
 /**
- * @param {Map<string, Clip[]>} map
- * @param {Clip} clip
- */
-function bucketByClipKey(map, clip) {
-  const key = clipKey(clip.link);
-  if (!key) return;
-  if (!map.has(key)) map.set(key, []);
-  map.get(key)?.push(clip);
-}
-
-/**
- * @param {Map<string, Clip[]>} map
- * @param {string} key
- * @param {Set<Clip>} claimed
- * @returns {Clip | null}
- */
-function takeUnclaimed(map, key, claimed) {
-  const list = map.get(key);
-  if (!list) return null;
-  for (const clip of list) {
-    if (!claimed.has(clip)) {
-      claimed.add(clip);
-      return clip;
-    }
-  }
-  return null;
-}
-
-/**
  * Merges server lists into page objects without replacing shared card identities. Queue cards match
  * by clip key; done rows prefer doneId, with one-object-per-card matching for repeated rows.
  * Server-owned URL/save/failure fields replace local values; in-flight resolutions arrive later.
@@ -146,19 +118,7 @@ function takeUnclaimed(map, key, claimed) {
  * @returns {{ clips: Clip[], done: Clip[] }}
  */
 export function mergeStoredLists(queue, done, cards) {
-  /** @type {Map<string, Clip[]>} */
-  const queued = new Map();
-  /** @type {Map<string, Clip[]>} */
-  const recorded = new Map();
-  /** @type {Map<string, Clip>} */
-  const byDoneId = new Map();
-  for (const clip of queue) bucketByClipKey(queued, clip);
-  for (const clip of done) {
-    bucketByClipKey(recorded, clip);
-    if (clip.doneId) byDoneId.set(clip.doneId, clip);
-  }
-
-  const claimed = new Set();
+  const { recorded, queued, byDoneId, claimed } = createCardIndex(queue, done);
 
   const adopt = (/** @type {Clip} */ clip, /** @type {Clip} */ fresh, /** @type {string} */ doneId) => {
     clip.url = fresh.url;
@@ -212,20 +172,8 @@ export function mergeStoredLists(queue, done, cards) {
  */
 export function mergeSavedLists(queue, done, cards) {
   const saved = Array.isArray(cards) ? cards : [];
-  /** @type {Map<string, Clip[]>} */
-  const recorded = new Map();
-  /** @type {Map<string, Clip[]>} */
-  const queued = new Map();
-  /** @type {Map<string, Clip>} */
-  const byDoneId = new Map();
-  for (const clip of done) {
-    bucketByClipKey(recorded, clip);
-    if (clip.doneId) byDoneId.set(clip.doneId, clip);
-  }
-  for (const clip of queue) bucketByClipKey(queued, clip);
+  const { recorded, queued, byDoneId, claimed } = createCardIndex(queue, done);
   const inQueue = new Set(queue);
-
-  const claimed = new Set();
   const movedFromQueue = new Set();
 
   const merged = [];

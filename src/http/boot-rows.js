@@ -5,6 +5,7 @@ import { titleCase } from "../../shared/filename.js";
 import { medalPageUrl } from "../../shared/medal-links.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
+import { CHIPS, clipState, stateCounts } from "../../shared/queue-state.js";
 
 /** @type {Record<string, string>} */
 const ESCAPED = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -44,11 +45,12 @@ function thumbnail(value) {
  *
  * @param {Record<string, any>} card
  * @param {"queue" | "done"} mode
+ * @param {Map<number, unknown>} activeTasks
  */
-function bootRow(card, mode) {
+function bootRow(card, mode, activeTasks) {
   const title = text(card.title) || text(card.link) || "Untitled clip";
   const url = text(card.url);
-  const state = card.failed === true ? "failed" : card.savedAs ? "done" : !url ? "waiting" : "queued";
+  const state = clipState(card, activeTasks);
   const bytes = isValidSize(card.sizeBytes ?? card.size) ? (card.sizeBytes ?? card.size) : 0;
   const settled = card.sizeProbed === true || card.probed === true || bytes > 0;
   const size = bytes > 0 ? formatBytes(bytes) : settled ? "" : "calculating";
@@ -94,12 +96,15 @@ function bootRow(card, mode) {
  *
  * @param {Record<string, any>[] | null | undefined} cards
  * @param {"queue" | "done"} mode
+ * @param {Map<number, unknown>} [activeTasks]
  * @returns {string}
  */
-export function renderBootRows(cards, mode) {
+export function renderBootRows(cards, mode, activeTasks = new Map()) {
   const list = Array.isArray(cards) ? cards : [];
   const ordered = mode === "done" ? [...list].reverse() : list;
-  return ordered.slice(0, PAGE_SIZE).map((card) => bootRow(card, mode)).join("");
+  const fetching = mode === "queue" ? ordered.filter((card) => clipState(card, activeTasks) === "downloading") : [];
+  const rest = mode === "queue" ? ordered.filter((card) => clipState(card, activeTasks) !== "downloading") : ordered;
+  return fetching.concat(rest).slice(0, PAGE_SIZE).map((card) => bootRow(card, mode, activeTasks)).join("");
 }
 
 /**
@@ -121,4 +126,18 @@ export function renderBootPager(total, current = 0) {
     return `<button type="button" class="btn-plain pager-page" aria-label="Go to page ${index + 1}"${currentAttribute}>${index + 1}</button>`;
   }).join("");
   return { show: true, info, pages, prevDisabled: current === 0, nextDisabled: current >= pageCount - 1 };
+}
+
+/**
+ * Render filter chips with their initial counts for the first HTML.
+ *
+ * @param {Record<string, any>[]} cards
+ * @param {Map<number, unknown>} [activeTasks]
+ * @returns {string}
+ */
+export function renderBootChips(cards, activeTasks = new Map()) {
+  const counts = stateCounts(cards, activeTasks);
+  return CHIPS.map(({ key, label }) =>
+    `<button type="button" class="btn-plain chip chip-${key}" data-chip="${key}" aria-pressed="${key === "all"}">${label}<span class="chip-count">${counts[key]}</span></button>`,
+  ).join("");
 }

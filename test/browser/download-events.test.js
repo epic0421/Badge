@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { clipFromCard, progressLabel, startDownload, watchRunningDownload } from "../../public/js/app/download.js";
-import { localTimeZone } from "../../shared/timezone.js";
 
 // A snapshot is the whole state of a batch, so these tests are about what a page does with one
 // answer and with the ones that follow it: what it reports when the batch belongs to another tab,
@@ -409,33 +408,12 @@ test("a save request carries only the clips' links", async () => {
   }
 });
 
-test("a save names the browser's zone, by name", async () => {
-  // The header used to carry `getTimezoneOffset()`'s minutes, which is a fact about one moment: it
-  // was an hour out for half the year in every zone that changes its clocks. The server needs the
-  // zone itself so it can name a July clip and a December clip correctly.
+test("a save does not send a browser timezone header", async () => {
   const api = stubFetch({ "POST /download": json(running({ job: "j6", total: 1 })) });
   try {
     await startDownload(CLIPS, { timer: frozenTimer() });
     const headers = api.seen[0].headers ?? {};
-    const zone = headers["x-badge-tz"];
-    assert.equal(typeof zone, "string", "the zone must travel as a header");
-    // Not a slash check: a runtime genuinely in UTC answers "UTC", which is a real zone name and has
-    // no slash. What matters is that it's the zone's *name* — so it can't be the minute figure the
-    // header used to carry, and the server's own validation accepts it.
-    assert.doesNotMatch(zone, /^[-+]?\d+$/, "not a minute offset");
-    assert.equal(zone, localTimeZone(), "the header carries this runtime's zone name");
-    // And it's a zone this runtime actually recognises — the same check the server runs.
-    assert.ok(
-      (() => {
-        try {
-          new Intl.DateTimeFormat("en-US", { timeZone: zone });
-          return true;
-        } catch {
-          return false;
-        }
-      })(),
-      `${zone} is not a zone the server would accept`,
-    );
+    assert.equal(headers["x-badge-tz"], undefined, "the server timezone is authoritative");
   } finally {
     api.restore();
   }

@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { PUBLIC_DIR, SHARED_DIR } from "../../src/config.js";
 import { PAGE_SIZE, pageSlots } from "../../shared/pagination.js";
+import { CHIPS, stateCounts } from "../../shared/queue-state.js";
 import { readRendererSource } from "../helpers/ui-source.mjs";
 
 // The layout the page is now built to, and the things about it that are easy to undo.
@@ -347,11 +348,13 @@ test("a narrower view resets to the first page", () => {
 // ---- the chips, the bulk bar and the finished card ----
 
 test("the state chips carry counts and are buttons with aria-pressed", () => {
-  assert.match(RENDER, /const CHIPS = \[\n\s*\{ key: "all", label: "All" \},[\s\S]*\{ key: "waiting", label: "Waiting for link" \},\n\s*\];/);
+  assert.deepEqual(CHIPS.map(({ key }) => key), ["all", "queued", "downloading", "failed", "waiting"]);
   assert.match(RENDER, /button\.setAttribute\("aria-pressed", String\(chip === key\)\);/);
   // The counts come from the same pass that draws the badges, so a chip can't disagree with a row —
   // and no new request is involved.
-  assert.match(RENDER, /function stateCounts\(clips, activeTasks\) \{[\s\S]*for \(const clip of clips\) counts\[clipState\(clip, activeTasks\)\] \+= 1;/);
+  assert.equal(stateCounts([{ url: "https://cdn.medal.tv/a.mp4" }]).queued, 1);
+  assert.equal(stateCounts([{ failed: true }]).failed, 1);
+  assert.equal(stateCounts([{ index: 0, url: "https://cdn.medal.tv/a.mp4" }], new Map([[0, {}]])).downloading, 1);
   assert.match(RENDER, /const matchesChip = \(clip\) => chip === "all" \|\| clipState\(clip, activeTasks\) === chip;/);
 });
 

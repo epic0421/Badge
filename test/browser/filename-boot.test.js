@@ -94,7 +94,7 @@ test("the drawer's part rows, date formats and preview are painted by the module
   assert.match(PANEL, /checkbox\.type = "checkbox";/);
   assert.match(PANEL, /row\.append\(checkbox, label, moveButton\("up", part, position === 0\), moveButton\("down", part, position === order\.length - 1\)\);/);
   assert.match(PANEL, /formatSelect\.replaceChildren\(\n\s*\.\.\.Object\.entries\(DATE_FORMATS\)\.map\(\(\[key, format\]\) => \{/);
-  assert.match(PANEL, /preview\.textContent = `\$\{buildFilename\(previewClip\(\), current, localTimeZone\(\)\)\}\.mp4`;/);
+  assert.match(PANEL, /preview\.textContent = `\$\{buildFilename\(previewClip\(\), current, serverTimeZone\(\)\)\}\.mp4`;/);
 });
 
 test("the drawer's help text and section headings are in the markup", () => {
@@ -123,7 +123,7 @@ test("the markup holds no second copy of the settings' defaults", () => {
 test("the template line under the action bar is painted from the same name the preview shows", () => {
   // Once the drawer is closed, that line is the only place the template is visible — and it's the
   // thing a user compares a downloaded file against. Two builders would eventually disagree.
-  assert.match(PANEL, /export function templateExample\(\) \{[\s\S]*return buildFilename\(previewClip\(\), settings\.get\(\), localTimeZone\(\)\);/);
+  assert.match(PANEL, /export function templateExample\(\) \{[\s\S]*return buildFilename\(previewClip\(\), settings\.get\(\), serverTimeZone\(\)\);/);
   assert.match(MAIN, /setFilenameTemplate\(templateExample\(\)\);/);
   assert.match(HTML, /<button id="template-edit-button" class="link-button" type="button">Change in Settings<\/button>/);
 });

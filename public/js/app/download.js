@@ -2,7 +2,6 @@
 
 import { createJobPoll } from "../lib/job-poll.js";
 import { requestJson } from "../lib/http.js";
-import { localTimeZone } from "../../../shared/timezone.js";
 
 export { progressLabel } from "../../../shared/boot-state.js";
 
@@ -48,7 +47,6 @@ export function startDownload(clips, { onSnapshot, fetchImpl = (url, init) => fe
       method: "post",
       headers: {
         "content-type": "application/json",
-        "x-badge-tz": localTimeZone(),
       },
       body: JSON.stringify(buildDownloadEntries(clips)),
     });

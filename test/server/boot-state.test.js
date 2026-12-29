@@ -28,6 +28,7 @@ const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 /** The places the server overwrites, as they appear in the file it reads. */
 const TARGETS = [
   ['<meta name="badge:load-instant" content="">', "the empty load-instant meta"],
+  ['<meta name="badge:timezone" content="">', "the empty server-timezone meta"],
   ['id="links" rows="5"', "the links box's shipped row count"],
   ['<p id="template-line" class="template-line" hidden>', "the template line, hidden"],
   ['<span id="template-text"></span>', "an empty template sentence"],
@@ -44,6 +45,7 @@ const TARGETS = [
   ['<div id="progress-fill" class="progress-fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>', "the empty progress fill"],
   ['<span id="progress-percent" class="progress-percent"></span>', "the empty progress percentage"],
   ['<style id="boot-progress-style" nonce="%%CSP_NONCE%%"></style>', "the boot progress style"],
+  ['<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', "the filter chips"],
   ['<nav id="pager" class="pager" aria-label="Queue pages" hidden>', "the queue pager"],
   ['<p id="pager-info" class="pager-info"></p>', "the queue pager info"],
   ['<div id="pager-pages" class="pager-pages" role="group" aria-label="Go to page"></div>', "the queue page buttons"],
@@ -163,6 +165,7 @@ test("stored queue chips and pager are present in the first HTML", () => {
     queueStore.addClips(Array.from({ length: 13 }, (_, i) => ({ link: `https://medal.tv/clips/${i}`, title: `Clip ${i}` })));
     const out = applyBootState(HTML, bootState());
     assert.equal(out.match(/data-chip=/g)?.length, 5);
+    assert.match(out, /data-chip="waiting"[^>]*>Waiting for link<span class="chip-count">13<\/span>/);
     assert.match(out, /<nav id="pager" class="pager" aria-label="Queue pages">/);
     assert.match(out, /Page 1 of 2 · showing 1–12 of 13/);
     assert.match(out, /aria-current="page"/);
@@ -305,6 +308,14 @@ test("a fetch that is only measuring sizes locks the bar but not the links box",
   assert.match(out, /<button id="download-button" class="btn primary" type="button" disabled hidden>/);
 });
 
+test("a running save paints cancel controls in the first HTML", () => {
+  const out = applyBootState(HTML, { saveRunning: true });
+  assert.match(out, /<button id="download-button" class="btn danger" type="button">/);
+  assert.match(out, /<span id="download-label">Cancel download<\/span>/);
+  assert.match(out, /<svg class="icon" id="download-icon" hidden/);
+  assert.match(out, /<svg class="icon" id="cancel-icon"[^>]*aria-hidden="true">/);
+});
+
 test("a running download locks the file-name section through its meta", () => {
   // The save side is only named here, not locked in the markup: the renderer can't be told a save is
   // running before it has the queue to repaint from without wiping the summary line painted above.
@@ -338,7 +349,8 @@ test("a finished add phase does not show Cancel fetch during a download", () => 
   assert.match(out, /<meta name="badge:running-add" content="">/);
   assert.match(out, /<meta name="badge:running-save" content="running">/);
   assert.match(out, /<button id="cancel-fetch-button" class="btn danger" type="button" hidden>/);
-  assert.match(out, /<button id="download-button" class="btn primary" type="button" disabled>/);
+  assert.match(out, /<button id="download-button" class="btn danger" type="button">/);
+  assert.match(out, /<span id="download-label">Cancel download<\/span>/);
   assert.doesNotMatch(out, /<button id="download-button" class="btn primary" type="button" disabled hidden>/);
 });
 
@@ -486,7 +498,7 @@ test("stored queue and done rows are present in the initial HTML", () => {
     assert.match(out, /A &lt;queued&gt;/);
     assert.match(out, /<div id="done-list" class="rows"><div class="row/);
     assert.match(out, /saved.mp4/);
-    assert.match(out, /<span id="done-count" class="done-count">\(1\)<\/span>/);
+    assert.match(out, /<span id="done-count" class="done-count">\(1 · 100 B\)<\/span>/);
     assert.match(out, /<div id="empty" class="empty" hidden>/);
   } finally {
     queueStore.reset();

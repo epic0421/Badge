@@ -10,7 +10,7 @@ import {
   withMovedPart,
   withToggledPart,
 } from "../../../shared/filename.js";
-import { localTimeZone } from "../../../shared/timezone.js";
+import { resolveTimeZone, UTC } from "../../../shared/timezone.js";
 import { sampleClip } from "../../../shared/boot-state.js";
 
 const list = /** @type {HTMLDivElement} */ (document.getElementById("filename-list"));
@@ -165,10 +165,15 @@ function renderFormat() {
   formatSelect.disabled = locked || !enabled.includes("date");
 }
 
+function serverTimeZone() {
+  const zone = document.querySelector('meta[name="badge:timezone"]')?.getAttribute("content");
+  return resolveTimeZone(zone, UTC);
+}
+
 function renderPreview() {
   if (!settings) return;
   const current = settings.get();
-  preview.textContent = `${buildFilename(previewClip(), current, localTimeZone())}.mp4`;
+  preview.textContent = `${buildFilename(previewClip(), current, serverTimeZone())}.mp4`;
 
   const isDefault =
     settings.isLoaded() &&
@@ -228,7 +233,7 @@ export function markFilenameSaved() {
  */
 export function templateExample() {
   if (!settings) return "";
-  return buildFilename(previewClip(), settings.get(), localTimeZone());
+  return buildFilename(previewClip(), settings.get(), serverTimeZone());
 }
 
 /**

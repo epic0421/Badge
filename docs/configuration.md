@@ -26,7 +26,7 @@ explicitly empty is a startup error.
 | `RATE_LIMIT_BURST` | `200` | Initial request burst allowed per client |
 | `RATE_LIMIT_PER_SECOND` | `30` | Sustained requests per second; `0`, `off`, or `disabled` disables limiting |
 | `SAVE_CONCURRENCY` | `4` | Maximum clips written concurrently, still bounded by CDN sockets |
-| `TZ` | Machine timezone | Timezone for server dates and batch folder stamps |
+| `TZ` | Machine timezone | Timezone for server dates, filename previews, and batch folder stamps |
 | `USER_AGENT` | Desktop Chrome | User agent sent to Medal |
 
 ## Parsing and validation

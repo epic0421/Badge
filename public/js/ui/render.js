@@ -3,6 +3,7 @@
 import { parseFilter } from "../lib/filter.js";
 import { MAX_CARDS } from "@shared/queue-limit.js";
 import { downloadLabel, summaryLine } from "@shared/boot-state.js";
+import { CHIPS } from "@shared/queue-state.js";
 import { formatBytes } from "../lib/format.js";
 import { makeElement } from "./dom.js";
 import { createStatusIndicators, failureSentence } from "./status-indicators.js";
@@ -40,16 +41,6 @@ export { failureSentence };
  *
  * @typedef {{ bytes: number, total: number }} ActiveTask
  */
-
-/** The state chips, in the order they're shown. */
-/** @type {{ key: ClipState | "all", label: string }[]} */
-const CHIPS = [
-  { key: "all", label: "All" },
-  { key: "queued", label: "Queued" },
-  { key: "downloading", label: "Downloading" },
-  { key: "failed", label: "Failed" },
-  { key: "waiting", label: "Waiting for link" },
-];
 
 /**
  * The page's controls, by the type the markup gives them.

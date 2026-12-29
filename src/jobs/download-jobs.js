@@ -73,10 +73,8 @@ const lifecycle = createJobLifecycle({
  * A job: the clips to fetch, the counters a page reads from its snapshot, and the clips currently
  * in flight.
  *
- * `timeZone` is the requesting browser's IANA zone name (see `readTimeZone` in ../routes/download.js),
- * or null for "this server's own zone". It decides both the file names' date and time and the batch
- * folder's stamp, so a user in another zone from the container gets names and a folder in the time
- * they'd read on their own clock.
+ * `timeZone` is the server's configured IANA zone. It decides both the file names' date and time and
+ * the batch folder's stamp, keeping the preview and downloaded names on one timezone policy.
  */
 /**
  * @param {any[]} clips
@@ -320,7 +318,7 @@ async function runTask(job, task, dir) {
  * page never asked for.
  */
 /** @param {SaveTask} task */
-function cardFor(task) {
+export function cardFor(task) {
   const clip = task.clip;
   return {
     index: task.index,

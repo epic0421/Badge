@@ -437,7 +437,6 @@ async function lookForRunningSave() {
     onSaveAnswer(ready);
     restoreQueue(ready.clips);
     progress.paint();
-    setStatus("A download is already running — following it.");
   } else {
     onSaveAnswer(ready);
   }

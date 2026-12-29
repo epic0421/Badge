@@ -4,7 +4,7 @@ import { readRequestBody, sendError, sendJson, resolveJobParam, BodyTooLargeErro
 import { MAX_URL_CHARS } from "../queue/cards.js";
 import { queueStore, MAX_CARDS } from "../queue/store.js";
 import { isAllowedVideoUrl } from "../cdn/client.js";
-import { isValidTimeZone } from "../../shared/timezone.js";
+import { TIMEZONE } from "../config.js";
 import { clipIdFrom, clipKey, medalPageUrl } from "../../shared/medal-links.js";
 import { cancelJob, findJob, runningJob, snapshotPayload, startJob } from "../jobs/download-jobs.js";
 
@@ -92,7 +92,7 @@ export async function handleDownload(request, response) {
     if (card.url && !isAllowedVideoUrl(card.url)) card.url = "";
   }
 
-  const started = startJob(cards, readTimeZone(request));
+  const started = startJob(cards, TIMEZONE);
   if (!started.ok) {
     if (started.reason === "stopping") {
       sendError(response, 503, STOPPING_MESSAGE);
@@ -143,28 +143,6 @@ export async function handleDownloadCancel(_request, response, url) {
 
   const cancelled = cancelJob(job);
   sendJson(response, { job: job.id, cancelled, total: job.total, done: job.done, failed: job.failed });
-}
-
-/**
- * Reads the browser's IANA zone name from the `x-badge-tz` header, so both the file names' date and
- * time and the batch folder's stamp are in the user's wall-clock time even when this server runs in
- * another zone. `Intl` supplies the name (`resolvedOptions().timeZone`), so it carries daylight
- * saving — which a UTC offset in minutes could not, since one offset is a fact about one moment
- * rather than about a place.
- *
- * Three answers, and they're deliberately different:
- *   - a name this runtime recognises — that zone;
- *   - a header that isn't a name (`480`, `UTC+8`, a probe) — `UTC`, because guessing the client's
- *     zone from the server's clock would be a guess about a place nobody named;
- *   - no header at all — null, meaning "the server's own zone", which is what a scripted client that
- *     has no opinion about zones gets.
- */
-/** @param {import("node:http").IncomingMessage} request */
-function readTimeZone(request) {
-  const raw = request.headers?.["x-badge-tz"];
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (value === undefined || value === "") return null;
-  return isValidTimeZone(value) ? value.trim() : "UTC";
 }
 
 /**

@@ -1,7 +1,9 @@
 // @ts-check
 
 import { matchesFilter } from "../lib/filter.js";
-import { clipState } from "./row-rendering.js";
+import { clipState } from "@shared/queue-state.js";
+
+export { stateCounts } from "@shared/queue-state.js";
 
 /** @typedef {import("../app/state.js").Clip} Clip */
 /** @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState */
@@ -21,14 +23,6 @@ export function visibleClips(clips, filterTerms, chip, activeTasks) {
   const fetching = shown.filter((clip) => clipState(clip, activeTasks) === "downloading");
   if (fetching.length === 0) return shown;
   return fetching.concat(shown.filter((clip) => clipState(clip, activeTasks) !== "downloading"));
-}
-
-/** @param {Clip[]} clips @param {Map<number, { bytes: number, total: number }>} activeTasks */
-export function stateCounts(clips, activeTasks) {
-  /** @returns {Record<ClipState | "all", number>} */
-  const counts = /** @type {Record<ClipState | "all", number>} */ ({ all: clips.length, queued: 0, downloading: 0, failed: 0, waiting: 0 });
-  for (const clip of clips) counts[clipState(clip, activeTasks)] += 1;
-  return counts;
 }
 
 /** @param {Clip[]} clips */

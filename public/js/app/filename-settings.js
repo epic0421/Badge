@@ -1,6 +1,7 @@
 // @ts-check
 
 import { requestJson } from "../lib/http.js";
+import { createWriteScheduler } from "./write-scheduler.js";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../../../shared/filename.js";
 
 /**
@@ -57,16 +58,7 @@ export function createFilenameSettingsSync({
   let current = copy(DEFAULT_SETTINGS);
   /** The settings the server last agreed to. A failed write puts the panel back to this. */
   let known = copy(DEFAULT_SETTINGS);
-  /** The pending debounced write, or null. */
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null;
-  /** Invalidates responses from writes superseded by a newer edit. */
-  let writeGeneration = 0;
-  /** Number of writes on the wire or queued behind another write. */
-  let inFlight = 0;
-  /** Serializes PUTs so the server applies edits in the order the user made them. */
-  /** @type {Promise<void>} */
-  let writeTail = Promise.resolve();
+  const scheduler = createWriteScheduler();
   /** True once a `GET` has landed, so a first paint can tell "defaults" from "not read yet". */
   let loaded = false;
   /** A failed or unusable read must not be mistaken for an empty server settings object. */
@@ -80,8 +72,8 @@ export function createFilenameSettingsSync({
    * server still has.
    */
   async function adopt() {
-    const generation = writeGeneration;
-    const writePending = inFlight > 0 || timer !== null;
+    const generation = scheduler.generation;
+    const writePending = scheduler.pending;
     const answer = await requestJson(fetchImpl, "/filename-settings", undefined, { timeoutMs: requestTimeoutMs });
     if (!answer || answer.notFound) {
       readFailed = true;
@@ -91,7 +83,7 @@ export function createFilenameSettingsSync({
       readFailed = true;
       return false;
     }
-    if (writePending || generation !== writeGeneration || timer !== null || inFlight > 0) return false;
+    if (writePending || generation !== scheduler.generation || scheduler.pending) return false;
 
     const settings = normalizeSettings(answer.value);
     if (!settings) {
@@ -119,10 +111,8 @@ export function createFilenameSettingsSync({
   function change(/** @type {Settings} */ settings) {
     current = copy(settings);
     onChanged();
-    const generation = ++writeGeneration;
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
+    const generation = scheduler.nextGeneration();
+    scheduler.schedule(() => {
       void send(current, generation);
     }, DEBOUNCE_MS);
   }
@@ -135,11 +125,8 @@ export function createFilenameSettingsSync({
    * refilling itself reads as the button having failed.
    */
   async function set(/** @type {Settings} */ settings) {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    return send(settings, ++writeGeneration);
+    scheduler.clearTimer();
+    return send(settings, scheduler.nextGeneration());
   }
 
   /**
@@ -151,14 +138,14 @@ export function createFilenameSettingsSync({
    * @param {Settings} settings
    * @param {number} [generation]
    */
-  async function send(settings, generation = ++writeGeneration) {
+  async function send(settings, generation = scheduler.nextGeneration()) {
     const checked = normalizeSettings(settings);
     if (!checked) {
       restore("Those filename settings aren't valid.");
       return false;
     }
 
-    inFlight += 1;
+    scheduler.beginWrite();
     const run = async () => {
       let answer;
       try {
@@ -168,9 +155,9 @@ export function createFilenameSettingsSync({
           body: JSON.stringify(checked),
         }, { timeoutMs: requestTimeoutMs });
       } finally {
-        inFlight -= 1;
+        scheduler.finishWrite();
       }
-      if (generation !== writeGeneration) return false;
+      if (!scheduler.isCurrent(generation)) return false;
 
       if (!answer) {
         restore("Couldn't reach the server — your file names are still the ones it has.");
@@ -197,9 +184,7 @@ export function createFilenameSettingsSync({
       onSaved();
       return true;
     };
-    const result = writeTail.then(run, run);
-    writeTail = result.then(() => undefined, () => undefined);
-    return result;
+    return scheduler.enqueue(run);
   }
 
   /** Puts the panel back on the last settings the server agreed to, and says why. */
@@ -275,8 +260,7 @@ export function createFilenameSettingsSync({
 
   /** Test hook: forget the pending write. */
   function stop() {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    scheduler.clearTimer();
   }
 
   return { adopt, change, set, get, isLoaded, migrate, stop };

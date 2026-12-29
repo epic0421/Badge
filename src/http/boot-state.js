@@ -4,14 +4,16 @@ import { TIMEZONE } from "../config.js";
 import { getDraft } from "../routes/draft.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { queueStore } from "../queue/store.js";
+import { isValidSize } from "../../shared/queue-limit.js";
 import { phaseOf, runningJob as runningAddJob } from "../jobs/add-jobs.js";
-import { runningJob as runningSaveJob } from "../jobs/download-jobs.js";
-import { renderBootRows, renderBootPager } from "./boot-rows.js";
+import { runningJob as runningSaveJob, cardFor } from "../jobs/download-jobs.js";
+import { renderBootRows, renderBootPager, renderBootChips } from "./boot-rows.js";
 import {
   FINISHED_DIRECTORY_MESSAGE,
   MIN_LINK_ROWS,
   downloadLabel,
   finishedSummary,
+  formatBytes,
   isWritingPhase,
   linkRows,
   progressLabel,
@@ -52,23 +54,28 @@ export function bootState(now = new Date()) {
   const done = queueStore.getDone();
   const addJob = runningAddJob();
   const saveJob = runningSaveJob();
+  const bootCards = /** @type {Record<string, any>[]} */ (saveJob ? saveJob.tasks.map(cardFor) : cards);
   const jobProgress = saveJob ? saveProgress(saveJob) : addProgress(addJob);
-  const failed = cards.filter((clip) => clip?.failed === true).length;
-  const chosen = cards.filter((clip) => clip?.selected !== false).length;
+  const failed = bootCards.filter((clip) => clip?.failed === true).length;
+  const chosen = bootCards.filter((clip) => clip?.selected !== false).length;
   const finished = done.length > 0 && chosen === 0;
+  const doneSize = done.reduce((sum, card) => sum + (isValidSize(card.size) ? card.size : 0), 0);
+  const doneCount = done.length ? `(${done.length.toLocaleString("en-US")}${doneSize ? ` · ${formatBytes(doneSize)}` : ""})` : "";
   return {
     now: now.toISOString(),
+    timeZone: TIMEZONE,
     draft: getDraft(),
     rows: linkRows(getDraft()),
     template: templateExample(filenameSettings.get(), TIMEZONE, now),
-    summary: summaryLine(cards, done.length),
-    label: downloadLabel(cards),
+    summary: summaryLine(bootCards, done.length),
+    label: saveJob ? "Cancel download" : downloadLabel(bootCards),
     hasDone: done.length > 0,
-    queueRows: renderBootRows(cards, "queue"),
+    queueRows: renderBootRows(bootCards, "queue", saveJob?.active ?? new Map()),
+    chips: renderBootChips(bootCards, saveJob?.active ?? new Map()),
     doneRows: renderBootRows(done, "done"),
-    queuePager: renderBootPager(cards.length),
+    queuePager: renderBootPager(bootCards.length),
     donePager: renderBootPager(done.length),
-    doneCount: done.length ? `(${done.length.toLocaleString("en-US")})` : "",
+    doneCount,
     finished: finished
       ? { summary: finishedSummary(done, failed), directory: FINISHED_DIRECTORY_MESSAGE, failed }
       : null,
@@ -190,9 +197,13 @@ function applyBootPager(out, kind, pager) {
 export function applyBootState(html, state = bootState(), nonce = "") {
   let out = html;
   const addPhase = state.addPhase === "done" ? null : state.addPhase;
+  const label = state.saveRunning ? "Cancel download" : state.label;
 
   if (state.now) {
     out = swap(out, '<meta name="badge:load-instant" content="">', `<meta name="badge:load-instant" content="${escapeHtml(state.now)}">`);
+  }
+  if (state.timeZone) {
+    out = swap(out, '<meta name="badge:timezone" content="">', `<meta name="badge:timezone" content="${escapeHtml(state.timeZone)}">`);
   }
 
   if (state.rows > MIN_LINK_ROWS) {
@@ -211,8 +222,8 @@ export function applyBootState(html, state = bootState(), nonce = "") {
     out = swap(out, '<p id="summary" class="summary-line"></p>', `<p id="summary" class="summary-line">${escapeHtml(state.summary)}</p>`);
   }
 
-  if (state.label && state.label !== "Download") {
-    out = swap(out, '<span id="download-label">Download</span>', `<span id="download-label">${escapeHtml(state.label)}</span>`);
+  if (label && label !== "Download") {
+    out = swap(out, '<span id="download-label">Download</span>', `<span id="download-label">${escapeHtml(label)}</span>`);
   }
 
   if (state.status) {
@@ -275,6 +286,7 @@ export function applyBootState(html, state = bootState(), nonce = "") {
     out = swap(out, '<div id="clips" class="rows" hidden></div>', `<div id="clips" class="rows">${state.queueRows}</div>`);
     out = swap(out, '<div id="list-head" class="list-head" hidden>', '<div id="list-head" class="list-head">');
     out = swap(out, '<div id="filters" class="filters" hidden>', '<div id="filters" class="filters">');
+    out = swap(out, '<div id="chips" class="chips" role="group" aria-label="Filter the queue by state"></div>', `<div id="chips" class="chips" role="group" aria-label="Filter the queue by state">${state.chips ?? ""}</div>`);
     out = swap(out, '<div id="empty" class="empty">', '<div id="empty" class="empty" hidden>');
   }
   if (state.doneRows) {
@@ -304,7 +316,18 @@ export function applyBootState(html, state = bootState(), nonce = "") {
   }
   if (addPhase) {
     out = swap(out, '<button id="cancel-fetch-button" class="btn danger" type="button" hidden>', '<button id="cancel-fetch-button" class="btn danger" type="button">');
-    out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn primary" type="button" disabled hidden>');
+    if (!state.saveRunning) {
+      out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn primary" type="button" disabled hidden>');
+    }
+  }
+  if (state.saveRunning) {
+    out = swap(out, '<button id="download-button" class="btn primary" type="button" disabled>', '<button id="download-button" class="btn danger" type="button">');
+    out = swap(out, 'id="download-icon"', 'id="download-icon" hidden');
+    out = swap(
+      out,
+      '<svg class="icon" id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>',
+      '<svg class="icon" id="cancel-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
+    );
   }
 
   if (state.draft) out = swap(out, "</textarea>", `${escapeHtml(state.draft)}</textarea>`);

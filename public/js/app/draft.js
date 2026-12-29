@@ -1,6 +1,7 @@
 // @ts-check
 
 import { KEEPALIVE_BODY_BUDGET_BYTES, requestJson } from "../lib/http.js";
+import { createWriteScheduler } from "./write-scheduler.js";
 
 /** How long a pause in typing has to be before the text is worth a request. */
 const DEBOUNCE_MS = 400;
@@ -46,9 +47,7 @@ export const utf8Bytes = (/** @type {string} */ text) => new TextEncoder().encod
  * }} [deps]
  */
 export function createDraftSync({ box, announce = () => {}, onChanged = () => {}, setStatus = () => {}, fetchImpl = (url, init) => fetch(url, init), requestTimeoutMs = 0 } = {}) {
-  /** The pending debounced write, or null. */
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null;
+  const scheduler = createWriteScheduler();
   /**
    * When this tab last saw the user type, from its own clock.
    *
@@ -64,13 +63,6 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * reloaded, since the box comes back from the server already holding exactly what the server has.
    */
   let known = "";
-  /** Number of writes on the wire, so overlapping writes cannot make the flag go false early. */
-  let inFlight = 0;
-  /** Invalidates responses from writes superseded by a newer edit. */
-  let writeGeneration = 0;
-  /** Serializes PUTs so the server applies edits in the order the user made them. */
-  /** @type {Promise<void>} */
-  let writeTail = Promise.resolve();
 
   /**
    * True when the server's text must not be painted into the box.
@@ -82,7 +74,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    */
   function isEditing() {
     if (box && document.activeElement === box) return true;
-    if (timer !== null || inFlight > 0) return true;
+    if (scheduler.pending) return true;
     return lastTypedAt !== null && Date.now() - lastTypedAt < TYPING_GRACE_MS;
   }
 
@@ -109,10 +101,10 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
 
   /** Reads the server's draft and paints it, unless the user is editing. */
   async function adopt() {
-    const generation = writeGeneration;
+    const generation = scheduler.generation;
     const answer = await requestJson(fetchImpl, "/draft", undefined, { timeoutMs: requestTimeoutMs });
     // A read that began before a local edit is stale even if the write has already finished.
-    if (generation !== writeGeneration || timer !== null || inFlight > 0) return null;
+    if (generation !== scheduler.generation || scheduler.pending) return null;
     if (!answer || answer.notFound || typeof answer.value?.text !== "string") return null;
     return applyDraft(answer.value.text) ? answer.value.text : box?.value ?? answer.value.text;
   }
@@ -125,7 +117,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * same number the server would quote, and the sentence is the same one.
    */
   /** @param {string} text @param {number} [generation] @param {{ keepalive?: boolean }} [options] @returns {Promise<boolean>} */
-  async function send(text, generation = ++writeGeneration, { keepalive = false } = {}) {
+  async function send(text, generation = scheduler.nextGeneration(), { keepalive = false } = {}) {
     const bytes = utf8Bytes(text);
     if (bytes > MAX_DRAFT_BYTES) {
       setStatus(
@@ -134,7 +126,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       return false;
     }
 
-    inFlight += 1;
+    scheduler.beginWrite();
     const run = async () => {
       let answer;
       try {
@@ -145,9 +137,9 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
           keepalive,
         });
       } finally {
-        inFlight -= 1;
+        scheduler.finishWrite();
       }
-      if (generation !== writeGeneration) return false;
+      if (!scheduler.isCurrent(generation)) return false;
 
       if (!answer) {
         setStatus("Can't reach the server — your links box won't come back after a reload.");
@@ -162,9 +154,7 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
       announce();
       return true;
     };
-    const result = writeTail.then(run, run);
-    writeTail = result.then(() => undefined, () => undefined);
-    return result;
+    return scheduler.enqueue(run);
   }
 
   /**
@@ -176,10 +166,8 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    */
   function typed() {
     lastTypedAt = Date.now();
-    const generation = ++writeGeneration;
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = null;
+    const generation = scheduler.nextGeneration();
+    scheduler.schedule(() => {
       if (!box || box.value === known) return;
       void send(box.value, generation);
     }, DEBOUNCE_MS);
@@ -194,12 +182,9 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    */
   /** @param {string} text @returns {Promise<boolean>} */
   async function setText(text) {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    scheduler.clearTimer();
     if (box) box.value = text;
-    return send(text, ++writeGeneration);
+    return send(text, scheduler.nextGeneration());
   }
 
   /**
@@ -211,14 +196,11 @@ export function createDraftSync({ box, announce = () => {}, onChanged = () => {}
    * seconds of typing, which beats a request the browser refuses outright.
    */
   async function flushOnLeave() {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
+    scheduler.clearTimer();
     const text = box?.value ?? "";
-    if (text === known && inFlight === 0) return;
+    if (text === known && scheduler.inFlight === 0) return;
     if (utf8Bytes(text) > MAX_DRAFT_BYTES) return;
-    await send(text, ++writeGeneration, { keepalive: utf8Bytes(text) <= KEEPALIVE_BODY_BUDGET_BYTES });
+    await send(text, scheduler.nextGeneration(), { keepalive: utf8Bytes(text) <= KEEPALIVE_BODY_BUDGET_BYTES });
   }
 
   return { adopt, typed, setText, flushOnLeave, applyDraft, isEditing };

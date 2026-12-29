@@ -116,7 +116,7 @@ running returns `409`.
 The browser sends links and queue operations; the server owns the stored grid and long-running jobs.
 Fetch jobs use overlapping pumps for profile reads, clip scrapes, URL resolution, and size probes.
 Download jobs resolve selected links from the queue/done list, build filenames from stored settings
-and the browser timezone, and stream files to temporary `.part` paths before renaming them.
+and the server's configured timezone, and stream files to temporary `.part` paths before renaming them.
 
 State has different lifetimes:
 

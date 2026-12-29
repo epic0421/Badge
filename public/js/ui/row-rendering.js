@@ -5,6 +5,7 @@ import { medalPageUrl } from "@shared/medal-links.js";
 import { formatBytes, formatDate } from "../lib/format.js";
 import { makeElement, makeIcon, makeIconButton, thumbnailUrl } from "./dom.js";
 import { failureSentence } from "./status-indicators.js";
+import { clipState } from "@shared/queue-state.js";
 
 /** @typedef {import("../app/state.js").Clip} Clip */
 /** @typedef {"done" | "downloading" | "failed" | "queued" | "waiting"} ClipState */
@@ -29,15 +30,6 @@ import { failureSentence } from "./status-indicators.js";
  */
 /** @typedef {"download-again" | "remove"} DoneAction */
 /** @typedef {"selection" | "remove"} QueueChangeKind */
-
-/** @param {Clip} clip @param {Map<number, { bytes: number, total: number }>} activeTasks @returns {ClipState} */
-export function clipState(clip, activeTasks) {
-  if (clip.failed === true) return "failed";
-  if (typeof clip.index === "number" && activeTasks.has(clip.index)) return "downloading";
-  if (clip.savedAs) return "done";
-  if (!clip.url) return "waiting";
-  return "queued";
-}
 
 const clipStateForClip = clipState;
 

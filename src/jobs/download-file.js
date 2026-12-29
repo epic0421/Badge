@@ -98,10 +98,8 @@ async function ensureOutputRoot() {
 /**
  * `2026-12-07_02.55.13` — date and time, filename-safe, matching the default filename parts.
  *
- * `timeZone` is an IANA zone name — the requesting browser's, or this server's own when the caller
- * didn't send one (see `readTimeZone` in ../routes/download.js). The fields are read through
- * `Intl` in that zone, so the stamp is that zone's wall clock whatever `process.env.TZ` happens to
- * be.
+ * `timeZone` is the server's configured IANA zone. The fields are read through `Intl` in that zone,
+ * so the stamp is that zone's wall clock whatever `process.env.TZ` happens to be.
  */
 /**
  * @param {Date} date
