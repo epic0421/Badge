@@ -12,6 +12,7 @@ import { createCompletedRenderer } from "./completed-downloads.js";
 import { parseQueueView } from "@shared/view-state.js";
 import { updateViewUrl } from "./view-url.js";
 import { createStateFilterRenderer } from "./state-filters.js";
+import { createEmptyStateRenderer } from "./empty-state.js";
 
 export { failureSentence };
 
@@ -654,6 +655,7 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     explainBarLocks,
   });
   const { dismissFinished, finishedIsVisible, renderFinished, renderDone, setDoneOpen, onClearDone, clearDoneSettled, applyDonePage, markDoneDirty } = completed;
+  const renderEmptyState = createEmptyStateRenderer({ elements, finishedIsVisible });
 
 
   /**
@@ -701,28 +703,6 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
     renderPager(elements.pager, elements.pagerInfo, elements.pagerPrev, elements.pagerNext, elements.pagerPages, pageClips.length, visible.length, page);
     syncSelection();
     renderDone();
-  }
-
-  /**
-   * The empty state says different things depending on why nothing is showing: an empty queue needs
-   * links, a filtered one just needs the filter cleared.
-   */
-  /** @param {number} visibleCount @param {number} total */
-  function renderEmptyState(visibleCount, total) {
-    const filtered = total > 0 && visibleCount === 0;
-    elements.emptyState.hidden = filtered ? false : total > 0 || finishedIsVisible();
-    if (filtered) {
-      elements.emptyTitle.textContent = "No clips match";
-      elements.emptyHint.replaceChildren();
-      elements.emptyHint.append("Clear the filter to see all ", String(total), " clip", total === 1 ? "" : "s", ".");
-      elements.emptyExamples.hidden = true;
-      elements.emptyState.classList.add("filtered");
-      return;
-    }
-    elements.emptyExamples.hidden = false;
-    elements.emptyState.classList.remove("filtered");
-    elements.emptyTitle.textContent = "Your queue is empty";
-    elements.emptyHint.textContent = "Paste a profile to add all of its clips, or paste clip links one per line. Downloads run on this machine, so you can close the tab once they start.";
   }
 
   /**

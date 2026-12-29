@@ -26,6 +26,17 @@ writes use same-origin checks, and `POST` and `PUT` require `content-type: appli
 
 A known API path with the wrong method returns `405` and an `Allow` header.
 
+## Page view state
+
+The initial HTML is rendered for the current view. The URL may contain these view-only parameters:
+
+- `page`: the one-based queue page; omitted or `1` means the first page.
+- `state`: the selected state filter: `all`, `queued`, `downloading`, `failed`, or `waiting`; omitted means `all`.
+- `filter`: the title filter text.
+- `donePage`: the one-based done-list page; omitted or `1` means the first page.
+
+Invalid page or state values fall back to their defaults. These parameters do not change the stored queue, selection, or downloaded files. The browser updates them with `history.replaceState` and preserves unrelated URL parameters.
+
 ## Jobs
 
 Job ids are 24 lowercase hexadecimal characters. When jobs are registered, the registry sweeps
