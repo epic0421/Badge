@@ -136,33 +136,46 @@ time. Fetch jobs may briefly overlap a replacement while the older job winds dow
 - **Cancellation:** late responses must not write cards, events, counters, or stale browser state.
   Shared clip-page lookups use a separate producer abort signal. The producer stops when its last
   caller leaves; a new caller after that must start a fresh lookup rather than inherit an aborted entry.
+  URL and size work must capture its source card identity; late responses and events are dropped when
+  that card is no longer stored. Shared URL lookups use source-aware keys when a source is supplied.
   Profile walks also abort and drain unused prefetch requests and release their guest session on every exit.
 - **Downloads:** completed files are renamed only after a complete write. Cancellation cleans up
-  in-flight temporary files. If the output folder cannot be created, every task and its stored queue
-  card are marked failed with the batch reason so the clips remain retryable.
+  in-flight temporary files. Ordinary cancellation may retain completed files, but a queue clear must
+  discard late finalization and remove any new file that could not be recorded. If the output folder
+  cannot be created, every task and its stored queue card are marked failed with the batch reason so the
+  clips remain retryable.
 - **Shutdown:** close the HTTP listener before cancelling and awaiting jobs. The process has a
   12-second forced-exit deadline; Compose allows a longer stop grace period.
 - **Queue writes:** preserve operation order and flush pending writes before starting a download.
-  Done-list rendering must invalidate when the state array is replaced, not only when its length changes.
+  Leave-time flushes must await in-flight drains rather than overtaking them. Done-list rendering must
+  invalidate when the state array is replaced, not only when its length changes. Every stored card needs
+  a valid Medal page link; URL-only cards are rejected. The combined cap includes done-list-only saves.
+  URL, refusal, and failure stamps enforce field and serialized-size limits, and sizes are nonnegative
+  safe integers.
 - **Settings synchronization:** ignore server reads while a local edit or write is pending, and reject
   responses from older write generations so they cannot erase a debounced change.
 - **Outbound requests:** fetch only from `medal.tv` and `cdn.medal.tv` over HTTPS on the default port.
-  Check every redirect hop and accept video bytes only from the CDN allow-list.
+  Check every redirect hop and require each target to be a usable video URL, not merely an allowed host.
+  Non-OK responses cannot supply metadata or `Location` headers, and signed URLs must be redacted in errors.
 - **Profile failures:** distinguish HTTP 429, network or timeout failures, HTTP 5xx responses, malformed
   responses, and other errors. Keep clips from completed pages and report the actual reason the walk
   stopped.
 - **Startup and first paint:** draft, filename-settings, and stored-queue boot reads have bounded
-  deadlines; failed nonessential reads must not keep unrelated UI boot-locked. Render the finished
-  queue state in the initial HTML instead of replacing an empty panel after JavaScript initializes.
+  deadlines; failed nonessential reads must not keep unrelated UI boot-locked. Render the first page of
+  stored queue and done rows in the initial HTML instead of replacing an empty panel after JavaScript
+  initializes.
 - **Static files and browser writes:** preserve path containment checks, Host allow-listing, Origin /
   `Sec-Fetch-Site` gates, JSON content-type requirements, and the exact `GET /healthz` exemption.
+- **Configuration validation:** `FETCH_TIMEOUT_MS` must be an integer from 1 through 4,294,967,295;
+  invalid values fall back to the default rather than reaching `AbortSignal.timeout`.
 
 ## Testing guidance
 
 The suite uses `node:test`. Server route tests use real `node:http` servers. Browser tests use fake
 Medal fixtures and headless Chrome through the DevTools protocol; cases are skipped when Chrome is
 unavailable. Add focused regression tests for behavior introduced or fixed by a change, especially
-races, cancellation, state replacement, and boundary conditions.
+races, cancellation, state replacement, and boundary conditions. Browser and server helpers must
+remove their temporary Chrome profiles and server data/output directories when they stop.
 
 For manual UI validation, use a browser available in your environment rather than relying only on
 headless tests.
