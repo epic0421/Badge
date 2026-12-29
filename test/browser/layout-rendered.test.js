@@ -767,7 +767,7 @@ test("the selection hint appears when a filter shows a different clip with the s
   await page.waitForSelector("#clips .row");
   await page.type("#filter", "Clip 1");
 
-  const status = await page.evaluate(`return document.getElementById("status")?.textContent || "";`);
+  const status = await page.waitForText("#status", "Download will take the 1 ticked clips");
   assert.match(status, /Download will take the 1 ticked clips/, "the hidden selected clip must be named, even though the visible count is unchanged");
 });
 
@@ -818,7 +818,7 @@ test("a same-size done-list replacement rebuilds its rows", { skip: NO_BROWSER }
     document.getElementById("filter").dispatchEvent(new Event("input", { bubbles: true }));
     return true;
   `);
-  assert.equal(await page.evaluate(`return document.querySelector("#done-list .row-title").textContent`), "Replacement");
+  assert.equal(await page.waitForText("#done-list .row-title", "Replacement"), "Replacement");
 });
 
 test("a refresh with a finished queue keeps the first-frame layout stable", { skip: NO_BROWSER }, async () => {

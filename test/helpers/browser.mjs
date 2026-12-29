@@ -205,6 +205,14 @@ export async function openBrowser({ width = 1280, height = 900 } = {}) {
       }
       throw new Error(`timeout waiting for ${selector} to be visible`);
     },
+    async waitForText(selector, text, timeoutMs = 20_000) {
+      for (let i = 0; i < timeoutMs / 50; i += 1) {
+        const value = await evaluate(`return document.querySelector(${JSON.stringify(selector)})?.textContent || "";`);
+        if (value.includes(text)) return value;
+        await sleep(50);
+      }
+      throw new Error(`timeout waiting for ${selector} to contain ${JSON.stringify(text)}`);
+    },
     async click(selector) {
       await evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); return true`);
     },
