@@ -73,22 +73,9 @@ async function fromClipPage(clipId, { rethrow = false, signal } = {}) {
 }
 
 /**
- * The real video url for one clip, or "" if Medal won't give it. Best-effort by design: a clip
- * we can't resolve is one clip missing, never a whole fetch failed.
- *
- * `preferRedirect` tries the cheap redirect first. Worth it for a single clip, where one extra
- * request is nothing — but not for a batch, where it's ~932 requests that answer usefully about
- * 1% of the time (measured: 2 of 197 disguised clips, 0 of 15 on another profile).
- *
- * A url Medal has already handed over is reused while its own signature still holds, and a clip
- * being resolved right now by someone else is waited on rather than bought again (see
- * ./url-cache.js). `useCache: false` skips both and pays for the page again — the caller retrying a
- * failed download wants a *different* url, and handing it back the one that just failed, or the
- * one someone else is mid-way through fetching, is useless.
- *
- * Joining someone else's run is why the page is asked with `rethrow: true` here too, and the error
- * is swallowed at *this* level instead: the shared answer has to say whether the page failed or
- * Medal refused, because the other caller (`clipPageUrl`) tells those apart.
+ * Resolves a clip's video URL, returning "" on failure rather than failing the whole fetch.
+ * Redirects are optional; cached URLs and in-flight lookups are reused unless `useCache` is false.
+ * `rethrow` lets the shared lookup distinguish page failure from Medal refusal.
  */
 /**
  * @param {string} clipId

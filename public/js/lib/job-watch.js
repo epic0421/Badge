@@ -12,13 +12,8 @@ export const WATCH_INTERVAL_MS = 5_000;
  */
 
 /**
- * Starts watching, and calls `onLook()` whenever the server says a save is running.
- *
- * `isIdle` is asked at the moment an answer arrives, not at construction: whether the page may go
- * looking is a question about what it's doing right then. A page mid-save or mid-fetch owns the
- * progress bar and the page lock, and attaching a second batch would have them fight over both. A
- * tick that arrives while the page is busy doesn't need to be remembered — the next tick asks again,
- * so there's no retry budget to get wrong.
+ * Watches for a running save and calls `onLook()` when one is found. `isIdle` is checked when each
+ * answer arrives, so a busy page does not attach a second batch; busy ticks are simply retried later.
  *
  * @param {{
  *   path?: string,

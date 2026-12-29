@@ -20,19 +20,8 @@ export const clean = (text) =>
     .replace(/^[-\p{M}]+/u, "");
 
 /**
- * "league of legends" -> "League Of Legends" (also used for the on-screen game chip).
- *
- * `\b\w` is wrong here: `\w` is ASCII-only while `\b` counts every non-ASCII letter as a boundary, so
- * "pokémon" becomes "PokéMon" and "joão" becomes "JoãO".
- *
- * Capitalising every letter that follows a non-letter fixes that but is still wrong: an apostrophe is
- * a non-letter, so "assassin's creed" gives "Assassin'S Creed". The lookbehind says a letter is
- * word-initial unless it follows a letter/number/mark, *or* unless it follows a letter and an
- * apostrophe — so a contraction keeps its lowercase tail.
- *
- * That rule reads an elision as a contraction too: "l'epic" becomes "L'epic", not "L'Epic". There's
- * no way to tell "don" + "'t" from "l" + "'epic" without a dictionary, and game names are full of
- * the first ("assassin's creed", "garry's mod", "don't starve") and nearly empty of the second.
+ * Capitalizes Unicode word-initial letters while preserving apostrophe contractions. The lookbehind
+ * handles non-ASCII letters and avoids turning names such as "assassin's creed" into "Assassin'S Creed".
  *
  * @param {string} text
  */
@@ -127,18 +116,8 @@ export const isFormat = (format) => typeof format === "string" && Object.hasOwn(
  */
 
 /**
- * `raw` as settings this module will accept, or null.
- *
- * This is the one validity rule, and both ends run it: the store before it writes, and the page
- * before it uploads something it read out of `localStorage` during the migration. A rule stated twice
- * is a rule that eventually disagrees with itself.
- *
- * The rules are the ones the panel's UI already enforces, stated as facts about the object:
- *   - `order` is every part, each exactly once — a missing part could never come back, and a
- *     duplicated one would be drawn twice and named twice;
- *   - `enabled` is at least one part, each known and not repeated — a name with no parts is a file
- *     called ".mp4";
- *   - `dateFormat` is one of the formats above, because a format that isn't there has no `build`.
+ * Validates settings shared by the store and browser: `order` contains every part exactly once,
+ * `enabled` contains known, non-repeated parts, and `dateFormat` is supported. Returns null otherwise.
  *
  * @param {unknown} raw
  * @returns {FilenameSettings | null}
@@ -244,15 +223,8 @@ export function withDateFormat(settings, format) {
 }
 
 /**
- * Join the enabled parts (in tile order, skipping any that come out empty) into a filename stem.
- *
- * The stem is bounded in *bytes*, because that's what the filesystem counts: a name over the 255-byte
- * path-component limit fails the final rename with ENAMETOOLONG, losing a clip that had already
- * finished downloading into the temp file.
- *
- * When the parts don't fit, the long text gives way and the date and time don't. Slicing the joined
- * name instead would cut the timestamp off the end, so a long title would cost the user the part of
- * the name that actually distinguishes two clips.
+ * Joins enabled parts in tile order, skipping empty pieces. The stem is bounded in bytes to avoid
+ * ENAMETOOLONG; when space is tight, long text yields before the date and time.
  *
  * @param {any} clip
  * @param {FilenameSettings} [settings]

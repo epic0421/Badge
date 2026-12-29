@@ -1,30 +1,8 @@
 #!/usr/bin/env bash
-# Deletes every container package version older than the last KEEP pushes.
-#
-# Called by the `cleanup` job of .github/workflows/publish-image.yml. Inputs come from the
-# environment:
-#   OWNER  package owner, e.g. "epic0421"
-#   PKG    package name, e.g. "badge"
-#   KEEP   how many rolling pushes to keep (the job reads vars.PACKAGE_KEEP_PUSHES, default 10)
-#   GAP    seconds apart that marks two versions as belonging to different pushes
-#   DRY_RUN 1 prints the deletions without calling the delete endpoint (default 0)
-#   GH_TOKEN a token with `packages: write`
-#
-# "Last KEEP pushes" is measured in pushes, not versions, because one push is several versions:
-# the multi-arch index plus its linux/amd64 and linux/arm64 manifests. Deleting a platform manifest
-# on its own would leave the index pointing at a missing layer, so whole pushes are kept or dropped
-# together. Versions are grouped into pushes by their creation time — the versions of one push are
-# written within a few seconds of each other, while consecutive pushes are minutes apart — so a
-# GAP-second gap between two versions marks a new push. This is why the count is not simply "the
-# newest KEEP*3 versions": a partial push would break the images we mean to keep.
-#
-# A push tagged as a release (a `v*` semver tag, not just `latest` and the short SHA) is kept
-# however old it is. docs/deployment.md tells operators to pin a `v*` release tag, so pruning one
-# after ten later main pushes would break a deployment that followed the docs. Only the rolling
-# main builds — the ones carrying `latest` and a bare SHA — are subject to the KEEP window.
-#
-# Deleting a version garbage-collects manifest content that no other version entry references, so
-# this only ever drops whole pushes: the index and the platform manifests it points at go together.
+# Prunes whole container pushes older than KEEP, preserving release tags.
+# Inputs: OWNER, PKG, KEEP, GAP, DRY_RUN, and GH_TOKEN (packages: write).
+# Creation-time gaps group multi-arch manifests into pushes so indexes and layers are kept or
+# deleted together; release tags are never pruned.
 set -euo pipefail
 
 # Validate before calling gh: a bad value must not become a silent no-op.

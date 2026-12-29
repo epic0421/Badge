@@ -99,17 +99,9 @@ const videoUrls = createUrlCache();
 const inFlight = new Map();
 
 /**
- * Runs `produce` for `clipId`, or joins the run already happening for it.
- *
- * Always resolves — a failure arrives as `{ error }` rather than a rejection. That's not a
- * convenience: the two callers read a failure differently and both are right. For `clipPageUrl`,
- * `""` means "Medal refused this clip" and a throw means "nobody answered", and the two lead to
- * different verdicts (see `askForUrl` in ../jobs/add-jobs.js); for `realVideoUrl` both are just
- * `""`. One *rejected* promise would hand whichever caller joined second the other's policy — so
- * the failure travels as a value, and each caller turns it back into the answer it means.
- *
- * Resolves to `{ url }` when the run produced a url (`""` meaning Medal refused), `{ error }` when
- * it threw.
+ * Runs `produce` for `clipId`, or joins the run already happening for it. Failures resolve as
+ * `{ error }` rather than rejecting so each caller can apply its own refusal/network policy.
+ * Resolves to `{ url }` for a produced URL (`""` means Medal refused), or `{ error }` on failure.
  *
  * @param {string} clipId
  * @param {(signal: AbortSignal) => Promise<string>} produce

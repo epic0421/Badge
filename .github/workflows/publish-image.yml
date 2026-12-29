@@ -1,34 +1,9 @@
 name: Publish image
 
-# Builds the container described in docs/deployment.md (docker/Dockerfile) and publishes it to
-# ghcr.io.
-#
-# Tags:
-#   push to main   ->  latest, <short-sha>, <short-sha>-amd64, <short-sha>-arm64
-#                      (e.g. latest, 7987cb2, 7987cb2-amd64, 7987cb2-arm64)
-#   push tag v1.2.3 ->  1.2.3, 1.2, 1
-#
-# The bare tags (`latest`, `<short-sha>`, and the semver ones) point at the multi-arch index, which
-# picks the right architecture on pull. The `<short-sha>-<arch>` tags point at one architecture's
-# manifest, for the rare case you need to name it.
-#
-# A pull request runs `test` and `smoke` and nothing else — the two jobs that need no registry
-# access. There's one workflow rather than two because the test job is most of what a PR needs
-# checked, and a second file would be a second place for the Node version and the test command to
-# drift.
-#
-# `latest` always means the tip of main, never an older release, so pulling it can't move you
-# backwards. Every main push is also tagged with its short commit SHA, so you can pull the exact
-# commit you deployed (`ghcr.io/epic0421/badge:7987cb2`) instead of reaching for a digest. Pin a
-# version tag if you want a fixed release.
-#
-# Every `uses:` below is pinned to a full commit SHA with its version in a trailing comment, so a
-# tag that gets moved or force-pushed upstream can't change what this workflow runs. Dependabot
-# (`.github/dependabot.yml`) opens the PR that bumps both the SHA and the comment together.
-#
-# The three steps that do something non-trivial keep their shell in `.github/scripts/` rather than
-# inline here, so this file stays a list of triggers, permissions and actions. Each script documents
-# its own inputs and rationale at the top.
+# Publishes the Docker image to ghcr.io. Main pushes get `latest`/SHA multi-arch tags and
+# SHA-architecture manifest tags; release tags get semver tags. `latest` always tracks main's tip.
+# Pull requests run only `test` and `smoke`. Actions are pinned to full SHAs, and non-trivial shell
+# steps live in `.github/scripts/`.
 
 on:
   pull_request:

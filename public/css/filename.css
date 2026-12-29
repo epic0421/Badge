@@ -1,33 +1,6 @@
-/* The settings drawer: the dialog itself, its backdrop, and the file-name controls inside it.
-
-   The drawer floats over everything on the page, and the backdrop's job is partly to prove that: any
-   control showing through the dimming would be a control you could still click while a dialog was
-   open. (The queue's action bar used to sit in a sticky wrapper with its own stacking level, which
-   the drawer had to be raised above; the bar scrolls now, so it has none.)
-
-   The slide. `settings-drawer.js` opens and closes the dialog by flipping `hidden`, and it should go
-   on doing that: `hidden` is what takes the drawer out of the tab order, out of the accessibility
-   tree and out of the backdrop's click target, and a dialog that animates by trading those for a
-   class is a dialog with a focus bug in it. So the animation is CSS's job.
-
-   What makes a slide *out* possible from a hidden dialog is that the hidden state is not
-   `display: none` but `visibility: hidden` — the two are equivalent for everything that matters (no
-   paint, no hit-testing, no tab order, no accessibility tree; the drawer is `position: fixed`, so it
-   costs no layout either), but a `display: none` element is gone before a transition can start.
-   `visibility` is itself transitionable, and a browser holds it at `visible` for the whole duration of
-   a visible→hidden transition, which is exactly the time the drawer needs to finish sliding.
-
-   `@starting-style` is still here, but it is no longer load-bearing: because the hidden drawer keeps
-   its computed `translateX(100%)`, the browser already has a "before" value to animate from on the way
-   in. It's belt-and-braces for a browser that resolves the first painted frame differently.
-
-   The scroll lock. `settings-drawer.js` marks `<html>` with `drawer-open` while the dialog is up, and
-   the mark is only half the mechanism: a class styles nothing until a rule reads it, and the scrolling
-   here belongs to the document, not to the drawer. The backdrop covers the viewport but is not a
-   scroll container, so a wheel over it goes straight to the page behind — which is dimmed, unreachable,
-   and (once it has moved) not something the user can see or get back. `overflow: hidden` on the
-   scrolling element is what stops that. It costs no layout shift because `base.css` already reserves the
-   scrollbar's gutter whether or not a bar is drawn. */
+/* Settings drawer and backdrop. `hidden`/`visibility` keep the closed drawer out of tab order and
+   hit-testing while allowing transitions; `html.drawer-open` locks document scrolling so the backdrop
+   cannot scroll the page behind it. */
 html.drawer-open { overflow: hidden; }
 
 .drawer-backdrop {

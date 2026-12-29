@@ -445,6 +445,32 @@ test("a size for a clip that isn't on the grid is ignored", () => {
   assert.equal(store.stampSizes([{ link: "https://medal.tv/c/ghost", size: 10, probed: true }]).stamped, 0);
 });
 
+test("a source-specific size update leaves other generations alone", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link, { url: "https://cdn.medal.tv/old.mp4" })]);
+  store.markSaved(link, "old.mp4", "t");
+  store.addClips([card(link, { url: "https://cdn.medal.tv/new.mp4" })]);
+  const [queued] = store.get();
+  const [recorded] = store.getDone();
+
+  assert.equal(store.stampSizes([{ link, size: 123, probed: true }], queued).stamped, 1);
+  assert.equal(queued.size, 123);
+  assert.equal(recorded.size, 0, "a source-specific answer must not stamp the record's row");
+});
+
+test("a stale source cannot stamp a replacement card", () => {
+  const store = createQueueStore();
+  const link = "https://medal.tv/clips/abc";
+  store.addClips([card(link)]);
+  const [original] = store.get();
+  store.removeClips([link]);
+  store.addClips([card(link)]);
+
+  assert.equal(store.stampSizes([{ link, size: 123, probed: true }], original).stamped, 0);
+  assert.equal(store.get()[0].size, 0, "the fresh card is untouched");
+});
+
 // ---- clear ----
 
 test("clearing empties the queue and leaves the done list, and twice is not an error", () => {

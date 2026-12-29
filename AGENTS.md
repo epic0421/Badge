@@ -226,9 +226,10 @@ click **Download**, refresh the page, and confirm that **Cancel download** remai
 
 ## Git workflow
 
-The repository uses `main`. Review the complete diff before committing, use an imperative subject
-consistent with recent commits (for example, `Fix ...` or `Update ...`), and do not amend or force-push
-without explicit approval. Do not skip pre-commit hooks or commit signing. Push only with approval.
+The repository uses `main`. Review the complete diff before committing. Use a descriptive imperative
+subject consistent with recent commits (for example, `Fix ...` or `Update ...`), and add a brief body
+for non-trivial changes explaining what changed and why. Do not amend or force-push without explicit
+approval. Do not skip pre-commit hooks or commit signing. Push only with approval.
 
 ## CI and image publishing
 

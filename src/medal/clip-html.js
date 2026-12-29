@@ -115,20 +115,9 @@ function readMeta(html, name) {
 }
 
 /**
- * Follow redirects (manual, so every hop can be inspected) until we land on the CDN.
- *
- * `og:video` is a url that came out of a Medal page, so it is not trusted: the value is whatever the
- * page said, and every hop it names is a host this server would fetch from. Each hop therefore has
- * to be https on a Medal host — `medal.tv` itself, since `og:video` is usually one of their redirect
- * endpoints, or `cdn.medal.tv`, which is where the file has to end up. Anything else ends the walk
- * rather than being followed, and the caller treats a walk that never reached the CDN as "no url".
- *
- * Without the per-hop check, a hostile or compromised page could point `og:video` at any host and
- * this server would fetch from it and follow its redirects anywhere — which is exactly what
- * docs/security.md promises never happens.
- *
- * Every hop that isn't the answer is drained: an unread response holds its socket open until it
- * times out, and a chain of them parks a socket per hop.
+ * Follows redirects manually until the CDN, checking every hop is HTTPS on medal.tv or cdn.medal.tv.
+ * Untrusted `og:video` values can never redirect the server to another host. Drain every non-final
+ * response so redirect chains do not leave sockets open.
  */
 /** @param {string} url @param {{ signal?: AbortSignal }} [options] */
 async function resolveToCdn(url, { signal } = {}) {

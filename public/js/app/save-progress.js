@@ -3,19 +3,8 @@
 import { progressLabel } from "./download.js";
 
 /**
- * Draws a batch's progress for one viewer, from the snapshots the poller brings back.
- *
- * A snapshot is the whole state — totals, and the clips in flight right now — so this is a renderer
- * rather than a folder: it never accumulates, and any one snapshot is enough to draw the bar on its
- * own. That's what makes a missed poll cost nothing.
- *
- * `draw(fraction, text)` is how the bar is actually moved, passed in rather than imported so this
- * stays free of the DOM.
- *
- * `shouldPaint` can hold the bar back: a page that attaches on reload doesn't know yet whether the
- * job it found is still running, and drawing a bar for a batch that's already over is a flash, not
- * progress. The counts are still kept either way, so the closing report is accurate — and `paint()`
- * lets a caller draw them once the answer is known.
+ * Draws progress from each snapshot without accumulating state. `draw` is injected to keep this
+ * module DOM-free; `shouldPaint` can suppress a stale finished-batch flash while counts are retained.
  */
 /**
  * @param {number} totalHint

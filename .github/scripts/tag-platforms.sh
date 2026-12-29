@@ -1,22 +1,7 @@
 #!/usr/bin/env bash
-# Tags each platform manifest of a just-pushed multi-arch image with `<short-sha>-<arch>`.
-#
-# Called by .github/workflows/publish-image.yml. Inputs come from the environment:
-#   GHCR_TOKEN  the workflow token (needs `packages: write`)
-#   REPO        "owner/Name" as GitHub spells it, e.g. "epic0421/Badge"
-#   INDEX_DIGEST the digest build-push-action reported for the index it pushed
-#
-# The multi-arch push tags only the index (with `latest` and the bare SHA); the linux/amd64 and
-# linux/arm64 manifests it points at go up untagged, so naming one means knowing its digest. This
-# re-tags in place by fetching each platform manifest back out of the registry and PUTting the
-# identical bytes under the new tag. Re-uploading a manifest that is already stored, byte for byte,
-# re-points the tag at that same content — so it creates no new package version. (The obvious tool,
-# `buildx imagetools create`, is not used here precisely because it does create a version: it wraps
-# the manifest in a fresh single-platform index rather than tagging the original.)
-#
-# One thing to expect: GitHub's package version list is built from push events, so it does not
-# reflect a raw tag write straight away — a tag created here reads as untagged in the list for a
-# while and appears later. Pulling by that tag works immediately regardless.
+# Tags each platform manifest with `<short-sha>-<arch>` by re-pushing identical manifest bytes.
+# Inputs: GHCR_TOKEN (packages: write), REPO, and INDEX_DIGEST. Re-tagging creates no new package
+# version; registry version lists may lag behind raw tag writes, although pulling by tag works immediately.
 set -euo pipefail
 
 # github.repository is "epic0421/Badge" with a capital B; ghcr.io rejects uppercase in image

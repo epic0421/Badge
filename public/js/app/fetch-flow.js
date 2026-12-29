@@ -31,9 +31,7 @@ const SIZING = "Checking file sizes";
  * so a flow that can't publish them isn't wired up, not running quietly.
  */
 /**
- * The render controls this flow drives. Declared here rather than read off `ui/render.js` because
- * that module is one closure and exports nothing until it's split; this is the honest shape of the
- * dependency — the controls a fetch touches, and nothing else.
+ * Render controls used by this flow, declared here because `ui/render.js` is a closure.
  *
  * @typedef {{
  *   setStatus?: (message: string) => void,
@@ -422,23 +420,9 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
   }
 
   /**
-   * Follows one fetch to the end, from whichever side of it this page is on.
-   *
-   * Starting one, joining one, and walking into one after a reload are the same job and so the same
-   * code: hold the handle, let the flags say what the server has confirmed, and report once — when the
-   * fetch ends and this page is still the one following it.
-   *
-   * "Still the one following" is a generation number rather than a handle comparison, because a fetch
-   * that the server refused outright has no handle to hold on to and still owes the user the reason.
-   *
-   * `report` decides whether the fetch's end is said out loud: `"always"` for one the user asked for,
-   * `"never"` for housekeeping, and `"if-joined"` for a sweep — silent when the sweep started the job
-   * (a closing sentence would invent a request the user never made), but reported when it joined a fetch
-   * that was already running: that one *was* asked for, and after a reload this page may be the only tab
-   * left watching it.
-   *
-   * `reveal` is only ever off for a sweep. The clips a fetch produces are worth scrolling to when the
-   * user pressed Fetch; stealing their scroll when they didn't is hostile.
+   * Follows one fetch to completion. A generation number, rather than handle comparison, determines
+   * whether this page is still following it, including when the server refused to create a handle.
+   * `report` controls whether the ending is announced; `reveal` is disabled only for background sweeps.
    */
   /**
    * @param {AddHandle} handle
@@ -531,20 +515,9 @@ export function createFetchFlow({ store, ui = {}, linksBox, saveOwnsGrid = () =>
   }
 
   /**
-   * Clears one clip's refusal and asks Medal for its link again.
-   *
-   * A refusal is remembered for a day (see ../../../shared/link-retry.js) because a clip page costs real
-   * bytes, but "Medal wouldn't give me this one" is sometimes wrong *for a while* rather than forever — a
-   * re-encode, a lifted rate limit, a clip that was briefly broken. Waiting out the day is the automatic
-   * answer; this is the manual one, and it's per clip rather than a global switch because the alternative
-   * is a fetch that re-pays for every refusal it has ever been given.
-   *
-   * Only the mark goes. The clip itself is untouched, so its card, its tick and its place in the grid all
-   * survive.
-   *
-   * The mark going *first* is what makes the button feel instant, and it's also the thing that has to be
-   * undoable: if the ask never reaches a job, a card left without its mark reads as queued and working
-   * when it is neither, and nothing in the app will ever offer that clip again on its own.
+   * Clears one clip's temporary refusal and asks Medal again. Only the mark is cleared; the card,
+   * selection, and grid position remain. The mark is cleared first for immediate feedback and restored
+   * if the request never reaches a job.
    */
   /** @param {import("./state.js").Clip} clip */
   function askAgainLink(clip) {

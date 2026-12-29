@@ -5,23 +5,8 @@ import { state } from "../../public/js/app/state.js";
 import { createFetchFlow } from "../../public/js/app/fetch-flow.js";
 import { createStore } from "../../public/js/lib/store.js";
 
-// How the page lays out a fetch that reads more than one profile.
-//
-// The server writes its own grid and echoes what it did as events; the page paints a copy of that grid
-// by replaying the same events with the same shared insertion rule (see ../../../shared/grid-insert.js).
-// Two things have to survive that replay, and both are about the moment a profile's read *finishes*:
-//
-//   1. A finished read reorders the run of cards it contributed into the order the walk reported, and
-//      the event that says so also carries the profile's count. The page has to do both halves — lay the
-//      tiles and remember the number — or a profile big enough to reorder loses its "N from @name"
-//      sentence from the closing line.
-//   2. The reorder lifts the profile's newest clip to the top of its run, so the page's cursor — the
-//      card the next batch goes behind — has to follow that card down to the bottom of the run. If it
-//      stays at the top, the next profile's clips land *inside* the block above it, and the two
-//      interleave.
-//
-// The fetch flow is driven straight from `node --test` with a stubbed `/add`, the same arrangement as
-// ./link-chase.test.js.
+// Tests multi-profile fetch ordering: finished reads reorder their contributed run and update the
+// profile count, while the insertion cursor follows the newest card so later profiles do not interleave.
 
 const json = (value) => new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
 const clip = (id) => ({ link: `https://medal.tv/clips/${id}`, title: `clip ${id}` });

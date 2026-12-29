@@ -5,21 +5,8 @@ import { normalizeLinks, parseLinks } from "../../public/js/lib/links.js";
 import { findChrome, openBrowser } from "../helpers/browser.mjs";
 import { startServer } from "../helpers/server.mjs";
 
-// What "Add to queue" does to the box itself.
-//
-// Pressing Add tidies the paste: it trims the blank lines a paste pulled out of a chat log arrives
-// with, and it takes the share cruft (`?invite=…`, `?utm_source=…`, a `#t=`) off each Medal link. The
-// lines keep the order they were typed in and nothing is dropped — a link is tidied, never removed.
-// Tidying the links matters because the queue card is stored without them (the server canonicalizes
-// before it fetches), so a box that kept the cruft showed a different link than the queue did.
-//
-// None of it happens as the user types — only on the button — so a caret never moves mid-edit. And it
-// has to reach the server's copy too, or the two disagree and the next reload puts the cruft back.
-// That round trip is what a unit test of the pure helper can't see, so the browser cases below drive
-// the real page against the real server with a fake Medal.
-//
-// A machine with no browser skips the browser cases rather than failing them; the helper's own rules
-// are checked in bare Node regardless.
+// Tests Add to queue normalization against the real page/server: tracking is removed without reordering,
+// and the server copy stays consistent. Browser cases are skipped when Chrome is unavailable.
 
 const NO_BROWSER = findChrome() ? false : "no Chrome binary on this machine";
 

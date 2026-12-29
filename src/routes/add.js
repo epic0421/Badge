@@ -18,17 +18,9 @@ const JOB_PARAM = {
 };
 
 /**
- * Handles `POST /add`. Queues the links on the running job, or starts one, and answers `202` with
- * the job's id.
- *
- * `force` is a user asking for a refused clip's link again rather than the page chasing what it's
- * missing. It arrives here because the job decides whether a clip is worth a clip page by reading
- * the stored refusal, and only the server can clear that before the read happens.
- *
- * `sweep` asks for the stored grid's outstanding work too — the disguised clips and unmeasured files
- * a previous job never got to. It's what a page sends after drawing a grid it didn't build, so the
- * page never has to send a copy of the grid to ask the server to finish it. With no `links`, it's the
- * whole request: "finish what's there".
+ * Handles `POST /add`, joining or starting a job and answering `202` with its id. `force` retries a
+ * refused clip; `sweep` finishes outstanding work in the stored grid without requiring the page to
+ * send that grid back.
  *
  * @param {import("node:http").IncomingMessage} request
  * @param {import("node:http").ServerResponse} response

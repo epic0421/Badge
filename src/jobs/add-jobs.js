@@ -176,20 +176,8 @@ export function snapshotPayload(job, seen = 0, extra = {}) {
 }
 
 /**
- * Which part of the pipeline is holding the job up, for the page's one line of progress.
- *
- * Approximate by design: the pumps overlap, so "sizing" while a profile is still being read is a
- * true statement about the *waiting* work and a false one about the only work. Reading wins the
- * tie because it's the part a user waits longest for and the one whose name they typed.
- *
- * A cursor alone can't answer the question, because it catches up with its queue the moment the last
- * item is *handed* to a worker — which is the start of that item's work, not the end. So the two back
- * pumps are also asked whether they have anything in flight; without that, a job spends the whole of
- * its tail reporting "reading", and a sweep (which has no profiles or clips to read, ever) reports
- * nothing else for its entire life.
- *
- * Exported for `src/http/boot-state.js`, which has to answer "can this job still bring in clips?"
- * before any page has asked a question.
+ * Reports the approximate active pipeline phase for progress and boot state. Reading wins ties;
+ * cursors alone are insufficient because workers may still have items in flight.
  */
 /**
  * @param {AddJob} job
@@ -680,20 +668,8 @@ function enqueueSweep(job) {
 }
 
 /**
- * Queues `links` on the running job, or starts one if there isn't one.
- *
- * Joining rather than refusing is what makes a reload and a second tab free: both arrive holding
- * links the job is already working through, and a refusal would read as a failure to a page that has
- * done nothing wrong. Only links the job hasn't already queued are added, so a reload doesn't double
- * the work.
- *
- * Returns `{ ok, job, joined, added }` — `added` is how many links the job didn't already have.
- *
- * `force` means "ask Medal again even for a clip it has already refused". It's the user pressing
- * "ask again" on a refused card.
- *
- * `sweep` means "and finish whatever the stored grid still owes" — see `enqueueSweep`. It's what a
- * page asks for after drawing a grid it didn't build.
+ * Joins the running fetch or starts one, adding only links not already queued. Returns
+ * `{ ok, job, joined, added }`; `force` retries a refusal and `sweep` finishes stored-grid work.
  */
 /**
  * @param {unknown} links
@@ -741,22 +717,9 @@ export function startAddJob(links, { force = false, sweep = false } = {}) {
 }
 
 /**
- * Marks the job cancelled.
- *
- * Cancellation is cooperative: a pump notices between items, and a fetch already in flight runs to
- * the end of that fetch because there's no un-paying for it. The profile walk is the one place a
- * real signal goes, because a cancel landing a whole page (and up to a thirty-second sign-up
- * backoff) late is a cancel nobody can see.
- *
- * Running to the end of a fetch is not the same as keeping its answer. Once a job has stopped, the
- * answers that arrive late write nothing — see `mayWrite`. A Cancel means "stop", and a clip that
- * quietly appears a second after the user pressed it is a Cancel that didn't work; the clips that
- * landed *before* the press stay, because those are the ones the user was looking at.
- *
- * `discard` is a different question, and the two must not be collapsed into one flag. "Stop" is what
- * a Cancel means, and it leaves the grid alone. "The grid you were writing into has been emptied" is
- * what a clear means, and it also throws away what the job had already put there, so that a tab still
- * polling can't draw the deleted clips again. Only `cancelRunningJobs` passes it.
+ * Marks the job cancelled. The abort signal stops in-flight Medal/CDN work, and `mayWrite` drops
+ * late answers. `discard` is separate: clearing the grid also removes already-written cards so
+ * polling tabs cannot redraw them.
  */
 /**
  * @param {string} id
@@ -799,24 +762,9 @@ export function cancelAddJob(id) {
 }
 
 /**
- * Stops every running job, because the grid they were working for has gone away.
- *
- * "Clear queue" is the caller. An add job spends a Medal request per clip and writes the clips into
- * the stored grid, so once the grid is empty there is nothing left to be useful about it — it is
- * buying clips the user has just deleted.
- *
- * It can't be left to the tab that started the job, which is what the page's Cancel button does: a
- * page only ever stops a job it owns, and the tab that started this one may be closed, or may be a
- * second tab that never sees the clear. The server is the only place that knows the grid is gone.
- *
- * Unlike a page's Cancel, this also sets `discard`.
- *
- * A job that finished a moment before the clear gets the same treatment even though there's nothing
- * to stop. It's still addressable, so a tab that never saw the clear polls it and is handed the whole
- * event log — which is the re-add, arriving through a job that can no longer be cancelled.
- *
- * Returns how many jobs were stopped, so a caller can log the fact without reaching into the
- * registry itself.
+ * Stops every running add job after the grid is cleared. The server must do this because the
+ * originating tab may be closed; `discard` also prevents late events from re-adding deleted clips.
+ * Returns the number of jobs stopped.
  */
 export function cancelRunningJobs() {
   let cancelled = 0;

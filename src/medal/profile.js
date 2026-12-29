@@ -248,30 +248,10 @@ const REASON_SEVERITY = { "": 0, ceiling: 1, throttled: 2, network: 2, server: 2
 const worse = (a, b) => (REASON_SEVERITY[a] >= REASON_SEVERITY[b] ? a : b);
 
 /**
- * Every public clip on a profile, as { clips, stopReason }.
- *
- * Medal refuses any offset of 1020 or more, so a single walk can never read past ~1020 clips.
- * But the ceiling applies per query, and the API honours both `sortDirection` and
- * `categoryId` — so there's more than one way to slice a profile into windows.
- *
- * The cheap slice is the obvious one: read the profile newest-first, and — if it turns out to
- * be too big for one window — oldest-first as well. Two independent 1020-clip windows cover
- * the profile as long as they meet, and they provably do: each walk stops the instant it reads
- * a clip the other has already read, so a meeting is witnessed rather than assumed. That
- * covers profiles up to ~2040 clips.
- *
- * The second walk is only started once the first has proved the profile is big, because it
- * needs a guest session of its own and signing one up is rate limited. Small profiles — almost
- * all of them — never pay for it.
- *
- * Only when the two ends don't meet (a profile bigger than ~2040 clips) do we fall back to the
- * expensive slice: `categoryId` is a filter too, so walking the profile game by game gives each
- * game its own fresh 1020-clip window and multiplies the reachable total. The follow list at
- * `users/<id>/categories` seeds that game list, but it misses games the user posted once
- * without following, so the games seen in the feed are unioned in.
- *
- * If Medal throttles us harder than guest rotation can absorb, we keep what we have rather than
- * failing the whole profile.
+ * Reads all reachable public clips using newest/oldest 1020-clip windows, then category windows
+ * for larger profiles. The second walk starts only after the first proves the profile is large;
+ * overlapping walks stop when they meet. Category discovery includes both the follow list and
+ * games seen in the feed. Throttling keeps completed clips and reports the actual stop reason.
  */
 /**
  * @param {string} userId

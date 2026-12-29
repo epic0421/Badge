@@ -515,20 +515,9 @@ export function createRenderer({ state, storage = globalThis.sessionStorage }) {
   }
 
   /**
-   * Says whether clips are still arriving from a fetch, which is a different lock from `setBusy`.
-   *
-   * A save freezes the rows because it's writing into clips the user is looking at. A running fetch
-   * owns the bar, including the sizing tail; the links box is frozen only while clips are arriving.
-   *
-   * The Download button is taken out of the bar outright rather than left there greyed: a disabled
-   * button still occupies its slot and still reads as the bar's primary action, so a fetch left a dead
-   * button next to a live "Cancel". Hiding it leaves the bar's one live control unopposed.
-   *
-   * It does not follow that a save and a fetch can't overlap — they can, because nothing in the save
-   * flow refuses to start while `fetching` is set (its only read of the flag is the idle watch standing
-   * down), and a row's "Try again" is gated on `busy` alone. So a batch really can start under a live
-   * fetch. What keeps this from racing the "Cancel download" state is `syncDownloadVisibility`'s own
-   * first line: while the button is the batch's Cancel, a fetch doesn't get to hide it.
+   * Tracks fetch progress separately from the save busy lock. Fetching freezes the links box while
+   * clips arrive and hides the Download button; `syncDownloadVisibility` keeps an active batch Cancel
+   * visible even if a fetch and save overlap.
    */
   /** @param {boolean} value */
   function setFetching(value) {

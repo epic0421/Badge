@@ -51,22 +51,9 @@ let lastThrottleLogMs = 0;
 let suppressedThrottles = 0;
 
 /**
- * Requests must arrive with a Host we can account for. Without this, a page on any site the
- * user visits can point `fetch` at `http://localhost:21475/download` and drive the server — the
- * browser sends whatever Host the attacker's DNS resolves to, so the only defence is to reject
- * hosts we didn't expect.
- *
- * IP literals and "localhost" are always accepted: that's how a local server is reached, and
- * neither can be the rebinding trick. In a DNS-rebinding attack the browser is told to talk to
- * the attacker's own domain, so the Host header reads `evil.test:21475` even though the address
- * resolved to 127.0.0.1 — which is exactly what this check catches.
- *
- * It is not redundant with the cross-site gate below. That gate only refuses writes, so a rebound
- * page reaching this server could still attach to a job in flight with a bare `GET /download` and
- * watch what the user is saving. The Host check is what stops it getting that far.
- *
- * Set ALLOWED_HOSTS to add the names you actually use, once the server is reachable from
- * a network.
+ * Reject unexpected Host values to prevent DNS-rebinding requests from reaching the API.
+ * localhost and IP literals remain allowed for local access; ALLOWED_HOSTS adds network names.
+ * This complements the write-only cross-site gate by also protecting job-reading GET requests.
  */
 const ALLOWED_HOST_SET = new Set(ALLOWED_HOSTS.split(",").map(hostWithoutPort).filter(Boolean));
 
@@ -96,23 +83,9 @@ const routes = createRoutes({
 const API_PATHS = routes.apiPaths();
 
 /**
- * True when this request is asking for the liveness probe.
- *
- * Checked off the raw request line rather than a parsed URL, because it has to answer *before* the
- * Host gate — and the Host gate is what a probe from a container runtime trips. `request.url` is the
- * request line verbatim, so the query string has to come off; a trailing slash is not accepted, since
- * a probe that asks for `/healthz/` is a misconfigured probe. It is then treated like any other path:
- * refused `400` if its Host is not allowed, otherwise a `404` from the router, which has no such route.
- *
- * The method is part of the test so the exemption covers exactly the one route that was registered,
- * which means `HEAD` is not exempt either: a monitor probing with `HEAD /healthz` gets `400` from
- * the Host gate when its Host is refused, and `405` from the router when it's allowed, because only
- * `GET` is registered for the probe.
- *
- * A `POST /healthz` is likewise not exempt, so it meets every gate in turn: `400` from the Host gate,
- * `403` from the cross-site gate for a foreign Origin, `415` from that same gate for a body that
- * isn't JSON, and only past all of them `405` from the router. So the bypass can never be widened
- * into a way of reaching a write handler without a same-origin page.
+ * Matches exactly GET /healthz before the Host gate so container probes work.
+ * The raw request line rejects query strings and trailing slashes; other methods and paths continue
+ * through the normal Host, cross-site, and router checks.
  */
 /** @param {import("node:http").IncomingMessage} request */
 function isHealthProbe(request) {

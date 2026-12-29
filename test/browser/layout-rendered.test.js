@@ -4,20 +4,8 @@ import assert from "node:assert/strict";
 import { findChrome, openBrowser } from "../helpers/browser.mjs";
 import { startServer } from "../helpers/server.mjs";
 
-// The layout guarantees, read off the rendered page rather than out of the stylesheet's text.
-//
-// These used to be regexes over `public/css/*.css`. That worked, but it tested the wrong thing: a rule
-// can match a regex and still not apply (a later rule wins, the selector doesn't match the markup the
-// renderer builds, the property is overridden by a shorthand), and a rule can be deleted while the
-// behaviour it guarded survives in another file. So the checks below ask Chrome what a real element
-// computes to, at desktop and at phone width, against the real server with a fake Medal.
-//
-// What stays in ./queue-layout.test.js is what only a text check can say: that a dead selector, a
-// removed element id, or a second breakpoint isn't hiding somewhere.
-//
-// A machine with no browser skips the file rather than failing it. The project installs no dependencies,
-// so it can't install a browser either; GitHub's runners ship Chrome, and every dev machine that has
-// ever run the browser tests has had one.
+// Tests computed layout in Chrome at desktop and phone widths against the real server/fake Medal.
+// queue-layout.test.js retains source-text checks for dead selectors and breakpoints.
 
 const DESKTOP = { width: 1280, height: 900 };
 const PHONE = { width: 390, height: 844 };

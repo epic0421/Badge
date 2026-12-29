@@ -69,19 +69,9 @@ export function finalUrlOf(response) {
 const CONTENT_RANGE = /^bytes (\d{1,15})-(\d{1,15})\/(\d{1,15})$/;
 
 /**
- * Checks a 206's `content-range` header against the range we asked for, and returns the file's
- * stated size. Throws `RangeMismatchError` if the header is missing, malformed, or describes
- * anything other than the window we requested.
- *
- * Every field is checked, because every one of them is a way a corrupted file gets reported as a
- * saved one. A 206 whose window is shifted by one byte still arrives with the right *number* of
- * bytes, so the byte-count check the writer already does passes, and the file is stitched together
- * out of order — a clip that plays for a second, jumps, and plays again. A total that disagrees
- * with the one the parts were planned from means the last part is missing, or the file changed
- * under us mid-download.
- *
- * `total` is the size the parts were planned from, or null when the caller has no expectation to
- * check against (the probe, which is the one call that exists to *learn* the size).
+ * Validates a 206 `content-range` against the requested window and returns the file size.
+ * Missing, malformed, shifted, or inconsistent ranges throw `RangeMismatchError`; `total` may be
+ * null when the caller is probing to learn the size rather than checking an expectation.
  */
 /**
  * @param {string | null} header
@@ -205,20 +195,9 @@ export async function withCdnSlot(fn, signal) {
 }
 
 /**
- * Fetch `url`, following redirects only while they stay on the allowed host.
- *
- * The connect-phase timeout stops a stalled CDN from hanging the request forever (which
- * would tie up one of the browser's few connections to us); it's cleared as soon as headers
- * arrive so a slow-but-healthy video can still stream all the way down.
- *
- * `signal` is the caller's cancel button. It's wired into every hop, so a job that is cancelled
- * while it sits mid-redirect-chain stops there instead of paying for the remaining hops.
- *
- * Redirects are the interesting part. `redirect: "manual"` is used so every hop is checked:
- * a CDN that bounced us to an attacker-chosen host would otherwise be followed silently, and
- * the response we then streamed back would be that host's bytes. A hop off-host is an error,
- * not a "keep going" — returning the 3xx response instead would hand the browser a redirect
- * with no Location to follow, which reads as a corrupt download.
+ * Fetches a video with manual redirect hops, allowing only the configured host. The connect timeout
+ * ends when headers arrive, and the caller's signal is checked on every hop so cancellation stops the
+ * chain. Off-host redirects are errors rather than responses passed back to the browser.
  */
 /**
  * @param {string} url

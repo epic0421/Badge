@@ -4,22 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// One job now does what four jobs and a page used to do together, so these cases are about the two
-// things that only the *combined* job can get wrong.
-//
-// The first is the hand-offs. A profile's clips arrive without links, a pasted clip arrives with one,
-// and a size can only be asked about once a link has landed. Each of those used to be a stage the
-// *page* ran, which is exactly the part a reload threw away — so every case that matters here is a
-// clip that reached the grid, and the link and the size that followed it, with nobody in the middle.
-//
-// The second is the closing. A pump that runs out of work has to *wait* rather than finish, because
-// another pump is about to feed it. A job that closes too early loses the tail of a profile; one that
-// never closes hangs the page's progress bar forever. So "it ends", "it ends only when it's really
-// done", and "a link that arrives after it ended starts a second job rather than vanishing" are all
-// pinned here.
-//
-// Medal and the CDN are stubbed. Stamping goes to the grid singleton, which persists to DATA_DIR —
-// point it at a throwaway folder so a stamp here can't create a `data/` folder in the repo.
+// Tests the combined job's handoffs and shutdown: clips, links, and sizes must arrive without losing
+// the tail, and late answers must not create or vanish work. Medal/CDN are stubbed with isolated state.
 const STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-add-state-"));
 process.env.DATA_DIR = STATE_DIR;
 
@@ -70,27 +56,8 @@ function clipRecord(i, { disguised = false, owner = "clip" } = {}) {
 }
 
 /**
- * One stub for all of Medal and the CDN, because the point of the job is that it talks to all of
- * them at once.
- *
- *   `profile`   — `{ pages, total, disguised }`: how many clips a profile read yields, how many of
- *                 them arrive without a link, and how many pages they're spread over.
- *   `holdFrom`  — parks every clip page at or beyond this offset until `release()`. That's how a case
- *                 keeps a read genuinely mid-flight, so a snapshot can be asserted at an exact count
- *                 rather than raced.
- *   `clipUrl`   — what a pasted clip's API answer says: a url, or `""` for a clip Medal won't give.
- *   `pageUrl`   — what a disguised clip's page says: a url, `""` for a refusal, or `null` for a
- *                 connection that never completed.
- *   `size`      — what the CDN states for a file, or 0 for a CDN that won't say.
- *   `delay`     — makes one kind of request slow, which is how a case gets a job that's still running.
- *   `sizeDelay` — makes only the CDN size probe slow, so a case can land clips quickly and still
- *                 have a measurement in flight when it cancels.
- *   `feedDelay` — makes a *profile feed* page slow. Unlike `holdFrom`, the wait ignores the abort
- *                 signal, so the page still answers after a Cancel. That's the case a Cancel has to
- *                 survive: a response already on the wire, arriving after the user stopped.
- *   `profiles`  — `{ name: total }` instead of a single `profile`: several profiles in one job, each
- *                 with its own id and its own feed, and each clip id prefixed with the profile's name
- *                 so a case can tell whose block a card belongs to.
+ * Fake Medal/CDN stub for deterministic job tests. Options control profile pages, held clip pages,
+ * URL/refusal outcomes, sizes, and delays—including feed delays that ignore abort for late-response tests.
  */
 function fakeMedal({
   profile = { total: 0, disguised: 0 },

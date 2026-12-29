@@ -4,22 +4,8 @@ import assert from "node:assert/strict";
 import { findChrome, openBrowser } from "../helpers/browser.mjs";
 import { startServer } from "../helpers/server.mjs";
 
-// Reload halfway through a profile fetch and the job carries on server-side. The page that comes back
-// must be locked from its very first frame — the links box, "Add to queue" and "Clear text" unusable,
-// "Cancel fetch" in the bar — because a paste aimed at a grid that's still being written is the one
-// thing a running fetch can't use.
-//
-// It used to unlock for a frame or two on every such reload. The store's one subscriber fires the
-// instant it registers, with the "nothing running" answer the page happens to hold before any flow has
-// asked the server, and that answer drove the controls.
-//
-// So this watches every frame of a reload. A `page.evaluate` sampling loop can't: it dies with
-// "Execution context was destroyed" the moment the navigation starts, which is exactly the window worth
-// seeing. The recorder is installed with `addInitScript` instead, runs before the page's own scripts on
-// every document, and writes into `window`, which the test reads back afterwards.
-//
-// The fake Medal is deliberately slow (`pageDelayMs`) so the job is still reading when the reload
-// lands. A machine with no browser skips the file rather than failing it.
+// Verifies first-frame locking during a slow fetch reload. The init-script recorder catches the
+// navigation window that evaluate sampling misses; fake Medal keeps the job running.
 
 const NO_BROWSER = findChrome() ? false : "no Chrome binary on this machine";
 

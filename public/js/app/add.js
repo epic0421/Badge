@@ -4,11 +4,8 @@ import { requestJson } from "../lib/http.js";
 import { createJobPoll } from "../lib/job-poll.js";
 
 /**
- * Follows one fetch, from whichever side of it the caller is on.
- *
- * Both entry points below build one of these, and they are the same shape the save's watch is: a
- * `ready` promise that says what the page is now doing, a `promise` for its end, snapshots as they
- * land, and a `cancel()` that works even when clicked before there's a job id to cancel.
+ * Follows one fetch from either the starting or watching side. The view exposes `ready`, `promise`,
+ * snapshots, and a `cancel()` that also works before a job id is known.
  *
  * @param {{
  *   onSnapshot?: (snapshot: any) => void,
@@ -205,25 +202,8 @@ function createAddView({
       accept(snapshot);
     },
     /**
-     * Adds `links` to the fetch this view is following.
-     *
-     * A page that has adopted more clips — a sibling tab's write, a second paste, an "ask again" on a
-     * refused card — needs those clips in the fetch, but not a second fetch over the work the first is
-     * already paying for. The server appends the ones it hasn't queued and answers with the same job,
-     * so this is one small request that paints whatever it happened to resolve.
-     *
-     * The answer is reported rather than swallowed because the caller has usually already changed the
-     * page on the strength of it: "ask again" clears the card's refusal before asking, so a caller that
-     * isn't told the ask went nowhere leaves a card that looks queued and is not.
-     *
-     * `status` is one of:
-     *   `"ok"`       — the links joined the fetch this view follows, and its snapshot has been drawn.
-     *   `"new-job"`  — they joined a *different* fetch, because the one this view followed has ended.
-     *                  The links are safe; this view just isn't the one watching them any more, and it
-     *                  can't hand its own snapshot over because its caller has already stopped drawing
-     *                  it. The caller should attach to the running fetch instead.
-     *   `"idle"`     — the server took the links and did nothing with them.
-     *   `"error"`    — the server refused, or never answered.
+     * Adds links to the current fetch without starting duplicate work. The result reports whether they
+     * joined this view, another job, or no job, and whether the request failed.
      *
      * @returns {Promise<{ status: "ok" | "new-job" | "idle" | "error", message: string }>}
      */
@@ -265,11 +245,8 @@ function createAddView({
 }
 
 /**
- * Starts a fetch for `links`, and follows it.
- *
- * Resolves `ready` with `{ status: "attached", job, running, joined }` as soon as the server has
- * answered — including when it answers "there was nothing to do" — so the caller can release the
- * button without waiting for the fetch.
+ * Starts a fetch for `links` and follows it. `ready` resolves as soon as the server answers,
+ * including when there was nothing to do, so the caller can release the button immediately.
  *
  * @param {string[]} links
  * @param {{
@@ -303,11 +280,8 @@ export function startAdd(links, { onSnapshot, fetchImpl, timer, intervalMs, maxF
 }
 
 /**
- * Follows a fetch this page did not start, or one it started before it reloaded.
- *
- * There's only ever one fetch running, so a page that names no id is asking the right question: it
- * gets whichever fetch is going, or `{ idle: true }`. That's what makes a reload and a second tab the
- * same code path — both arrive, both ask, both draw whatever the answer turns out to be.
+ * Follows a fetch this page did not start, or one it started before reloading. With only one fetch
+ * running, an omitted id selects that fetch or returns `{ idle: true }` for reloads and new tabs.
  *
  * @param {{
  *   onSnapshot?: (snapshot: any) => void,

@@ -9,6 +9,7 @@ import { buildFilename } from "../../shared/filename.js";
 import { isValidSize } from "../../shared/queue-limit.js";
 import { resolveTimeZone } from "../../shared/timezone.js";
 import { queueStore } from "../queue/store.js";
+import { MAX_FILENAME_CHARS, MAX_FAILURE_CHARS, MAX_TITLE_CHARS, MAX_URL_CHARS, text } from "../queue/cards.js";
 import { filenameSettings } from "../settings/filename-settings.js";
 import { createJobStore } from "./job-store.js";
 import { createJobLifecycle } from "./job-lifecycle.js";
@@ -38,8 +39,8 @@ const MAX_ACTIVE_JOBS = 1;
  */
 
 /**
- * A batch as this module holds it: the registry's base job (./job-store.js) plus everything a save
- * owns. Declared here rather than there because the payload is this job's business alone.
+ * A batch is the registry's base job plus save-specific state, kept here because the payload is
+ * this job's business alone.
  *
  * @typedef {import("./job-store.js").Job & {
  *   status: "running" | "done" | "cancelled",
@@ -141,20 +142,9 @@ export function startJob(clips, timeZone) {
 }
 
 /**
- * The whole state of a batch, as one JSON object: totals, what's in flight, and where the job
- * stands. This is the only way a page learns how a save is going, so everything the progress bar,
- * the caption and the batch's own cards are drawn from has to be here.
- *
- * `clips` is the batch's work list rather than a record of what happened, and it is fixed the moment
- * the batch is created — so a page that has already been handed it needs nothing more, and `seen`
- * (how many cards the caller says it holds, passed back as the `count` from its last answer) lets it
- * say so. While the batch runs only the cards past that point come back, so a long batch stops
- * re-serialising its full work list to every open tab on every poll; a page that reloads sends no
- * `seen` and is handed the whole list.
- *
- * Once the batch is over the whole list goes out regardless of `seen`: the final answer is where a
- * page reads which clips were saved (`savedAs`) and which failed, and it can only do that from the
- * complete set.
+ * Returns the batch's totals, active work, and fixed clip list. While running, `seen` returns only
+ * newer cards to avoid reserializing the whole list on every poll; after completion, the full list
+ * is returned so saved filenames and failures are visible.
  */
 /**
  * @param {SaveJob} job
@@ -232,21 +222,9 @@ async function runBatch(job) {
 }
 
 /**
- * Takes away the folders a batch left empty.
- *
- * The dated folder is made before the first clip is attempted, because making it is also how a batch
- * claims its name — so a batch whose clips all failed, or that was cancelled before the first write
- * landed, would otherwise leave a folder with nothing in it sitting in the downloads folder forever.
- * The per-uploader subfolders are made the same way, one per clip rather than one per folder, so a
- * clip that failed after its folder was made leaves the same thing one level down.
- *
- * `rmdir` is the whole safety: it refuses a folder that holds anything, so this can only ever remove
- * a folder the batch wrote nothing into. It can't touch a folder shared with an earlier batch (that
- * one's name was already taken, so this batch used `<stamp>_1`), and it can't touch a folder holding
- * a file. A folder that's already gone is the same answer as one that was empty, so both are ignored.
- *
- * Nothing waits on this: a folder that survives is untidy, not wrong, and the batch is over either
- * way.
+ * Removes empty batch and uploader folders after a batch. `rmdir` refuses non-empty folders, so
+ * shared folders and folders containing files are never deleted. `runBatch` awaits this cleanup;
+ * a surviving empty folder does not change the batch outcome.
  */
 /**
  * @param {SaveJob} job
@@ -333,11 +311,6 @@ async function runTask(job, task, dir) {
   }
 }
 
-const MAX_TITLE_CHARS = 500;
-const MAX_URL_CHARS = 2_000;
-const MAX_FILENAME_CHARS = 300;
-const MAX_FAILURE_CHARS = 200;
-
 /**
  * The page-facing half of a stored clip: what a card is drawn from, plus the filename the clip is
  * being saved as.
@@ -365,15 +338,6 @@ function cardFor(task) {
       ? { failed: true, failedAt: task.failedAt, failedMessage: text(task.failedMessage, MAX_FAILURE_CHARS) }
       : {}),
   };
-}
-
-/**
- * @param {unknown} value
- * @param {number} max
- */
-function text(value, max) {
-  if (typeof value !== "string") return "";
-  return value.length > max ? value.slice(0, max) : value;
 }
 
 /**

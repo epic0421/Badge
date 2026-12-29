@@ -413,21 +413,9 @@ export function releaseSession(session) {
 }
 
 /**
- * GET a Medal API path with this session's guest token.
- *
- * A guest is swapped out *before* it's asked for more than it can answer: once it has served
- * GUEST_REQUEST_BUDGET calls the next one is a guaranteed 429, and a walk that speculates four
- * pages ahead will collect four of them. Rotating on the count instead costs nothing, because a
- * fresh guest is served immediately. A 401 (rejected token) or a 429 that arrives anyway — the
- * budget is an estimate, so it sometimes is — still means throw the guest away and try again.
- *
- * Every response we don't return is drained first. A response whose body is never read holds
- * its socket open until it times out, and a walk that rotates through twenty guests would
- * otherwise leave twenty sockets parked.
- *
- * `signal` is the caller's cancel button. It's checked before each attempt and passed down to the
- * fetch and to any guest sign-up the rotation needs, so a cancelled walk stops within one request
- * rather than after up to twenty of them.
+ * GET a Medal API path with this session's guest token. Rotate guests at `GUEST_REQUEST_BUDGET`,
+ * and discard them on 401 or unexpected 429. Drain unused responses to release their sockets.
+ * The caller's `signal` is checked before each attempt and passed to fetch and guest sign-up.
  */
 /**
  * @param {string} path

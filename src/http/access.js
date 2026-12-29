@@ -19,21 +19,9 @@ function unbracket(host) {
 }
 
 /**
- * True when `origin` names this server.
- *
- * The hostname is always compared. The *port* is compared only when the request's `Host` carried one,
- * which is what makes both the direct and the proxied install work:
- *
- *   - Reached directly at `http://localhost:21475`, the Host is `localhost:21475` and the Origin is
- *     `http://localhost:21475`, so both have to agree — otherwise a second app the user also runs on
- *     `localhost:3000` passes this test and can drive Badge from that page.
- *   - Behind a TLS-terminating proxy, nginx forwards the browser's `Host` *without* a port
- *     (`badge.example.lan`) while the Origin is `https://badge.example.lan`. Insisting on a port
- *     there would reject a correctly configured remote install, so a Host with no port means the port
- *     isn't this server's to check.
- *
- * The Host has already been allow-listed by the time this runs, so this is a same-*origin* check
- * layered on top of a same-*host* one, not a second line of the same defence.
+ * Checks that `origin` names this server after the Host allow-list. Hostname always matches; port is
+ * checked only when Host included one, allowing direct and TLS-proxy deployments. This is a same-origin
+ * check layered on top of the host check, not a replacement for it.
  */
 /**
  * @param {string} origin

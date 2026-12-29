@@ -21,7 +21,7 @@ const ROOT = path.resolve(import.meta.dirname, "../..");
 
 /**
  * Starts Badge on a free loopback port with a throwaway data folder and a fake Medal.
- * Resolves to `{ origin, dataDir, stop }`.
+ * Resolves to `{ origin, dataDir, outputDir, stop }`.
  */
 export async function startServer({ clips, pageDelayMs } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "badge-browser-"));
@@ -35,6 +35,7 @@ export async function startServer({ clips, pageDelayMs } = {}) {
     env: {
       ...process.env,
       DATA_DIR: dataDir,
+      OUTPUT_DIR: outputDir,
       PORT: String(port),
       HOST: "127.0.0.1",
       // A page load is a dozen requests per poll cycle; at the default level the run log drowns.
@@ -75,6 +76,7 @@ export async function startServer({ clips, pageDelayMs } = {}) {
   return {
     origin,
     dataDir,
+    outputDir,
     stop() {
       child.kill("SIGTERM");
       // The signal handler exits on its own; this only catches a server that ignored it.

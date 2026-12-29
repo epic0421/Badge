@@ -5,24 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-// "Clear queue" empties the grid the batch is working through, so it has to stop the batch too — for
-// the same reason it stops a fetch, which is already spelled out in the DELETE branch of
-// ../src/routes/queue.js: every clip still to be fetched is a clip whose card no longer exists.
-//
-// It matters because of where the save keeps its books. The batch drives itself from the work list it
-// was handed at the start, so emptying the queue doesn't slow it down; but each saved clip is recorded
-// by moving *its queue card* into the done list (see `markSaved` in ../src/queue/store.js), and a card
-// that has been cleared is not there to move. So a batch that outlives a clear writes files nobody is
-// told about: the page counts them ("Saved 7 clips"), the folder holds them, and "Download again" has
-// no row to reach them with.
-//
-// It's reachable from the page, though only briefly: the clear button is disabled while *this* tab
-// is saving, and an idle sibling picks the batch up from its 5-second job watch and disables its
-// own — but that watch is a poll, so between a Download press and the next tick the sibling's
-// button is still live. A scripted client never asks at all.
-//
-// One worker, so a three-clip batch really does park its second clip behind its first and the clear
-// lands on a batch that is genuinely mid-flight.
+// Clearing the queue must cancel an in-flight batch: its work-list cards may no longer be moved to
+// done, and late writes must not create unrecorded files. One worker keeps the batch genuinely mid-flight.
 process.env.SAVE_CONCURRENCY = "1";
 
 const OUT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "badge-clear-save-"));

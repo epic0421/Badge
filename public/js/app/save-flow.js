@@ -9,26 +9,9 @@ import { createProgress } from "./save-progress.js";
 import { watchServerJobs } from "../lib/job-watch.js";
 
 /**
- * The save side of the page: the Download and Retry buttons, the batch this page is watching, and
- * the idle watch that notices a batch another tab started.
- *
- * Collaborators are the page's controls and the fetch side's one command, which this module must not
- * reach for itself:
- *   `store`             — the page's shared flags (see ../lib/store.js). This flow *writes* `saving`
- *                         and reads `fetching` (the idle watch stands down if a fetch is busy).
- *   `grid`              — the grid's write scheduler (see ./queue.js); flushPending reports whether
- *                         every pending write landed
- *   `ui`                — the page's render controls (see ../ui/render.js): `setStatus`,
- *                         `setProgress`, `setClipSize`, `setSaveButtonMode`, `setSaveState`, `render`,
- *                         `resetPage`. One object because they're one module's exports and always
- *                         travel together.
- *   `selectedClips`     — the clips a Download press would take
- *   `adoptStoredQueue` — re-read the server's grid once a batch has handed the page back (which is
- *                         also the point at which the grid's outstanding sizes and links are swept)
- *   `announceQueue`      — tell the browser's other tabs the grid changed (the tab bridge's
- *                         `announceQueue`). A batch moves every clip it took out of the queue and
- *                         into the record, which is the largest change the grid ever sees, and a
- *                         sibling tab re-reads on this announcement and on nothing else.
+ * Save-side controls, batch watching, and idle discovery of batches started by other tabs.
+ * Collaborators provide shared flags, grid writes, UI controls, selected clips, queue adoption, and
+ * tab announcements; the flow does not reach into other modules itself.
  */
 /**
  * `store` is the two flags this flow has an opinion about: it writes `saving` and reads `fetching`.
@@ -38,9 +21,7 @@ import { watchServerJobs } from "../lib/job-watch.js";
 /** @typedef {import("../lib/store.js").Store<{ fetching: boolean, saving: boolean }>} SaveStore */
 
 /**
- * The render controls this flow drives. Declared here rather than read off `ui/render.js` because
- * that module is one closure and exports nothing until it's split; this is the honest shape of the
- * dependency — the eight controls a save touches, and nothing else.
+ * Render controls used by the save flow, declared here because `ui/render.js` is a closure.
  *
  * @typedef {{
  *   setStatus?: (message: string) => void,
@@ -465,26 +446,8 @@ async function lookForRunningSave() {
 }
 
 /**
- * Puts the batch's own cards on the page, and closes out the ones that can't be measured.
- *
- * `cards` is the snapshot's clip list, which is the batch's work list as the server holds it — so this
- * is the same grid the progress bar is counting, whether this page started the save, reloaded into it,
- * or opened a fresh tab halfway through.
- *
- * A card with no url is closed out as "no size", which is what stops the summary hinting at a total
- * that isn't coming: there's no file to measure until there's a link.
- *
- * The fetch is deliberately *not* woken here. A disguised clip costs a whole clip page to unlock, and
- * the batch is looking up that link itself — a second buyer would pay for the same page twice. The
- * queue's outstanding work is swept once the batch has handed the page back, by `adoptStoredQueue`.
- *
- * The grid is replaced, not merged. A tab that already shows something — an earlier batch it followed,
- * or a queue it fetched itself — has to show *this* batch, because the progress bar it's about to draw
- * is counting this batch's clips. Leaving the old cards up means a bar reading "3/167" over fifteen
- * tiles that have nothing to do with it.
- *
- * A snapshot with no cards at all is left alone: that's an older server, and wiping a working grid to
- * show nothing would be a worse outcome than a bar with the previous tiles under it.
+ * Replaces the page grid with the batch's cards and marks cards without URLs as unmeasurable.
+ * Empty snapshots are ignored; fetch work is not restarted because the batch resolves links itself.
  */
 /** @param {Record<string, any>[] | null | undefined} cards */
 function restoreQueue(cards) {

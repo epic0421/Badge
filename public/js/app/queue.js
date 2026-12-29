@@ -37,21 +37,8 @@ import { utf8Bytes } from "../../../shared/filename-limit.js";
  */
 
 /**
- * The card form of a clip: what the server stores, and what `clipFromCard` in ../app/download.js
- * turns back into a clip.
- *
- * `sizeProbed` and `linkFailed` are sent because they're the two facts a page can't cheaply rediscover.
- * Sizes cost a CDN round trip each, and a disguised clip's link costs a whole clip page — so a reload
- * that lost them would re-pay for both, and would show a "still counting" plus sign over sizes it
- * already had.
- *
- * What's *not* here is what the save owns: `savedAs`/`savedAt` and `failed`/`failedMessage`. A page
- * that echoed those back would be claiming a fact it only ever heard from the server, and the one
- * place it could be wrong is the moment it matters — mid-batch, from a snapshot it joined late.
- *
- * Nor is there a filename: the server builds names when a batch starts, so a stored name would be a
- * guess about settings that may have changed since, and `savedAs` already carries the one name that's
- * real.
+ * Converts a page clip to the server card shape. `sizeProbed` and `linkFailed` are retained to avoid
+ * repeat CDN/page lookups; save-owned fields and filenames are not sent back.
  */
 /** @param {Clip} clip */
 export function cardForClip(clip) {
@@ -148,29 +135,9 @@ function takeUnclaimed(map, key, claimed) {
 }
 
 /**
- * Lays the server's two lists over the page's, and returns both to show.
- *
- * Membership and order follow the server's cards exactly — a clip the server doesn't list in a given
- * list isn't in it, whatever this tab thought — but a clip both sides have keeps *its own object*,
- * with its identity intact. That matters because the size pump and the link walk hold references to
- * the clip objects they're working on, and swapping those out for look-alikes would leave a probe
- * writing its answer into an object nothing is displaying any more.
- *
- * The pool both lists are matched against is the page's *two* lists together, which is what lets a
- * clip move between them without being rebuilt: a save that moved a clip from the queue to the done
- * list, or a "Download again" that moved it back, lands on the same object the page was already
- * drawing. Rebuilding it would drop the size the pump is about to write into it.
- *
- * Matching is one-object-per-card, and that's the whole trick now that a clip can hold several record
- * rows. A queue tile is matched by clip key (a clip is only ever queued once, so its key names the one
- * tile); a record row is matched by its `doneId` first and by clip key only as a fallback, and each
- * page object is claimed by at most one card. So two rows of one clip land on two objects instead of
- * collapsing onto one.
- *
- * Fields are copied rather than the object replaced. The server is authoritative for the URL too:
- * preserving a local URL when the server has an empty one can carry a stale signed URL across a
- * remove/re-add generation. In-flight resolutions are recovered by subsequent job events instead.
- * Everything the save owns — `savedAs`/`savedAt`, `failed`/`failedMessage` — also follows the server.
+ * Merges server lists into page objects without replacing shared card identities. Queue cards match
+ * by clip key; done rows prefer doneId, with one-object-per-card matching for repeated rows.
+ * Server-owned URL/save/failure fields replace local values; in-flight resolutions arrive later.
  */
 /**
  * @param {Clip[]} queue The page's queue.
@@ -233,24 +200,9 @@ export function mergeStoredLists(queue, done, cards) {
 }
 
 /**
- * Lays the server's done list over the page's, while a batch is still running.
- *
- * `mergeStoredLists` can't do this job: it replaces *both* lists, and mid-batch the queue the page is
- * showing is the batch's own work list, which the running snapshot has stopped re-sending — so a full
- * merge would paint the server's queue over a progress bar that's counting something else.
- *
- * So this moves one thing and one thing only: a clip the server has written. It leaves the queue's
- * order and every clip object it already had alone, and it never adds a clip to the queue — a card the
- * user took off the list mid-batch stays off.
- *
- * Matching is one-object-per-card, exactly as in `mergeStoredLists`: a saved row prefers the page's
- * object with its `doneId`, then an unclaimed record object for the clip, then a queued one. So a clip
- * that already had a row in the record and is saved again this batch keeps its old row *and* gains a
- * new one, rather than the two collapsing.
- *
- * Only the two facts the server owns are copied across (`savedAs`/`savedAt`) and the failure mark it
- * clears. A size is deliberately left as the page has it: the page probed that number, and the
- * batch's card echoes the claim it was given rather than something fresher.
+ * Adopts saved rows during a running batch without replacing the queue or its card objects.
+ * Matching preserves repeated done rows and existing objects; only server-owned save/failure fields
+ * are copied, while locally probed sizes remain unchanged.
  */
 /**
  * @param {Clip[]} queue The page's queue.
@@ -344,20 +296,8 @@ const WRITE_RETRY_MS = 400;
 export const selectionUpdate = (/** @type {Clip} */ clip) => ({ link: clip.link ?? "", selected: clip.selected !== false });
 
 /**
- * The write scheduler for the grid the page is showing.
- *
- * It owns two things the page can't do without: the queue of membership changes the server hasn't
- * accepted yet (retried in order, so a later remove can't overtake an earlier add and bring the clip
- * back), and the retry-and-report behaviour when a write is refused.
- *
- * Collaborators come in as arguments so this can be driven from a test with no page:
- *   `announce`     — tell sibling tabs the grid changed (the tab bridge's `announceQueue`)
- *   `setStatus`    — put a sentence in the status line when a write fails
- *   `setCapNotice` — show or hide the line saying the queue is over the ceiling (see
- *                    `setCapNotice` in ../ui/render.js). Separate from the status line on purpose: the
- *                    status line is a running commentary, and a lost-clips warning that disappears
- *                    because a size probe happened to finish is a warning nobody read.
- *   `isLocked`     — true while a save owns the grid, which blocks membership writes (see `addClips`)
+ * Schedules ordered grid writes and retries/refusal reporting. Collaborators announce tab changes,
+ * report status/cap notices, and indicate whether a save locks membership writes.
  *
  * @param {{
  *   announce?: () => void,

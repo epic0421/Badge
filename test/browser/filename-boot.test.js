@@ -8,31 +8,8 @@ import { readRendererSource } from "../helpers/ui-source.mjs";
 import { NONCE_MARKER } from "../../src/http/static.js";
 import { PARTS, DATE_FORMATS, DEFAULT_ORDER, DEFAULT_DATE_FORMAT, DEFAULT_SETTINGS } from "../../shared/filename.js";
 
-// The settings drawer is painted entirely by ui/filename-panel.js, from shared/filename.js.
-//
-// The panel used to be a row of draggable tiles written out in index.html, with an inline script in
-// the head that restored whether the panel was open and (before that) the settings themselves from
-// `localStorage`. All three of those are gone, and each removal is a thing that could quietly come
-// back:
-//
-//   - The static tiles existed so the panel was the right height on the first paint. The drawer is
-//     closed on first paint, so nobody ever saw them — and they cost a test to keep them in step with
-//     the module, which is the classic shape of a duplicated source of truth.
-//   - The panel's open/closed state was a per-browser look-and-feel choice in web storage. A dialog
-//     that's closed until you ask for it has no such choice to remember.
-//   - The settings themselves moved to the server long ago; nothing may read them from `localStorage`
-//     before the server has been asked, or two browsers name the same clip differently.
-//
-// There is one thing worth restoring before the first paint, and it is not any of those: whether the
-// queue's "Done" fold is open. It's per-tab, it changes the height of a section on the page, and the
-// server can't know it — so it's the one fact that needs a script rather than src/http/boot-state.js.
-// It's split across two scripts: one in the head that turns the chevron on <html> before the section
-// is parsed, and one after the section that opens the body and the toggle, which is the first point
-// those elements exist.
-//
-// What's left to test is that the CSP nonce covers every inline script, that the drawer's contents
-// really are the module's, that the defaults still live in exactly one place, and that the fold script
-// stays the small thing it is.
+// Checks that the settings drawer is module-rendered with one defaults source, inline scripts have
+// CSP nonces, and only the per-tab Done fold needs an early inline restoration script.
 
 const HTML = fs.readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8");
 const PANEL = fs.readFileSync(path.join(PUBLIC_DIR, "js", "ui", "filename-panel.js"), "utf8");

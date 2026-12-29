@@ -410,28 +410,8 @@
       </div>
     </section>
 
-    <!--
-      The record's fold and the finished card's dismissal are pieces of the page's shape this tab
-      remembers for itself, and `sessionStorage` is only readable by JavaScript — so they're facts the
-      server can't write into the markup above (see src/http/boot-state.js, which does the same job for
-      the draft, the template line, the summary and the Download label).
-
-      It runs here, after the section it acts on has been parsed and before the browser has painted,
-      because a fold restored by the module script is a fold that opens in front of you: measured on a
-      throttled load, the section sat at its collapsed height for a second and a half and then grew,
-      taking the footer with it.
-
-      Inline rather than a file, for the same reason the import map is: a second request would have to
-      land before the first paint, which is the thing this is trying to make unnecessary. It carries
-      the response's nonce, like the two other inline scripts on the page (the import map and the head
-      script that turns the chevron).
-
-      It only ever *opens* the fold and hides a previously dismissed finished card. Everything else
-      about the fold — the rows, the count, the clear button — is the renderer's, and `paintDoneOpen`
-      in ui/render.js re-applies the same attributes from the same key a moment later. The chevron is
-      not here: it is handled by the script in the head, which marks `<html>` before this section is
-      parsed so the arrow never flashes.
-    -->
+    <!-- Restores the per-tab Done fold before first paint to avoid layout shift. The inline script uses
+         the response nonce and only opens the fold/hides a dismissed finished card; the renderer reapplies state. -->
     <script nonce="%%CSP_NONCE%%">
       try {
         if (sessionStorage.getItem("medal.doneOpen") === "1") {

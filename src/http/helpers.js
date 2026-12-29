@@ -27,24 +27,9 @@ export class BodyTooLargeError extends Error {
 }
 
 /**
- * Throws away the rest of a body that has already been refused.
- *
- * The problem this solves: a request stream left *paused* is not a finished one. The unread bytes are
- * still in the socket, the server has stopped reading for backpressure, and Node can only reuse the
- * connection once the body is consumed — so an oversized POST used to cost the client its keep-alive
- * connection, and a client still writing when the connection was torn down saw a reset where the 413
- * should have been.
- *
- * So the remainder is read and dropped rather than awaited: the caller answers 413 straight away and
- * the drain runs behind the response. Nothing accumulates, because nothing is kept.
- *
- * The ceiling is what bounds the exposure. Draining exists for a client that overshot by a little; a
- * client that streams forever would be fed forever, and the refusal is already on the wire — so past
- * this much discarded the socket is cut instead. Generous because it's counted *in addition to* the
- * endpoint's own limit, and because by the time it can be reached the 413 has long since been flushed.
- *
- * Deliberately not awaited, so it must never throw into the void: every failure here is a client that
- * has already been refused.
+ * Drains a refused request body in the background so keep-alive connections can be reused.
+ * The response is sent immediately; draining is deliberately not awaited and never throws.
+ * Beyond `maxDiscardedBytes`, the socket is destroyed to bound work from a client that streams forever.
  */
 /**
  * @param {import("node:http").IncomingMessage} request
@@ -171,24 +156,10 @@ export function idleSnapshot() {
 export const STOPPING_MESSAGE = "This server is stopping. Try again once it has restarted.";
 
 /**
- * Picks the job a `GET /<endpoint>` or `DELETE /<endpoint>` is asking about, from its `?job=`
- * parameter, and answers the request itself when there's nothing to attach to (returning null).
- *
- * With `requireId`, the parameter is mandatory and there's no fallback — that's a cancel, where
- * "whichever job is running" could stop work a different tab started a moment ago. Without it, an
- * omitted parameter means "the one running right now", which is how a page that reloaded and lost
- * the id finds its way back to its own job.
- *
- * `find`, `running`, `pattern` and the two nouns come from the caller so this stays independent of
- * either job store; only the wording differs between them. `noun` names the work ("profile fetch"),
- * `idNoun` the shorter form that reads well inside "Expected ?job=<<idNoun> id>".
- *
- * An explicitly empty `job` parameter is invalid; only an absent parameter gets the idle/running
- * fallback. `idle`, when given, is what a `GET` that named no job is answered with when nothing is
- * running.
- * "Is anything running?" and "where's the job I asked about?" are different questions, and only the
- * second has failed when the answer is nothing: a page asks the first on a timer, and a `404` on
- * every tick shows up as a console error in every open tab.
+ * Resolves `?job=` for GET/DELETE. `requireId` makes it mandatory for cancellation; otherwise an
+ * absent parameter selects the running job, while an explicitly empty or invalid id is an error.
+ * The caller supplies the store lookup, pattern, and nouns so this helper remains store-independent.
+ * `idle` answers a GET with no running job; a named missing job is a 404.
  *
  * @template {object} J The job type the route's store holds.
  * @param {URL | null | undefined} url
@@ -239,18 +210,8 @@ export function resolveJobParam(url, response, { find, running, pattern, noun, i
 }
 
 /**
- * The hostname a request arrived for, without its port — the one normalisation both the Host
- * allow-list and the cross-site gate compare against, so the two agree about what "this server" is
- * called.
- *
- * Bracketed IPv6 is unwrapped (`[::1]:21475` -> `::1`) because a Host header carries the brackets
- * while a URL's `hostname` does not, so comparing the two raw means an IPv6 install never matches
- * itself. Trimming is here because a header value with stray spaces is a thing proxies produce.
- *
- * An address with more than one colon outside brackets is a bare IPv6, which cannot carry a port at
- * all — HTTP requires brackets for that — so it is returned whole. Stripping `:digits` from it would
- * turn `::1` into `:`, which matches nothing; that matters because an allow-list entry is written
- * through this too, and `ALLOWED_HOSTS=::1` has to mean what `::1` says.
+ * Normalizes a Host/allow-list value for comparison: trims whitespace, unwraps bracketed IPv6,
+ * and removes a port only from non-IPv6 hosts. Bare IPv6 is kept intact.
  *
  * @param {string} [header] The raw `Host` header, or an allow-list entry.
  */
@@ -264,9 +225,7 @@ export function hostWithoutPort(header) {
 }
 
 /**
- * True when `host` is a literal IP address rather than a DNS name. Used to decide whether a
- * request reached us by address (a bare `http:
- * be checked against the allow-list.
+ * Returns whether `host` is an IP literal, including bracketed IPv6, for Host allow-list decisions.
  *
  * @param {string} host
  */

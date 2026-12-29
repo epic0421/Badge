@@ -15,8 +15,8 @@ import { MAX_BUFFERED_BYTES } from "../config.js";
  * A cancellable FIFO byte budget shared by every download in this process.
  *
  * Reservations include both bytes still arriving from the CDN and bytes waiting to be written. A
- * waiter that is cancelled is removed from the queue; releasing a reservation can then let a later,
- * smaller waiter use the space.
+ * waiter that is cancelled is removed from the queue; releasing a reservation drains waiters in
+ * FIFO order. A waiter that does not fit blocks later waiters until space is available.
  */
 export class MemoryBudget {
   /** @param {number} limit */

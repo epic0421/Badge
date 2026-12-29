@@ -32,25 +32,9 @@ export { progressLabel } from "../../../shared/boot-state.js";
 /** @typedef {{ onSnapshot?: (snapshot: SaveSnapshot) => void, fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>, timer?: Timer, intervalMs?: number, maxFailures?: number }} SaveViewOptions */
 
 /**
- * Asks the server to download the given clips into its output folder, reporting progress as it goes.
- *
- * Returns a handle:
- *   `promise` resolves once the whole batch is over:
- *     { status: "done", ok, failed }        — every clip was attempted; `ok`/`failed` are counts.
- *     { status: "error", message }          — the server refused before any clip ran; show `message`.
- *     { status: "busy" }                    — another batch is already running; these clips were
- *                                             not saved, so say so rather than reporting counts.
- *     { status: "cancelled", ok, failed }   — the user hit Cancel part way through.
- *     { status: "lost" }                    — the page stopped being able to reach the server. The
- *                                             batch is probably still running; it isn't this page's
- *                                             to report.
- *   `ready` resolves as soon as the server answers, with { status, job, total, running, clips } —
- *     the job id is what lets the page stop this exact batch on the server, so it has to be captured
- *     the moment it's known rather than when the batch ends.
- *   `cancel` stops the batch on the server — not just this view of it — so a clip that was
- *     mid-write is discarded rather than left to finish for nobody.
- *
- * `onSnapshot(snapshot)` is called for every answer, so the caller can drive a progress bar.
+ * Starts a server download and returns `{ promise, ready, cancel }`. `promise` reports final status
+ * (done, error, busy, cancelled, or lost); `ready` captures the job id as soon as it is known, and
+ * `cancel` stops the server batch. `onSnapshot` receives every answer for progress.
  */
 /**
  * @param {import("./state.js").Clip[]} clips

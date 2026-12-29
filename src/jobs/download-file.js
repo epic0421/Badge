@@ -113,25 +113,9 @@ function fetchStamp(date, timeZone) {
 }
 
 /**
- * The per-profile subfolders inside a batch's dated folder, keyed by clip index.
- *
- * A batch that spans several profiles — the usual result of ticking clips from more than one page —
- * gives each uploader their own folder under the dated one, so two people's clips aren't told apart
- * only by the uploader buried in each filename. A single-profile batch (or one where nothing carries
- * an uploader) keeps the flat layout: a lone folder for one profile is just a folder nobody asked to
- * open.
- *
- * The name is the uploader run through the same `clean` the filename's Uploader part uses, so the
- * folder reads like the file inside it; two uploaders that clean to the same name get `_1`, `_2` so
- * one never files over another's. A clip with no uploader in a multi-profile batch isn't attributable
- * to any profile, so it stays in the dated folder itself rather than in a folder of guesses.
- *
- * Bounded in bytes like a filename: a folder is a path component too, and a 100-character CJK
- * username is 300 bytes, which `mkdir` refuses with ENAMETOOLONG — taking down every clip that
- * uploader posted. The dedup suffix gets room of its own, so `_1` can't be the thing that tips it over.
- *
- * Returns an empty Map when the batch shouldn't be split, which is what lets the caller treat "no
- * subfolder" and "one flat folder" as the same case.
+ * Returns per-uploader subfolders for multi-profile batches, keyed by clip index. Single-profile
+ * batches stay flat. Names use the filename cleaner, with collision suffixes and byte limits that
+ * leave room for those suffixes; clips without an uploader stay in the dated folder.
  */
 /** @param {any[]} clips */
 export function profileDirs(clips) {
@@ -164,21 +148,9 @@ export function profileDirs(clips) {
 }
 
 /**
- * Fetches one clip and puts it at `dir/fileName`, resolving to the number of bytes written.
- *
- * Throws when the clip couldn't be saved; the temporary file is always removed first, so a failure
- * leaves nothing behind for the next batch to trip over. The caller does not have to clean up.
- *
- * A clip with no url is the normal state of one Medal disguises, not an error: the lookup happens
- * here, so one clip the page hadn't resolved yet costs that clip and not the batch.
- *
- * A stale signed url is the usual reason a fetch fails, and the retry succeeding is the normal
- * outcome — so the second attempt is logged at info, not warn.
- *
- * `onProgress(bytes, total)` is called as the bytes land, and `log` is the caller's logger so the
- * retry line carries the job it belongs to. `index` names the temporary file — so a stray `.part`
- * left behind by a killed process can be traced to the clip it came from — and `context` is whatever
- * fields the caller wants on the lines this writes.
+ * Fetches one clip to `dir/fileName` and returns the bytes written. Temporary files are removed on
+ * failure. Missing URLs are resolved here, and stale-URL retries are logged at info. `onProgress`
+ * reports bytes; `index` makes temporary files traceable and `context` adds job fields to logs.
  */
 /**
  * @param {any} clip

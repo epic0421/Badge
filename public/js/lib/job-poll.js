@@ -21,21 +21,9 @@ export const POLL_INTERVAL_MS = 1_500;
 export const MAX_FAILURES = 8;
 
 /**
- * `path` names the job by id when one is known, or is bare to ask about whichever job of that kind
- * is running. `seen` is optional and only meaningful for a job that streams a growing list: it's
- * asked for before each request, and whatever it returns is sent as `?seen=`, which is how the
- * server knows to send only the part the caller hasn't got.
- *
- * `onEnd(outcome)` is called once, when the job is over, and `stop()` is what ends the watch without
- * touching the job. A `404` ends it too: that's the documented answer to "how is that job doing?"
- * when the server has forgotten it, and waiting for one that will never come back is how a page ends
- * up stuck on a progress bar that can't move.
- *
- * A failed request is not the end of anything. The job is on the server's clock and is probably
- * fine; the page simply couldn't reach it, so it tries again on the next tick — up to `maxFailures`
- * times running, after which the watch ends `lost`. Bounded, because a page locked around a job it
- * can no longer ask about is a page whose Cancel button has stopped working, and the server being
- * down for good is the one case where "keep trying" is the wrong answer.
+ * Polls a job path, optionally using `seen` to request only new snapshots. `onEnd` runs once;
+ * `stop()` detaches without cancelling the server job, and a 404 ends the watch. Failed requests
+ * retry up to `maxFailures` before reporting `lost`.
  *
  * @typedef {{ set: (fn: () => void, ms: number) => number, clear: (handle: number | null) => void }} Timer
  */

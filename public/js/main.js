@@ -599,24 +599,9 @@ async function loadFilenameSettings() {
 }
 
 /**
- * Picks up whatever the server is still doing, and what it was asked to remember.
- *
- * A save and a profile scrape both run on the server's clock (see src/jobs/job-store.js), so a
- * reload doesn't stop them — it only detaches this page.
- *
- * Both watches are a `GET` with no job id, so each attaches to whichever job of its kind is running.
- * When nothing is, the server replies `404` and the watch settles "idle" — the normal case, and not
- * an error. The two are independent: a scrape can be running while a save is, and neither is the
- * other's business.
- *
- * The stored queue is read by `boot()` before this runs, and the job probes start only once it has
- * landed. That order is the whole reason they can coexist: a scrape adds clips to whatever queue is on
- * the page, so a page that probes first and adopts later would fill the queue with a profile's clips
- * and then have them overwritten by the stored one. Adopting first means a scrape's clips land *on top
- * of* the queue, which is what the user sees when they add a profile to a list they already had.
- *
- * A save is the exception and is left alone: a batch replaces the queue with its own work list,
- * because the rows under a progress bar have to be the clips it's counting.
+ * Reattaches to server-side fetch and save jobs after reload; idle 404 responses are normal.
+ * The stored queue is adopted before probes start so new profile clips are not overwritten. Saves
+ * are left to replace the grid with their own work list because the progress bar counts that batch.
  */
 async function resumeRunningJobs() {
   save.startJobWatch();
