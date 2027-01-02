@@ -16,6 +16,9 @@ multi-ecosystem-groups:
   weekly-updates:
     schedule:
       interval: weekly
+    commit-message:
+      prefix: "chore"
+      include: "scope"
 
 updates:
   - package-ecosystem: github-actions
